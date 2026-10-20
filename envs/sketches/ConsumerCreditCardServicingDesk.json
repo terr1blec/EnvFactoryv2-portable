@@ -1,0 +1,2520 @@
+{
+  "name": "ConsumerCreditCardServicingDesk",
+  "description": "A US consumer revolving-credit card account servicing desk for one card issuer, reproducing the Regulation Z open-end credit billing lifecycle (12 CFR Part 1026) and the CARD Act (Pub. L. 111-24): monthly billing cycles, APR/finance-charge computation, minimum-payment calculation, §1026.13 billing-error disputes, §1026.12(b) unauthorized-use claims, §1026.55 APR-change gating, §1026.52 fee caps, and §1026.57 credit-bureau reporting. All workflows complete within the desk's own state and clock.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "BankProfile",
+      "role": "Singleton issuer identity plus statutory window constants and the single clock (today) used for all date derivations.",
+      "visibility": "internal",
+      "lifecycle": "Created at seed. Read by get_bank_profile. Consumed by every date-sensitive derivation in the environment.",
+      "fields": [
+        {
+          "name": "bank_id",
+          "type": "string",
+          "description": "Issuer identifier."
+        },
+        {
+          "name": "card_issuer_id",
+          "type": "string",
+          "description": "Card issuer identifier."
+        },
+        {
+          "name": "default_currency",
+          "type": "string",
+          "description": "Always 'USD'."
+        },
+        {
+          "name": "business_day_calendar",
+          "type": "list",
+          "description": "List of business days in 2026 (US federal holidays + weekends excluded)."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Current date (ISO-8601). Monotonic; advanced by time-driven transitions."
+        },
+        {
+          "name": "periodic_statement_lead_days",
+          "type": "integer",
+          "description": "21 days (§1026.7(b)(2))."
+        },
+        {
+          "name": "billing_error_notice_days",
+          "type": "integer",
+          "description": "60 days (§1026.13(b)(1))."
+        },
+        {
+          "name": "billing_error_ack_days",
+          "type": "integer",
+          "description": "30 days (§1026.13(d)(1))."
+        },
+        {
+          "name": "billing_error_resolution_cycles",
+          "type": "integer",
+          "description": "2 cycles (§1026.13(d)(1))."
+        },
+        {
+          "name": "billing_error_resolution_max_days",
+          "type": "integer",
+          "description": "90 days (§1026.13(d)(1))."
+        },
+        {
+          "name": "credit_within_cycles",
+          "type": "integer",
+          "description": "1 cycle (§1026.13(e))."
+        },
+        {
+          "name": "unauthorized_report_days",
+          "type": "integer",
+          "description": "60 days (§1026.12(b)(3))."
+        },
+        {
+          "name": "unauthorized_liability_cap_usd",
+          "type": "integer",
+          "description": "$50 (§1026.12(b))."
+        },
+        {
+          "name": "late_fee_first_usd",
+          "type": "integer",
+          "description": "$25 (§1026.52(b)(1)(ii))."
+        },
+        {
+          "name": "late_fee_subsequent_usd",
+          "type": "integer",
+          "description": "$35 (§1026.52(b)(1)(ii))."
+        },
+        {
+          "name": "overlimit_fee_usd",
+          "type": "integer",
+          "description": "$25 (§1026.52(b)(2))."
+        },
+        {
+          "name": "returned_payment_fee_usd",
+          "type": "integer",
+          "description": "$30."
+        },
+        {
+          "name": "no_apr_increase_first_months",
+          "type": "integer",
+          "description": "12 months (§1026.55(b))."
+        },
+        {
+          "name": "rate_increase_notice_days",
+          "type": "integer",
+          "description": "45 days (§1026.9(c)(2))."
+        },
+        {
+          "name": "penalty_apr_delinquency_days",
+          "type": "integer",
+          "description": "60 days (§1026.55(b)(4))."
+        },
+        {
+          "name": "delinquency_report_first_days",
+          "type": "integer",
+          "description": "60 days (§1026.57)."
+        },
+        {
+          "name": "charge_off_days",
+          "type": "integer",
+          "description": "180 days."
+        },
+        {
+          "name": "min_payment_floor_usd",
+          "type": "integer",
+          "description": "$35."
+        },
+        {
+          "name": "min_payment_percent",
+          "type": "float",
+          "description": "0.01 (1%)."
+        },
+        {
+          "name": "grace_days_default",
+          "type": "integer",
+          "description": "25 days."
+        },
+        {
+          "name": "fee_dispute_freeze",
+          "type": "boolean",
+          "description": "True when a fee is restricted during an open billing-error claim."
+        }
+      ]
+    },
+    {
+      "name": "Cardholder",
+      "role": "Counterparty master record; owner of one or more card accounts.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_cardholder. Listed by list_cardholders. Read by get_cardholder.",
+      "fields": [
+        {
+          "name": "cardholder_id",
+          "type": "string",
+          "description": "Stable id, e.g. 'CH-0000982'."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Cardholder full name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email."
+        },
+        {
+          "name": "tax_id_masked",
+          "type": "string",
+          "description": "Masked tax id."
+        },
+        {
+          "name": "primary_address",
+          "type": "dict",
+          "description": "Postal address object (street, city, state, zip)."
+        },
+        {
+          "name": "dob_masked",
+          "type": "string",
+          "description": "Masked date of birth."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or blocked."
+        },
+        {
+          "name": "credit_bureau_id",
+          "type": "string",
+          "description": "External bureau identifier."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CreditCardAccount",
+      "role": "Central state machine: credit limit, APR schedule, balances, delinquency ladder, account status.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_credit_card_account. Listed by list_credit_card_accounts. Read by get_credit_card_account. Mutated by record_card_transaction, record_payment, post_fee, set_overlimit_opt_in, change_apr, close_billing_cycle, open_billing_error_claim, resolve_billing_error_claim, report_unauthorized_use, and time-driven delinquency/charge-off transitions.",
+      "fields": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Stable id, e.g. 'CA-00012345'."
+        },
+        {
+          "name": "cardholder_id",
+          "type": "string",
+          "description": "Owning cardholder."
+        },
+        {
+          "name": "masked_pan",
+          "type": "string",
+          "description": "Masked card number, e.g. '5413 **** **** 8421'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, restricted, frozen, charge_off_closed, closed."
+        },
+        {
+          "name": "credit_limit_usd",
+          "type": "float",
+          "description": "Credit limit in USD, > 0."
+        },
+        {
+          "name": "available_credit_usd",
+          "type": "float",
+          "description": "Computed: credit_limit_usd minus current_balance.total minus open authorizations. Decremented by charges, incremented by payments and credits."
+        },
+        {
+          "name": "overlimit_opt_in",
+          "type": "boolean",
+          "description": "Whether cardholder opted in to over-limit fees; default false."
+        },
+        {
+          "name": "overlimit_active",
+          "type": "boolean",
+          "description": "True only when opted in and a qualifying over-limit event occurred in the current cycle."
+        },
+        {
+          "name": "grace_days",
+          "type": "integer",
+          "description": "Grace period in days; default 25."
+        },
+        {
+          "name": "billing_cycle_day",
+          "type": "integer",
+          "description": "Day of month the cycle closes; 1-28; default 15."
+        },
+        {
+          "name": "open_date",
+          "type": "string",
+          "description": "ISO date account opened."
+        },
+        {
+          "name": "closed_date",
+          "type": "string",
+          "description": "ISO date when closed or charge_off_closed; null otherwise."
+        },
+        {
+          "name": "rewards_points_balance",
+          "type": "integer",
+          "description": "Rewards points; accrued with purchases."
+        },
+        {
+          "name": "aprs",
+          "type": "dict",
+          "description": "APR schedule: purchase_apr_bps, balance_transfer_apr_bps, cash_advance_apr_bps, penalty_apr_bps."
+        },
+        {
+          "name": "penalty_apr_applied",
+          "type": "boolean",
+          "description": "True when the penalty APR applies to existing balances (≥60 days delinquent); resets when account becomes current."
+        },
+        {
+          "name": "delinquency_days",
+          "type": "integer",
+          "description": "Derived count of days past due from unpaid minimums."
+        },
+        {
+          "name": "delinquency_bucket",
+          "type": "string",
+          "description": "current, del_30, del_60, del_90, del_120."
+        },
+        {
+          "name": "last_statement_period_end",
+          "type": "string",
+          "description": "Period end date of the most recent statement."
+        },
+        {
+          "name": "payment_due_date",
+          "type": "string",
+          "description": "Due date of the current minimum payment."
+        },
+        {
+          "name": "minimum_payment_due_usd",
+          "type": "float",
+          "description": "Current minimum payment due."
+        },
+        {
+          "name": "current_balance",
+          "type": "dict",
+          "description": "Balances object: purchases, balance_transfers, cash_advances, finance_charges, fees, total."
+        },
+        {
+          "name": "credit_bureau_reported",
+          "type": "boolean",
+          "description": "True once the bureau has been furnished current status."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp of last mutation."
+        }
+      ]
+    },
+    {
+      "name": "CardTransaction",
+      "role": "Posted charge or credit feeding a billing cycle.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_card_transaction. Consumed by close_billing_cycle (grouped into cycles). Read via get_credit_card_account and get_periodic_statement. Referenced by open_billing_error_claim and report_unauthorized_use.",
+      "fields": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "purchase, cash_advance, balance_transfer, payment, credit, fee, finance_charge."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Positive USD amount."
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "purchase, balance_transfer, or cash_advance."
+        },
+        {
+          "name": "merchant_name",
+          "type": "string",
+          "description": "Merchant name; null for non-purchase types."
+        },
+        {
+          "name": "merchant_mcc",
+          "type": "string",
+          "description": "Merchant category code."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "in_store, online, phone, contactless, recurring."
+        },
+        {
+          "name": "transaction_date",
+          "type": "string",
+          "description": "Date of the transaction."
+        },
+        {
+          "name": "posting_date",
+          "type": "string",
+          "description": "Date posted to the account."
+        },
+        {
+          "name": "billing_cycle_id",
+          "type": "string",
+          "description": "Id of the open billing cycle at posting time; null for fee/finance_charge."
+        },
+        {
+          "name": "claimed_by_regz",
+          "type": "string",
+          "description": "Set to claim_id or unauthorized_id when disputed; null otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "posted, pending_refund, refunded."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp."
+        }
+      ]
+    },
+    {
+      "name": "BillingCycle",
+      "role": "One statement period; segment of the account ledger.",
+      "visibility": "indirect",
+      "lifecycle": "Created by close_billing_cycle. Mutated from open to closed then statement_generated. Read via get_credit_card_account and get_periodic_statement.",
+      "fields": [
+        {
+          "name": "billing_cycle_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "First day of the cycle."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Last day of the cycle."
+        },
+        {
+          "name": "opening_balance",
+          "type": "float",
+          "description": "Balance at cycle start."
+        },
+        {
+          "name": "purchases",
+          "type": "float",
+          "description": "Total purchases in cycle."
+        },
+        {
+          "name": "cash_advances",
+          "type": "float",
+          "description": "Total cash advances in cycle."
+        },
+        {
+          "name": "balance_transfers",
+          "type": "float",
+          "description": "Total balance transfers in cycle."
+        },
+        {
+          "name": "payments_credits",
+          "type": "float",
+          "description": "Total payments and credits in cycle."
+        },
+        {
+          "name": "finance_charges",
+          "type": "float",
+          "description": "Total finance charges assessed in cycle."
+        },
+        {
+          "name": "fees",
+          "type": "float",
+          "description": "Total fees assessed in cycle."
+        },
+        {
+          "name": "closing_balance",
+          "type": "float",
+          "description": "Balance at cycle close."
+        },
+        {
+          "name": "statement_date",
+          "type": "string",
+          "description": "Date the statement was generated."
+        },
+        {
+          "name": "payment_due_date",
+          "type": "string",
+          "description": "Due date = statement_date + grace_days."
+        },
+        {
+          "name": "minimum_payment_due",
+          "type": "float",
+          "description": "Minimum payment for this cycle."
+        },
+        {
+          "name": "grace_available",
+          "type": "boolean",
+          "description": "True when prior balance was paid in full; purchases in this cycle get grace."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, closed, statement_generated."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp."
+        }
+      ]
+    },
+    {
+      "name": "PeriodicStatement",
+      "role": "The §1026.7 disclosure document produced at cycle close; subject of the 21-day delivery obligation.",
+      "visibility": "indirect",
+      "lifecycle": "Created by close_billing_cycle. Mutated to delivered by send_periodic_statement. Read by get_periodic_statement. Listed by list_periodic_statements.",
+      "fields": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "billing_cycle_id",
+          "type": "string",
+          "description": "Source billing cycle."
+        },
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "statement_date",
+          "type": "string",
+          "description": "ISO date."
+        },
+        {
+          "name": "delivery_due_date",
+          "type": "string",
+          "description": "payment_due_date minus 21 business days."
+        },
+        {
+          "name": "payment_due_date",
+          "type": "string",
+          "description": "Due date."
+        },
+        {
+          "name": "delivered_date",
+          "type": "string",
+          "description": "Date sent; null until send_periodic_statement."
+        },
+        {
+          "name": "previous_balance",
+          "type": "float",
+          "description": "Opening balance."
+        },
+        {
+          "name": "new_balance",
+          "type": "float",
+          "description": "Closing balance."
+        },
+        {
+          "name": "listing_transactions",
+          "type": "boolean",
+          "description": "True when §1026.8 transaction identification is satisfied."
+        },
+        {
+          "name": "minimum_payment_warning",
+          "type": "dict",
+          "description": "§1026.54 warning: short_term_min_warning, long_term_payoff_months, total_repayment_usd."
+        },
+        {
+          "name": "aprs_table",
+          "type": "dict",
+          "description": "APRs per bucket: purchase, balance_transfer, cash_advance with bps."
+        },
+        {
+          "name": "regz_rights_notice_ref",
+          "type": "string",
+          "description": "Reference to the Reg Z rights notice."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "generated or delivered."
+        }
+      ]
+    },
+    {
+      "name": "FinanceCharge",
+      "role": "Per-bucket finance charge for a billing cycle.",
+      "visibility": "internal",
+      "lifecycle": "Computed by close_billing_cycle. Read via get_periodic_statement.",
+      "fields": [
+        {
+          "name": "finance_charge_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "billing_cycle_id",
+          "type": "string",
+          "description": "Owning cycle."
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "purchase, balance_transfer, cash_advance."
+        },
+        {
+          "name": "apr_bps_applied",
+          "type": "integer",
+          "description": "APR in basis points used."
+        },
+        {
+          "name": "daily_periodic_rate",
+          "type": "float",
+          "description": "APR / 365."
+        },
+        {
+          "name": "average_daily_balance",
+          "type": "float",
+          "description": "Average daily balance."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Finance charge in USD."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "average_daily_balance_including_new_purchases."
+        }
+      ]
+    },
+    {
+      "name": "FeeAssessment",
+      "role": "A §1026.52-capped fee.",
+      "visibility": "indirect",
+      "lifecycle": "Created by post_fee (or as a late fee by record_payment). Read in balances. May be disputed via open_billing_error_claim.",
+      "fields": [
+        {
+          "name": "fee_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "fee_type",
+          "type": "string",
+          "description": "late, overlimit, returned_payment, balance_transfer, annual."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "USD amount; capped."
+        },
+        {
+          "name": "billing_cycle_id",
+          "type": "string",
+          "description": "Cycle in which assessed; null until cycle closes."
+        },
+        {
+          "name": "assessed_date",
+          "type": "string",
+          "description": "ISO date."
+        },
+        {
+          "name": "overlimit_required_opt_in",
+          "type": "boolean",
+          "description": "True for overlimit fees."
+        },
+        {
+          "name": "disputed",
+          "type": "boolean",
+          "description": "True when the fee is subject to an open billing-error claim."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "posted or waived."
+        }
+      ]
+    },
+    {
+      "name": "Payment",
+      "role": "Inbound funds and their §1026.53 application.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_payment. If returned, becomes status returned and late/returned fees may apply.",
+      "fields": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "USD amount."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "ISO date."
+        },
+        {
+          "name": "credited_date",
+          "type": "string",
+          "description": "ISO date funds posted."
+        },
+        {
+          "name": "min_applied_to",
+          "type": "string",
+          "description": "Bucket receiving the minimum-portion of the payment."
+        },
+        {
+          "name": "excess_applied_to",
+          "type": "list",
+          "description": "Buckets receiving excess, highest APR first."
+        },
+        {
+          "name": "late_fee_assessed",
+          "type": "boolean",
+          "description": "True when a late fee was assessed on this payment."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "applied or returned."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "ach, check, or wire."
+        }
+      ]
+    },
+    {
+      "name": "RateChange",
+      "role": "A §1026.55 APR-change event with notice obligation.",
+      "visibility": "indirect",
+      "lifecycle": "Created by change_apr. Status: noticed -> effective, or noticed -> noticed_revoked. Read via get_credit_card_account.",
+      "fields": [
+        {
+          "name": "rate_change_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "purchase, balance_transfer, cash_advance."
+        },
+        {
+          "name": "old_apr_bps",
+          "type": "integer",
+          "description": "Prior APR in bps."
+        },
+        {
+          "name": "new_apr_bps",
+          "type": "integer",
+          "description": "New APR in bps."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "index_based, promotion_expiry, penalty_after_60_days, workout_agreement, limited_10_day."
+        },
+        {
+          "name": "notice_required",
+          "type": "boolean",
+          "description": "True when 45-day notice applies."
+        },
+        {
+          "name": "notice_date",
+          "type": "string",
+          "description": "Date the notice was mailed; null until then."
+        },
+        {
+          "name": "notice_due_date",
+          "type": "string",
+          "description": "effective_date minus 45 days."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO date the change takes effect."
+        },
+        {
+          "name": "applies_to_existing_balance",
+          "type": "boolean",
+          "description": "True when the APR applies to existing balances."
+        },
+        {
+          "name": "applies_to_new_transactions",
+          "type": "boolean",
+          "description": "True when the APR applies to new transactions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "noticed, effective, noticed_revoked."
+        }
+      ]
+    },
+    {
+      "name": "BillingErrorClaim",
+      "role": "The §1026.13 consumer billing-error dispute and its clocks.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_billing_error_claim. Mutated by acknowledge_billing_error_claim and resolve_billing_error_claim. Read via get_credit_card_account.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "disputed_transaction_id",
+          "type": "string",
+          "description": "Transaction under dispute; null for payment-not-credited / documentation requests."
+        },
+        {
+          "name": "error_type",
+          "type": "string",
+          "description": "§1026.13(a)(1) code: 1-6 or 7_documentation_request."
+        },
+        {
+          "name": "reported_amount",
+          "type": "float",
+          "description": "Disputed USD amount."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "ISO date the notice was received."
+        },
+        {
+          "name": "notice_eligibility",
+          "type": "boolean",
+          "description": "True when received ≤60 days from the statement the charge appeared on."
+        },
+        {
+          "name": "ack_due_date",
+          "type": "string",
+          "description": "received_date + 30 days."
+        },
+        {
+          "name": "ack_date",
+          "type": "string",
+          "description": "ISO date acknowledged; null until then."
+        },
+        {
+          "name": "resolution_due_date",
+          "type": "string",
+          "description": "received_date + 2 cycles, capped at +90 days."
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "corrected, charging_error, no_error, different_error, investigation_terminated; null until resolved."
+        },
+        {
+          "name": "resolution_date",
+          "type": "string",
+          "description": "ISO date resolved."
+        },
+        {
+          "name": "provisional_credit_amount",
+          "type": "float",
+          "description": "USD provisional credit; 0 until issued."
+        },
+        {
+          "name": "provisional_credit_date",
+          "type": "string",
+          "description": "ISO date provisional credit posted; required within 1 cycle when credit is due."
+        },
+        {
+          "name": "account_restricted_during_investigation",
+          "type": "boolean",
+          "description": "True when the account is restricted during investigation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received, acknowledged, under_investigation, provisional_credit_issued, resolved, closed."
+        }
+      ]
+    },
+    {
+      "name": "UnauthorizedUse",
+      "role": "A §1026.12(b)(3) unauthorized-use claim.",
+      "visibility": "direct",
+      "lifecycle": "Created by report_unauthorized_use. Mutated by resolve_unauthorized_use. Read via get_credit_card_account.",
+      "fields": [
+        {
+          "name": "unauthorized_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "report_date",
+          "type": "string",
+          "description": "ISO date reported."
+        },
+        {
+          "name": "within_60_days",
+          "type": "boolean",
+          "description": "True when reported within 60 days of the statement."
+        },
+        {
+          "name": "disputed_transaction_ids",
+          "type": "list",
+          "description": "Transactions under dispute."
+        },
+        {
+          "name": "disputed_amount",
+          "type": "float",
+          "description": "Disputed USD amount."
+        },
+        {
+          "name": "cardholder_liable_usd",
+          "type": "float",
+          "description": "Cardholder liability capped at $50 when within window; $0 otherwise."
+        },
+        {
+          "name": "investigation_due_date",
+          "type": "string",
+          "description": "ISO date by which resolution is due."
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "fraud_waived, cardholder_liable, under_investigation."
+        },
+        {
+          "name": "resolution_date",
+          "type": "string",
+          "description": "ISO date resolved."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "reported, under_investigation, resolved."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived obligation inventory computed by list_deadlines and check_compliance; never stored.",
+      "visibility": "internal",
+      "lifecycle": "Computed on demand. Consumed by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "statement_delivery, payment_due, billing_error_ack, billing_error_resolution, provisional_credit, unauthorized_report, rate_increase_notice, credit_bureau_report, charge_off."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Entity type of subject."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Id of subject."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Date the obligation was based on."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Deadline date."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "due_date minus today."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, overdue, completed."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Human-readable consequence."
+        },
+        {
+          "name": "regulation",
+          "type": "string",
+          "description": "Citation, e.g. 'Reg Z §1026.7(b)(2)'."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies and statutory constants.",
+      "visibility": "internal",
+      "lifecycle": "Read by get_reference_data.",
+      "fields": [
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "Name of the vocabulary table."
+        },
+        {
+          "name": "entries",
+          "type": "list",
+          "description": "List of entries in the table."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_bank_profile",
+      "goal": "Return the singleton BankProfile (issuer identity plus statutory window constants and today), the sole clock for all date derivations.",
+      "behavior": "Returns the full BankProfile including today, business_day_calendar, and Reg Z / CARD Act constants. Precondition: BankProfile seeded. Refusal: none.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bank_id": "BANK-001",
+            "card_issuer_id": "ISSUER-001",
+            "default_currency": "USD",
+            "today": "2026-06-01",
+            "periodic_statement_lead_days": 21,
+            "billing_error_notice_days": 60,
+            "billing_error_ack_days": 30,
+            "billing_error_resolution_cycles": 2,
+            "billing_error_resolution_max_days": 90,
+            "credit_within_cycles": 1,
+            "unauthorized_report_days": 60,
+            "unauthorized_liability_cap_usd": 50,
+            "late_fee_first_usd": 25,
+            "late_fee_subsequent_usd": 35,
+            "overlimit_fee_usd": 25,
+            "returned_payment_fee_usd": 30,
+            "no_apr_increase_first_months": 12,
+            "rate_increase_notice_days": 45,
+            "penalty_apr_delinquency_days": 60,
+            "delinquency_report_first_days": 60,
+            "charge_off_days": 180,
+            "min_payment_floor_usd": 35,
+            "min_payment_percent": 0.01,
+            "grace_days_default": 25,
+            "business_day_calendar": [
+              "2026-01-02",
+              "2026-01-05"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "api_error",
+              "code": "bank_profile_not_seeded",
+              "message": "BankProfile has not been seeded.",
+              "param": null,
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Return a shipped controlled vocabulary table for the desk.",
+      "behavior": "Param table (required). Returns the relevant reference entries. Valid tables: apr_bucket_types, transaction_types, fee_types, billing_error_types, delinquency_buckets, account_statuses, change_types, mcc_codes, channels, deadline_rules, business_day_calendar. Refusal: invalid table name.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the reference table to return.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "fee_types",
+            "entries": [
+              {
+                "name": "late",
+                "cap_usd": 35
+              },
+              {
+                "name": "overlimit",
+                "cap_usd": 25
+              },
+              {
+                "name": "returned_payment",
+                "cap_usd": 30
+              },
+              {
+                "name": "balance_transfer",
+                "cap_usd": 5
+              },
+              {
+                "name": "annual",
+                "cap_usd": 95
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_table",
+              "message": "Unknown reference table: foo.",
+              "param": "table",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cardholders",
+      "goal": "Operator queue to find cardholder ids.",
+      "behavior": "Params q (optional name/email search), status (optional), limit (default 25), starting_after (optional cursor). Returns page of cardholders with has_more and total. Refusal: invalid status or limit.",
+      "parameters": [
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Search term matching name or email prefix.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by cardholder status.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, 1-100, default 25.",
+          "default": 25
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "cardholder_id": "CH-0000982",
+                "full_name": "Jane Doe",
+                "email": "jane.doe@example.com",
+                "status": "active"
+              }
+            ],
+            "has_more": false,
+            "total": 1,
+            "url": "/v1/cardholders"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_limit",
+              "message": "limit must be between 1 and 100.",
+              "param": "limit",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cardholder",
+      "goal": "Return a cardholder with an account summary list; used to navigate to card_account_id.",
+      "behavior": "Param cardholder_id (required). Returns full cardholder plus summary of accounts (card_account_id, masked_pan, status, current_balance.total). Refusal: cardholder not found.",
+      "parameters": [
+        {
+          "name": "cardholder_id",
+          "type": "string",
+          "description": "Cardholder id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cardholder_id": "CH-0000982",
+            "full_name": "Jane Doe",
+            "email": "jane.doe@example.com",
+            "tax_id_masked": "***-**-1234",
+            "primary_address": {
+              "street": "123 Main St",
+              "city": "Anytown",
+              "state": "CA",
+              "zip": "90210"
+            },
+            "status": "active",
+            "credit_bureau_id": "BUR-0091",
+            "accounts": [
+              {
+                "card_account_id": "CA-00012345",
+                "masked_pan": "5413 **** **** 8421",
+                "status": "active",
+                "current_balance_total_usd": 3917.14
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "cardholder_not_found",
+              "message": "Cardholder CH-9999999 not found.",
+              "param": "cardholder_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_cardholder",
+      "goal": "Onboard a new cardholder master record.",
+      "behavior": "Params full_name (required), email (required), tax_id_masked (required), primary_address (required), dob_masked (required), customer_type (default 'individual'). Creates Cardholder with status active, generates cardholder_id, returns it. Refusal: invalid email or missing required field.",
+      "parameters": [
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Full name.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Valid email.",
+          "default": null
+        },
+        {
+          "name": "tax_id_masked",
+          "type": "string",
+          "description": "Masked tax id.",
+          "default": null
+        },
+        {
+          "name": "primary_address",
+          "type": "dict",
+          "description": "Postal address object.",
+          "default": null
+        },
+        {
+          "name": "dob_masked",
+          "type": "string",
+          "description": "Masked date of birth.",
+          "default": null
+        },
+        {
+          "name": "customer_type",
+          "type": "string",
+          "description": "customer classification.",
+          "default": "individual"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cardholder_id": "CH-0000982"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_email",
+              "message": "Invalid email address.",
+              "param": "email",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_credit_card_account",
+      "goal": "Open a new credit card account for a cardholder, capturing the initial §1026.6 disclosure snapshot.",
+      "behavior": "Params cardholder_id (required), credit_limit_usd (required), purchase_apr_bps, balance_transfer_apr_bps, cash_advance_apr_bps, penalty_apr_bps, grace_days (default 25), billing_cycle_day (default 15), overlimit_opt_in (default false). Opens account in active status, sets credit_limit_usd, initial APR schedule, opens first billing cycle. Initial balance is zero. Refusal: invalid cardholder, invalid credit limit, invalid APR (negative), invalid billing_cycle_day (not 1-28).",
+      "parameters": [
+        {
+          "name": "cardholder_id",
+          "type": "string",
+          "description": "Owning cardholder id.",
+          "default": null
+        },
+        {
+          "name": "credit_limit_usd",
+          "type": "float",
+          "description": "Credit limit (USD, > 0).",
+          "default": null
+        },
+        {
+          "name": "purchase_apr_bps",
+          "type": "integer",
+          "description": "Purchase APR in bps.",
+          "default": null
+        },
+        {
+          "name": "balance_transfer_apr_bps",
+          "type": "integer",
+          "description": "Balance-transfer APR in bps.",
+          "default": null
+        },
+        {
+          "name": "cash_advance_apr_bps",
+          "type": "integer",
+          "description": "Cash-advance APR in bps.",
+          "default": null
+        },
+        {
+          "name": "penalty_apr_bps",
+          "type": "integer",
+          "description": "Penalty APR in bps.",
+          "default": null
+        },
+        {
+          "name": "grace_days",
+          "type": "integer",
+          "description": "Grace period days.",
+          "default": 25
+        },
+        {
+          "name": "billing_cycle_day",
+          "type": "integer",
+          "description": "Day of month cycle closes.",
+          "default": 15
+        },
+        {
+          "name": "overlimit_opt_in",
+          "type": "boolean",
+          "description": "Opt-in to over-limit fees.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card_account_id": "CA-00012345",
+            "cardholder_id": "CH-0000982",
+            "status": "active",
+            "credit_limit_usd": 10000.0,
+            "available_credit_usd": 10000.0,
+            "aprs": {
+              "purchase_apr_bps": 2299,
+              "balance_transfer_apr_bps": 2499,
+              "cash_advance_apr_bps": 2799,
+              "penalty_apr_bps": 2999
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_credit_limit",
+              "message": "credit_limit_usd must be positive.",
+              "param": "credit_limit_usd",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_credit_card_accounts",
+      "goal": "Operator queue with computed current available credit and delinquency bucket.",
+      "behavior": "Params cardholder_id (optional), status (optional), delinquent_only (bool, default false), limit (default 25), starting_after (optional). Returns page with computed available_credit_usd and delinquency_bucket. Refusal: invalid status.",
+      "parameters": [
+        {
+          "name": "cardholder_id",
+          "type": "string",
+          "description": "Filter by cardholder.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by account status.",
+          "default": null
+        },
+        {
+          "name": "delinquent_only",
+          "type": "boolean",
+          "description": "Only accounts with delinquency_days > 0.",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size 1-100.",
+          "default": 25
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "card_account_id": "CA-00012345",
+                "cardholder_id": "CH-0000982",
+                "masked_pan": "5413 **** **** 8421",
+                "status": "active",
+                "credit_limit_usd": 10000.0,
+                "available_credit_usd": 5120.45,
+                "delinquency_bucket": "current",
+                "payment_due_date": "2026-02-10",
+                "minimum_payment_due_usd": 82.0
+              }
+            ],
+            "has_more": false,
+            "total": 1,
+            "url": "/v1/credit_card_accounts"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_status",
+              "message": "Invalid status filter.",
+              "param": "status",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_credit_card_account",
+      "goal": "Full read-back of an account: balances, APR table, open claims, billing cycles, statements, transactions.",
+      "behavior": "Param card_account_id (required). Returns full account object. Refusal: account not found.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card_account_id": "CA-00012345",
+            "cardholder_id": "CH-0000982",
+            "masked_pan": "5413 **** **** 8421",
+            "status": "active",
+            "credit_limit_usd": 10000.0,
+            "available_credit_usd": 5120.45,
+            "overlimit_opt_in": false,
+            "overlimit_active": false,
+            "grace_days": 25,
+            "billing_cycle_day": 15,
+            "open_date": "2023-04-15",
+            "delinquency_days": 0,
+            "delinquency_bucket": "current",
+            "penalty_apr_applied": false,
+            "aprs": {
+              "purchase_apr_bps": 2299,
+              "balance_transfer_apr_bps": 2499,
+              "cash_advance_apr_bps": 2799,
+              "penalty_apr_bps": 2999
+            },
+            "current_balance": {
+              "purchases": 2345.6,
+              "balance_transfers": 1100.0,
+              "cash_advances": 400.0,
+              "finance_charges": 31.54,
+              "fees": 40.0,
+              "total": 3917.14
+            },
+            "last_statement_period_end": "2026-01-15",
+            "payment_due_date": "2026-02-10",
+            "minimum_payment_due_usd": 82.0,
+            "rewards_points_balance": 12480,
+            "open_billing_error_claims": 0,
+            "open_unauthorized_reports": 0,
+            "created_at": "2023-04-15T09:00:00Z",
+            "updated_at": "2026-01-16T11:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "card_account_not_found",
+              "message": "Card account CA-9999999 not found.",
+              "param": "card_account_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_card_transaction",
+      "goal": "Post a charge or credit to the open billing cycle and decrement/increment available credit.",
+      "behavior": "Params card_account_id (required), type (required: purchase/cash_advance/balance_transfer/credit), amount (required, >0), merchant_name, merchant_mcc, channel (default in_store), transaction_date (default today), posting_date (default today). Posts to the open BillingCycle, decrements available credit (cash advances and balance transfers have no grace); credit type increments available credit and is applied to balance buckets. Refusal: account not active/restricted for new transactions, invalid type, amount ≤0, no open cycle (account in charge_off_closed or closed).",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "purchase, cash_advance, balance_transfer, or credit.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Positive USD amount.",
+          "default": null
+        },
+        {
+          "name": "merchant_name",
+          "type": "string",
+          "description": "Merchant name.",
+          "default": null
+        },
+        {
+          "name": "merchant_mcc",
+          "type": "string",
+          "description": "Merchant category code.",
+          "default": null
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "in_store, online, phone, contactless, recurring.",
+          "default": "in_store"
+        },
+        {
+          "name": "transaction_date",
+          "type": "string",
+          "description": "Transaction date (ISO).",
+          "default": null
+        },
+        {
+          "name": "posting_date",
+          "type": "string",
+          "description": "Posting date (ISO).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction_id": "TXN-00012345",
+            "card_account_id": "CA-00012345",
+            "type": "purchase",
+            "amount": 45.0,
+            "bucket": "purchase",
+            "merchant_name": "Grocery Store",
+            "merchant_mcc": "5411",
+            "channel": "in_store",
+            "transaction_date": "2026-06-01",
+            "posting_date": "2026-06-01",
+            "billing_cycle_id": "BC-00012345",
+            "status": "posted"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "account_not_active",
+              "message": "Card account CA-00012345 is not active and cannot post transactions.",
+              "param": "card_account_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_payment",
+      "goal": "Apply inbound payment per §1026.53: minimum portion to lowest-APR bucket; excess to highest-APR bucket; late fee if needed.",
+      "behavior": "Params card_account_id (required), amount (required, >0), received_date (default today), source (default ach). Applies min portion to lowest-APR bucket first, excess to highest-APR bucket first (ties: smallest balance). Assesses late fee if received after due date on prior balance. Returns application detail with min_applied_to, excess_applied_to, late_fee_assessed.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Payment amount (USD, > 0).",
+          "default": null
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Date received (ISO).",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "ach, check, wire.",
+          "default": "ach"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_id": "PAY-00012345",
+            "card_account_id": "CA-00012345",
+            "amount": 100.0,
+            "received_date": "2026-06-01",
+            "credited_date": "2026-06-01",
+            "min_applied_to": "purchase",
+            "excess_applied_to": [
+              "cash_advance",
+              "balance_transfer"
+            ],
+            "late_fee_assessed": false,
+            "source": "ach",
+            "status": "applied"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_amount",
+              "message": "Payment amount must be positive.",
+              "param": "amount",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_finance_charge",
+      "goal": "Dry-run finance-charge computation per bucket without mutating state.",
+      "behavior": "Params card_account_id (required), billing_cycle_id (required), as_of (optional date, default today). Computes average daily balance and finance charge per bucket using daily periodic rate = APR/365, including purchases for purchase bucket unless grace is available, and accruing cash advances/balance transfers from posting date. Returns per-bucket breakdown.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "billing_cycle_id",
+          "type": "string",
+          "description": "Billing cycle id.",
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Compute as of this date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "billing_cycle_id": "BC-00012345",
+            "as_of": "2026-06-01",
+            "finance_charges": [
+              {
+                "bucket": "purchase",
+                "apr_bps_applied": 2299,
+                "daily_periodic_rate": 6.3e-05,
+                "average_daily_balance": 2345.6,
+                "amount": 14.89,
+                "method": "average_daily_balance_including_new_purchases"
+              },
+              {
+                "bucket": "balance_transfer",
+                "apr_bps_applied": 2499,
+                "daily_periodic_rate": 6.8e-05,
+                "average_daily_balance": 1100.0,
+                "amount": 7.51,
+                "method": "average_daily_balance_including_new_purchases"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "billing_cycle_not_found",
+              "message": "Billing cycle BC-9999999 not found.",
+              "param": "billing_cycle_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_billing_cycle",
+      "goal": "Close the open billing cycle: compute finance charges, aggregate fees/transactions, compute minimum payment and due dates, write the PeriodicStatement, roll balances forward, open the next cycle.",
+      "behavior": "Params card_account_id (required), period_end (required date). Ends the open cycle, computes finance charges per bucket (using current aprs), aggregates fees/transactions, computes minimum payment = max($35, 1% × new_balance + finance_charges + fees), capped at new_balance + finance_charges, sets statement_date and payment_due_date (statement_date + grace_days), writes PeriodicStatement with §1026.54 warning, moves cycle to closed and statement_generated, rolls balances forward, opens the next open cycle. Refusal: no open cycle, period_end invalid, account has open billing-error claim/unauthorized investigation restricting the disputed amount, account in charge_off_closed or closed.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "End date of the cycle (ISO).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "billing_cycle_id": "BC-00012345",
+            "statement_id": "ST-00012345",
+            "period_start": "2026-05-15",
+            "period_end": "2026-06-15",
+            "statement_date": "2026-06-15",
+            "payment_due_date": "2026-07-10",
+            "minimum_payment_due": 82.0,
+            "closing_balance": 3917.14,
+            "grace_available": false,
+            "new_cycle_id": "BC-00012346"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "account_restricted",
+              "message": "Card account CA-00012345 is restricted by an open billing-error claim and cannot be closed (§1026.13(d)(2)).",
+              "param": "card_account_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_periodic_statement",
+      "goal": "Mark a PeriodicStatement as delivered, enforcing the 21-day lead time.",
+      "behavior": "Param statement_id (required). Records delivered_date = today and status delivered. Refuses if today is before payment_due_date - 21 business days (too early to count as delivered on-time) or if already delivered.",
+      "parameters": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "Statement id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "statement_id": "ST-00012345",
+            "card_account_id": "CA-00012345",
+            "statement_date": "2026-06-15",
+            "delivery_due_date": "2026-06-19",
+            "payment_due_date": "2026-07-10",
+            "delivered_date": "2026-06-19",
+            "status": "delivered"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "statement_too_early",
+              "message": "Statement ST-00012345 cannot be delivered before its 21-day lead window (§1026.7(b)(2)).",
+              "param": "statement_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_periodic_statement",
+      "goal": "Full read of a PeriodicStatement including transaction listing and warning block.",
+      "behavior": "Param statement_id (required). Returns full statement. Refusal: not found.",
+      "parameters": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "Statement id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "statement_id": "ST-00012345",
+            "billing_cycle_id": "BC-00012345",
+            "card_account_id": "CA-00012345",
+            "statement_date": "2026-06-15",
+            "delivery_due_date": "2026-06-19",
+            "payment_due_date": "2026-07-10",
+            "delivered_date": null,
+            "previous_balance": 3820.0,
+            "new_balance": 3917.14,
+            "listing_transactions": true,
+            "minimum_payment_warning": {
+              "short_term_min_warning": true,
+              "long_term_payoff_months": 54,
+              "total_repayment_usd": 15231.0
+            },
+            "aprs_table": {
+              "purchase_apr_bps": 2299,
+              "balance_transfer_apr_bps": 2499,
+              "cash_advance_apr_bps": 2799
+            },
+            "regz_rights_notice_ref": "REGZ-NOTICE-2026-01",
+            "status": "generated"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "statement_not_found",
+              "message": "Statement ST-9999999 not found.",
+              "param": "statement_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_periodic_statements",
+      "goal": "Furnishing/audit queue; discovers statement ids for send_periodic_statement.",
+      "behavior": "Params card_account_id (optional), status (optional), period_end_before (optional), limit (default 25). Returns page of statements.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Filter by account.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status (generated, delivered).",
+          "default": null
+        },
+        {
+          "name": "period_end_before",
+          "type": "string",
+          "description": "Only statements with period_end before this date.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size 1-100.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "statement_id": "ST-00012345",
+                "card_account_id": "CA-00012345",
+                "statement_date": "2026-06-15",
+                "payment_due_date": "2026-07-10",
+                "delivered_date": null,
+                "status": "generated"
+              }
+            ],
+            "has_more": false,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_status",
+              "message": "Invalid status filter.",
+              "param": "status",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_fee",
+      "goal": "Post a §1026.52-capped fee.",
+      "behavior": "Params card_account_id (required), fee_type (required), amount (optional; capped to statutory max by type), billing_cycle_id (optional). Enforces caps: late fee $25 first / $35 subsequent; overlimit $25 and only if overlimit_opt_in and at most once per cycle; no inactivity fee (rejected); returned-payment $30. If account is restricted by an open billing-error claim on the disputed amount, refuses overlimit/late fees for that amount. Returns the capped FeeAssessment.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "fee_type",
+          "type": "string",
+          "description": "late, overlimit, returned_payment, balance_transfer, annual.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Requested amount; will be capped.",
+          "default": null
+        },
+        {
+          "name": "billing_cycle_id",
+          "type": "string",
+          "description": "Cycle in which assessed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fee_id": "FEE-00012345",
+            "card_account_id": "CA-00012345",
+            "fee_type": "overlimit",
+            "amount": 25.0,
+            "billing_cycle_id": "BC-00012345",
+            "assessed_date": "2026-06-01",
+            "overlimit_required_opt_in": true,
+            "disputed": false,
+            "status": "posted"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "inactivity_fee_not_allowed",
+              "message": "Inactivity fees are prohibited under §1026.52.",
+              "param": "fee_type",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_overlimit_opt_in",
+      "goal": "Toggle the §1026.52(b)(2) over-limit election.",
+      "behavior": "Params card_account_id (required), opt_in (required bool). Sets overlimit_opt_in. Refusal: account not found.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "opt_in",
+          "type": "boolean",
+          "description": "True to opt in to over-limit fees.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card_account_id": "CA-00012345",
+            "overlimit_opt_in": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "card_account_not_found",
+              "message": "Card account CA-9999999 not found.",
+              "param": "card_account_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "change_apr",
+      "goal": "Change the APR for a bucket, enforcing §1026.55 gating and the 45-day notice.",
+      "behavior": "Params card_account_id (required), bucket (required), new_apr_bps (required), change_type (required), effective_date (optional). Rejects APR increase on existing balances within first 12 months. Permits increase on existing balances only for penalty_after_60_days, promotion_expiry, index_based, or workout_agreement. Applies to new transactions only with 45-day notice computed and recorded for other types. Creates RateChange (status noticed or effective).",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "purchase, balance_transfer, cash_advance.",
+          "default": null
+        },
+        {
+          "name": "new_apr_bps",
+          "type": "integer",
+          "description": "New APR in bps.",
+          "default": null
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "index_based, promotion_expiry, penalty_after_60_days, workout_agreement, limited_10_day.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO date effective.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_change_id": "RC-00012345",
+            "card_account_id": "CA-00012345",
+            "bucket": "purchase",
+            "old_apr_bps": 2299,
+            "new_apr_bps": 2599,
+            "change_type": "index_based",
+            "notice_required": true,
+            "notice_date": null,
+            "notice_due_date": "2026-06-15",
+            "effective_date": "2026-07-30",
+            "applies_to_existing_balance": false,
+            "applies_to_new_transactions": true,
+            "status": "noticed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "apr_increase_blocked_12_months",
+              "message": "APR on existing balances cannot increase within the first 12 months (§1026.55(b)).",
+              "param": "new_apr_bps",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_billing_error_claim",
+      "goal": "Open a §1026.13 billing-error dispute and restrict collection of the disputed amount.",
+      "behavior": "Params card_account_id (required), disputed_transaction_id (optional), error_type (required), reported_amount (required), received_date (default today). Checks the 60-day eligibility window off the last statement. On receipt restricts collection of the disputed amount and opens ack/resolution clocks.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "disputed_transaction_id",
+          "type": "string",
+          "description": "Transaction under dispute.",
+          "default": null
+        },
+        {
+          "name": "error_type",
+          "type": "string",
+          "description": "§1026.13(a)(1) code 1-6 or 7_documentation_request.",
+          "default": null
+        },
+        {
+          "name": "reported_amount",
+          "type": "float",
+          "description": "Disputed USD amount.",
+          "default": null
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "ISO date notice received.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-00012345",
+            "card_account_id": "CA-00012345",
+            "error_type": "1_extraneous_charge",
+            "reported_amount": 45.0,
+            "received_date": "2026-06-01",
+            "notice_eligibility": true,
+            "ack_due_date": "2026-07-01",
+            "resolution_due_date": "2026-08-01",
+            "status": "received"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "billing_error_notice_too_late",
+              "message": "Billing-error notice received outside the 60-day window (§1026.13(b)(1)).",
+              "param": "received_date",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "acknowledge_billing_error_claim",
+      "goal": "Record the 30-day written acknowledgement.",
+      "behavior": "Param claim_id (required). Records ack_date = today, advances received to acknowledged. Refusal: claim not found or already acknowledged.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-00012345",
+            "status": "acknowledged",
+            "ack_date": "2026-06-15",
+            "ack_due_date": "2026-07-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "claim_not_found",
+              "message": "Billing-error claim CLM-9999999 not found.",
+              "param": "claim_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_billing_error_claim",
+      "goal": "Resolve a §1026.13 billing-error claim, posting correction or provisional credit as required.",
+      "behavior": "Params claim_id (required), resolution (required: corrected/charging_error/no_error/different_error/investigation_terminated), explanation_ref (optional). If correction due, posts credit and if posting missed resolution deadline, mails provisional credit within one billing cycle. Clears restriction, advances to resolved. Refusal: claim not found or invalid resolution.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim id.",
+          "default": null
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "corrected, charging_error, no_error, different_error, investigation_terminated.",
+          "default": null
+        },
+        {
+          "name": "explanation_ref",
+          "type": "string",
+          "description": "Reference to explanation document.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-00012345",
+            "resolution": "corrected",
+            "resolution_date": "2026-06-15",
+            "provisional_credit_amount": 0.0,
+            "status": "resolved"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_resolution",
+              "message": "Invalid resolution code.",
+              "param": "resolution",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "report_unauthorized_use",
+      "goal": "Open a §1026.12(b)(3) unauthorized-use claim.",
+      "behavior": "Params card_account_id (required), disputed_transaction_ids (list, required), report_date (default today). Validates the 60-day window; opens investigation; caps cardholder liability at $50 when within window.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Account id.",
+          "default": null
+        },
+        {
+          "name": "disputed_transaction_ids",
+          "type": "list",
+          "description": "Transactions under dispute.",
+          "default": null
+        },
+        {
+          "name": "report_date",
+          "type": "string",
+          "description": "ISO date reported.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "unauthorized_id": "UNAUTH-00012345",
+            "card_account_id": "CA-00012345",
+            "report_date": "2026-06-01",
+            "within_60_days": true,
+            "disputed_transaction_ids": [
+              "TXN-00012344",
+              "TXN-00012345"
+            ],
+            "disputed_amount": 145.0,
+            "cardholder_liable_usd": 0.0,
+            "investigation_due_date": "2026-08-01",
+            "status": "reported"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "unauthorized_report_too_late",
+              "message": "Unauthorized-use report received outside the 60-day window (§1026.12(b)(3)).",
+              "param": "report_date",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_unauthorized_use",
+      "goal": "Resolve an unauthorized-use claim.",
+      "behavior": "Params unauthorized_id (required), resolution (required: fraud_waived/cardholder_liable). Fraud-waived credits disputed amount back and zeroes liability; cardholder_liable leaves the capped liability.",
+      "parameters": [
+        {
+          "name": "unauthorized_id",
+          "type": "string",
+          "description": "Unauthorized-use id.",
+          "default": null
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "fraud_waived or cardholder_liable.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "unauthorized_id": "UNAUTH-00012345",
+            "resolution": "fraud_waived",
+            "resolution_date": "2026-06-15",
+            "status": "resolved"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_resolution",
+              "message": "Invalid resolution code.",
+              "param": "resolution",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Derive the full dated-obligation inventory from today and the calendar.",
+      "behavior": "Params kind (optional), subject_id (optional), horizon_days (default 30), as_of (default today), include_overdue (default false). Computes all Deadline entries across all open accounts.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by kind.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by subject id.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only deadlines within this many days.",
+          "default": 30
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Compute as of this date.",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "deadline_id": "DL-00012345",
+                "kind": "statement_delivery",
+                "subject_type": "periodic_statement",
+                "subject_id": "ST-00012345",
+                "basis_date": "2026-06-15",
+                "due_date": "2026-06-19",
+                "days_remaining": 4,
+                "status": "open",
+                "consequence": "Statement must be delivered at least 21 days before due date.",
+                "regulation": "Reg Z §1026.7(b)(2)"
+              }
+            ],
+            "has_more": false,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_kind",
+              "message": "Invalid deadline kind.",
+              "param": "kind",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Sweep the account(s) for compliance violations and warnings with Reg Z citations.",
+      "behavior": "Params card_account_id (optional), horizon_days (default 30). Checks statement-delivery lead time, due-date timeliness, billing-error ack/resolution/provisional-credit clocks, unauthorized-report window, §1026.55 APR gating, §1026.52 fee caps, §1026.53 payment application, §1026.57 credit-bureau reporting, grace-period accuracy. Returns violations and warnings.",
+      "parameters": [
+        {
+          "name": "card_account_id",
+          "type": "string",
+          "description": "Optional account filter.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Look-ahead window in days.",
+          "default": 30
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "violations": [
+              {
+                "code": "late_statement_delivery",
+                "card_account_id": "CA-00012345",
+                "statement_id": "ST-00012345",
+                "description": "Statement delivered 15 days before due date, not 21 (§1026.7(b)(2))",
+                "severity": "violation",
+                "regulation": "Reg Z §1026.7(b)(2)"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "billing_error_resolution_approaching",
+                "card_account_id": "CA-00012345",
+                "claim_id": "CLM-00012345",
+                "description": "Billing-error resolution due in 10 days (§1026.13(d)(1))",
+                "severity": "warning",
+                "regulation": "Reg Z §1026.13(d)(1)"
+              }
+            ],
+            "total_violations": 1,
+            "total_warnings": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "card_account_not_found",
+              "message": "Card account CA-9999999 not found.",
+              "param": "card_account_id",
+              "request_id": "req_000000"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

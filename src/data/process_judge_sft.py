@@ -361,7 +361,7 @@ def collect_querygen_rows(data_dirs: List[str], environment_config_path: Optiona
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--environment-config-path", default="configs/environment_config_v5.json")
+    parser.add_argument("--environment-config-path", default="configs/environment_config.json")
     parser.add_argument("--judges-dir", default="envs/judges", help="EnvGen agent-as-judge dir (envs/judges/<env_name>.json).")
     parser.add_argument(
         "--data-dir", nargs="+", default=["tasks"],
@@ -373,7 +373,7 @@ def parse_args():
 
 def export_judge_sft(
     *,
-    environment_config_path: Path | str = "configs/environment_config_v4.json",
+    environment_config_path: Path | str = "configs/environment_config.json",
     judges_dir: Path | str = "envs/judges",
     data_dirs: Optional[List[str]] = None,
     output_path: Path | str = "data_v5/sft/judge_sft.jsonl",

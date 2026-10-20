@@ -1,0 +1,2389 @@
+{
+  "name": "DepositAccountServicingCore",
+  "description": "A US retail bank's consumer deposit-account servicing core that owns the checking/savings ledger and enforces Regulation CC (check funds availability and holds), Regulation E (EFT error resolution with provisional credit and investigation clocks), and Regulation DD (Truth in Savings disclosures and periodic statements). The simulated bank clock (BankProfile.today) and holiday calendar drive every statutory deadline; regulators, the ACH network, and consumers are counterparty records surfaced as posted transactions, error notices, or regulatory demands.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "BankProfile",
+      "role": "Singleton seed holding the bank identity, simulated clock, holiday calendar, and every statutory window constant (Reg CC amounts/days, Reg E days, fees). Every derived deadline computes against BankProfile.today.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment bootstrap and returned by get_bank_profile; never mutated. Its constants are read by compute_funds_availability, record_deposit, create_exception_hold, record_reg_e_claim, acknowledge_reg_e_claim, issue_provisional_credit, resolve_reg_e_claim, generate_statement, list_deadlines, and check_compliance.",
+      "fields": [
+        {
+          "name": "bank_id",
+          "type": "string",
+          "description": "Edge routing / supervisory identifier."
+        },
+        {
+          "name": "bank_name",
+          "type": "string",
+          "description": "Display name of the bank."
+        },
+        {
+          "name": "default_currency",
+          "type": "string",
+          "description": "Always 'usd'."
+        },
+        {
+          "name": "routing_number",
+          "type": "string",
+          "description": "ABA routing number; shredded for outward reference."
+        },
+        {
+          "name": "business_day_calendar",
+          "type": "list[string]",
+          "description": "Holiday dates (Fed observed) used to advance all business-day clocks."
+        },
+        {
+          "name": "statement_schedule",
+          "type": "string",
+          "description": "Default statement cycle for new accounts: monthly_first|monthly_fifteenth|monthly_end."
+        },
+        {
+          "name": "reg_e_investigation_business_days",
+          "type": "integer",
+          "description": "10 — §1005.11(b)(1) standard investigation window."
+        },
+        {
+          "name": "reg_e_extension_calendar_days",
+          "type": "integer",
+          "description": "45 — §1005.11(c)(2) extension when provisional credit is issued."
+        },
+        {
+          "name": "reg_e_report_business_days",
+          "type": "integer",
+          "description": "3 — §1005.11(c)(3) report deadline after resolution."
+        },
+        {
+          "name": "reg_e_ack_business_days",
+          "type": "integer",
+          "description": "10 — §1005.11(b) acknowledge deadline."
+        },
+        {
+          "name": "reg_cc_next_day_amount",
+          "type": "integer",
+          "description": "200 — first-$200 portion available next business day (§229.10/229.12/229.13)."
+        },
+        {
+          "name": "reg_cc_general_availability_day",
+          "type": "integer",
+          "description": "2 — second business day for the general remainder (§229.12)."
+        },
+        {
+          "name": "reg_cc_exception_business_days",
+          "type": "integer",
+          "description": "7 — §229.13(d) exception hold period for large/repeated-overdraft/reasonable-cause."
+        },
+        {
+          "name": "reg_cc_new_account_hold_days",
+          "type": "integer",
+          "description": "9 — §229.13(a) new-account exception hold period."
+        },
+        {
+          "name": "reg_cc_large_deposit_threshold",
+          "type": "integer",
+          "description": "5525 — §229.13(c)(1) inflation-adjusted large-deposit threshold (USD, minor units)."
+        },
+        {
+          "name": "overdraft_fee",
+          "type": "integer",
+          "description": "Per-item overdraft fee (minor units), shown in Reg DD disclosure."
+        },
+        {
+          "name": "nsf_fee",
+          "type": "integer",
+          "description": "Per-item NSF fee (minor units), shown in Reg DD disclosure."
+        },
+        {
+          "name": "monthly_service_fee",
+          "type": "integer",
+          "description": "Monthly service fee (minor units), shown in Reg DD disclosure."
+        },
+        {
+          "name": "min_balance_to_waive",
+          "type": "integer",
+          "description": "Minimum balance to waive the monthly service fee (minor units)."
+        },
+        {
+          "name": "max_report_reg_e_window_days",
+          "type": "integer",
+          "description": "60 — §1005.11(b)(1)(i) consumer error-reporting window."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date (YYYY-MM-DD); the single clock driving all deadline computations."
+        }
+      ]
+    },
+    {
+      "name": "Customer",
+      "role": "Counterparty master; the account owner onboarded by the operator. Supplies customer_id for account opening and is the subject of lifecycle status changes (deceased blocks new accounts).",
+      "visibility": "direct",
+      "lifecycle": "Created by create_customer; read by list_customers/get_customer; consumed as customer_id by create_deposit_account. Status active|inactive|deceased is set at create and gates account opening (only active customers may open accounts).",
+      "fields": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "cus_… unique identifier."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Consumer's legal name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email."
+        },
+        {
+          "name": "phone_masked",
+          "type": "string",
+          "description": "Masked phone number."
+        },
+        {
+          "name": "tax_id_masked",
+          "type": "string",
+          "description": "Masked tax identifier."
+        },
+        {
+          "name": "primary_address",
+          "type": "dict",
+          "description": "Object with line1, city, state, postal, country."
+        },
+        {
+          "name": "customer_type",
+          "type": "string",
+          "description": "individual|joint."
+        },
+        {
+          "name": "date_opened",
+          "type": "string",
+          "description": "Onboarding date."
+        },
+        {
+          "name": "account_ids",
+          "type": "list[string]",
+          "description": "Deposit account identifiers belonging to this customer."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active|deceased|inactive. Only active customers can open accounts."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "DepositAccount",
+      "role": "The core record and primary state machine (open_requested → active → restricted/frozen → closed). Carries ledger_balance, available_balance (ledger minus holds), interest/apy, overdraft posture, statement cycle, and the Reg DD initial disclosure. Every money movement and hold/claim/statement is scoped to this record.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_deposit_account (status open_requested then active, initial deposit posted, disclosure written). Status is advanced to restricted/frozen by compliance/record_withdrawal-adjacent events, and to closed by close_account. Balances change via record_deposit, record_withdrawal, issue_provisional_credit, resolve_reg_e_claim, and release_funds_hold. Read by get_deposit_account and list_deposit_accounts; consumed as account_id by all other tools.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "acct_… unique identifier."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Owning customer."
+        },
+        {
+          "name": "account_number_masked",
+          "type": "string",
+          "description": "Last-4 only, shown on wire/statement docs."
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "checking|savings|money_market|certificate_of_deposit."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open_requested|active|restricted|frozen|closed. restricted/frozen block withdrawals and closure but allow credits and Reg E resolutions; closed is terminal."
+        },
+        {
+          "name": "open_date",
+          "type": "string",
+          "description": "Opening date (YYYY-MM-DD)."
+        },
+        {
+          "name": "closed_date",
+          "type": "string",
+          "description": "Closure date (YYYY-MM-DD), null while open."
+        },
+        {
+          "name": "ledger_balance",
+          "type": "integer",
+          "description": "Signed minor units; ledger value of all posted transactions."
+        },
+        {
+          "name": "available_balance",
+          "type": "integer",
+          "description": "Derived = ledger_balance − hold_amount; the amount available for withdrawal."
+        },
+        {
+          "name": "hold_amount",
+          "type": "integer",
+          "description": "Sum of unexpired, unreleased Reg CC holds (minor units)."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "usd."
+        },
+        {
+          "name": "interest_rate_bps",
+          "type": "integer",
+          "description": "Annual interest rate in basis points."
+        },
+        {
+          "name": "apy_bps",
+          "type": "integer",
+          "description": "Annual percentage yield in basis points for Reg DD disclosure."
+        },
+        {
+          "name": "minimum_balance_to_waive",
+          "type": "integer",
+          "description": "Minimum balance required to waive the monthly service fee (minor units)."
+        },
+        {
+          "name": "overdraft_coverage",
+          "type": "string",
+          "description": "none|standard. standard allows an item to pay into negative with an overdraft fee; none declines and posts an NSF fee."
+        },
+        {
+          "name": "freeze_reason",
+          "type": "string",
+          "description": "Populated when status is restricted or frozen."
+        },
+        {
+          "name": "statement_cycle",
+          "type": "string",
+          "description": "monthly_first|monthly_fifteenth|monthly_end."
+        },
+        {
+          "name": "last_statement_period_end",
+          "type": "string",
+          "description": "Period end of the most recently generated statement (YYYY-MM-DD)."
+        },
+        {
+          "name": "initial_disclosure_id",
+          "type": "string",
+          "description": "Reg DD disclosure snapshot identifier created at opening."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Transaction",
+      "role": "A posted ledger-affecting money movement; the event source for Reg E claims and the subject of every balance change. Transaction ids are consumed by record_reg_e_claim and resolve_reg_e_claim.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_deposit_account (initial_deposit), record_deposit, record_withdrawal (including fee_overdraft/fee_nsf), issue_provisional_credit (provisional_credit), resolve_reg_e_claim (reg_e_correction/reverse_provisional_credit). Read by get_deposit_account (embedded) and list_transactions. Status posted|held reflects held check availability; claim_ids links Reg E claims.",
+      "fields": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "txn_… unique identifier."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Owning deposit account."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "deposit_cash|deposit_check|deposit_electronic|deposit_wire|deposit_transfer|withdrawal_atm|withdrawal_debit_card|withdrawal_check_cleared|withdrawal_ach_debit|withdrawal_transfer|fee_overdraft|fee_nsf|fee_monthly_service|interest|adjustment|provisional_credit|reverse_provisional_credit|reg_e_correction|initial_deposit."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Signed minor units (positive credit, negative debit)."
+        },
+        {
+          "name": "posted_date",
+          "type": "string",
+          "description": "Business-day ledger post date (YYYY-MM-DD)."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Item effective date (YYYY-MM-DD)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "posted|held. held applies to deposited checks whose availability is gated by a FundsHold."
+        },
+        {
+          "name": "descriptor",
+          "type": "string",
+          "description": "Free-text merchant/originator descriptor, e.g. 'ACH DEBIT VENDOR'."
+        },
+        {
+          "name": "source_institution",
+          "type": "string",
+          "description": "Drawee/OTP for check clearing; counterparty reference."
+        },
+        {
+          "name": "check_number",
+          "type": "string",
+          "description": "Check number, null for non-check transactions."
+        },
+        {
+          "name": "hold_id",
+          "type": "string",
+          "description": "Link to spawned FundsHold for check deposits."
+        },
+        {
+          "name": "claim_ids",
+          "type": "list[string]",
+          "description": "Reg E claim identifiers referring to this transaction."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "FundsHold",
+      "role": "A Reg CC availability restriction on a deposited check that reduces available_balance until release. Holds are the subject of release_funds_hold and appear in list_deadlines/check_compliance for release-date enforcement.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_deposit (next_day_component/general_portion) and create_exception_hold (exception_*). Transitions pending → released (via release_funds_hold or a manual early release on/after release_date). Status released is terminal; partially_released is available for audits but not produced by the selected workflows.",
+      "fields": [
+        {
+          "name": "hold_id",
+          "type": "string",
+          "description": "hold_… unique identifier."
+        },
+        {
+          "name": "deposit_transaction_id",
+          "type": "string",
+          "description": "The check deposit transaction that spawned the hold."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Owning deposit account."
+        },
+        {
+          "name": "hold_type",
+          "type": "string",
+          "description": "next_day_component|general_portion|exception_large|exception_new_account|exception_repeated_overdraft|exception_reasonable_cause."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Restricted minor units."
+        },
+        {
+          "name": "placed_date",
+          "type": "string",
+          "description": "Date the hold was placed (YYYY-MM-DD)."
+        },
+        {
+          "name": "release_date",
+          "type": "string",
+          "description": "Business-day scheduled release date (next day for next_day_component; day 2 for general_portion; day 7 or day 9 for exceptions) (YYYY-MM-DD)."
+        },
+        {
+          "name": "notice_required",
+          "type": "boolean",
+          "description": "true for all exception holds (§229.13(g)); false for next_day/general."
+        },
+        {
+          "name": "notice_sent_date",
+          "type": "string",
+          "description": "Reg CC notice delivery date; for exception holds must be on or before the end of the business day after deposit (YYYY-MM-DD)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|released|partially_released. pending gates availability; released raises available_balance."
+        },
+        {
+          "name": "released_amount",
+          "type": "integer",
+          "description": "Amount released, null while pending."
+        },
+        {
+          "name": "released_date",
+          "type": "string",
+          "description": "Date released, null while pending (YYYY-MM-DD)."
+        }
+      ]
+    },
+    {
+      "name": "RegEClaim",
+      "role": "The §1005.11 consumer error-notice record and its investigation clock. Status transitions received → acknowledged → provisional_credit_issued (optional) → resolved_* → closed. Every due date is derived from received_date and the business-day calendar against BankProfile.today.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_reg_e_claim (status received). Acknowledged by acknowledge_reg_e_claim. Provisional credit issued by issue_provisional_credit. Resolved terminally by resolve_reg_e_claim (resolved_corrected|resolved_no_error, then closed). Read by list_reg_e_claims and embedded in get_deposit_account. One open claim per disputed_transaction_id is enforced.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "reg_e_… unique identifier."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Owning deposit account."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Owning customer."
+        },
+        {
+          "name": "disputed_transaction_id",
+          "type": "string",
+          "description": "Transaction under dispute."
+        },
+        {
+          "name": "error_type",
+          "type": "string",
+          "description": "unauthorized_transfer|incorrect_amount|amount_not_credited|transmitted_to_wrong_account|consumer_error_not_processed|erroneous_documentation (§1005.11(a)(1))."
+        },
+        {
+          "name": "reported_amount",
+          "type": "integer",
+          "description": "Amount the consumer reports as error (minor units)."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Day of the notice; starts the clock (YYYY-MM-DD)."
+        },
+        {
+          "name": "commencement_note",
+          "type": "string",
+          "description": "oral|written|electronic — how the notice was received."
+        },
+        {
+          "name": "written_confirmation_due_date",
+          "type": "string",
+          "description": "Due date for written confirmation of an oral notice (within 10 business days); null if not required (YYYY-MM-DD)."
+        },
+        {
+          "name": "acknowledge_due_date",
+          "type": "string",
+          "description": "received_date + 10 business days (§1005.11(b)) (YYYY-MM-DD)."
+        },
+        {
+          "name": "inspection_due_date",
+          "type": "string",
+          "description": "received_date + 10 business days (standard investigation) (YYYY-MM-DD)."
+        },
+        {
+          "name": "extension_applied",
+          "type": "boolean",
+          "description": "true when provisional credit is issued, enabling the 45-day extension."
+        },
+        {
+          "name": "extended_due_date",
+          "type": "string",
+          "description": "received_date + 45 calendar days when extension applied; else null (YYYY-MM-DD)."
+        },
+        {
+          "name": "provisional_credit_amount",
+          "type": "integer",
+          "description": "Amount of §1005.11(c)(2)(i) credit, null until issued."
+        },
+        {
+          "name": "provisional_credit_date",
+          "type": "string",
+          "description": "Date provisional credit posted (YYYY-MM-DD)."
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "corrected|no_error|different_error — set at resolve_reg_e_claim."
+        },
+        {
+          "name": "resolution_date",
+          "type": "string",
+          "description": "Date the investigation concluded (YYYY-MM-DD)."
+        },
+        {
+          "name": "report_due_date",
+          "type": "string",
+          "description": "resolution_date + 3 business days (§1005.11(c)(3)) (YYYY-MM-DD)."
+        },
+        {
+          "name": "report_sent_date",
+          "type": "string",
+          "description": "Date the written report was sent; null until furnished (YYYY-MM-DD)."
+        },
+        {
+          "name": "explanation_ref",
+          "type": "string",
+          "description": "Text supporting a no_error/different_error conclusion."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received|acknowledged|provisional_credit_issued|resolved_corrected|resolved_no_error|closed. resolved_* are terminal middle states; closed is the final terminal state."
+        }
+      ]
+    },
+    {
+      "name": "Statement",
+      "role": "The periodic Reg E/DD disclosure document; fixes the 60-day Reg E error-reporting window and is the proof of the periodic disclosure obligation. Contains the embedded error-notice rights and the Reg DD disclosure snapshot.",
+      "visibility": "indirect",
+      "lifecycle": "Created by generate_statement (status generated, with period totals, embedded Reg E notice, Reg DD snapshot, and furnish_due_date). Transitioned to furnished by send_statement. Read via get_deposit_account embedding and list_statements.",
+      "fields": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "stmt_… unique identifier."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Owning deposit account."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Start of the statement period (YYYY-MM-DD)."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "End of the statement period (YYYY-MM-DD)."
+        },
+        {
+          "name": "opening_balance",
+          "type": "integer",
+          "description": "Ledger balance at period start (minor units)."
+        },
+        {
+          "name": "closing_balance",
+          "type": "integer",
+          "description": "Ledger balance at period end (minor units)."
+        },
+        {
+          "name": "credits_total",
+          "type": "integer",
+          "description": "Sum of positive transactions in the period (minor units)."
+        },
+        {
+          "name": "debits_total",
+          "type": "integer",
+          "description": "Sum of negative transactions in the period (absolute, minor units)."
+        },
+        {
+          "name": "fees_total",
+          "type": "integer",
+          "description": "Sum of fee transactions in the period (minor units)."
+        },
+        {
+          "name": "interest_total",
+          "type": "integer",
+          "description": "Sum of interest transactions in the period (minor units)."
+        },
+        {
+          "name": "transactions",
+          "type": "list[dict]",
+          "description": "Snapshot of posted transactions in the period."
+        },
+        {
+          "name": "reg_e_error_notice_rights_included",
+          "type": "boolean",
+          "description": "Always true; the statement must include the Reg E error-notice and rights disclosure (§1005.7(b)(5))."
+        },
+        {
+          "name": "disclosure_snapshot_ref",
+          "type": "string",
+          "description": "Reg DD disclosure terms in effect for the period."
+        },
+        {
+          "name": "gap_date",
+          "type": "string",
+          "description": "EqualTo period_end (YYYY-MM-DD)."
+        },
+        {
+          "name": "furnish_due_date",
+          "type": "string",
+          "description": "By a set business day after period_end per the disclosed cycle (YYYY-MM-DD)."
+        },
+        {
+          "name": "furnished_date",
+          "type": "string",
+          "description": "Date the statement was furnished; null until send_statement (YYYY-MM-DD)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open|generated|furnished. generated → furnished via send_statement."
+        }
+      ]
+    },
+    {
+      "name": "Disclosure",
+      "role": "The Reg DD Truth-in-Savings terms snapshot taken at account opening (effective at open) and embedded on each statement. Returned to the operator at account creation and carried in statement records.",
+      "visibility": "indirect",
+      "lifecycle": "Created by create_deposit_account (initial disclosure). Never mutated; referenced by generate_statement's disclosure_snapshot_ref and returned from create_deposit_account. No standalone getter (it is embedded in account creation and statements).",
+      "fields": [
+        {
+          "name": "disclosure_id",
+          "type": "string",
+          "description": "disc_… unique identifier."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Owning deposit account."
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "checking|savings|money_market|certificate_of_deposit."
+        },
+        {
+          "name": "apy_bps",
+          "type": "integer",
+          "description": "Annual percentage yield in basis points."
+        },
+        {
+          "name": "interest_rate_bps",
+          "type": "integer",
+          "description": "Annual interest rate in basis points."
+        },
+        {
+          "name": "compounding",
+          "type": "string",
+          "description": "Compounding frequency, e.g. daily."
+        },
+        {
+          "name": "crediting",
+          "type": "string",
+          "description": "Crediting frequency, e.g. monthly."
+        },
+        {
+          "name": "balance_computation",
+          "type": "string",
+          "description": "daily|average_daily."
+        },
+        {
+          "name": "fee_schedule",
+          "type": "dict",
+          "description": "Object containing monthly_service, overdraft, nsf fee amounts (minor units)."
+        },
+        {
+          "name": "minimum_balance_required",
+          "type": "integer",
+          "description": "Minimum balance to waive monthly fee (minor units)."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Date the disclosed terms take effect (YYYY-MM-DD)."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated-obligation inventory row computed on demand by list_deadlines and check_compliance; never stored. Surfaces every hold release, Reg E due date, statement furnish due date, closure payout, and fee obligation from BankProfile.today and the business-day calendar.",
+      "visibility": "indirect",
+      "lifecycle": "Produced on demand by list_deadlines (per-kind inventory) and check_compliance (sweep with citations). No mutation; reflects the live state of the account/claim/hold/statement records it derives from.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Stable derivation key for the obligation."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "held-fund release|reg_e_report|reg_e_acknowledge|statement_furnish|closure_hold|fee."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "deposit_account|reg_e_claim|funds_hold|statement."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Identifier of the subject record."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Date the obligation is anchored to (YYYY-MM-DD)."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Computed due date (YYYY-MM-DD)."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Business days from BankProfile.today to due_date (negative when overdue)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming|due_today|overdue|satisfied."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Regulatory/compliance consequence of missing the deadline."
+        },
+        {
+          "name": "regulation",
+          "type": "string",
+          "description": "reg_cc|reg_e|reg_dd citation."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies and statutory constants resolved by get_reference_data. Provides valid enum values and rule constants for building payloads and the business-day holiday calendar.",
+      "visibility": "indirect",
+      "lifecycle": "Static reference data resolved by get_reference_data for the supplied table name; never mutated by tools.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "account_types|transaction_types|reg_e_error_types|reg_cc_hold_types|reg_e_claim_status|account_status|statement_schedules|currencies|business_day_holidays|deadline_rules|reg_dd_disclosure_fields."
+        },
+        {
+          "name": "rows",
+          "type": "list[dict]",
+          "description": "10–20 rows per table with the controlled enum values and associated default/rule constants."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_bank_profile",
+      "goal": "Bootstrap UC0: returns BankProfile including today, holiday calendar, and every Reg CC/Reg E/Reg DD window constant. Every derived date downstream reads from this record.",
+      "behavior": "No mutation. Returns the singleton BankProfile with all statutory constants, the business_day_calendar, and today. Invalid input: none possible (no parameters).",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "bank_profile",
+            "bank_id": "bank_01",
+            "bank_name": "Example National Bank",
+            "default_currency": "usd",
+            "routing_number": "021000021",
+            "business_day_calendar": [
+              "2026-01-01",
+              "2026-01-19",
+              "2026-02-16"
+            ],
+            "statement_schedule": "monthly_first",
+            "reg_e_investigation_business_days": 10,
+            "reg_e_extension_calendar_days": 45,
+            "reg_e_report_business_days": 3,
+            "reg_e_ack_business_days": 10,
+            "reg_cc_next_day_amount": 200,
+            "reg_cc_general_availability_day": 2,
+            "reg_cc_exception_business_days": 7,
+            "reg_cc_new_account_hold_days": 9,
+            "reg_cc_large_deposit_threshold": 5525,
+            "overdraft_fee": 3500,
+            "nsf_fee": 3500,
+            "monthly_service_fee": 1200,
+            "min_balance_to_waive": 50000,
+            "max_report_reg_e_window_days": 60,
+            "today": "2026-01-15"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover controlled vocabularies and statutory constants needed to build valid payloads (account types, transaction types, Reg E error types, Reg CC hold types, status enums, statement schedules, currency codes, holiday calendar, deadline rules, Reg DD disclosure fields).",
+      "behavior": "No mutation. Accepts a table name; returns the corresponding rows with enum values and rule constants. Invalid table name returns the standard error envelope with code 'invalid_reference_table'.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "One of account_types|transaction_types|reg_e_error_types|reg_cc_hold_types|reg_e_claim_status|account_status|statement_schedules|currencies|business_day_holidays|deadline_rules|reg_dd_disclosure_fields.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "reference_table",
+            "table": "reg_e_error_types",
+            "rows": [
+              {
+                "value": "unauthorized_transfer",
+                "label": "Unauthorized transfer"
+              },
+              {
+                "value": "incorrect_amount",
+                "label": "Incorrect amount"
+              },
+              {
+                "value": "amount_not_credited",
+                "label": "Amount not credited"
+              },
+              {
+                "value": "transmitted_to_wrong_account",
+                "label": "Transmitted to wrong account"
+              },
+              {
+                "value": "consumer_error_not_processed",
+                "label": "Consumer error not processed"
+              },
+              {
+                "value": "erroneous_documentation",
+                "label": "Erroneous documentation"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "invalid_reference_table",
+            "message": "Unknown reference table 'foo'.",
+            "param": "table",
+            "doc_url": "https://docs.bank.example/err/invalid_reference_table",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_customers",
+      "goal": "Discover customer ids for account opening by searching full_name or filtering by status.",
+      "behavior": "No mutation. Lists customers matching the optional q filter and/or status filter with pagination. Returns a list envelope with customer objects (no account summary).",
+      "parameters": [
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Free-text search on full_name.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active|deceased|inactive filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (1–100).",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Opaque pagination cursor (customer_id).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "url": "/v1/customers",
+            "has_more": false,
+            "data": [
+              {
+                "object": "customer",
+                "customer_id": "cus_1aB",
+                "full_name": "Jane Doe",
+                "status": "active",
+                "customer_type": "individual"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_customer",
+      "goal": "Return a single customer with their open deposits summary; supplies customer_id for verification before opening accounts.",
+      "behavior": "No mutation. Returns the full customer record including account_ids and open account summary. Unknown customer_id returns the error envelope with code 'resource_missing'.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "cus_… identifier from create_customer or list_customers.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "customer",
+            "customer_id": "cus_1aB",
+            "full_name": "Jane Doe",
+            "email": "jane@example.com",
+            "phone_masked": "(***) ***-1234",
+            "tax_id_masked": "***-**-1234",
+            "primary_address": {
+              "line1": "1 Main St",
+              "city": "Springfield",
+              "state": "IL",
+              "postal": "62701",
+              "country": "US"
+            },
+            "customer_type": "individual",
+            "date_opened": "2026-01-15",
+            "account_ids": [
+              "acct_5f3K-"
+            ],
+            "status": "active",
+            "created_at": "2026-01-15T09:00:00Z",
+            "updated_at": "2026-01-15T09:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "resource_missing",
+            "message": "Customer 'cus_nope' not found.",
+            "param": "customer_id",
+            "doc_url": "https://docs.bank.example/err/resource_missing",
+            "status_code": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_customer",
+      "goal": "Onboard a new consumer counterparty master record; produces the customer_id consumed by create_deposit_account.",
+      "behavior": "Creates a Customer with status active, date_opened = BankProfile.today, empty account_ids list. Returns the full customer record. Validation: all required fields present, valid customer_type, valid address object.",
+      "parameters": [
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Legal name.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email.",
+          "default": null
+        },
+        {
+          "name": "phone_masked",
+          "type": "string",
+          "description": "Masked phone number.",
+          "default": null
+        },
+        {
+          "name": "tax_id_masked",
+          "type": "string",
+          "description": "Masked tax identifier.",
+          "default": null
+        },
+        {
+          "name": "primary_address",
+          "type": "dict",
+          "description": "Object with line1, city, state, postal, country.",
+          "default": null
+        },
+        {
+          "name": "customer_type",
+          "type": "string",
+          "description": "individual|joint.",
+          "default": "individual"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "customer",
+            "customer_id": "cus_1aB",
+            "full_name": "Jane Doe",
+            "email": "jane@example.com",
+            "phone_masked": "(***) ***-1234",
+            "tax_id_masked": "***-**-1234",
+            "primary_address": {
+              "line1": "1 Main St",
+              "city": "Springfield",
+              "state": "IL",
+              "postal": "62701",
+              "country": "US"
+            },
+            "customer_type": "individual",
+            "date_opened": "2026-01-15",
+            "account_ids": [],
+            "status": "active",
+            "created_at": "2026-01-15T09:00:00Z",
+            "updated_at": "2026-01-15T09:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "validation_error",
+            "message": "Missing required field 'full_name'.",
+            "param": "full_name",
+            "doc_url": "https://docs.bank.example/err/validation_error",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deposit_accounts",
+      "goal": "The operator queue: discover account ids by customer, type, or status, each with derived available balance, for targeting record_deposit/record_withdrawal/close_account.",
+      "behavior": "No mutation. Lists accounts matching filters with pagination, each summary including ledger_balance, hold_amount, and derived available_balance.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Filter by owning customer.",
+          "default": null
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "checking|savings|money_market|certificate_of_deposit filter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open_requested|active|restricted|frozen|closed filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (1–100).",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Opaque pagination cursor (account_id).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "url": "/v1/deposit_accounts",
+            "has_more": false,
+            "data": [
+              {
+                "object": "deposit_account",
+                "account_id": "acct_5f3K-",
+                "customer": "cus_1aB",
+                "account_type": "checking",
+                "status": "active",
+                "ledger_balance": 175000,
+                "hold_amount": 0,
+                "available_balance": 175000,
+                "currency": "usd"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deposit_account",
+      "goal": "Full account read with balances, active holds, open claims, statements, initial disclosure, and transactions; the read-back path for every mutation and the source of account_id for downstream tools.",
+      "behavior": "No mutation. Returns the complete account object with derived available_balance plus embedded active funds holds, open Reg E claims, statements, the initial disclosure, and all transactions. Unknown account_id returns error envelope with code 'resource_missing'.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "acct_… identifier from create_deposit_account or list_deposit_accounts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "deposit_account",
+            "account_id": "acct_5f3K-",
+            "customer_id": "cus_1aB",
+            "account_number_masked": "…4321",
+            "account_type": "checking",
+            "status": "active",
+            "open_date": "2026-01-15",
+            "closed_date": null,
+            "ledger_balance": 175000,
+            "available_balance": 25000,
+            "hold_amount": 150000,
+            "currency": "usd",
+            "interest_rate_bps": 50,
+            "apy_bps": 50,
+            "minimum_balance_to_waive": 50000,
+            "overdraft_coverage": "standard",
+            "freeze_reason": null,
+            "statement_cycle": "monthly_first",
+            "last_statement_period_end": null,
+            "initial_disclosure": {
+              "disclosure_id": "disc_7c"
+            },
+            "holds": [
+              {
+                "hold_id": "hold_aa11",
+                "hold_type": "next_day_component",
+                "amount": 20000,
+                "release_date": "2026-01-21",
+                "status": "pending"
+              }
+            ],
+            "claims": [],
+            "statements": [],
+            "transactions": [
+              {
+                "transaction_id": "txn_9d2",
+                "type": "deposit_check",
+                "amount": 150000,
+                "posted_date": "2026-01-20",
+                "status": "posted"
+              }
+            ],
+            "created_at": "2026-01-15T09:00:00Z",
+            "updated_at": "2026-01-20T14:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "resource_missing",
+            "message": "Account 'acct_nope' not found.",
+            "param": "account_id",
+            "doc_url": "https://docs.bank.example/err/resource_missing",
+            "status_code": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_deposit_account",
+      "goal": "UC1 account opening: create the DepositAccount with its initial deposit and Reg DD disclosure snapshot, producing the account_id all subsequent operations target.",
+      "behavior": "Preconditions: customer exists and status is active; initial_deposit_amount >= 0; valid account_type, statement_cycle, overdraft_coverage. Creates the account with status open_requested; posts an initial_deposit transaction (same-cash deposit, available next business day) raising ledger_balance and available_balance; writes the Reg DD Disclosure snapshot; sets status active; appends account_id to the customer's account_ids. Returns the account (with derived available_balance, no holds) plus the initial disclosure. Refusals: customer not found/not active ('customer_inactive'), invalid parameters ('validation_error').",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "cus_… from create_customer/list_customers.",
+          "default": null
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "checking|savings|money_market|certificate_of_deposit.",
+          "default": "checking"
+        },
+        {
+          "name": "interest_rate_bps",
+          "type": "integer",
+          "description": "Annual interest rate basis points.",
+          "default": 50
+        },
+        {
+          "name": "apy_bps",
+          "type": "integer",
+          "description": "Annual percentage yield basis points.",
+          "default": 50
+        },
+        {
+          "name": "statement_cycle",
+          "type": "string",
+          "description": "monthly_first|monthly_fifteenth|monthly_end.",
+          "default": "monthly_first"
+        },
+        {
+          "name": "overdraft_coverage",
+          "type": "string",
+          "description": "none|standard.",
+          "default": "none"
+        },
+        {
+          "name": "initial_deposit_amount",
+          "type": "integer",
+          "description": "Opening deposit in minor units (>= 0).",
+          "default": 0
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Free-form metadata; not used by logic.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "deposit_account",
+            "id": "acct_5f3K-",
+            "customer": "cus_1aB",
+            "account_type": "checking",
+            "status": "active",
+            "ledger_balance": 25000,
+            "hold_amount": 0,
+            "available_balance": 25000,
+            "currency": "usd",
+            "interest_rate_bps": 50,
+            "apy_bps": 50,
+            "overdraft_coverage": "standard",
+            "statement_cycle": "monthly_first",
+            "initial_disclosure": {
+              "object": "disclosure",
+              "disclosure_id": "disc_7c",
+              "account_type": "checking",
+              "apy_bps": 50,
+              "interest_rate_bps": 50,
+              "compounding": "daily",
+              "crediting": "monthly",
+              "balance_computation": "average_daily",
+              "minimum_balance_to_waive": 50000,
+              "fee_schedule": {
+                "monthly_service": 1200,
+                "overdraft": 3500,
+                "nsf": 3500
+              },
+              "effective_date": "2026-01-15"
+            },
+            "created_at": "2026-01-15T09:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "customer_inactive",
+            "message": "Cannot open an account for a customer with status 'deceased'.",
+            "param": "customer_id",
+            "doc_url": "https://docs.bank.example/err/customer_inactive",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_deposit",
+      "goal": "UC2: accept a deposit, post the ledger credit, and compute the Reg CC availability schedule — spawning FundsHolds for check deposits that gate available_balance until release.",
+      "behavior": "Preconditions: account exists and is active (restricted/frozen still allow credits). Posts a credit transaction of the given amount and type to the ledger. For deposit_check: spawns the next_day_component hold of the first $200 (release next business day) and the general_portion hold of the remainder (release second business day), unless an exception hold (created via create_exception_hold) supersedes the general portion. For deposit_cash|deposit_electronic|deposit_wire|deposit_transfer: no holds, funds available next business day. Returns the transaction plus spawned holds and the updated account. Subsequent get_deposit_account shows the new hold_amount and reduced available_balance. Refusals: account not found, invalid type, non-positive amount.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "acct_… target account.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Positive minor units.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "deposit_check|deposit_cash|deposit_electronic|deposit_wire|deposit_transfer.",
+          "default": "deposit_cash"
+        },
+        {
+          "name": "check_source",
+          "type": "string",
+          "description": "Drawee institution label; required for deposit_check.",
+          "default": null
+        },
+        {
+          "name": "check_number",
+          "type": "string",
+          "description": "Check number; required for deposit_check.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "transaction",
+            "id": "txn_9d2",
+            "account": "acct_5f3K-",
+            "type": "deposit_check",
+            "amount": 150000,
+            "effective_date": "2026-01-20",
+            "posted_date": "2026-01-20",
+            "status": "posted",
+            "source_institution": "First-Drawee Bank (ABA 021·)",
+            "check_number": "1023",
+            "holds": [
+              {
+                "object": "funds_hold",
+                "id": "hold_aa11",
+                "hold_type": "next_day_component",
+                "amount": 20000,
+                "placed_date": "2026-01-20",
+                "release_date": "2026-01-21",
+                "notice_required": false,
+                "status": "pending"
+              },
+              {
+                "object": "funds_hold",
+                "id": "hold_bb22",
+                "hold_type": "general_portion",
+                "amount": 130000,
+                "placed_date": "2026-01-20",
+                "release_date": "2026-01-22",
+                "notice_required": false,
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "validation_error",
+            "message": "check_source is required for deposit_check.",
+            "param": "check_source",
+            "doc_url": "https://docs.bank.example/err/validation_error",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_funds_availability",
+      "goal": "UC2 dry-run: return the Reg CC availability schedule for a prospective deposit without mutating state, so the operator can preview next-day vs. day-2 vs. exception holds and the required Reg CC notice before posting.",
+      "behavior": "No mutation. Computes and returns the availability schedule for the given amount and type: for a check, which portion is available next business day (first $200), general remainder by the second business day, or an exception hold (with the longer release date and notice_required flag) when the exception predicate (new_account flag or amount exceeding the large-deposit threshold) applies. Returns the schedule plus whether a Reg CC notice is required. Invalid parameters return the error envelope.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "acct_… for new_account/hold history context.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Prospective deposit amount in minor units.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "deposit_check|deposit_cash|deposit_electronic|deposit_wire|deposit_transfer.",
+          "default": "deposit_check"
+        },
+        {
+          "name": "new_account",
+          "type": "boolean",
+          "description": "Whether the account is within its first 30 days (triggers new-account exception).",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "availability_schedule",
+            "account": "acct_5f3K-",
+            "amount": 150000,
+            "type": "deposit_check",
+            "next_day_amount": 20000,
+            "next_day_release_date": "2026-01-21",
+            "general_portion_amount": 130000,
+            "general_release_date": "2026-01-22",
+            "exception_hold": null,
+            "notice_required": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_exception_hold",
+      "goal": "UC2: place a §229.13 exception hold (large deposit, new account, repeated overdraft, reasonable cause) on an existing check deposit, gating availability above the first $200 and requiring the written Reg CC notice.",
+      "behavior": "Preconditions: the referenced deposit transaction exists; the exception predicate is met (deposited amount > reg_cc_large_deposit_threshold for large; account within first 30 days for new_account; recent overdrafts for repeated_overdraft; reasonable cause justified); hold_type is valid; notice_sent_date is provided and on/before the end of the next business day after the deposit. Posts the FundsHold with hold_type, amount (the portion above the first $200, which stays next-day), release_date = placed_date + reg_cc_exception_business_days business days (or reg_cc_new_account_hold_days for new_account), notice_required=true. Reduces available_balance by amount. Refusals: predicate not met ('reg_cc_exception_predicate_not_met'), notice missing ('reg_cc_notice_missing'), invalid hold_type.",
+      "parameters": [
+        {
+          "name": "deposit_transaction_id",
+          "type": "string",
+          "description": "txn_… from record_deposit for a check deposit.",
+          "default": null
+        },
+        {
+          "name": "hold_type",
+          "type": "string",
+          "description": "exception_large|exception_new_account|exception_repeated_overdraft|exception_reasonable_cause.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Restricted minor units (portion above the first $200).",
+          "default": null
+        },
+        {
+          "name": "notice_sent_date",
+          "type": "string",
+          "description": "Reg CC written notice date; required, on/before end of business day after deposit (YYYY-MM-DD).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "funds_hold",
+            "id": "hold_cc33",
+            "deposit_transaction": "txn_9d2",
+            "account": "acct_5f3K-",
+            "hold_type": "exception_large",
+            "amount": 130000,
+            "placed_date": "2026-01-20",
+            "release_date": "2026-01-29",
+            "notice_required": true,
+            "notice_sent_date": "2026-01-21",
+            "status": "pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "reg_cc_notice_missing",
+            "message": "An exception hold requires written notice by the end of the next business day; notice_sent_date is required for hold_type=exception_large.",
+            "param": "notice_sent_date",
+            "doc_url": "https://docs.bank.example/err/reg_cc_notice_missing",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_funds_hold",
+      "goal": "UC2: release a pending FundsHold on/after its scheduled release date (or manually when funds are collected early), raising available_balance by the held amount.",
+      "behavior": "Preconditions: hold exists and status is pending; release_date is on/before BankProfile.today, or the operator explicitly overrides for early collection. Sets status released, released_amount = amount, released_date = BankProfile.today; raises available_balance by amount (hold_amount decreases). Refusals: hold not found, already released ('hold_already_released'), release date not reached without override ('hold_not_releasable').",
+      "parameters": [
+        {
+          "name": "hold_id",
+          "type": "string",
+          "description": "hold_… from record_deposit/create_exception_hold/list_funds_holds.",
+          "default": null
+        },
+        {
+          "name": "early_release",
+          "type": "boolean",
+          "description": "Allow release before the scheduled release_date (early collection).",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "funds_hold",
+            "id": "hold_aa11",
+            "deposit_transaction": "txn_9d2",
+            "account": "acct_5f3K-",
+            "hold_type": "next_day_component",
+            "amount": 20000,
+            "placed_date": "2026-01-20",
+            "release_date": "2026-01-21",
+            "notice_required": false,
+            "status": "released",
+            "released_amount": 20000,
+            "released_date": "2026-01-21"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "hold_not_releasable",
+            "message": "Hold release_date 2026-01-21 has not been reached; use early_release to release before the scheduled date.",
+            "param": "hold_id",
+            "doc_url": "https://docs.bank.example/err/hold_not_releasable",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_funds_holds",
+      "goal": "Discover active FundsHold ids by account, status, or release date for release/audit, and verify the hold gate on available_balance.",
+      "behavior": "No mutation. Lists holds with derived fields (release_date, status, notice_required). Supports pagination.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Filter by account.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|released|partially_released filter.",
+          "default": null
+        },
+        {
+          "name": "release_after",
+          "type": "string",
+          "description": "Only holds with release_date >= this date (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (1–100).",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Opaque pagination cursor (hold_id).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "url": "/v1/funds_holds",
+            "has_more": false,
+            "data": [
+              {
+                "object": "funds_hold",
+                "id": "hold_aa11",
+                "account": "acct_5f3K-",
+                "hold_type": "next_day_component",
+                "amount": 20000,
+                "placed_date": "2026-01-20",
+                "release_date": "2026-01-21",
+                "notice_required": false,
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_withdrawal",
+      "goal": "UC2/UC4: post a debit against available_balance (not ledger); enforces the overdraft/NSF posture — pays into negative with a fee_overdraft when coverage is standard, or declines with a fee_nsf when coverage is none.",
+      "behavior": "Preconditions: account exists and status is active (restricted/frozen block withdrawals). Validates amount <= available_balance. If sufficient: posts the debit transaction, reduces ledger_balance and available_balance. If insufficient and overdraft_coverage=standard: posts the withdrawal plus a fee_overdraft (reg_cc min limit $100), allowing negative ledger_balance. If insufficient and overdraft_coverage=none: posts a fee_nsf and declines the item (no debit transaction). Returns the transaction(s). Refusals: account not found, frozen/restricted ('account_not_withdrawable'), invalid amount/type.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "acct_… target account.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Positive minor units to withdraw.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "withdrawal_atm|withdrawal_debit_card|withdrawal_check_cleared|withdrawal_ach_debit|withdrawal_transfer.",
+          "default": "withdrawal_debit_card"
+        },
+        {
+          "name": "descriptor",
+          "type": "string",
+          "description": "Merchant/originator descriptor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "transaction",
+            "id": "txn_77e",
+            "account": "acct_5f3K-",
+            "type": "withdrawal_ach_debit",
+            "amount": -3450,
+            "effective_date": "2026-01-28",
+            "posted_date": "2026-01-28",
+            "status": "posted",
+            "descriptor": "ACH DEBIT VENDOR",
+            "holds": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "account_not_withdrawable",
+            "message": "Account 'acct_5f3K-' is frozen; withdrawals are blocked.",
+            "param": "account_id",
+            "doc_url": "https://docs.bank.example/err/account_not_withdrawable",
+            "status_code": 403
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_reg_e_claim",
+      "goal": "UC3: open a §1005.11 consumer error claim against a posted transaction, starting the acknowledge/investigation clocks and checking the 60-day eligibility window.",
+      "behavior": "Preconditions: account exists, disputed_transaction exists and is posted; no other open claim on the same transaction (one-open-per-transaction invariant); the transaction's posted_date/statement is within max_report_reg_e_window_days of BankProfile.today. Creates the claim with status received, received_date, commence_note, acknowledge_due_date = received_date + 10 business days, investigation_due_date = received_date + 10 business days, and the 60-day eligibility window reference. Appends claim_id to the transaction's claim_ids. Sets written_confirmation_due_date when commence_note=oral and the bank requires writing. Refusals: claim outside 60-day window ('reg_e_window_expired'), duplicate open claim ('reg_e_claim_already_open'), transaction not found.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "acct_… holding the disputed transaction.",
+          "default": null
+        },
+        {
+          "name": "disputed_transaction_id",
+          "type": "string",
+          "description": "txn_… from record_withdrawal/record_deposit (must be posted).",
+          "default": null
+        },
+        {
+          "name": "error_type",
+          "type": "string",
+          "description": "unauthorized_transfer|incorrect_amount|amount_not_credited|transmitted_to_wrong_account|consumer_error_not_processed|erroneous_documentation.",
+          "default": null
+        },
+        {
+          "name": "reported_amount",
+          "type": "integer",
+          "description": "Minor units the consumer reports as error.",
+          "default": null
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Day the notice was received; starts the clocks (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "received_via",
+          "type": "string",
+          "description": "oral|written|electronic.",
+          "default": "written"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "reg_e_claim",
+            "id": "reg_e_33",
+            "account": "acct_5f3K-",
+            "disputed_transaction": "txn_9d2",
+            "error_type": "unauthorized_transfer",
+            "reported_amount": 3450,
+            "received_date": "2026-01-28",
+            "acknowledge_due_date": "2026-02-11",
+            "investigation_due_date": "2026-02-11",
+            "extension_applied": false,
+            "extended_due_date": null,
+            "provisional_credit_amount": null,
+            "resolution": null,
+            "report_due_date": null,
+            "status": "received"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "reg_e_window_expired",
+            "message": "A consumer error notice must be received within 60 days of the offending transaction; this claim is outside the window.",
+            "param": "disputed_transaction_id",
+            "doc_url": "https://docs.bank.example/err/reg_e_window_expired",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "acknowledge_reg_e_claim",
+      "goal": "UC3: send the required §1005.11(b) written acknowledgment when the investigation will exceed 10 business days, and/or request written confirmation of an oral notice within 10 business days; advances status received → acknowledged.",
+      "behavior": "Preconditions: claim exists and status is received. Marks the claim acknowledged (status acknowledged). If reason=request written confirmation and the claim is oral: sets written_confirmation_due_date = received_date + 10 business days (deduplicated). If reason=investigation_will_exceed_10_business_days: sends the written acknowledgment. Refusals: claim not found, not in received status ('reg_e_claim_not_acknowledgeable'), invalid reason.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "reg_e_… from record_reg_e_claim/list_reg_e_claims.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "investigation_will_exceed_10_business_days|request_written_confirmation_of_oral_notice.",
+          "default": "investigation_will_exceed_10_business_days"
+        },
+        {
+          "name": "confirmation_requested",
+          "type": "boolean",
+          "description": "Whether written confirmation is being requested for an oral notice.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "reg_e_claim",
+            "id": "reg_e_33",
+            "account": "acct_5f3K-",
+            "disputed_transaction": "txn_9d2",
+            "error_type": "unauthorized_transfer",
+            "reported_amount": 3450,
+            "received_date": "2026-01-28",
+            "acknowledge_due_date": "2026-02-11",
+            "investigation_due_date": "2026-02-11",
+            "extension_applied": false,
+            "extended_due_date": null,
+            "provisional_credit_amount": null,
+            "resolution": null,
+            "report_due_date": null,
+            "status": "acknowledged"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "reg_e_claim_not_acknowledgeable",
+            "message": "Claim 'reg_e_33' is not in status 'received'; cannot acknowledge.",
+            "param": "claim_id",
+            "doc_url": "https://docs.bank.example/err/reg_e_claim_not_acknowledgeable",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_provisional_credit",
+      "goal": "UC3: post the §1005.11(c)(2)(i) provisional credit to the account within the 10-business-day window, enabling the 45-day investigation extension; advances status acknowledged → provisional_credit_issued.",
+      "behavior": "Preconditions: claim exists, status is received or acknowledged, investigation_due_date has not yet passed. Posts a provisional_credit transaction of the reported amount, raising ledger_balance and available_balance; sets provisional_credit_amount, provisional_credit_date = BankProfile.today, extension_applied=true, extended_due_date = received_date + 45 calendar days, status = provisional_credit_issued. Returns the updated claim. Refusals: claim not in a valid status, investigation_due_date passed without credit ('reg_e_extension_unavailable'), claim already extended.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "reg_e_… target claim.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Minor units to credit; defaults to reported_amount.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "reg_e_claim",
+            "id": "reg_e_33",
+            "account": "acct_5f3K-",
+            "disputed_transaction": "txn_9d2",
+            "error_type": "unauthorized_transfer",
+            "reported_amount": 3450,
+            "received_date": "2026-01-28",
+            "acknowledge_due_date": "2026-02-11",
+            "investigation_due_date": "2026-02-11",
+            "extension_applied": true,
+            "extended_due_date": "2026-03-14",
+            "provisional_credit_amount": 3450,
+            "provisional_credit_date": "2026-01-30",
+            "resolution": null,
+            "report_due_date": null,
+            "status": "provisional_credit_issued"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "reg_e_extension_unavailable",
+            "message": "Cannot issue provisional credit after the 10-business-day investigation deadline has passed.",
+            "param": "claim_id",
+            "doc_url": "https://docs.bank.example/err/reg_e_extension_unavailable",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_reg_e_claim",
+      "goal": "UC3: conclude the §1005.11 investigation with resolution corrected|no_error|different_error, post the resulting ledger correction (reg_e_correction to reverse a disputed debit, or reverse_provisional_credit to claw back the provisional credit), set report_due_date, and advance the claim toward its terminal state.",
+      "behavior": "Preconditions: claim exists and status is received|acknowledged|provisional_credit_issued. On corrected: posts a reg_e_correction credit that reverses the disputed debit (or credits reported_amount); the provisional credit, if issued, remains on the account; sets resolution=corrected, resolution_date=BankProfile.today, status=resolved_corrected. On no_error|different_error: posts a reverse_provisional_credit debit for the provisional credit amount (when one was issued) to claw it back; requires explanation_ref (written explanation); sets resolution, resolution_date=BankProfile.today, report_due_date = resolution_date + 3 business days, status=resolved_no_error. Claim then becomes eligible for closure. Returns the claim plus resulting transactions. Refusals: claim not found, already terminal ('reg_e_claim_already_resolved'), missing explanation_ref for no_error/different_error ('reg_e_explanation_required').",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "reg_e_… target claim.",
+          "default": null
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "corrected|no_error|different_error.",
+          "default": null
+        },
+        {
+          "name": "explanation_ref",
+          "type": "string",
+          "description": "Written explanation/supporting evidence for no_error/different_error.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "reg_e_claim",
+            "id": "reg_e_33",
+            "account": "acct_5f3K-",
+            "disputed_transaction": "txn_9d2",
+            "error_type": "unauthorized_transfer",
+            "reported_amount": 3450,
+            "received_date": "2026-01-28",
+            "acknowledge_due_date": "2026-02-11",
+            "investigation_due_date": "2026-02-11",
+            "extension_applied": true,
+            "extended_due_date": "2026-03-14",
+            "provisional_credit_amount": 3450,
+            "provisional_credit_date": "2026-01-30",
+            "resolution": "corrected",
+            "resolution_date": "2026-02-10",
+            "report_due_date": "2026-02-13",
+            "report_sent_date": null,
+            "explanation_ref": "Transaction reversed",
+            "status": "resolved_corrected"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "reg_e_explanation_required",
+            "message": "A written explanation is required for a no_error/different_error resolution.",
+            "param": "explanation_ref",
+            "doc_url": "https://docs.bank.example/err/reg_e_explanation_required",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reg_e_claims",
+      "goal": "UC3: the §1005.11 queue; discover claim ids by account, status, error type, or due-before date, and verify which claims are driving account frozen status or blocking closure.",
+      "behavior": "No mutation. Lists claims with status, clocks (acknowledge_due, investigation_due, extended_due, report_due), and derived days_remaining. Supports pagination.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Filter by account.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received|acknowledged|provisional_credit_issued|resolved_corrected|resolved_no_error|closed filter.",
+          "default": null
+        },
+        {
+          "name": "error_type",
+          "type": "string",
+          "description": "Filter by §1005.11(a)(1) error type.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only claims with any due date < this date (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (1–100).",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Opaque pagination cursor (claim_id).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "url": "/v1/reg_e_claims",
+            "has_more": false,
+            "data": [
+              {
+                "object": "reg_e_claim",
+                "id": "reg_e_33",
+                "account": "acct_5f3K-",
+                "disputed_transaction": "txn_9d2",
+                "error_type": "unauthorized_transfer",
+                "reported_amount": 3450,
+                "status": "received",
+                "acknowledge_due_date": "2026-02-11",
+                "investigation_due_date": "2026-02-11"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transactions",
+      "goal": "Discover posted transaction ids by account, type, or date for targeting Reg E claims and audit ledger movements.",
+      "behavior": "No mutation. Lists transactions for an account with type, amount, dates, and status; supports pagination. Required because record_reg_e_claim needs a transaction_id to dispute.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Filter by account.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by transaction type.",
+          "default": null
+        },
+        {
+          "name": "posted_after",
+          "type": "string",
+          "description": "Only transactions posted on/after this date (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (1–100).",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Opaque pagination cursor (transaction_id).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "url": "/v1/transactions",
+            "has_more": false,
+            "data": [
+              {
+                "object": "transaction",
+                "id": "txn_9d2",
+                "account": "acct_5f3K-",
+                "type": "deposit_check",
+                "amount": 150000,
+                "posted_date": "2026-01-20",
+                "status": "posted"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_statement",
+      "goal": "UC5: produce the periodic Reg E/DD statement for an account at a given period_end, computing period totals from posted transactions and writing the statement with the embedded Reg E error-notice rights and Reg DD disclosure snapshot.",
+      "behavior": "Preconditions: account exists; period_end is after last_statement_period_end; no statement already generated for the period. Computes opening_balance (ledger at period start), closing_balance (ledger at period_end), credits_total, debits_total, fees_total, interest_total from posted transactions in [period_start, period_end]. Creates Statement with status generated, reg_e_error_notice_rights_included=true, disclosure_snapshot_ref = the account's current Reg DD disclosure, furnish_due_date from the disclosed statement_schedule cycle. Sets account.last_statement_period_end = period_end. Opens the 60-day Reg E reporting window for period transactions (reference rule). Returns the generated statement. Refusals: period already covered ('statement_period_already_generated'), invalid period_end.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "acct_… target account.",
+          "default": null
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Statement period end (YYYY-MM-DD); must be after last_statement_period_end and no earlier than the account open date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "statement",
+            "statement_id": "stmt_41",
+            "account": "acct_5f3K-",
+            "period_start": "2026-01-15",
+            "period_end": "2026-02-15",
+            "opening_balance": 25000,
+            "closing_balance": 171550,
+            "credits_total": 153450,
+            "debits_total": 6900,
+            "fees_total": 0,
+            "interest_total": 0,
+            "reg_e_error_notice_rights_included": true,
+            "disclosure_snapshot_ref": "disc_7c",
+            "furnish_due_date": "2026-02-18",
+            "furnished_date": null,
+            "status": "generated"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "statement_period_already_generated",
+            "message": "A statement for period ending 2026-02-15 already exists on this account.",
+            "param": "period_end",
+            "doc_url": "https://docs.bank.example/err/statement_period_already_generated",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_statement",
+      "goal": "UC5: mark a generated statement as furnished with furnished_date = BankProfile.today; the proof the periodic Reg E/DD obligation completed.",
+      "behavior": "Preconditions: statement exists and status is generated. Sets status=furnished, furnished_date=BankProfile.today. Refusals: statement not found, already furnished ('statement_already_furnished'), not in generated status.",
+      "parameters": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "stmt_… from generate_statement/list_statements.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "statement",
+            "statement_id": "stmt_41",
+            "account": "acct_5f3K-",
+            "period_start": "2026-01-15",
+            "period_end": "2026-02-15",
+            "opening_balance": 25000,
+            "closing_balance": 171550,
+            "credits_total": 153450,
+            "debits_total": 6900,
+            "fees_total": 0,
+            "interest_total": 0,
+            "reg_e_error_notice_rights_included": true,
+            "disclosure_snapshot_ref": "disc_7c",
+            "furnish_due_date": "2026-02-18",
+            "furnished_date": "2026-02-16",
+            "status": "furnished"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "statement_already_furnished",
+            "message": "Statement 'stmt_41' has already been furnished.",
+            "param": "statement_id",
+            "doc_url": "https://docs.bank.example/err/statement_already_furnished",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_statements",
+      "goal": "UC4/UC5: audit/furnish queue; discover statement ids by account, status, or period end for targeting send_statement.",
+      "behavior": "No mutation. Lists statements with period, totals, furnish_due_date, and status. Supports pagination.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Filter by account.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open|generated|furnished filter.",
+          "default": null
+        },
+        {
+          "name": "period_end_before",
+          "type": "string",
+          "description": "Only statements with period_end < this date (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (1–100).",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Opaque pagination cursor (statement_id).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "url": "/v1/statements",
+            "has_more": false,
+            "data": [
+              {
+                "object": "statement",
+                "statement_id": "stmt_41",
+                "account": "acct_5f3K-",
+                "period_start": "2026-01-15",
+                "period_end": "2026-02-15",
+                "opening_balance": 25000,
+                "closing_balance": 171550,
+                "credits_total": 153450,
+                "debits_total": 6900,
+                "fees_total": 0,
+                "interest_total": 0,
+                "furnish_due_date": "2026-02-18",
+                "status": "generated"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_account",
+      "goal": "UC6: close a deposit account by paying out the remaining available_balance (net of holds) via transfer or check, posting the closing transaction, generating a final statement, and moving status to closed (terminal).",
+      "behavior": "Preconditions: account exists and status is active (not restricted/frozen); no pending exception holds (exception_* must be released or none exist); no open Reg E claims (all resolved to a terminal state). Pays out the remaining available_balance (ledger_balance minus hold_amount) by posting a withdrawal_transfer or withdrawal_check_cleared debit; sets status=closed, closed_date=BankProfile.today; generates a final statement up to the closure date (status generated). Refusals: open exception hold ('close_blocked_pending_hold'), open Reg E claim ('close_blocked_pending_claim'), account not active ('account_not_closable'), negative available_balance (account overdrawn must be resolved first).",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "acct_… target account.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Closure reason, e.g. 'customer_request'.",
+          "default": null
+        },
+        {
+          "name": "payout_type",
+          "type": "string",
+          "description": "transfer|check.",
+          "default": "transfer"
+        },
+        {
+          "name": "transfer_destination",
+          "type": "string",
+          "description": "Destination account id for payout_type=transfer.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "deposit_account",
+            "account_id": "acct_5f3K-",
+            "customer": "cus_1aB",
+            "account_type": "checking",
+            "status": "closed",
+            "open_date": "2026-01-15",
+            "closed_date": "2026-03-01",
+            "ledger_balance": 0,
+            "hold_amount": 0,
+            "available_balance": 0,
+            "currency": "usd",
+            "closing_transaction": {
+              "transaction_id": "txn_90z",
+              "type": "withdrawal_transfer",
+              "amount": -171550
+            },
+            "final_statement": {
+              "statement_id": "stmt_99",
+              "status": "generated"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "code": "close_blocked_pending_hold",
+            "message": "Cannot close account with an open exception hold; release the hold or resolve it first.",
+            "param": "account_id",
+            "doc_url": "https://docs.bank.example/err/close_blocked_pending_hold",
+            "status_code": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "UC-audit: derive the dated-obligation inventory (hold releases, Reg E acknowledge/investigation/report dates, statement furnish dates, closure payouts, fees) from BankProfile.today and the business-day calendar, filtered by kind/subject/horizon.",
+      "behavior": "No mutation. Computes Deadline rows on demand without storing them. Each row carries kind, subject_type, subject_id, basis_date, due_date, days_remaining (business days from BankProfile.today), status (upcoming|due_today|overdue|satisfied), consequence, regulation. Supports filters: kind, subject_type, subject_id, horizon_days, include_overdue. A satisfied deadline means the underlying obligation was completed (e.g. hold released, statement furnished).",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "held-fund_release|reg_e_report|reg_e_acknowledge|statement_furnish|closure_hold|fee filter.",
+          "default": null
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "deposit_account|reg_e_claim|funds_hold|statement filter.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter to one subject record.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only deadlines within this many business days.",
+          "default": 30
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Computation date; defaults to BankProfile.today (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines in results.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "url": "/v1/deadlines",
+            "has_more": false,
+            "data": [
+              {
+                "object": "deadline",
+                "deadline_id": "dl_1",
+                "kind": "held-fund_release",
+                "subject_type": "funds_hold",
+                "subject_id": "hold_aa11",
+                "basis_date": "2026-01-20",
+                "due_date": "2026-01-21",
+                "days_remaining": 1,
+                "status": "upcoming",
+                "consequence": "Reg CC availability must be released on schedule",
+                "regulation": "reg_cc"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "UC-audit: sweep every statutory clock on a given as_of_date — holds past release date not released, Reg E due dates missed (with citations), statements not furnished, available-balance reconciliation (ledger minus holds), and Reg DD disclosures present on open accounts — returning violations/warnings with consequences.",
+      "behavior": "No mutation. Iterates all accounts, holds, claims, and statements, and reports violations: (1) any pending hold with release_date < as_of_date (Reg CC §229.13); (2) any non-terminal claim with acknowledge_due/investigation_due/extended_due/report_due < as_of_date (Reg E §1005.11 with citations); (3) any generated statement with furnish_due_date < as_of_date (Reg DD §1030.6); (4) any account where available_balance != ledger_balance − hold_amount; (5) any open account without an initial disclosure. Returns a violations list with severity, consequence, and citation, plus a summary. No state mutation.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Compliance check date; defaults to BankProfile.today (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Also surface upcoming obligations within this many days.",
+          "default": 7
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "compliance_report",
+            "as_of": "2026-01-22",
+            "violations": [
+              {
+                "severity": "critical",
+                "code": "reg_e_investigation_overdue",
+                "message": "Reg E investigation due 2026-02-11 passed for claim reg_e_33 (received 2026-01-28).",
+                "citation": "12 CFR §1005.11(b)(1)",
+                "subject_type": "reg_e_claim",
+                "subject_id": "reg_e_33",
+                "consequence": "Consumer liability applies; regulatory exposure."
+              }
+            ],
+            "warnings": [],
+            "summary": {
+              "total_violations": 1,
+              "total_warnings": 0
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2561 @@
+{
+  "name": "SecuritiesLendingOperationsDesk",
+  "description": "Prime-brokerage securities-lending and collateral-management desk implementing the ISLA GMSLA 2010 operating lifecycle with US SEC Regulation SHO locate/close-out duties and 13f-2 monthly short-position reporting. The desk acts as lending agent for beneficial-owner lenders and matching counterparty to borrower brokers, executing loans, posting collateral, marking to market, issuing margin calls, manufacturing dividend entitlements, managing returns/recalls, recovering failed returns via buy-ins, and settling fees/rebates — all against counterparties and reference data that live entirely in desk state.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Singleton desk identity and policy seed from which every derivation (valuation time, margin ratios, benchmarks, windows, business-day calendar, today) is computed.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment setup; read-only via get_desk_profile.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Unique desk identifier, default SLD-0001."
+        },
+        {
+          "name": "firm_name",
+          "type": "string",
+          "description": "Desk legal name."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "AGENT_LENDER or PRINCIPAL."
+        },
+        {
+          "name": "gmsla_version",
+          "type": "string",
+          "description": "GMSLA version, default 2010."
+        },
+        {
+          "name": "default_currency",
+          "type": "string",
+          "description": "Default currency, USD."
+        },
+        {
+          "name": "valuation_currency",
+          "type": "string",
+          "description": "Valuation currency, USD."
+        },
+        {
+          "name": "valuation_time",
+          "type": "string",
+          "description": "SIFMA mark time, default 16:00:00-05:00."
+        },
+        {
+          "name": "interest_benchmark",
+          "type": "string",
+          "description": "SOFR, FEDFUNDS, or SONIA."
+        },
+        {
+          "name": "benchmark_rate_bps",
+          "type": "integer",
+          "description": "SOFR proxy in basis points, default 532."
+        },
+        {
+          "name": "margin_ratios",
+          "type": "dict",
+          "description": "Map of collateral type to margin ratio: CASH 100%, GOV_DEBT 102%, EQUITY 105%."
+        },
+        {
+          "name": "cash_collateral_loan_value_pct",
+          "type": "string",
+          "description": "Cash collateral loan value percentage, default 100%."
+        },
+        {
+          "name": "min_margin_topup_amount_minor",
+          "type": "integer",
+          "description": "Floor under a margin top-up amount, default 25000."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Map of policy window in days/hours: manufactured_payment_settlement_days 0, return_settlement_days 1, margin_call_settlement_hours 24, buyin_dispute_days 5, recall_settlement_days 1."
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "list",
+          "description": "SIFMA/US business-day calendar."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date; basis for all deadline calculations."
+        }
+      ]
+    },
+    {
+      "name": "Instrument",
+      "role": "Lendable listed-equity reference record providing tradable/lendable flags, current simulated price, demand class, and borrow-fee/rebate reference.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment setup; updated by corporate actions (price/available quantity) and loan opens (available_quantity earmark).",
+      "fields": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Unique instrument id, ins_... format."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Ticker symbol, e.g. AAPL."
+        },
+        {
+          "name": "issuer",
+          "type": "string",
+          "description": "Issuer legal name."
+        },
+        {
+          "name": "isin",
+          "type": "string",
+          "description": "ISIN identifier."
+        },
+        {
+          "name": "cusip",
+          "type": "string",
+          "description": "CUSIP identifier."
+        },
+        {
+          "name": "asset_class",
+          "type": "string",
+          "description": "Asset class, default EQUITY."
+        },
+        {
+          "name": "listed_exchange",
+          "type": "string",
+          "description": "NASDAQ or NYSE."
+        },
+        {
+          "name": "lendable_status",
+          "type": "string",
+          "description": "LENDABLE or NOT_LENDABLE."
+        },
+        {
+          "name": "available_quantity",
+          "type": "integer",
+          "description": "Shares available to lend; debited at loan open for Reg SHO locate."
+        },
+        {
+          "name": "demand_classification",
+          "type": "string",
+          "description": "GC, BENCHMARK, or HTB."
+        },
+        {
+          "name": "fee_rate_bps",
+          "type": "integer",
+          "description": "Non-cash borrow fee in basis points."
+        },
+        {
+          "name": "rebate_rate_bps",
+          "type": "integer",
+          "description": "Cash-collateral rebate in basis points."
+        },
+        {
+          "name": "utilization_pct",
+          "type": "integer",
+          "description": "Percentage of lendable inventory out on loan."
+        },
+        {
+          "name": "current_price_minor",
+          "type": "integer",
+          "description": "Current price in USD cents."
+        },
+        {
+          "name": "price_currency",
+          "type": "string",
+          "description": "Price currency, USD."
+        },
+        {
+          "name": "collateral_eligible",
+          "type": "boolean",
+          "description": "Whether the instrument can serve as collateral."
+        },
+        {
+          "name": "corporate_actions",
+          "type": "list",
+          "description": "IDs of associated corporate actions."
+        }
+      ]
+    },
+    {
+      "name": "Counterparty",
+      "role": "Beneficial-owner lender, borrower, or custodian on the desk.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment setup; status remains until a loan is opened (validated as ACTIVE).",
+      "fields": [
+        {
+          "name": "counterparty_id",
+          "type": "string",
+          "description": "Unique id, cpy_... format."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Counterparty legal name."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "BORROWER, LENDER_OWNER, or CUSTODIAN."
+        },
+        {
+          "name": "sector",
+          "type": "string",
+          "description": "Industry sector."
+        },
+        {
+          "name": "legal_entity",
+          "type": "string",
+          "description": "Legal entity identifier."
+        },
+        {
+          "name": "credit_rating",
+          "type": "string",
+          "description": "S&P/Moody's rating, e.g. AA-."
+        },
+        {
+          "name": "agreement_type",
+          "type": "string",
+          "description": "GMSLA_2010 or MSLA."
+        },
+        {
+          "name": "agreement_date",
+          "type": "string",
+          "description": "Agreement effective date."
+        },
+        {
+          "name": "base_currency",
+          "type": "string",
+          "description": "Base currency, USD."
+        },
+        {
+          "name": "default_margin_ratio",
+          "type": "string",
+          "description": "Applied when the loan does not override it."
+        },
+        {
+          "name": "sanctioned",
+          "type": "boolean",
+          "description": "Whether sanctioned."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or SUSPENDED; must be ACTIVE to open a loan."
+        }
+      ]
+    },
+    {
+      "name": "SecuritiesLoan",
+      "role": "Central aggregate record governing the borrowing and its collateral, fees, entitlements, and returns.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_loan (PENDING_SETTLEMENT), settled by settle_loan (SETTLED), amended by margin calls (MARGIN_CALL_PENDING), recall/return (ON_CALL, RETURNED_PARTIAL), buy-in (BUY_IN), full return (RETURNED), and finally closed by close_loan (CLOSED) or canceled by cancel_loan (CANCELED).",
+      "fields": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Unique id, slo_... format."
+        },
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "Short desk reference, e.g. SL-2024-00117."
+        },
+        {
+          "name": "borrower_id",
+          "type": "string",
+          "description": "Counterparty id of borrower."
+        },
+        {
+          "name": "lender_id",
+          "type": "string",
+          "description": "Counterparty id of lender (beneficial owner)."
+        },
+        {
+          "name": "custodian_id",
+          "type": "string",
+          "description": "Counterparty id of custodian."
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Instrument id, ins_... format."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Ticker symbol."
+        },
+        {
+          "name": "loan_type",
+          "type": "string",
+          "description": "OPEN or TERM."
+        },
+        {
+          "name": "qty",
+          "type": "integer",
+          "description": "Booked quantity."
+        },
+        {
+          "name": "remaining_qty",
+          "type": "integer",
+          "description": "Quantity still out on loan after returns."
+        },
+        {
+          "name": "returned_qty",
+          "type": "integer",
+          "description": "Cumulative quantity returned."
+        },
+        {
+          "name": "loaned_value_minor",
+          "type": "integer",
+          "description": "Current market value of loaned securities in USD cents."
+        },
+        {
+          "name": "collateral_type",
+          "type": "string",
+          "description": "CASH or NON_CASH."
+        },
+        {
+          "name": "fee_rate_bps",
+          "type": "integer",
+          "description": "Borrow fee in basis points."
+        },
+        {
+          "name": "rebate_rate_bps",
+          "type": "integer",
+          "description": "Cash-collateral rebate in basis points."
+        },
+        {
+          "name": "negotiated_rate_bps",
+          "type": "integer",
+          "description": "Negotiated rate override."
+        },
+        {
+          "name": "open_date",
+          "type": "string",
+          "description": "Loan open date."
+        },
+        {
+          "name": "settlement_date",
+          "type": "string",
+          "description": "T+1 settlement date."
+        },
+        {
+          "name": "return_date",
+          "type": "string",
+          "description": "Full return date, null until returned."
+        },
+        {
+          "name": "term_end_date",
+          "type": "string",
+          "description": "TERM loan maturity; null for OPEN loans."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING_SETTLEMENT, SETTLED, MARGIN_CALL_PENDING, ON_CALL, RETURNED_PARTIAL, RETURNED, CLOSED, BUY_IN, or CANCELED."
+        },
+        {
+          "name": "collateral_value_minor",
+          "type": "integer",
+          "description": "Accounted collateral value in USD cents."
+        },
+        {
+          "name": "margin_required_minor",
+          "type": "integer",
+          "description": "Required margin in USD cents."
+        },
+        {
+          "name": "margin_shortfall_minor",
+          "type": "integer",
+          "description": "Pos shortfall = margin_required minus collateral_value."
+        },
+        {
+          "name": "gross_amount_minor",
+          "type": "integer",
+          "description": "Gross fee/rebate amount."
+        },
+        {
+          "name": "net_amount_minor",
+          "type": "integer",
+          "description": "Net amount after tax."
+        },
+        {
+          "name": "cumulative_fee_minor",
+          "type": "integer",
+          "description": "Accumulated fee/rebate settled."
+        },
+        {
+          "name": "collateral_positions",
+          "type": "list",
+          "description": "CollateralPosition entities."
+        },
+        {
+          "name": "manufactured_payments",
+          "type": "list",
+          "description": "ManufacturedPayment entities."
+        },
+        {
+          "name": "returns",
+          "type": "list",
+          "description": "ReturnInstruction entities."
+        },
+        {
+          "name": "corporate_action_status",
+          "type": "string",
+          "description": "NONE, PENDING_RETURN, or MANUFACTURED_PAYMENT."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last modification timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CollateralPosition",
+      "role": "A tranche of posted collateral (cash or securities) securing a loan.",
+      "visibility": "indirect",
+      "lifecycle": "Created by post_collateral (POSTED), returned by return_collateral (RETURNED), adjusted by margin-call responses.",
+      "fields": [
+        {
+          "name": "collateral_id",
+          "type": "string",
+          "description": "Unique id, col_... format."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Parent loan id."
+        },
+        {
+          "name": "collateral_type",
+          "type": "string",
+          "description": "CASH, GOV_DEBT, or EQUITY."
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Non-cash instrument id."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity for non-cash collateral."
+        },
+        {
+          "name": "unit_price_minor",
+          "type": "integer",
+          "description": "Unit price in USD cents."
+        },
+        {
+          "name": "value_minor",
+          "type": "integer",
+          "description": "Market value before haircut."
+        },
+        {
+          "name": "haircut_bps",
+          "type": "integer",
+          "description": "Haircut in bp: 0 cash, 200 gov, 500 equity."
+        },
+        {
+          "name": "accounted_value_minor",
+          "type": "integer",
+          "description": "Value after haircut."
+        },
+        {
+          "name": "margin_ratio",
+          "type": "string",
+          "description": "Ratio applied."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "POSTED or RETURNED."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "Posting timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Valuation",
+      "role": "Daily mark of the security and collateral legs on each Valuation Date.",
+      "visibility": "indirect",
+      "lifecycle": "Created by run_daily_valuation for SETTLED loans.",
+      "fields": [
+        {
+          "name": "valuation_id",
+          "type": "string",
+          "description": "Unique id, val_... format."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Parent loan id."
+        },
+        {
+          "name": "valuation_date",
+          "type": "string",
+          "description": "Date of the mark."
+        },
+        {
+          "name": "security_price_minor",
+          "type": "integer",
+          "description": "Marked security price in USD cents."
+        },
+        {
+          "name": "security_value_minor",
+          "type": "integer",
+          "description": "Marked security value."
+        },
+        {
+          "name": "collateral_value_minor",
+          "type": "integer",
+          "description": "Marked collateral value."
+        },
+        {
+          "name": "margin_required_minor",
+          "type": "integer",
+          "description": "Computed required margin."
+        },
+        {
+          "name": "margin_shortfall_minor",
+          "type": "integer",
+          "description": "Positive = under-collateralized."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COLLATERAL_OK, UNDER_COLLATERALIZED, or OVER_COLLATERALIZED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "MarginCall",
+      "role": "A demand to top up (or instruction to return) variation margin.",
+      "visibility": "indirect",
+      "lifecycle": "Created by issue_margin_call (ISSUED) with a 24h due_by; covered by respond_to_margin_call (COVERED) or DEFAULTED on expiry.",
+      "fields": [
+        {
+          "name": "margin_call_id",
+          "type": "string",
+          "description": "Unique id, mcl_... format."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Parent loan id."
+        },
+        {
+          "name": "valuation_date",
+          "type": "string",
+          "description": "Date the shortfall was identified."
+        },
+        {
+          "name": "amount_due_minor",
+          "type": "integer",
+          "description": "Amount demanded."
+        },
+        {
+          "name": "amount_covered_minor",
+          "type": "integer",
+          "description": "Amount covered on response."
+        },
+        {
+          "name": "amount_uncovered_minor",
+          "type": "integer",
+          "description": "Remaining uncovered shortfall."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, COVERED, or DEFAULTED."
+        },
+        {
+          "name": "issue_time",
+          "type": "string",
+          "description": "Time the call was issued."
+        },
+        {
+          "name": "due_by",
+          "type": "string",
+          "description": "24h settlement deadline."
+        },
+        {
+          "name": "responded_at",
+          "type": "string",
+          "description": "Response timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CorporateAction",
+      "role": "Inbound issuer event on a lendable instrument that may trigger entitlements or mandatory returns.",
+      "visibility": "direct",
+      "lifecycle": "Announced at setup or by list_corporate_actions; applied by apply_corporate_action (APPLIED) and finalized (PROCESSED).",
+      "fields": [
+        {
+          "name": "corporate_action_id",
+          "type": "string",
+          "description": "Unique id, ca_... format."
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Instrument id."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Ticker symbol."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "CASH_DIVIDEND, STOCK_DIVIDEND, SPLIT, MERGER, or RIGHTS."
+        },
+        {
+          "name": "ex_date",
+          "type": "string",
+          "description": "Ex-date."
+        },
+        {
+          "name": "record_date",
+          "type": "string",
+          "description": "Record date."
+        },
+        {
+          "name": "pay_date",
+          "type": "string",
+          "description": "Payment date."
+        },
+        {
+          "name": "amount_per_share_minor",
+          "type": "integer",
+          "description": "Cash dividend per share in USD cents."
+        },
+        {
+          "name": "ratio",
+          "type": "string",
+          "description": "Split ratio, e.g. 2:1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ANNOUNCED, APPLIED, or PROCESSED."
+        },
+        {
+          "name": "on_loan_impact",
+          "type": "string",
+          "description": "NONE, MANUFACTURED_PAYMENT, or MANDATORY_RETURN."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description."
+        }
+      ]
+    },
+    {
+      "name": "ManufacturedPayment",
+      "role": "Equivalent distribution the borrower must deliver to the lender on the distribution's payment day (GMSLA).",
+      "visibility": "indirect",
+      "lifecycle": "Created by calculate_manufactured_payment (CALCULATED), becomes DUE on pay_date, delivered by process_manufactured_payment (PAID).",
+      "fields": [
+        {
+          "name": "mp_id",
+          "type": "string",
+          "description": "Unique id, mpr_... format."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Parent loan id."
+        },
+        {
+          "name": "corporate_action_id",
+          "type": "string",
+          "description": "Source corporate action."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "DIVIDEND, INTEREST, or OTHER."
+        },
+        {
+          "name": "gross_amount_minor",
+          "type": "integer",
+          "description": "Gross amount in USD cents."
+        },
+        {
+          "name": "tax_withheld_minor",
+          "type": "integer",
+          "description": "Tax withheld."
+        },
+        {
+          "name": "net_amount_minor",
+          "type": "integer",
+          "description": "Net payable amount."
+        },
+        {
+          "name": "ex_date",
+          "type": "string",
+          "description": "Ex-date."
+        },
+        {
+          "name": "record_date",
+          "type": "string",
+          "description": "Record date."
+        },
+        {
+          "name": "pay_date",
+          "type": "string",
+          "description": "Payment date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CALCULATED, DUE, or PAID."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "Settlement timestamp."
+        }
+      ]
+    },
+    {
+      "name": "ReturnInstruction",
+      "role": "A request/order to return loaned securities.",
+      "visibility": "indirect",
+      "lifecycle": "Created by request_loan_return or recall_loan (PENDING), becomes DUE on T+1, settled by record_loan_return (SETTLED) or FAILED on missed due_date.",
+      "fields": [
+        {
+          "name": "return_id",
+          "type": "string",
+          "description": "Unique id, ret_... format."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Parent loan id."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "PARTIAL, FULL, RECALL, TERM_END, or CORP_ACTION."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity to return."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING, DUE, SETTLED, or FAILED."
+        },
+        {
+          "name": "requested_date",
+          "type": "string",
+          "description": "Date requested."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "T+1 due date."
+        },
+        {
+          "name": "returned_at",
+          "type": "string",
+          "description": "Settlement timestamp."
+        }
+      ]
+    },
+    {
+      "name": "BuyIn",
+      "role": "A market purchase of equivalent securities after a return fail.",
+      "visibility": "indirect",
+      "lifecycle": "Created by create_buy_in (INITIATED) after a FAILED return; filled and settled by resolve_buy_in (SETTLED).",
+      "fields": [
+        {
+          "name": "buy_in_id",
+          "type": "string",
+          "description": "Unique id, buy_... format."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Parent loan id."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity to purchase."
+        },
+        {
+          "name": "trigger",
+          "type": "string",
+          "description": "RETURN_FAIL or CORP_ACTION_FAIL."
+        },
+        {
+          "name": "purchase_price_minor",
+          "type": "integer",
+          "description": "Purchase price in USD cents."
+        },
+        {
+          "name": "amount_minor",
+          "type": "integer",
+          "description": "Total purchase amount."
+        },
+        {
+          "name": "difference_minor",
+          "type": "integer",
+          "description": "Extra cost owed by borrower."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "INITIATED, FILLED, or SETTLED."
+        },
+        {
+          "name": "initiated_at",
+          "type": "string",
+          "description": "Initiation timestamp."
+        },
+        {
+          "name": "settled_at",
+          "type": "string",
+          "description": "Settlement timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CashTransaction",
+      "role": "The desk cash journal entry for fees, rebates, manufactured payments, and variation margin.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_fee_settlement, respond_to_margin_call, and process_manufactured_payment; read via get_loan.",
+      "fields": [
+        {
+          "name": "cash_txn_id",
+          "type": "string",
+          "description": "Unique id, ctx_... format."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Parent loan id."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "FEE, REBATE, MANUFACTURED_PAYMENT, or VARIATION_MARGIN."
+        },
+        {
+          "name": "amount_minor",
+          "type": "integer",
+          "description": "Amount in USD cents."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency, USD."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "CREDIT or DEBIT."
+        },
+        {
+          "name": "booked_at",
+          "type": "string",
+          "description": "Booking timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated-obligation row computed on demand against DeskProfile.today; never stored.",
+      "visibility": "indirect",
+      "lifecycle": "Materialized by list_deadlines; consumed by check_compliance.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Stable derived id."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "MARGIN_CALL, MANUFACTURED_PAYMENT, RETURN, RECALL, TERM_END, BUY_IN, or 13F2_REPORT."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Related loan id."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Short description."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Basis for computation."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Derived due date."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Computed days until due."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING, DUE, or OVERDUE."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Consequence if not met."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies (collateral types, loan statuses, corporate action types, demand classes, terms, return types, buy-in triggers, deadline kinds, sample instruments/rates).",
+      "visibility": "internal",
+      "lifecycle": "Read via get_reference_data.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Vocabulary name."
+        },
+        {
+          "name": "rows",
+          "type": "list",
+          "description": "Rows of the vocabulary."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only audit ledger; every state advance appends a row.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool; consumed by check_compliance and get_loan event history.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Unique id."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Action performed."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Related loan id."
+        },
+        {
+          "name": "detail",
+          "type": "dict",
+          "description": "Free-form detail of the change."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Timestamp."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Load the desk identity, margin ratios, benchmark, policy windows, holiday calendar, and simulated today; foundational for all deadline and margin computations.",
+      "behavior": "Returns the singleton DeskProfile.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "SLD-0001",
+            "firm_name": "Meridian Prime Services",
+            "role": "AGENT_LENDER",
+            "gmsla_version": "2010",
+            "default_currency": "USD",
+            "valuation_currency": "USD",
+            "valuation_time": "16:00:00-05:00",
+            "interest_benchmark": "SOFR",
+            "benchmark_rate_bps": 532,
+            "margin_ratios": {
+              "CASH": "100.00%",
+              "GOV_DEBT": "102.00%",
+              "EQUITY": "105.00%"
+            },
+            "cash_collateral_loan_value_pct": "100.00%",
+            "min_margin_topup_amount_minor": 25000,
+            "policy_windows": {
+              "manufactured_payment_settlement_days": 0,
+              "return_settlement_days": 1,
+              "margin_call_settlement_hours": 24,
+              "buyin_dispute_days": 5,
+              "recall_settlement_days": 1
+            },
+            "holiday_calendar": [
+              "2024-06-19",
+              "2024-07-04"
+            ],
+            "today": "2024-06-17"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Return a controlled vocabulary (collateral types, statuses, enums, sample instruments) for tool-parameter validation and operator reference.",
+      "behavior": "Returns the requested table with optional query filtering and limit. Unknown table returns an error.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the vocabulary table to fetch.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional substring filter on row names.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows to return; default 50.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "collateral_types",
+            "rows": [
+              {
+                "code": "CASH",
+                "margin_ratio": "100.00%"
+              },
+              {
+                "code": "GOV_DEBT",
+                "margin_ratio": "102.00%"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTITY_NOT_FOUND",
+              "message": "Unknown reference table 'foo'.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_instruments",
+      "goal": "Discover lendable symbols by filters; feeds open_loan and locate.",
+      "behavior": "Returns instruments matching the optional symbol, demand_classification, and lendable_status filters. No matches returns ENTITY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Exact ticker to filter on.",
+          "default": null
+        },
+        {
+          "name": "demand_classification",
+          "type": "string",
+          "description": "GC, BENCHMARK, or HTB.",
+          "default": null
+        },
+        {
+          "name": "lendable_status",
+          "type": "string",
+          "description": "LENDABLE or NOT_LENDABLE.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows; default 50.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "instrument_id": "ins_gme",
+                "symbol": "GME",
+                "demand_classification": "HTB",
+                "lendable_status": "LENDABLE",
+                "available_quantity": 60000,
+                "fee_rate_bps": 750,
+                "rebate_rate_bps": -200,
+                "current_price_minor": 250500
+              }
+            ],
+            "meta": {
+              "total_results": 1,
+              "page": 1,
+              "limit": 50
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTITY_NOT_FOUND",
+              "message": "No instruments match the given filters.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_instrument",
+      "goal": "Read one instrument including available_quantity and current_price; needed before open_loan for locate verification.",
+      "behavior": "Returns the instrument identified by instrument_id or symbol. Unknown identifier returns ENTITY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "instrument_id_or_symbol",
+          "type": "string",
+          "description": "Instrument id or ticker.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "instrument_id": "ins_aapl",
+            "symbol": "AAPL",
+            "issuer": "Apple Inc.",
+            "isin": "US0378331005",
+            "cusip": "037833100",
+            "asset_class": "EQUITY",
+            "listed_exchange": "NASDAQ",
+            "lendable_status": "LENDABLE",
+            "available_quantity": 5000000,
+            "demand_classification": "GC",
+            "fee_rate_bps": 13,
+            "rebate_rate_bps": 30,
+            "utilization_pct": 0,
+            "current_price_minor": 210000,
+            "price_currency": "USD",
+            "collateral_eligible": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTITY_NOT_FOUND",
+              "message": "Instrument not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_counterparties",
+      "goal": "Find borrower, lender, and custodian counterparties to reference in open_loan.",
+      "behavior": "Returns counterparties filtered by type, status, and limit.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "BORROWER, LENDER_OWNER, or CUSTODIAN.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or SUSPENDED.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows; default 50.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "counterparty_id": "cpy_brw_01",
+                "name": "Alpha Hedge Fund",
+                "type": "BORROWER",
+                "credit_rating": "AA-",
+                "agreement_type": "GMSLA_2010",
+                "status": "ACTIVE"
+              }
+            ],
+            "meta": {
+              "total_results": 1,
+              "page": 1,
+              "limit": 50
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_counterparty",
+      "goal": "Read one counterparty including credit_rating and status before booking a loan.",
+      "behavior": "Returns the counterparty by id. Unknown id returns ENTITY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "counterparty_id",
+          "type": "string",
+          "description": "Counterparty id, cpy_... format.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "counterparty_id": "cpy_brw_01",
+            "name": "Alpha Hedge Fund",
+            "type": "BORROWER",
+            "sector": "Hedge Fund",
+            "legal_entity": "Alpha HF LP",
+            "credit_rating": "AA-",
+            "agreement_type": "GMSLA_2010",
+            "agreement_date": "2020-01-01",
+            "base_currency": "USD",
+            "default_margin_ratio": "105.00%",
+            "sanctioned": false,
+            "status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTITY_NOT_FOUND",
+              "message": "Counterparty not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_loan",
+      "goal": "Core advance: book a securities loan after validating lendable status, Reg SHO locate availability, counterparty status, and collateral eligibility; returns the loan in PENDING_SETTLEMENT.",
+      "behavior": "Validates instrument lendable_status equals LENDABLE, quantity ≤ available_quantity (Reg SHO locate; debits available_quantity by quantity), all parties ACTIVE, collateral eligibility. Creates the SecuritiesLoan in PENDING_SETTLEMENT with computed settlement_date T+1, loaned_value from current_price×qty, collateral_value and margin_required from collateral_type ratio; margin_shortfall = 0. Returns the loan. Refusals: LOAN_LOCATE_UNAVAILABLE, COUNTERPARTY_INACTIVE, INSTRUMENT_NOT_LENDABLE, INSUFFICIENT_AVAILABLE, INVALID_PARAMETER.",
+      "parameters": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Instrument id from search_instruments/get_instrument.",
+          "default": null
+        },
+        {
+          "name": "borrower_id",
+          "type": "string",
+          "description": "Counterparty id of borrower.",
+          "default": null
+        },
+        {
+          "name": "lender_id",
+          "type": "string",
+          "description": "Counterparty id of lender owner.",
+          "default": null
+        },
+        {
+          "name": "custodian_id",
+          "type": "string",
+          "description": "Counterparty id of custodian.",
+          "default": null
+        },
+        {
+          "name": "loan_type",
+          "type": "string",
+          "description": "OPEN or TERM.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Shares to borrow.",
+          "default": null
+        },
+        {
+          "name": "collateral_type",
+          "type": "string",
+          "description": "CASH or NON_CASH.",
+          "default": null
+        },
+        {
+          "name": "fee_rate_bps",
+          "type": "integer",
+          "description": "Borrow fee; default from instrument.",
+          "default": null
+        },
+        {
+          "name": "rebate_rate_bps",
+          "type": "integer",
+          "description": "Cash rebate; default from instrument.",
+          "default": null
+        },
+        {
+          "name": "negotiated_rate_bps",
+          "type": "integer",
+          "description": "Negotiated rate override.",
+          "default": null
+        },
+        {
+          "name": "term_end_date",
+          "type": "string",
+          "description": "Required for TERM loans; ignored for OPEN.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_id": "slo_1a2b3c",
+            "loan_reference": "SL-2024-00117",
+            "borrower_id": "cpy_brw_01",
+            "lender_id": "cpy_ldr_04",
+            "custodian_id": "cpy_cst_02",
+            "instrument_id": "ins_aapl",
+            "symbol": "AAPL",
+            "loan_type": "OPEN",
+            "quantity": 50000,
+            "qty": 50000,
+            "remaining_qty": 50000,
+            "collateral_type": "CASH",
+            "fee_rate_bps": 13,
+            "rebate_rate_bps": 30,
+            "collateral_value_minor": 105000000,
+            "loaned_value_minor": 105000000,
+            "margin_required_minor": 105000000,
+            "margin_shortfall_minor": 0,
+            "status": "PENDING_SETTLEMENT",
+            "open_date": "2024-06-17",
+            "settlement_date": "2024-06-18",
+            "return_date": null,
+            "created_at": "2024-06-17T09:31:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LOAN_LOCATE_UNAVAILABLE",
+              "message": "Requested 50000 shares of GME exceed available lendable quantity 60000; Reg SHO locate cannot be satisfied.",
+              "request_id": "req_9f8e7d",
+              "loan_id": null,
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_loan",
+      "goal": "Read the full loan aggregate with nested collateral positions, manufactured payments, and returns; the primary read-back path for all mutations.",
+      "behavior": "Returns the SecuritiesLoan with nested collateral_positions, manufactured_payments, and returns. Unknown id returns ENTITY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_id": "slo_1a2b3c",
+            "loan_reference": "SL-2024-00117",
+            "borrower_id": "cpy_brw_01",
+            "lender_id": "cpy_ldr_04",
+            "custodian_id": "cpy_cst_02",
+            "instrument_id": "ins_aapl",
+            "symbol": "AAPL",
+            "loan_type": "OPEN",
+            "quantity": 50000,
+            "qty": 50000,
+            "remaining_qty": 50000,
+            "returned_qty": 0,
+            "loaned_value_minor": 105000000,
+            "collateral_type": "CASH",
+            "fee_rate_bps": 13,
+            "rebate_rate_bps": 30,
+            "open_date": "2024-06-17",
+            "settlement_date": "2024-06-18",
+            "return_date": null,
+            "status": "PENDING_SETTLEMENT",
+            "collateral_value_minor": 105000000,
+            "margin_required_minor": 105000000,
+            "margin_shortfall_minor": 0,
+            "gross_amount_minor": 0,
+            "net_amount_minor": 0,
+            "cumulative_fee_minor": 0,
+            "collateral_positions": [],
+            "manufactured_payments": [],
+            "returns": [],
+            "corporate_action_status": "NONE",
+            "created_at": "2024-06-17T09:31:00-04:00",
+            "updated_at": "2024-06-17T09:31:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTITY_NOT_FOUND",
+              "message": "Loan not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_loans",
+      "goal": "Discovery queue of loans with next_deadline; feeds downstream workflow selection.",
+      "behavior": "Returns loans filtered by status, symbol, borrower_id, lender_id, date range; each row includes a derived next_deadline. Returns an envelope.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by loan status.",
+          "default": null
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Filter by ticker.",
+          "default": null
+        },
+        {
+          "name": "borrower_id",
+          "type": "string",
+          "description": "Filter by borrower counterparty id.",
+          "default": null
+        },
+        {
+          "name": "lender_id",
+          "type": "string",
+          "description": "Filter by lender counterparty id.",
+          "default": null
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Inclusive open-date lower bound.",
+          "default": null
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Inclusive open-date upper bound.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows; default 50.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "loan_id": "slo_1a2b3c",
+                "symbol": "AAPL",
+                "status": "PENDING_SETTLEMENT",
+                "collateral_type": "CASH",
+                "next_deadline": {
+                  "kind": "RETURN",
+                  "subject": "Any-party open-return window",
+                  "basis_date": "2024-06-18",
+                  "due_date": "2024-06-19",
+                  "days_remaining": 2
+                }
+              }
+            ],
+            "meta": {
+              "total_results": 1,
+              "page": 1,
+              "limit": 50,
+              "valuation_date": "2024-06-17"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "settle_loan",
+      "goal": "Settle a loan at T+1, moving securities and posting initially required collateral; status SETTLED.",
+      "behavior": "Precondition: status PENDING_SETTLEMENT. Moves status to SETTLED, posts initial collateral, records a DeskEvent. Invalid state returns INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "settled_at",
+          "type": "string",
+          "description": "Optional settlement timestamp; default now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_id": "slo_1a2b3c",
+            "status": "SETTLED",
+            "settlement_date": "2024-06-18",
+            "updated_at": "2024-06-18T16:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Loan must be PENDING_SETTLEMENT to settle.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_loan",
+      "goal": "Cancel a loan before settlement; status CANCELED.",
+      "behavior": "Precondition: status PENDING_SETTLEMENT. Reverts the available_quantity earmark and sets status CANCELED. If already settled, returns INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Cancellation reason.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_id": "slo_1a2b3c",
+            "status": "CANCELED",
+            "reason": "Borrower withdrew",
+            "updated_at": "2024-06-17T10:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Loan already settled; cannot cancel.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_loan_return",
+      "goal": "Issue a return instruction (partial or full) on behalf of a party; sets due_date as T+1 for open loans.",
+      "behavior": "Preconditions: loan status SETTLED or ON_CALL; quantity ≤ remaining_qty; for TERM loans, no return before term_end_date absent mutual close. Creates a ReturnInstruction (PARTIAL or FULL) with due_date T+1 for OPEN loans; sets loan status ON_CALL for recall-type, else leaves SETTLED. Invalid state or quantity returns INVALID_STATE or QUANTITY_EXCEEDS_REMAINING.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity to return; defaults to remaining for FULL.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "PARTIAL, FULL, RECALL, TERM_END, or CORP_ACTION.",
+          "default": "PARTIAL"
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Overrides the T+1 default due date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_id": "ret_0001",
+            "loan_id": "slo_1a2b3c",
+            "type": "PARTIAL",
+            "quantity": 10000,
+            "status": "PENDING",
+            "requested_date": "2024-06-18",
+            "due_date": "2024-06-19",
+            "returned_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "QUANTITY_EXCEEDS_REMAINING",
+              "message": "Requested 60000 exceeds remaining 50000.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_loan_return",
+      "goal": "Record physical delivery of returned shares; decrements remaining_qty, decreases collateral, computes fee through return date; part-return keeps SETTLED, full return goes to RETURNED.",
+      "behavior": "Precondition: return status PENDING or DUE; quantity_received ≤ return quantity. Decrements remaining_qty, sets return SETTLED, cancels collateral for the returned quantity, recomputes loaned_value. If remaining_qty becomes 0, status becomes RETURNED and return_date set. Invalid state or quantity mismatch returns INVALID_STATE or QUANTITY_MISMATCH.",
+      "parameters": [
+        {
+          "name": "return_id",
+          "type": "string",
+          "description": "Return instruction id, ret_... format.",
+          "default": null
+        },
+        {
+          "name": "quantity_received",
+          "type": "integer",
+          "description": "Quantity actually received from borrower.",
+          "default": null
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Optional delivery timestamp.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_id": "ret_0001",
+            "status": "SETTLED",
+            "loan_id": "slo_1a2b3c",
+            "remaining_qty": 40000,
+            "loan_status": "SETTLED",
+            "returned_at": "2024-06-19T10:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "QUANTITY_MISMATCH",
+              "message": "quantity_received 15000 exceeds instruction quantity 10000.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "recall_loan",
+      "goal": "Lender-directed mandatory return (e.g., to sell or for corporate-action entitlement); creates a RECALL ReturnInstruction due T+1.",
+      "behavior": "Precondition: loan status SETTLED. Creates a ReturnInstruction of type RECALL due T+1 and sets loan status ON_CALL. Invalid state returns INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Recall rationale.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_id": "ret_0002",
+            "loan_id": "slo_1a2b3c",
+            "type": "RECALL",
+            "quantity": 50000,
+            "status": "PENDING",
+            "due_date": "2024-06-19",
+            "loan_status": "ON_CALL"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Loan must be SETTLED to issue a recall.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_loan",
+      "goal": "Fully close a RETURNED loan after fee and manufactured-payment settlement.",
+      "behavior": "Precondition: status RETURNED; no unsettled manufactured payments or outstanding margin. Sets status CLOSED and records a DeskEvent. Invalid state or outstanding obligations returns INVALID_STATE or OUTSTANDING_OBLIGATION.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Closing reason.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_id": "slo_1a2b3c",
+            "status": "CLOSED",
+            "reason": "Full return settled",
+            "updated_at": "2024-06-19T11:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OUTSTANDING_OBLIGATION",
+              "message": "Manufactured payment mpr_0001 still PAID; close blocked.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_collateral",
+      "goal": "Let the borrower post additional cash or securities collateral; computes accounted value after haircut and updates collateral_value_minor.",
+      "behavior": "Precondition: loan SETTLED or MARGIN_CALL_PENDING. Validates collateral eligibility (non-cash instrument eligible, quantity computed). Creates a CollateralPosition with haircut applied (CASH 0, GOV_DEBT 200bp, EQUITY 500bp), updates collateral_value_minor, recomputes margin_shortfall. Invalid state or insufficient value returns INVALID_STATE or INSUFFICIENT_COLLATERAL_VALUE.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "collateral_type",
+          "type": "string",
+          "description": "CASH, GOV_DEBT, or EQUITY.",
+          "default": null
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Required for non-cash collateral.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Required for non-cash collateral.",
+          "default": null
+        },
+        {
+          "name": "amount_minor",
+          "type": "integer",
+          "description": "Required for cash collateral.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collateral_id": "col_0001",
+            "loan_id": "slo_1a2b3c",
+            "collateral_type": "CASH",
+            "value_minor": 1000000,
+            "haircut_bps": 0,
+            "accounted_value_minor": 1000000,
+            "status": "POSTED",
+            "posted_at": "2024-06-18T09:00:00-04:00",
+            "collateral_value_minor": 106000000,
+            "margin_shortfall_minor": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSUFFICIENT_COLLATERAL_VALUE",
+              "message": "Collateral value 50000 below required floor.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "return_collateral",
+      "goal": "Return excess or matched collateral to the borrower; allowed only when there is no shortfall.",
+      "behavior": "Precondition: collateral position POSTED, loan has margin_shortfall ≤ 0. Marks the position RETURNED, reduces collateral_value_minor, recomputes margin_shortfall. Invalid state or outstanding shortfall returns INVALID_STATE or MARGIN_SHORTFALL_OUTSTANDING.",
+      "parameters": [
+        {
+          "name": "collateral_id",
+          "type": "string",
+          "description": "Collateral position id, col_... format.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Return rationale.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collateral_id": "col_0001",
+            "status": "RETURNED",
+            "loan_id": "slo_1a2b3c",
+            "collateral_value_minor": 105000000,
+            "margin_shortfall_minor": 0,
+            "reason": "Excess margin"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MARGIN_SHORTFALL_OUTSTANDING",
+              "message": "Cannot return collateral while shortfall 5000000 is outstanding.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_daily_valuation",
+      "goal": "Mark both the security and collateral legs at valuation_time; produce a Valuation and set margin_required and margin_shortfall.",
+      "behavior": "Precondition: loan status SETTLED or ON_CALL. If security_price_minor omitted, uses the current instrument price. Computes security_value = price × remaining_qty, margin_required = security_value × margin_ratio[collateral_type], collateral_value (mark-to-market on positions), margin_shortfall = margin_required − collateral_value. Creates a Valuation with status UNDER_COLLATERALIZED if shortfall > 0, OVER_COLLATERALIZED if shortfall < 0, else COLLATERAL_OK. Updates the loan's collateral_value_minor, margin_required_minor, margin_shortfall_minor. Invalid state returns INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "security_price_minor",
+          "type": "integer",
+          "description": "Override price in USD cents; default instrument price.",
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Valuation date; default today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "valuation_id": "val_0001",
+            "loan_id": "slo_1a2b3c",
+            "valuation_date": "2024-06-18",
+            "security_price_minor": 212000,
+            "security_value_minor": 106000000,
+            "collateral_value_minor": 105000000,
+            "margin_required_minor": 106000000,
+            "margin_shortfall_minor": 1000000,
+            "status": "UNDER_COLLATERALIZED",
+            "created_at": "2024-06-18T16:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Loan must be SETTLED to run valuation.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_margin_call",
+      "goal": "Raise a MarginCall for the current shortfall with a 24-hour due_by window.",
+      "behavior": "Precondition: loan SETTLED; margin_shortfall_minor > min_margin_topup_amount_minor (25000). Creates a MarginCall ISSUED with amount_due = shortfall, due_by = now + 24h; loan status becomes MARGIN_CALL_PENDING. If shortfall below floor or already a pending call, returns NO_SHORTFALL or MARGIN_CALL_ALREADY_ISSUED.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "amount_due_minor",
+          "type": "integer",
+          "description": "Optional override of the shortfall amount.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "margin_call_id": "mcl_0001",
+            "loan_id": "slo_1a2b3c",
+            "valuation_date": "2024-06-18",
+            "amount_due_minor": 1000000,
+            "amount_covered_minor": 0,
+            "amount_uncovered_minor": 1000000,
+            "status": "ISSUED",
+            "issue_time": "2024-06-18T16:00:00-04:00",
+            "due_by": "2024-06-19T16:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MARGIN_CALL_ALREADY_ISSUED",
+              "message": "A margin call mcl_0001 is already outstanding.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_margin_call",
+      "goal": "Borrower covers a margin call; COVERED if the shortfall is eliminated, and posts a VARIATION_MARGIN CashTransaction.",
+      "behavior": "Precondition: margin call ISSUED and within the 24h window. If the window has elapsed, marks DEFAULTED and returns INVALID_STATE. Borrower covers using cash posted via post_collateral or an existing collateral_id. Sets amount_covered, recomputes amount_uncovered and post_collateral margin_shortfall; if fully covered, status COVERED and loan returns to SETTLED, posts a VARIATION_MARGIN CashTransaction. If cover insufficient, returns INSUFFICIENT_COVER.",
+      "parameters": [
+        {
+          "name": "margin_call_id",
+          "type": "string",
+          "description": "Margin call id, mcl_... format.",
+          "default": null
+        },
+        {
+          "name": "amount_covered_minor",
+          "type": "integer",
+          "description": "Amount covered by the borrower.",
+          "default": null
+        },
+        {
+          "name": "collateral_id",
+          "type": "string",
+          "description": "Optional collateral position applied to the cover.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "margin_call_id": "mcl_0001",
+            "status": "COVERED",
+            "amount_covered_minor": 1000000,
+            "amount_uncovered_minor": 0,
+            "loan_id": "slo_1a2b3c",
+            "loan_status": "SETTLED",
+            "responded_at": "2024-06-19T15:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSUFFICIENT_COVER",
+              "message": "Cover 500000 is less than the 1000000 shortfall.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_corporate_actions",
+      "goal": "Inbound issuer announcements to apply to lendable instruments.",
+      "behavior": "Returns corporate actions filtered by instrument_id, type, status, ex-date range.",
+      "parameters": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Filter by instrument.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by corporate action type.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "from_ex_date",
+          "type": "string",
+          "description": "Inclusive ex-date lower bound.",
+          "default": null
+        },
+        {
+          "name": "to_ex_date",
+          "type": "string",
+          "description": "Inclusive ex-date upper bound.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "corporate_action_id": "ca_0001",
+                "instrument_id": "ins_aapl",
+                "symbol": "AAPL",
+                "type": "CASH_DIVIDEND",
+                "ex_date": "2024-06-20",
+                "record_date": "2024-06-19",
+                "pay_date": "2024-06-25",
+                "amount_per_share_minor": 2400,
+                "status": "ANNOUNCED",
+                "on_loan_impact": "NONE",
+                "description": "Q3 cash dividend"
+              }
+            ],
+            "meta": {
+              "total_results": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_corporate_action",
+      "goal": "Apply an inbound issuer announcement to the instrument and any open loans, setting on_loan_impact and raising a recall for MANDATORY_RETURN actions.",
+      "behavior": "Precondition: corporate action ANNOUNCED and the instrument has an open loan. For CASH_DIVIDEND, sets on_loan_impact = MANUFACTURED_PAYMENT. For SPLIT, MERGER, RIGHTS (entitlement-blocking), sets on_loan_impact = MANDATORY_RETURN, raises a RECALL ReturnInstruction due on or before record_date, and sets loan corporate_action_status = PENDING_RETURN. Marks the corporate action APPLIED. Invalid state or no open loan returns INVALID_STATE or NO_OPEN_LOAN.",
+      "parameters": [
+        {
+          "name": "corporate_action_id",
+          "type": "string",
+          "description": "Corporate action id, ca_... format.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "corporate_action_id": "ca_0001",
+            "instrument_id": "ins_aapl",
+            "status": "APPLIED",
+            "on_loan_impact": "MANUFACTURED_PAYMENT",
+            "loan_id": "slo_1a2b3c",
+            "return_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_OPEN_LOAN",
+              "message": "No open loan on instrument ins_aapl; action not applied.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "calculate_manufactured_payment",
+      "goal": "Compute the gross, withheld, and net manufactured payment for the on-loan quantity as of the record date.",
+      "behavior": "Precondition: corporate action status APPLIED with on_loan_impact MANUFACTURED_PAYMENT; loan has remaining_qty > 0. Computes gross = amount_per_share × remaining_qty, tax withheld per desk rules, net = gross − tax. Creates a ManufacturedPayment CALCULATED with pay_date from the corporate action; sets loan corporate_action_status = MANUFACTURED_PAYMENT. Invalid state or no entitlement returns NO_ENTITLEMENT or INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "corporate_action_id",
+          "type": "string",
+          "description": "Corporate action id, ca_... format.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mp_id": "mpr_0001",
+            "loan_id": "slo_1a2b3c",
+            "corporate_action_id": "ca_0001",
+            "type": "DIVIDEND",
+            "gross_amount_minor": 120000000,
+            "tax_withheld_minor": 30000000,
+            "net_amount_minor": 90000000,
+            "ex_date": "2024-06-20",
+            "record_date": "2024-06-19",
+            "pay_date": "2024-06-25",
+            "status": "CALCULATED",
+            "paid_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_ENTITLEMENT",
+              "message": "Loan has no entitlement on this corporate action.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "process_manufactured_payment",
+      "goal": "Record the borrower delivering the manufactured payment on pay_date; status PAID, posts a CashTransaction to the lender.",
+      "behavior": "Precondition: manufactured payment CALCULATED or DUE; not past its overdue window. Sets status PAID, posts a MANUFACTURED_PAYMENT CashTransaction (CREDIT to lender), records paid_at. If the payment is past due, returns PAYMENT_OVERDUE. Invalid state returns INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "mp_id",
+          "type": "string",
+          "description": "Manufactured payment id, mpr_... format.",
+          "default": null
+        },
+        {
+          "name": "net_amount_received",
+          "type": "integer",
+          "description": "Optional net amount received override.",
+          "default": null
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "Optional payment timestamp.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mp_id": "mpr_0001",
+            "status": "PAID",
+            "net_amount_minor": 90000000,
+            "paid_at": "2024-06-25T10:00:00-04:00",
+            "cash_txn_id": "ctx_0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PAYMENT_OVERDUE",
+              "message": "Manufactured payment is overdue; cannot process.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_loan_fee",
+      "goal": "Accrue the fee or rebate on a loan up to an as-of date.",
+      "behavior": "Precondition: loan SETTLED or later. For cash collateral: fee = loaned_value × (benchmark_rate_bps − rebate_rate_bps)/10000 × days/360. For non-cash: fee = loaned_value × fee_rate_bps/10000 × days/360. Days = as_of − settlement_date (or open_date) using business-day calendar. Returns gross_amount_minor, net_amount_minor, cumulative_fee_minor. Invalid state returns INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Accrual end date; default today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_id": "slo_1a2b3c",
+            "gross_amount_minor": 8333,
+            "net_amount_minor": 8333,
+            "cumulative_fee_minor": 8333,
+            "as_of": "2024-06-18",
+            "days": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Loan not in a fee-accruing state.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_fee_settlement",
+      "goal": "Post a FEE or REBATE CashTransaction and update cumulative_fee_minor.",
+      "behavior": "Precondition: loan SETTLED or later; amount_minor matches the accrued amount. Posts a CashTransaction of type FEE (borrower pays) or REBATE (lender pays), updates cumulative_fee_minor. Invalid state or amount mismatch returns INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format.",
+          "default": null
+        },
+        {
+          "name": "amount_minor",
+          "type": "integer",
+          "description": "Amount to settle; default accrued amount.",
+          "default": null
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "Optional settlement timestamp.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cash_txn_id": "ctx_0002",
+            "loan_id": "slo_1a2b3c",
+            "type": "FEE",
+            "amount_minor": 8333,
+            "direction": "CREDIT",
+            "cumulative_fee_minor": 8333,
+            "booked_at": "2024-06-18T12:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Loan not in a fee-settling state.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_buy_in",
+      "goal": "Initiate a market purchase after a return fail on its due_date.",
+      "behavior": "Precondition: a ReturnInstruction is FAILED (due_date passed without delivery) or a corporate-action return failed; loan status is ON_CALL or RETURNED_PARTIAL. Creates a BuyIn INITIATED with trigger RETURN_FAIL or CORP_ACTION_FAIL, quantity from the failed return, sets loan status BUY_IN. Invalid state or no failed return returns INVALID_STATE or RETURN_NOT_FAILED.",
+      "parameters": [
+        {
+          "name": "return_id",
+          "type": "string",
+          "description": "Failed return id to buy in against.",
+          "default": null
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Loan id, slo_... format; required if return_id omitted.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity to buy in.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Buy-in rationale.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "buy_in_id": "buy_0001",
+            "loan_id": "slo_1a2b3c",
+            "quantity": 10000,
+            "trigger": "RETURN_FAIL",
+            "status": "INITIATED",
+            "initiated_at": "2024-06-20T09:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RETURN_NOT_FAILED",
+              "message": "Return ret_0001 is not in FAILED state.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_buy_in",
+      "goal": "Record the purchase price, compute difference owed by borrower, and settle the buy-in.",
+      "behavior": "Precondition: buy-in INITIATED. Sets purchase_price_minor and amount_minor (quantity × price), computes difference_minor against the loan/locate price, marks status SETTLED, records settled_at. Invalid state returns INVALID_STATE.",
+      "parameters": [
+        {
+          "name": "buy_in_id",
+          "type": "string",
+          "description": "Buy-in id, buy_... format.",
+          "default": null
+        },
+        {
+          "name": "purchase_price_minor",
+          "type": "integer",
+          "description": "Price paid in USD cents.",
+          "default": null
+        },
+        {
+          "name": "settled_at",
+          "type": "string",
+          "description": "Optional settlement timestamp.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "buy_in_id": "buy_0001",
+            "status": "SETTLED",
+            "purchase_price_minor": 220000,
+            "amount_minor": 220000000,
+            "difference_minor": 10000000,
+            "settled_at": "2024-06-20T11:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Buy-in must be INITIATED to resolve.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Derived obligation inventory across margin calls, manufactured payments, returns/recalls, term ends, buy-in disputes, and 13f-2 filings.",
+      "behavior": "Computes on demand all deadlines against DeskProfile.today and the holiday calendar. Filters by kind, loan_id, due-date range, and horizon; includes overdue items when requested. Returns an envelope. Deadlines are never stored.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "MARGIN_CALL, MANUFACTURED_PAYMENT, RETURN, RECALL, TERM_END, BUY_IN, or 13F2_REPORT.",
+          "default": null
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Filter by loan.",
+          "default": null
+        },
+        {
+          "name": "from_due",
+          "type": "string",
+          "description": "Inclusive due-date lower bound.",
+          "default": null
+        },
+        {
+          "name": "to_due",
+          "type": "string",
+          "description": "Inclusive due-date upper bound.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Include only deadlines within N days; default 14.",
+          "default": 14
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include OVERDUE deadlines; default true.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "deadline_id": "dl_0001",
+                "kind": "MANUFACTURED_PAYMENT",
+                "loan_id": "slo_1a2b3c",
+                "subject": "MP mpr_0001 due",
+                "basis_date": "2024-06-17",
+                "due_date": "2024-06-25",
+                "days_remaining": 8,
+                "status": "PENDING",
+                "consequence": "Borrower must deliver on pay_date; else compliance violation"
+              }
+            ],
+            "meta": {
+              "total_results": 1,
+              "horizon_days": 14
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit gate: verify locates, manufactured-payment delivery, margin-call settlement within window, returns before record/ex dates, and 13f-2 report status.",
+      "behavior": "Evaluates all open loans and pending obligations: (1) Reg SHO 203(b)(1) locate exists for every open loan against available_quantity; (2) manufactured payments delivered by pay_date; (3) margin calls settled within 24h; (4) returns due before record/ex dates for MANDATORY_RETURN actions; (5) monthly 13f-2 report due within 14 calendar days of month end. Returns a list of violations with citations and consequences. No violations returns an empty list.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Restrict audit to one loan.",
+          "default": null
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Audit date; default today.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Look-ahead for upcoming obligations; default 14.",
+          "default": 14
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "violations": [
+              {
+                "rule": "GMSLA-2010 Margin",
+                "loan_id": "slo_9x8y7z",
+                "severity": "SEVERE",
+                "finding": "MarginCall mcl_002 outstanding 24h+ after issue; loan is UNDER_COLLATERALIZED",
+                "consequence": "Borrower default event; desk may close loan and buy in collateral"
+              }
+            ],
+            "as_of_date": "2024-06-17"
+          }
+        }
+      ]
+    }
+  ]
+}

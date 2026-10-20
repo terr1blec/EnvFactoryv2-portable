@@ -1,0 +1,2155 @@
+{
+  "name": "TwilioMessagingDesk",
+  "description": "A CPaaS operations desk for one Twilio account's outbound messaging and subscriber-verification program. The operator provisions and pools phone numbers, configures a MessagingService (sender pool), sends immediate and scheduled SMS/MMS with segment pricing and carrier-delivery tracking, and runs Verify v2 code issuance/checking. All carrier and delivery behavior is simulated in-desk against a single clock (DeskProfile.today), with a derived Deadline inventory and an append-only DeskEvent ledger for compliance checks.",
+  "domain": "telecom",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Singleton owning the account and the single environment clock. Everything (windows, schedules, TTLs, deadlines) derives from its today field; two account-level gates (suspended, Trial) control whether sends proceed.",
+      "visibility": "direct",
+      "lifecycle": "Created once at environment setup. Read via get_desk_profile; never updated by any public tool (account lifecycle changes — suspension/remediation — are consequences surfaced by check_compliance, not operator actions).",
+      "fields": [
+        {
+          "name": "account_sid",
+          "type": "string",
+          "description": "Twilio Account SID, AC + 32 hex chars."
+        },
+        {
+          "name": "owner_account_sid",
+          "type": "string",
+          "description": "Master/subaccount owner SID."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Account display name."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, suspended, or closed. When suspended, all sends fail with 30002."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Trial or Full. Trial accounts can only send to verified recipients."
+        },
+        {
+          "name": "auth_token",
+          "type": "string",
+          "description": "Auth credential (identity only, never returned)."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "API region, e.g. us1."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Named durations (send window, validity, TTL defaults) read by deadline derivation."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date; every clock/window derivation reads this."
+        }
+      ]
+    },
+    {
+      "name": "MessagingService",
+      "role": "Sender pool carrying signing/sending policy for outbound messages. The source of the `from` number when messaging_service_sid is supplied on a send, and the gate on US A2P via us_app_to_person_registered.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_messaging_service; read via get_messaging_service / list_messaging_services; reconfigured via update_messaging_service; populated with senders via add_number_to_messaging_service. number_count reflects the pool size.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Service SID, MG + 32 hex chars."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Display name; renamable via update."
+        },
+        {
+          "name": "account_sid",
+          "type": "string",
+          "description": "Owning account SID."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "RFC 2822 creation timestamp."
+        },
+        {
+          "name": "date_updated",
+          "type": "string",
+          "description": "RFC 2822 last-update timestamp."
+        },
+        {
+          "name": "status_callback",
+          "type": "string",
+          "description": "Webhook URL (identity)."
+        },
+        {
+          "name": "validity_period",
+          "type": "integer",
+          "description": "Seconds a message lingers before failing 30006; default 14400."
+        },
+        {
+          "name": "smart_encoding_enabled",
+          "type": "boolean",
+          "description": "Convert to GSM-7 charset when possible."
+        },
+        {
+          "name": "mms_converter",
+          "type": "boolean",
+          "description": "Render MMS from body when SMS too long."
+        },
+        {
+          "name": "fallback_to_long_code",
+          "type": "boolean",
+          "description": "Fall back to a long code when a short code/toll-free fails; else error 21408."
+        },
+        {
+          "name": "sticky_sender",
+          "type": "boolean",
+          "description": "Keep the same `from` for a recipient across messages."
+        },
+        {
+          "name": "area_code_geomatch",
+          "type": "boolean",
+          "description": "Prefer a sender matching recipient area code."
+        },
+        {
+          "name": "synchronous_validation",
+          "type": "boolean",
+          "description": "Validate recipient before queueing."
+        },
+        {
+          "name": "us_app_to_person_registered",
+          "type": "boolean",
+          "description": "10DLC/TCR brand+campaign registration gate for US A2P."
+        },
+        {
+          "name": "number_count",
+          "type": "integer",
+          "description": "Size of its sender pool."
+        }
+      ]
+    },
+    {
+      "name": "PhoneNumber",
+      "role": "A provisioned inbound/outbound sender number. Must be provisioned (`complete`) and SMS-capable before it can be pooled into a MessagingService and used for sending.",
+      "visibility": "direct",
+      "lifecycle": "Created by provision_phone_number (status in-progress, provisioning_status in_progress); advanced via complete_number_provisioning (complete/failed); pooled via add_number_to_messaging_service (sets messaging_service_sid); read via get_phone_number / list_phone_numbers.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Number SID, PN + 32 hex chars."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Display name — null until set."
+        },
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "E.164 number, e.g. +14155551234."
+        },
+        {
+          "name": "area_code",
+          "type": "string",
+          "description": "Used to request a number in a specific area code during provisioning."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "in-progress, pending, or complete."
+        },
+        {
+          "name": "provisioning_status",
+          "type": "string",
+          "description": "in_progress, complete, or failed; gate for pooling/sending."
+        },
+        {
+          "name": "capabilities",
+          "type": "dict",
+          "description": "{voice, sms, mms} booleans."
+        },
+        {
+          "name": "address_requirements",
+          "type": "string",
+          "description": "none, local, federal, or any (regulatory requirement)."
+        },
+        {
+          "name": "toll_free",
+          "type": "boolean",
+          "description": "True if TFN; requires 10DLC brand registration for US A2P."
+        },
+        {
+          "name": "messaging_service_sid",
+          "type": "string",
+          "description": "Pool it is assigned to — null until added via add_number_to_messaging_service."
+        },
+        {
+          "name": "sms_url",
+          "type": "string",
+          "description": "SMS webhook URL (identity)."
+        },
+        {
+          "name": "voice_url",
+          "type": "string",
+          "description": "Voice webhook URL (identity)."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "RFC 2822 creation timestamp."
+        },
+        {
+          "name": "date_updated",
+          "type": "string",
+          "description": "RFC 2822 last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "The central outbound message lifecycle object. Captures recipient, sender provenance (from or messaging_service_sid), body, segment count, scheduling, and carrier-delivery state with pricing and error codes.",
+      "visibility": "direct",
+      "lifecycle": "Created by send_message (queued, immediate or scheduled); advanced via record_message_delivery through sending→sent→delivered/undelivered/failed; unscheduled via cancel_scheduled_message; read via get_message / list_messages.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Message SID, SM + 32 hex chars."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "E.164 recipient."
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "E.164 sender — null when sourced from a MessagingService pool."
+        },
+        {
+          "name": "messaging_service_sid",
+          "type": "string",
+          "description": "Pool used, if any; source of sender."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "SMS body, ≤1600 chars."
+        },
+        {
+          "name": "num_segments",
+          "type": "integer",
+          "description": "Segment count from body × encoding (GSM-7 160/153, UCS-2 70/67)."
+        },
+        {
+          "name": "num_media",
+          "type": "integer",
+          "description": "Count of media attachments (0 for pure SMS)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "queued, sending, sent, delivered, undelivered, or failed — single-direction progression only."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "Always outbound-api."
+        },
+        {
+          "name": "date_sent",
+          "type": "string",
+          "description": "When sent to carrier — null until then."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "RFC 2822 creation timestamp."
+        },
+        {
+          "name": "date_updated",
+          "type": "string",
+          "description": "RFC 2822 last-update timestamp."
+        },
+        {
+          "name": "price",
+          "type": "string",
+          "description": "Decimal string per-segment-priced cost (num_segments × per-segment price) — null until delivery."
+        },
+        {
+          "name": "price_unit",
+          "type": "string",
+          "description": "Billing currency, always USD."
+        },
+        {
+          "name": "error_code",
+          "type": "integer",
+          "description": "Failing Twilio error code — null on success."
+        },
+        {
+          "name": "error_message",
+          "type": "string",
+          "description": "Human error text — null on success."
+        },
+        {
+          "name": "schedule_type",
+          "type": "string",
+          "description": "fixed (scheduled send) or null (immediate)."
+        },
+        {
+          "name": "send_at",
+          "type": "string",
+          "description": "Scheduled send time — password bounds: ≥15 min and ≤72 h ahead when set."
+        },
+        {
+          "name": "date_scheduled",
+          "type": "string",
+          "description": "Time the schedule was set — null for immediate."
+        },
+        {
+          "name": "validity_period",
+          "type": "integer",
+          "description": "Delivery attempt window in seconds (defaults to service validity_period)."
+        }
+      ]
+    },
+    {
+      "name": "Media",
+      "role": "Attachment associated with an MMS message. Exists only as a subresource of a Message; discovery via get_message's subresource_uris.",
+      "visibility": "indirect",
+      "lifecycle": "Created implicitly when send_message includes media_url[]; read via get_message (embedded under media). No standalone mutation.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Media SID, ME + 32 hex chars."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "MIME type, e.g. image/jpeg."
+        },
+        {
+          "name": "size",
+          "type": "integer",
+          "description": "Attachment size in bytes."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Download URL (identity)."
+        }
+      ]
+    },
+    {
+      "name": "VerifyService",
+      "role": "Configuration and policy holder for the 2FA program: code length, landline policy, DTMF, sender, custom-code allowance, and lifecycle status.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_verify_service; read via get_verify_service / list_verify_services; hosts Verifications and VerificationChecks. No public update tool — configuration set at creation.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Service SID, VA + 32 hex chars."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "account_sid",
+          "type": "string",
+          "description": "Owning account SID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, active, or inactive."
+        },
+        {
+          "name": "code_length",
+          "type": "integer",
+          "description": "Verification code length, 4–10; default 6."
+        },
+        {
+          "name": "skip_sms_to_landlines",
+          "type": "boolean",
+          "description": "Do not deliver to landlines; default false."
+        },
+        {
+          "name": "dtmf_input_required",
+          "type": "boolean",
+          "description": "Require DTMF entry; default false."
+        },
+        {
+          "name": "tts_name",
+          "type": "string",
+          "description": "Voice name for call channel; null unless configured."
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Sending number; null unless configured."
+        },
+        {
+          "name": "custom_code_enabled",
+          "type": "boolean",
+          "description": "Allow operator-supplied codes; default false."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "RFC 3339 creation timestamp."
+        },
+        {
+          "name": "date_updated",
+          "type": "string",
+          "description": "RFC 3339 last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Verification",
+      "role": "A single 2FA code issuance attempt. Carries the generated code, TTL/expiry, delivery attempts, PSD2/amount context, and carrier lookup; its status advances through the VerificationCheck flow or time-driven expiry.",
+      "visibility": "direct",
+      "lifecycle": "Created by send_verification_code (pending); read via get_verification / list_verifications; status advanced by check_verification_code (approved/max_attempts_reached) or auto-expiry (expired). The code is internal — never returned.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Verification SID, VE + 32 hex chars."
+        },
+        {
+          "name": "service_sid",
+          "type": "string",
+          "description": "Owning VerifyService SID."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "E.164 recipient."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "sms, call, email, whatsapp, or silent_auth; always sms in this desk."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, approved, canceled, max_attempts_reached, or expired."
+        },
+        {
+          "name": "valid",
+          "type": "boolean",
+          "description": "Surfaces only via a successful check; false otherwise."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Generated or custom code (length code_length); internal only (never in an output)."
+        },
+        {
+          "name": "ttl",
+          "type": "integer",
+          "description": "Seconds until auto-expiry; default 600."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "created_at + ttl — after this instant the verification status becomes expired."
+        },
+        {
+          "name": "send_code_attempts",
+          "type": "list",
+          "description": "Array of {time, channel} per delivery attempt."
+        },
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "Amount for PSD2/payee confirmations — null unless set."
+        },
+        {
+          "name": "payee",
+          "type": "string",
+          "description": "Payee for PSD2 confirmations — null unless set."
+        },
+        {
+          "name": "lookup",
+          "type": "dict",
+          "description": "Carrier lookup {carrier:{name,type,mobile_country_code,mobile_network_code}}."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "RFC 3339 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "VerificationCheck",
+      "role": "The result of a code-check attempt. Records the outcome (approved vs pending vs max_attempts_reached) and surfaces the valid flag for the first time.",
+      "visibility": "direct",
+      "lifecycle": "Created by check_verification_code against an existing Verification, and immediately reflects that check's outcome. No further mutation.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "SID of the verification checked (VE…)."
+        },
+        {
+          "name": "service_sid",
+          "type": "string",
+          "description": "Owning VerifyService SID."
+        },
+        {
+          "name": "account_sid",
+          "type": "string",
+          "description": "Owning account SID."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "E.164 recipient."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Channel used, always sms."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "approved when code matches within TTL; pending (wrong code, attempts remain) or max_attempts_reached/expired otherwise."
+        },
+        {
+          "name": "valid",
+          "type": "boolean",
+          "description": "true only when code matches within TTL."
+        },
+        {
+          "name": "attempt_count",
+          "type": "integer",
+          "description": "Cumulative check attempts across this verification (limit 10 / 5 min → max_attempts_reached)."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "RFC 3339 creation timestamp."
+        },
+        {
+          "name": "date_updated",
+          "type": "string",
+          "description": "RFC 3339 update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only ledger of every state advance. Consumed exclusively by check_compliance to confirm no clock lapsed silently and to flag violations with consequences.",
+      "visibility": "internal",
+      "lifecycle": "Written by every mutating tool (send, delivery, schedule, cancel, provision, pool, register, verify). Never read directly by an operator tool; only replayed by check_compliance.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "EV + 32 hex chars."
+        },
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "message, verification, check, number, or service."
+        },
+        {
+          "name": "resource_sid",
+          "type": "string",
+          "description": "The SID of the affected resource."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "created, status_change, error, scheduled, cancelled, provisioned, pooled, or registered."
+        },
+        {
+          "name": "event_at",
+          "type": "string",
+          "description": "RFC 3339 timestamp."
+        },
+        {
+          "name": "payload",
+          "type": "dict",
+          "description": "Error code, price, status delta, etc."
+        },
+        {
+          "name": "uri",
+          "type": "string",
+          "description": "Canonical resource URI."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived obligation inventory: each row is a computed due instant (scheduled send fire, verification expiry, attempt-window close, provisioning window, TCR registration window, failure-remediation obligation). Sole feed for list_deadlines.",
+      "visibility": "indirect",
+      "lifecycle": "Derived on demand from DeskProfile.today + entity fields; consumed by list_deadlines via the Deadline inventory. No direct mutation.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "DL + 32 hex chars."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "scheduled_send, verification_expiry, attempt_window, provisioning, tcr_registration, or suspended_remediation."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Owning resource type."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Owning resource SID."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "What the clock is counted from."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Derived due instant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, due, or overdue."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens on miss."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Precondition and clock access — returns the singleton DeskProfile with today, account status/type, and policy windows; informs all downstream send / verify / deadline decisions.",
+      "behavior": "Returns the DeskProfile. If the account is suspended (status != active), returns a 30002 refusal. Always the first call in any workflow.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "owner_account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "friendly_name": "Business Messaging",
+            "status": "active",
+            "type": "Full",
+            "region": "us1",
+            "policy_windows": {
+              "validity_period_seconds": 14400,
+              "scheduling_min_ahead_minutes": 15,
+              "scheduling_max_ahead_hours": 72,
+              "verification_ttl_seconds": 600,
+              "attempt_window_seconds": 300,
+              "max_attempts": 10,
+              "tcr_registration_days": 30
+            },
+            "today": "2026-05-24"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 30002,
+            "message": "Account suspended",
+            "more_info": "https://www.twilio.com/docs/errors/30002",
+            "status": 403
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Vocabulary discovery — enumerates status enums, encodings, error codes, countries (with per-segment prices and charsets), and capabilities so the operator can pick valid values for other tools.",
+      "behavior": "Returns the requested reference table (message_statuses, verification_statuses, channels, capabilities, number_provisioning_statuses, scheduled_types, service_statuses, segment_encodings, countries, error_codes), optionally filtered by query, with a limit on row count.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the reference table to enumerate (e.g. countries, error_codes).",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional substring filter on the table's key names.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows to return (default 20).",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "countries",
+            "rows": [
+              {
+                "code": "US",
+                "dial_code": "+1",
+                "sms": true,
+                "segment_charset": "GSM-7",
+                "price_per_segment": "0.0075"
+              },
+              {
+                "code": "UK",
+                "dial_code": "+44",
+                "sms": true,
+                "segment_charset": "GSM-7",
+                "price_per_segment": "0.04"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_messaging_service",
+      "goal": "Onboard the messaging program — creates the sender pool (MessagingService) with sending-policy flags that gate later sends.",
+      "behavior": "Creates a MessagingService with the supplied friendly_name and optional policy fields (validity_period, smart_encoding_enabled, sticky_sender, fallback_to_long_code, us_app_to_person_registered). Returns the service with sid MG…, number_count 0. Refuses with 20001 on invalid params (e.g. validity_period < 1).",
+      "parameters": [
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Display name; required.",
+          "default": null
+        },
+        {
+          "name": "validity_period",
+          "type": "integer",
+          "description": "Seconds a message lingers before failing 30006; default 14400.",
+          "default": 14400
+        },
+        {
+          "name": "smart_encoding_enabled",
+          "type": "boolean",
+          "description": "Convert to GSM-7 when possible; default false.",
+          "default": false
+        },
+        {
+          "name": "sticky_sender",
+          "type": "boolean",
+          "description": "Keep the same from for a recipient across messages; default false.",
+          "default": false
+        },
+        {
+          "name": "fallback_to_long_code",
+          "type": "boolean",
+          "description": "Fall back to long code if short code/TFN fails; default true.",
+          "default": true
+        },
+        {
+          "name": "us_app_to_person_registered",
+          "type": "boolean",
+          "description": "10DLC/TCR gate for US A2P; default false.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "MG11111111111111111111111111111111",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "friendly_name": "Outbound Sales",
+            "validity_period": 14400,
+            "smart_encoding_enabled": false,
+            "mms_converter": false,
+            "fallback_to_long_code": true,
+            "sticky_sender": false,
+            "area_code_geomatch": false,
+            "synchronous_validation": false,
+            "us_app_to_person_registered": false,
+            "number_count": 0,
+            "date_created": "Fri, 24 May 2026 18:37:57 +0000",
+            "date_updated": "Fri, 24 May 2026 18:37:57 +0000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_messaging_service",
+      "goal": "Verify a service's config and pool size before sending.",
+      "behavior": "Returns the MessagingService with the given sid, or 20404 not found.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "MessagingService SID (MG…).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "MG11111111111111111111111111111111",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "friendly_name": "Outbound Sales",
+            "validity_period": 14400,
+            "smart_encoding_enabled": true,
+            "mms_converter": false,
+            "fallback_to_long_code": true,
+            "sticky_sender": false,
+            "area_code_geomatch": false,
+            "synchronous_validation": false,
+            "us_app_to_person_registered": true,
+            "number_count": 2,
+            "date_created": "Fri, 24 May 2026 18:37:57 +0000",
+            "date_updated": "Fri, 24 May 2026 18:40:00 +0000",
+            "uri": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/MessagingServices/MG11111111111111111111111111111111.json"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20404,
+            "message": "Resource not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messaging_services",
+      "goal": "Discovery — enumerate all MessagingServices.",
+      "behavior": "Returns a page envelope of MessagingServices, default page size 50, with pagination via limit and after.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (default 50).",
+          "default": 50
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Cursor for the next page of results.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messaging_services": [
+              {
+                "sid": "MG11111111111111111111111111111111",
+                "friendly_name": "Outbound Sales",
+                "number_count": 2,
+                "validity_period": 14400,
+                "us_app_to_person_registered": true,
+                "date_updated": "Fri, 24 May 2026 18:40:00 +0000"
+              }
+            ],
+            "first_page_uri": "...",
+            "next_page_uri": null,
+            "page": 0,
+            "page_size": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_messaging_service",
+      "goal": "Reconfigure sending policy on an existing service (validity period, A2P registration, sticky sender, fallback, encoding, friendly name).",
+      "behavior": "Applies the supplied field changes to the service immediately. Refuses 20001 on invalid params, 20404 if the service does not exist. Returns the updated service.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "MessagingService SID (MG…).",
+          "default": null
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "New display name.",
+          "default": null
+        },
+        {
+          "name": "validity_period",
+          "type": "integer",
+          "description": "New delivery-attempt window in seconds.",
+          "default": null
+        },
+        {
+          "name": "sticky_sender",
+          "type": "boolean",
+          "description": "Enable sticky sender.",
+          "default": null
+        },
+        {
+          "name": "fallback_to_long_code",
+          "type": "boolean",
+          "description": "Enable/disable long-code fallback.",
+          "default": null
+        },
+        {
+          "name": "smart_encoding_enabled",
+          "type": "boolean",
+          "description": "Enable GSM-7 conversion.",
+          "default": null
+        },
+        {
+          "name": "us_app_to_person_registered",
+          "type": "boolean",
+          "description": "Flip 10DLC/TCR registration state.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "MG11111111111111111111111111111111",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "friendly_name": "Outbound Sales 2",
+            "validity_period": 7200,
+            "smart_encoding_enabled": true,
+            "mms_converter": false,
+            "fallback_to_long_code": true,
+            "sticky_sender": true,
+            "area_code_geomatch": false,
+            "synchronous_validation": false,
+            "us_app_to_person_registered": true,
+            "number_count": 2,
+            "date_created": "Fri, 24 May 2026 18:37:57 +0000",
+            "date_updated": "Fri, 24 May 2026 18:45:00 +0000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "provision_phone_number",
+      "goal": "Acquire a sender number — either by exact phone_number or by area_code, optionally requesting specific capabilities.",
+      "behavior": "Creates a PhoneNumber with status=in-progress and provisioning_status=in_progress. If provisioned by area_code, picks a number in that area code from the country inventory. Refuses 21452 (no number in area) or 21408 (limits). Returns fully-formed PhoneNumber object.",
+      "parameters": [
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "Exact E.164 number to provision; mutually exclusive with area_code.",
+          "default": null
+        },
+        {
+          "name": "area_code",
+          "type": "string",
+          "description": "Provision a number in this area code; mutually exclusive with phone_number.",
+          "default": null
+        },
+        {
+          "name": "capabilities",
+          "type": "dict",
+          "description": "Desired {voice, sms, mms} capability booleans; default all true.",
+          "default": {
+            "voice": true,
+            "sms": true,
+            "mms": true
+          }
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Display name for the number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "PN2a0747eba6abf96b7e3c3ff0b4530f6e",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "friendly_name": "Outbound Sales Pool",
+            "phone_number": "+14155551234",
+            "status": "in-progress",
+            "provisioning_status": "in_progress",
+            "capabilities": {
+              "voice": true,
+              "sms": true,
+              "mms": true
+            },
+            "address_requirements": "none",
+            "toll_free": false,
+            "messaging_service_sid": null,
+            "date_created": "Fri, 24 May 2026 18:37:57 +0000",
+            "date_updated": "Fri, 24 May 2026 18:37:57 +0000",
+            "uri": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/IncomingPhoneNumbers/PN2a0747eba6abf96b7e3c3ff0b4530f6e.json"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 21452,
+            "message": "Number not available in area",
+            "more_info": "https://www.twilio.com/docs/errors/21452",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_number_provisioning",
+      "goal": "Finish number activation — the desk's stand-in for the real in_progress→complete latch. A number must be complete before it can be pooled or used for sending.",
+      "behavior": "Advances provisioning_status from in_progress to complete (default) or failed. Refuses 20404 if the number does not exist, and refuses with the same 20404-style error if the number is already failed (cannot complete a failed number). Writes a provisioned DeskEvent.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "PhoneNumber SID (PN…).",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "complete (default) or failed.",
+          "default": "complete"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "PN2a0747eba6abf96b7e3c3ff0b4530f6e",
+            "phone_number": "+14155551234",
+            "status": "complete",
+            "provisioning_status": "complete",
+            "capabilities": {
+              "voice": true,
+              "sms": true,
+              "mms": true
+            },
+            "address_requirements": "none",
+            "toll_free": false,
+            "messaging_service_sid": null,
+            "date_updated": "Fri, 24 May 2026 18:39:00 +0000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20404,
+            "message": "Resource not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_phone_number",
+      "goal": "Verify a number's provisioning/pooling state before sending.",
+      "behavior": "Returns the PhoneNumber with the given sid, or 20404.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "PhoneNumber SID (PN…).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "PN2a0747eba6abf96b7e3c3ff0b4530f6e",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "phone_number": "+14155551234",
+            "status": "complete",
+            "provisioning_status": "complete",
+            "capabilities": {
+              "voice": true,
+              "sms": true,
+              "mms": true
+            },
+            "address_requirements": "none",
+            "toll_free": false,
+            "messaging_service_sid": "MG11111111111111111111111111111111",
+            "date_created": "Fri, 24 May 2026 18:37:57 +0000",
+            "date_updated": "Fri, 24 May 2026 18:40:00 +0000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20404,
+            "message": "Resource not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_phone_numbers",
+      "goal": "Discovery — find numbers by phone_number, provisioning_status, or pool membership.",
+      "behavior": "Returns a page envelope of PhoneNumbers filtered by the optional parameters.",
+      "parameters": [
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "Filter by exact E.164 number.",
+          "default": null
+        },
+        {
+          "name": "provisioning_status",
+          "type": "string",
+          "description": "Filter by in_progress/complete/failed.",
+          "default": null
+        },
+        {
+          "name": "messaging_service_sid",
+          "type": "string",
+          "description": "Filter by pool membership.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (default 50).",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incoming_phone_numbers": [
+              {
+                "sid": "PN2a0747eba6abf96b7e3c3ff0b4530f6e",
+                "phone_number": "+14155551234",
+                "provisioning_status": "complete",
+                "messaging_service_sid": "MG11111111111111111111111111111111",
+                "capabilities": {
+                  "voice": true,
+                  "sms": true,
+                  "mms": true
+                }
+              }
+            ],
+            "end": 1,
+            "first_page_uri": "...",
+            "page": 0,
+            "page_size": 50,
+            "start": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_number_to_messaging_service",
+      "goal": "Pool a provisioned, SMS-capable sender into a MessagingService so it can supply the `from` for outbound sends.",
+      "behavior": "Assigns the number to the pool (sets messaging_service_sid on the PhoneNumber, increments number_count on the service). Requires the number to be provisioned (provisioning_status=complete) and SMS-capable. Refuses 20404 (number/service not found), 21408 (not eligible), 21461 (already pooled). Returns the PhoneNumber with messaging_service_sid set.",
+      "parameters": [
+        {
+          "name": "messaging_service_sid",
+          "type": "string",
+          "description": "Target MessagingService SID (MG…).",
+          "default": null
+        },
+        {
+          "name": "phone_number_sid",
+          "type": "string",
+          "description": "PhoneNumber SID (PN…) to pool.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "PN2a0747eba6abf96b7e3c3ff0b4530f6e",
+            "phone_number": "+14155551234",
+            "provisioning_status": "complete",
+            "capabilities": {
+              "voice": true,
+              "sms": true,
+              "mms": true
+            },
+            "messaging_service_sid": "MG11111111111111111111111111111111",
+            "date_updated": "Fri, 24 May 2026 18:40:00 +0000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 21461,
+            "message": "Number already in messaging service",
+            "more_info": "https://www.twilio.com/docs/errors/21461",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_verify_service",
+      "goal": "Onboard the 2FA program — creates a VerifyService with code-length and delivery-policy settings.",
+      "behavior": "Creates a VerifyService with the supplied friendly_name and optional code_length (4–10, default 6), skip_sms_to_landlines, from, dtmf_input_required, status (default pending). Refuses 20001 on invalid params (e.g. code_length out of range). Returns the VerifyService with sid VA….",
+      "parameters": [
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Display name; required.",
+          "default": null
+        },
+        {
+          "name": "code_length",
+          "type": "integer",
+          "description": "Verification code length, 4–10; default 6.",
+          "default": 6
+        },
+        {
+          "name": "skip_sms_to_landlines",
+          "type": "boolean",
+          "description": "Do not deliver to landlines; default false.",
+          "default": false
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Sending number for the SMS channel.",
+          "default": null
+        },
+        {
+          "name": "dtmf_input_required",
+          "type": "boolean",
+          "description": "Require DTMF entry; default false.",
+          "default": false
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, active, or inactive; default pending.",
+          "default": "pending"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "VA1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "friendly_name": "2FA Service",
+            "status": "active",
+            "code_length": 6,
+            "skip_sms_to_landlines": false,
+            "dtmf_input_required": false,
+            "tts_name": null,
+            "from": "+14155551234",
+            "custom_code_enabled": false,
+            "date_created": "2026-05-24T18:37:57Z",
+            "date_updated": "2026-05-24T18:37:57Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_verify_service",
+      "goal": "Verify a VerifyService's config before issuing codes.",
+      "behavior": "Returns the VerifyService with the given sid, or 20404.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "VerifyService SID (VA…).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "VA1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "friendly_name": "2FA Service",
+            "status": "active",
+            "code_length": 6,
+            "skip_sms_to_landlines": false,
+            "dtmf_input_required": false,
+            "tts_name": null,
+            "from": "+14155551234",
+            "custom_code_enabled": false,
+            "date_created": "2026-05-24T18:37:57Z",
+            "date_updated": "2026-05-24T18:37:57Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20404,
+            "message": "Resource not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_verify_services",
+      "goal": "Discovery — enumerate VerifyServices.",
+      "behavior": "Returns a page envelope of VerifyServices with pagination via limit/after.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (default 50).",
+          "default": 50
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Cursor for next page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "services": [
+              {
+                "sid": "VA1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+                "friendly_name": "2FA Service",
+                "status": "active",
+                "code_length": 6,
+                "date_updated": "2026-05-24T18:37:57Z"
+              }
+            ],
+            "meta": {
+              "page": 0,
+              "page_size": 50,
+              "first_page_url": "...",
+              "next_page_url": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "goal": "Core send — creates an outbound Message, either immediate (queued) or scheduled (send_at within 15 min to 72 h). Computes segmentation/pricing and applies sender-pool and account gates.",
+      "behavior": "Preconditions: account must be active (else 30002); Trial accounts can only send to verified recipients. The sender must be either a direct `from` number (provisioned, SMS-capable) or a MessagingService whose pool contains at least one provisioned SMS-capable number. If messaging_service_sid is supplied and the service's us_app_to_person_registered is false for a US A2P send (US toll-free or US recipient), refuse 21408; a toll-free sender without registered brand also refuses 21408. Computes num_segments from body length and encoding (GSM-7 160/153, UCS-2 70/67, with smart_encoding_enabled choosing GSM-7 when possible). For scheduled sends: requires schedule_type=fixed, send_at ≥15 min and ≤72 h ahead, else 21602. For MMS: media_url up to 10 items; num_media set. Refuses 21211 (invalid to), 21401 (auth), 21610 (segment limit, body >1600). Returns queued Message with price null. Writes a created/scheduled DeskEvent.",
+      "parameters": [
+        {
+          "name": "to",
+          "type": "string",
+          "description": "E.164 recipient.",
+          "default": null
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "E.164 sender; mutually exclusive with messaging_service_sid.",
+          "default": null
+        },
+        {
+          "name": "messaging_service_sid",
+          "type": "string",
+          "description": "Pool to source the sender from; mutually exclusive with from.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "SMS body, ≤1600 chars.",
+          "default": null
+        },
+        {
+          "name": "media_url",
+          "type": "list",
+          "description": "Up to 10 attachment URLs for MMS.",
+          "default": null
+        },
+        {
+          "name": "send_at",
+          "type": "string",
+          "description": "RFC 3339 scheduled send time; requires schedule_type=fixed.",
+          "default": null
+        },
+        {
+          "name": "schedule_type",
+          "type": "string",
+          "description": "fixed (must match send_at) or omit for immediate.",
+          "default": null
+        },
+        {
+          "name": "validity_period",
+          "type": "integer",
+          "description": "Overrides service default; seconds until delivery fails 30006.",
+          "default": null
+        },
+        {
+          "name": "status_callback",
+          "type": "string",
+          "description": "Webhook URL (identity).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "api_version": "2010-04-01",
+            "body": "Hello there!",
+            "date_created": "Fri, 24 May 2026 18:37:57 +0000",
+            "date_updated": "Fri, 24 May 2026 18:37:57 +0000",
+            "date_sent": null,
+            "direction": "outbound-api",
+            "error_code": null,
+            "error_message": null,
+            "from": "+15017122661",
+            "messaging_service_sid": "MG11111111111111111111111111111111",
+            "num_media": "0",
+            "num_segments": "1",
+            "price": null,
+            "price_unit": "USD",
+            "sid": "SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d",
+            "status": "queued",
+            "subresource_uris": {
+              "media": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/Messages/SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d/Media.json"
+            },
+            "to": "+15558675310",
+            "uri": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/Messages/SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d.json"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 21602,
+            "message": "Schedule window invalid",
+            "more_info": "https://www.twilio.com/docs/errors/21602",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Verify a message's send state and pricing, including embedded media subresource.",
+      "behavior": "Returns the Message with the given sid, including its media subresource_uris and full state. 20404 if not found.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Message SID (SM…).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "api_version": "2010-04-01",
+            "body": "Hello there!",
+            "date_created": "Fri, 24 May 2026 18:37:57 +0000",
+            "date_updated": "Fri, 24 May 2026 18:38:01 +0000",
+            "date_sent": "Fri, 24 May 2026 18:38:01 +0000",
+            "direction": "outbound-api",
+            "error_code": null,
+            "error_message": null,
+            "from": "+15017122661",
+            "messaging_service_sid": "MG11111111111111111111111111111111",
+            "num_media": "0",
+            "num_segments": "1",
+            "price": "0.0075",
+            "price_unit": "USD",
+            "sid": "SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d",
+            "status": "delivered",
+            "subresource_uris": {
+              "media": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/Messages/SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d/Media.json"
+            },
+            "to": "+15558675310",
+            "uri": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/Messages/SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d.json"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20404,
+            "message": "Resource not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Visit the message queue and observe statuses, prices, and errors across the account. Serves as the key discovery path for identifying messages needing delivery-outcome or remediation handling.",
+      "behavior": "Returns a page envelope of Messages filtered by to, from, status, and date_sent range, paginated by limit/after.",
+      "parameters": [
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Filter by recipient.",
+          "default": null
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Filter by sender.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status (queued/sending/sent/delivered/undelivered/failed).",
+          "default": null
+        },
+        {
+          "name": "date_sent_after",
+          "type": "string",
+          "description": "Only messages sent after this RFC 3339 instant.",
+          "default": null
+        },
+        {
+          "name": "date_sent_before",
+          "type": "string",
+          "description": "Only messages sent before this RFC 3339 instant.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (default 50).",
+          "default": 50
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Cursor for next page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "end": 100,
+            "first_page_uri": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/Messages.json?PageSize=50&Page=0",
+            "messages": [
+              {
+                "sid": "SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d",
+                "status": "delivered",
+                "to": "+15558675310",
+                "from": "+15017122661",
+                "body": "Hello there!",
+                "num_segments": "1",
+                "price": "0.0075",
+                "price_unit": "USD",
+                "error_code": null,
+                "date_sent": "Fri, 24 May 2026 18:38:01 +0000",
+                "uri": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/Messages/SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d.json"
+              }
+            ],
+            "next_page_uri": null,
+            "page": 0,
+            "page_size": 50,
+            "previous_page_uri": null,
+            "start": 0,
+            "uri": "/2010-04-01/Accounts/ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/Messages.json"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_message_delivery",
+      "goal": "Simulate the carrier outcome — drive a message forward through sending/sent to delivered/undelivered/failed, setting date_sent, price at delivery, and error fields on failure.",
+      "behavior": "Advances the message's status. Preconditions: target status must follow the current status in queued→sending→sent→delivered|undelivered|failed (single-direction only; backwards or skipped-capability transitions refused). The transition to `sent`, `delivered`, `undelivered`, or `failed` implies the message has left the queued state; `sending` is an implicit intermediate. Setting price is allowed only when reaching sent/delivered; price = per-segment price × num_segments. On failed/undelivered, the supplied error_code/error_message codify the cause. Refuses 20404 (not found) or a generic 400 on out-of-order transition. Writes a status_change DeskEvent.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Message SID (SM…).",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: sent, delivered, undelivered, or failed.",
+          "default": null
+        },
+        {
+          "name": "price",
+          "type": "string",
+          "description": "Decimal string price; default derives from per-segment price × num_segments.",
+          "default": null
+        },
+        {
+          "name": "price_unit",
+          "type": "string",
+          "description": "Currency; always USD.",
+          "default": "USD"
+        },
+        {
+          "name": "error_code",
+          "type": "integer",
+          "description": "Twilio error code on failure (e.g. 30004, 30005, 30007).",
+          "default": null
+        },
+        {
+          "name": "error_message",
+          "type": "string",
+          "description": "Human error text on failure.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d",
+            "status": "delivered",
+            "date_sent": "Fri, 24 May 2026 18:38:01 +0000",
+            "price": "0.0075",
+            "price_unit": "USD",
+            "error_code": null,
+            "error_message": null,
+            "num_segments": "1",
+            "to": "+15558675310",
+            "from": "+15017122661"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20404,
+            "message": "Resource not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_scheduled_message",
+      "goal": "Recovery — unschedule a queued scheduled message before it fires.",
+      "behavior": "Removes the schedule from a queued message with schedule_type=fixed (sets send_at empty, schedule_type null, clears date_scheduled). Precondition: message must currently be queued, scheduled (schedule_type=fixed), and before send_at. Refuses 21433 (expired schedule — past send_at) or 20404. Writes a cancelled DeskEvent. Returns the Unscheduled message.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Message SID (SM…).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "SM1a7b2c3d4e5f6a7b8c9d0e1f2a3b4c5d",
+            "status": "queued",
+            "body": "Hello there!",
+            "to": "+15558675310",
+            "from": "+15017122661",
+            "schedule_type": null,
+            "send_at": null,
+            "date_scheduled": null,
+            "date_updated": "Fri, 24 May 2026 18:40:00 +0000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 21433,
+            "message": "Schedule expired",
+            "more_info": "https://www.twilio.com/docs/errors/21433",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_verification_code",
+      "goal": "Issue a 2FA code — creates a pending Verification with a generated (or custom) code, TTL/expiry, carrier lookup, and delivery attempt record.",
+      "behavior": "Creates a Verification on the given VerifyService for the recipient via the sms channel. Preconditions: service must exist and be active (else 20404 or 60200). If custom_code is supplied, requires custom_code_enabled on the service; refusals 60200 (invalid param), 60209 (blocked), 60212 (to not authorized). Generates a code of length code_length (or uses the custom one); sets expires_at = now + ttl (default 600s); appends send_code_attempts. Does NOT include the code in the response. Returns pending Verification. Writes a created DeskEvent.",
+      "parameters": [
+        {
+          "name": "service_sid",
+          "type": "string",
+          "description": "VerifyService SID (VA…).",
+          "default": null
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "E.164 recipient.",
+          "default": null
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Send channel; always sms in this desk.",
+          "default": "sms"
+        },
+        {
+          "name": "custom_code",
+          "type": "string",
+          "description": "Operator-supplied code; requires custom_code_enabled.",
+          "default": null
+        },
+        {
+          "name": "ttl",
+          "type": "integer",
+          "description": "Seconds until expiry; default 600.",
+          "default": 600
+        },
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "PSD2 amount confirmation.",
+          "default": null
+        },
+        {
+          "name": "payee",
+          "type": "string",
+          "description": "PSD2 payee confirmation.",
+          "default": null
+        },
+        {
+          "name": "custom_message",
+          "type": "string",
+          "description": "Custom SMS body template.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "VE3b18d865b4e5f6a7b8c9d0e1f2a3b4c5",
+            "service_sid": "VA1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "to": "+14159373923",
+            "channel": "sms",
+            "status": "pending",
+            "valid": false,
+            "date_created": "2026-05-07T19:23:10Z",
+            "date_updated": "2026-05-07T19:23:10Z",
+            "amount": null,
+            "payee": null,
+            "send_code_attempts": [
+              {
+                "time": "2026-05-07T19:23:10Z",
+                "channel": "sms"
+              }
+            ],
+            "lookup": {
+              "carrier": {
+                "mobile_country_code": "310",
+                "mobile_network_code": "410",
+                "name": "Verizon",
+                "type": "mobile"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 60209,
+            "message": "Blocked",
+            "more_info": "https://www.twilio.com/docs/errors/60209",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_verification",
+      "goal": "Verify a code's state (pending/approved/expired), delivery attempts, and carrier lookup.",
+      "behavior": "Returns the Verification with the given sid (optionally scoped by service_sid). 20404 if not found. The code itself is never exposed.",
+      "parameters": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Verification SID (VE…).",
+          "default": null
+        },
+        {
+          "name": "service_sid",
+          "type": "string",
+          "description": "Optional VerifyService scope.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "VE3b18d865b4e5f6a7b8c9d0e1f2a3b4c5",
+            "service_sid": "VA1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "to": "+14159373923",
+            "channel": "sms",
+            "status": "pending",
+            "valid": false,
+            "date_created": "2026-05-07T19:23:10Z",
+            "date_updated": "2026-05-07T19:23:10Z",
+            "amount": null,
+            "payee": null,
+            "send_code_attempts": [
+              {
+                "time": "2026-05-07T19:23:10Z",
+                "channel": "sms"
+              }
+            ],
+            "lookup": {
+              "carrier": {
+                "mobile_country_code": "310",
+                "mobile_network_code": "410",
+                "name": "Verizon",
+                "type": "mobile"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20404,
+            "message": "Resource not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_verifications",
+      "goal": "History — enumerate Verifications by service, recipient, or status.",
+      "behavior": "Returns a page envelope of Verifications filtered by service_sid, to, status; paginated by limit.",
+      "parameters": [
+        {
+          "name": "service_sid",
+          "type": "string",
+          "description": "VerifyService SID (VA…).",
+          "default": null
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Filter by recipient.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status (pending/approved/expired/etc.).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows (default 50).",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verifications": [
+              {
+                "sid": "VE3b18d865b4e5f6a7b8c9d0e1f2a3b4c5",
+                "service_sid": "VA1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+                "to": "+14159373923",
+                "channel": "sms",
+                "status": "pending",
+                "valid": false,
+                "date_created": "2026-05-07T19:23:10Z"
+              }
+            ],
+            "meta": {
+              "page": 0,
+              "page_size": 50,
+              "first_page_url": "...",
+              "next_page_url": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_verification_code",
+      "goal": "Verify a 2FA code — the only way for `valid` to become true, and the driver of the attempt/expiry states.",
+      "behavior": "Checks the supplied code against a pending Verification, addressed either by verification_sid or by to+channel. Correct code within TTL → status approved, valid=true (surfaces for the first time). Wrong code → status stays pending, valid=false, attempt_count increments, and if the 10-attempt/5-minute window is exceeded → status max_attempts_reached. Past TTL → status expired. Refusals: 20404 (no such verification), 60201 (no pending verification for to+channel), 60203 (max attempts reached on a further check). Always returns a VerificationCheck. Writes a status_change/error DeskEvent.",
+      "parameters": [
+        {
+          "name": "service_sid",
+          "type": "string",
+          "description": "VerifyService SID (VA…).",
+          "default": null
+        },
+        {
+          "name": "verification_sid",
+          "type": "string",
+          "description": "Specific Verification SID (VE…); alternative to to+channel.",
+          "default": null
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Recipient; used with channel when verification_sid is omitted.",
+          "default": null
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Channel; always sms.",
+          "default": "sms"
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "The code to check.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "VE3b18d865b4e5f6a7b8c9d0e1f2a3b4c5",
+            "service_sid": "VA1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+            "account_sid": "ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "to": "+14159373923",
+            "channel": "sms",
+            "status": "approved",
+            "valid": true,
+            "amount": null,
+            "payee": null,
+            "date_created": "2026-05-07T19:23:10Z",
+            "date_updated": "2026-05-07T19:23:14Z",
+            "attempt_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 60203,
+            "message": "Max attempts reached",
+            "more_info": "https://www.twilio.com/docs/errors/60203",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Obligation inventory — list derived deadlines (scheduled sends, verification expiries, attempt windows, provisioning windows, TCR registration, failure-remediation) with their due instants and consequences.",
+      "behavior": "Computes and returns the Deadline inventory across the whole account, optionally filtered by kind, subject_id, horizon_hours, and include_overdue. Status of each deadline is computed against DeskProfile.today (pending before due, due at/near due, overdue after).",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by deadline kind (e.g. verification_expiry).",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by owning resource SID.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Only deadlines within this many hours from now.",
+          "default": 24
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines; default true.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadline_id": "DL1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+                "kind": "verification_expiry",
+                "subject_type": "verification",
+                "subject_id": "VE3b18d865b4e5f6a7b8c9d0e1f2a3b4c5",
+                "basis_at": "2026-05-07T19:23:10Z",
+                "due_at": "2026-05-07T19:33:10Z",
+                "status": "pending",
+                "consequence": "Verification expires and codes become invalid"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit gate — re-scan the DeskEvent ledger and current clocks to confirm no obligation lapsed silently; flags violations with consequences (suspended account, blocked sends, chargeback/regulatory).",
+      "behavior": "Replays the DeskEvent ledger and current entity states against DeskProfile.today. Flags any lapsed clock-derived obligation (e.g. a verification past expires_at still pending, a scheduled message past send_at still queued, a provisioning window elapsed, a failed/undelivered message with no remediation). Returns a compliance report listing violations with their consequences. Performs no mutation itself (violations are surfaced to the operator for remediation).",
+      "parameters": [
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Only consider obligations within this many hours.",
+          "default": 24
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Scoped check for one resource.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "compliant": true,
+            "violations": [],
+            "checked_at": "2026-05-24T18:37:57Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": 20001,
+            "message": "Invalid parameter",
+            "more_info": "https://www.twilio.com/docs/errors/20001",
+            "status": 400
+          }
+        }
+      ]
+    }
+  ]
+}

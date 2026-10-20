@@ -1,0 +1,2338 @@
+{
+  "name": "FederalCivilLitigationDocketDesk",
+  "description": "A US federal district court clerk's civil-case docketing and filings desk, modelled on CM/ECF electronic filing and PACER docket-report conventions. The operator opens civil actions, issues summonses and records returns of service, dockets pleadings and motions, enters orders and scheduling obligations, administers defaults and judgments, and moves cases to the appellate docket via notices of appeal, with every deadline computed against CourtProfile.today under FRCP 6(a)/6(d)/FRAP 4(a).",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "CourtProfile",
+      "role": "The desk's own identity, rule parameters and simulated clock; every deadline and status derivation reads its today date and federal holidays.",
+      "visibility": "direct",
+      "lifecycle": "Read-only configuration returned by get_court_profile; it grounds every FRCP/FRAP computation but is never mutated by workflows.",
+      "fields": [
+        {
+          "name": "court_id",
+          "type": "string",
+          "description": "District identifier, e.g. CAED."
+        },
+        {
+          "name": "court_name",
+          "type": "string",
+          "description": "Full district court name."
+        },
+        {
+          "name": "division",
+          "type": "string",
+          "description": "Filing division, default Sacramento."
+        },
+        {
+          "name": "clerk_name",
+          "type": "string",
+          "description": "Clerk of court."
+        },
+        {
+          "name": "federal_holidays",
+          "type": "list",
+          "description": "FRCP 6(a) legal holidays used to exclude non-days."
+        },
+        {
+          "name": "answer_days",
+          "type": "integer",
+          "description": "FRCP 12(a)(1)(A)(i) response days, default 21."
+        },
+        {
+          "name": "summons_days",
+          "type": "integer",
+          "description": "FRCP 4(m) service window, default 90."
+        },
+        {
+          "name": "service_response_days",
+          "type": "integer",
+          "description": "FRCP 6(c)(2) motion response days, default 14."
+        },
+        {
+          "name": "summary_judgment_response_days",
+          "type": "integer",
+          "description": "FRCP 6(c)(1)(B) summary-judgment response days, default 21."
+        },
+        {
+          "name": "motion_tolling_days",
+          "type": "integer",
+          "description": "FRCP 59(e)/FRAP 4(a)(4) tolling window, default 28."
+        },
+        {
+          "name": "appeal_days",
+          "type": "integer",
+          "description": "FRAP 4(a)(1) appeal days, default 30 or 60 when US is a party."
+        },
+        {
+          "name": "electronic_service_extra_days",
+          "type": "integer",
+          "description": "FRCP 6(d) extra days, default 3."
+        },
+        {
+          "name": "filing_fee",
+          "type": "float",
+          "description": "District-court civil filing fee, default 402.00."
+        },
+        {
+          "name": "local_rules_version",
+          "type": "string",
+          "description": "Local rules version for docket header."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "The simulated current date, read by every derivation."
+        }
+      ]
+    },
+    {
+      "name": "CivilCase",
+      "role": "The docket root holding the case header, service state, status, answer clocks, judgment linkage and appeal linkage.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_case, updated by record_return_of_service, docket_filing (answers/motions), enter_default, set_aside_default, enter_judgment and docket_notice_of_appeal; read by get_case and list_cases.",
+      "fields": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "PACER-style case number, e.g. 1:23-cv-00589, read-only."
+        },
+        {
+          "name": "case_name",
+          "type": "string",
+          "description": "Party name, e.g. DOE v. MERIDIAN LOGISTICS CORP."
+        },
+        {
+          "name": "date_filed",
+          "type": "string",
+          "description": "Filing date; starts the FRCP 4(m) summons clock."
+        },
+        {
+          "name": "nature_of_suit",
+          "type": "string",
+          "description": "PACER 4-digit nature-of-suit code."
+        },
+        {
+          "name": "cause_action",
+          "type": "string",
+          "description": "Jurisdictional statute, e.g. 29:621 ADEA."
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "Federal question (28 U.S.C. 1331) or diversity (1332)."
+        },
+        {
+          "name": "assigned_judge",
+          "type": "string",
+          "description": "District judge."
+        },
+        {
+          "name": "referred_magistrate",
+          "type": "string",
+          "description": "Magistrate judge when referred."
+        },
+        {
+          "name": "filing_fee_status",
+          "type": "string",
+          "description": "paid|waived|ifp."
+        },
+        {
+          "name": "service_status",
+          "type": "string",
+          "description": "pending|in_progress|served|unserved."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "opened|pending_service|at_issue|discovery|motion_pending|ready_for_trial|judgment_entered|appeal_pending|closed."
+        },
+        {
+          "name": "answer_clock",
+          "type": "list",
+          "description": "Pending answer due-dates per defendant."
+        },
+        {
+          "name": "judgment",
+          "type": "dict",
+          "description": "Final judgment when entered."
+        },
+        {
+          "name": "appellate",
+          "type": "dict",
+          "description": "Appeal linkage when opened."
+        }
+      ]
+    },
+    {
+      "name": "Party",
+      "role": "A case party and its representation; carries the answer clock and default flag per defendant.",
+      "visibility": "indirect",
+      "lifecycle": "Created by add_party, read via get_case and get_docket_entry, updated by record_return_of_service (answer_due, answered), docket_filing (answered), enter_default (default_entered) and set_aside_default (default_entered).",
+      "fields": [
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "pt-... identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Party name."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "plaintiff|defendant|third_party_plaintiff|third_party_defendant|intervenor|garnishee."
+        },
+        {
+          "name": "party_type",
+          "type": "string",
+          "description": "individual|corporation|government|other."
+        },
+        {
+          "name": "pro_se",
+          "type": "boolean",
+          "description": "Self-represented."
+        },
+        {
+          "name": "attorney_ids",
+          "type": "list",
+          "description": "Counsel of record."
+        },
+        {
+          "name": "answer_due",
+          "type": "string",
+          "description": "FRCP 12(a)(1)(A) response clock, set on service."
+        },
+        {
+          "name": "answered",
+          "type": "boolean",
+          "description": "Whether a responsive pleading was filed."
+        },
+        {
+          "name": "default_entered",
+          "type": "boolean",
+          "description": "FRCP 55(a) default flag."
+        }
+      ]
+    },
+    {
+      "name": "Counsel",
+      "role": "An attorney of record (ECF filer record).",
+      "visibility": "indirect",
+      "lifecycle": "Created via add_party (when attorney_id supplied), read via get_case as part of party representation.",
+      "fields": [
+        {
+          "name": "attorney_id",
+          "type": "string",
+          "description": "at-... identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Attorney name."
+        },
+        {
+          "name": "firm",
+          "type": "string",
+          "description": "Firm name."
+        },
+        {
+          "name": "bar_state",
+          "type": "string",
+          "description": "Bar state for ECF filer block."
+        },
+        {
+          "name": "bar_number",
+          "type": "string",
+          "description": "Bar number."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "ECF service address."
+        },
+        {
+          "name": "appears_for",
+          "type": "list",
+          "description": "Client party ids."
+        }
+      ]
+    },
+    {
+      "name": "Summons",
+      "role": "The issued summons and its service record; each defendant-party may have a current active summons.",
+      "visibility": "indirect",
+      "lifecycle": "Created by issue_summons, updated by record_return_of_service (served with returns), read via list_summons and get_case.",
+      "fields": [
+        {
+          "name": "summons_id",
+          "type": "string",
+          "description": "sm-... identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "defendant_party_id",
+          "type": "string",
+          "description": "The defendant to be served."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issuance date."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "issued_at + 90 days, FRCP 4(m)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued|served|return_undelivered|reissued|expired."
+        },
+        {
+          "name": "returns",
+          "type": "list",
+          "description": "ReturnOfService records."
+        }
+      ]
+    },
+    {
+      "name": "ReturnOfService",
+      "role": "Proof of service under FRCP 4(l); its served_at date starts the answer clock.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_return_of_service; read via list_summons; computed within_4m flag.",
+      "fields": [
+        {
+          "name": "return_id",
+          "type": "string",
+          "description": "rs-... identifier."
+        },
+        {
+          "name": "summons_id",
+          "type": "string",
+          "description": "Owning summons."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "One of the FRCP 4 service methods."
+        },
+        {
+          "name": "served_at",
+          "type": "string",
+          "description": "The served date; starts the answer clock."
+        },
+        {
+          "name": "server",
+          "type": "string",
+          "description": "Marshal/process server/filer."
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "Person served."
+        },
+        {
+          "name": "within_4m",
+          "type": "boolean",
+          "description": "Computed: served_at <= summons.expires_at."
+        }
+      ]
+    },
+    {
+      "name": "DocketEntry",
+      "role": "One line of the docket — the CM/ECF building block; records every filing, order, return of service, judgment and notice.",
+      "visibility": "indirect",
+      "lifecycle": "Created by open_case (entry 1), issue_summons (SUMMONS), record_return_of_service (RETURN OF SERVICE), docket_filing (answer/motion), set_order_deadline (order), set_scheduling_order (scheduling order), enter_judgment (separate judgment document), docket_notice_of_appeal (NOTICE OF APPEAL); read via get_docket_entry and list_docket_entries.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "de-... identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Monotonic per-case PACER sequence number."
+        },
+        {
+          "name": "document_number",
+          "type": "integer",
+          "description": "CM/ECF document number when a PDF is attached."
+        },
+        {
+          "name": "date_filed",
+          "type": "string",
+          "description": "Filing date."
+        },
+        {
+          "name": "short_description",
+          "type": "string",
+          "description": "Short docket text, e.g. ANSWER TO COMPLAINT."
+        },
+        {
+          "name": "docket_text",
+          "type": "string",
+          "description": "Free-text docket text."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "complaint|summons|return_of_service|answer|motion|brief|order|judgment|notice|other."
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Filing attorney or court."
+        },
+        {
+          "name": "attachments",
+          "type": "integer",
+          "description": "Attached PDF count."
+        },
+        {
+          "name": "restricted",
+          "type": "boolean",
+          "description": "Sealed/restricted to case participants."
+        },
+        {
+          "name": "linked_entry",
+          "type": "string",
+          "description": "The entry it responds to or proposes."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "role": "A court ruling that sets a deadline or resolves a matter; includes service dismissals, deadline fixes and scheduling orders.",
+      "visibility": "internal",
+      "lifecycle": "Created by set_service_dismissal_order, set_order_deadline and set_scheduling_order; read via the linked DocketEntry.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "od-... identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "docket_entry_id",
+          "type": "string",
+          "description": "The docket entry carrying the order."
+        },
+        {
+          "name": "ruling",
+          "type": "string",
+          "description": "grant|deny|grant_in_part|set_deadline|set_hearing|other."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Order text."
+        },
+        {
+          "name": "sets_hearing",
+          "type": "string",
+          "description": "Hearing type and date."
+        },
+        {
+          "name": "referred_to_adr",
+          "type": "boolean",
+          "description": "Referral to mediation."
+        }
+      ]
+    },
+    {
+      "name": "Default",
+      "role": "Entry of default for a non-appearing defendant under FRCP 55(a); may be set aside under 55(c).",
+      "visibility": "indirect",
+      "lifecycle": "Created by enter_default (status entered), updated by set_aside_default (status set_aside); read via get_case.",
+      "fields": [
+        {
+          "name": "default_id",
+          "type": "string",
+          "description": "df-... identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "defendant_party_id",
+          "type": "string",
+          "description": "The defaulted defendant."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Reason, e.g. No answer filed within FRCP 12(a)(1)(A)."
+        },
+        {
+          "name": "affidavit_status",
+          "type": "boolean",
+          "description": "Clerk verified lack of appearance."
+        },
+        {
+          "name": "entered_at",
+          "type": "string",
+          "description": "Entry date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "entered|set_aside."
+        },
+        {
+          "name": "set_aside_at",
+          "type": "string",
+          "description": "Date of set-aside, FRCP 55(c)."
+        },
+        {
+          "name": "set_aside_reason",
+          "type": "string",
+          "description": "Good cause reason for set-aside."
+        }
+      ]
+    },
+    {
+      "name": "Judgment",
+      "role": "The final judgment under Rule 54/58; its entry opens the FRAP 4(a) appeal clock.",
+      "visibility": "indirect",
+      "lifecycle": "Created by enter_judgment; read via get_case; its entered_at is consumed by docket_notice_of_appeal to compute due_at.",
+      "fields": [
+        {
+          "name": "judgment_id",
+          "type": "string",
+          "description": "jg-... identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "default_judgment|consent|stipulated_dismissal|voluntary_dismissal_no_prejudice|judgment_on_pleadings|summary_judgment|verdict|dismissal_with_prejudice."
+        },
+        {
+          "name": "in_favor_of",
+          "type": "string",
+          "description": "Prevailing party."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Monetary relief."
+        },
+        {
+          "name": "relief",
+          "type": "string",
+          "description": "The order text."
+        },
+        {
+          "name": "entered_at",
+          "type": "string",
+          "description": "Entry date; starts the appeal clock under FRAP 4(a)."
+        },
+        {
+          "name": "within_30",
+          "type": "boolean",
+          "description": "Whether a notice of appeal must be filed by entered_at+30 (60 if US is a party)."
+        }
+      ]
+    },
+    {
+      "name": "SchedulingOrder",
+      "role": "FRCP 16 case-management deadlines.",
+      "visibility": "internal",
+      "lifecycle": "Created by set_scheduling_order; its rows are consumed by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "scheduling_id",
+          "type": "string",
+          "description": "Identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "initial_disclosures_due",
+          "type": "string",
+          "description": "FRCP 26(a)(1) date."
+        },
+        {
+          "name": "discovery_cutoff",
+          "type": "string",
+          "description": "Discovery cutoff date."
+        },
+        {
+          "name": "motion_cutoff",
+          "type": "string",
+          "description": "Motion cutoff date."
+        },
+        {
+          "name": "settlement_conference",
+          "type": "string",
+          "description": "Settlement conference date."
+        },
+        {
+          "name": "pretrial_conference",
+          "type": "string",
+          "description": "Pretrial conference date."
+        },
+        {
+          "name": "trial_date",
+          "type": "string",
+          "description": "Trial date."
+        }
+      ]
+    },
+    {
+      "name": "NoticeOfAppeal",
+      "role": "The appeal filed with the district clerk under FRAP 3/4; its timely flag and due_at are derived against the judgment.",
+      "visibility": "indirect",
+      "lifecycle": "Created by docket_notice_of_appeal; its notice_id is consumed by docket_notice_of_appeal (to create the AppealRecord) and transmit_appeal_record.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "appellant",
+          "type": "string",
+          "description": "Appealing party."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Filing date."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Computed from judgment entered_at, 30 or 60 days."
+        },
+        {
+          "name": "timely",
+          "type": "boolean",
+          "description": "Computed; tolled if a timely FRCP 59(e)/60 motion is pending."
+        },
+        {
+          "name": "cross_appeal",
+          "type": "boolean",
+          "description": "Whether a cross-appeal, default false."
+        }
+      ]
+    },
+    {
+      "name": "AppealRecord",
+      "role": "The record transmitted to the appellate court under FRAP 11; carries transcript status and transmittal state.",
+      "visibility": "internal",
+      "lifecycle": "Created by docket_notice_of_appeal, updated by transmit_appeal_record; read via get_case (appellate linkage).",
+      "fields": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Identifier."
+        },
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Owning notice of appeal."
+        },
+        {
+          "name": "transcript_status",
+          "type": "string",
+          "description": "not_ordered|ordered|transmitted."
+        },
+        {
+          "name": "transmitted_at",
+          "type": "string",
+          "description": "Transmittal date."
+        },
+        {
+          "name": "items",
+          "type": "integer",
+          "description": "Number of docket entries/PDFs transmitted."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "The derived obligation inventory — computed on demand, never stored; one row per open clock with rule citation and status.",
+      "visibility": "internal",
+      "lifecycle": "Derived by list_deadlines and check_compliance against CourtProfile.today; consumed by those tools and by answer_deadline_window (as a pure derivation).",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Identifier."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "answer_due|summons_expire|motion_response_due|amended_pleading|initial_disclosures|discovery_cutoff|post_trial_motion|notice_of_appeal_due|appeal_record_transmittal."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "party|summons|case|document."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "The entity carrying the clock."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Computed via FRCP 6(a)/6(d)."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "The rule citation, e.g. FRCP 4(m)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open|due_today|overdue|met."
+        },
+        {
+          "name": "days_late",
+          "type": "integer",
+          "description": "Only when overdue."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_court_profile",
+      "goal": "Return the CourtProfile that parameterizes every derivation — the desk's identity, rule parameters, federal holidays and the simulated clock (today).",
+      "behavior": "Read-only. Returns the full CourtProfile. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "court_id": "CAED",
+            "court_name": "U.S. District Court for the Eastern District of California",
+            "division": "Sacramento",
+            "clerk_name": "B. Tran",
+            "federal_holidays": [
+              "2027-01-01",
+              "2027-01-18",
+              "2027-02-15",
+              "2027-05-31",
+              "2027-07-05",
+              "2027-09-06",
+              "2027-10-11",
+              "2027-11-11",
+              "2027-11-25",
+              "2027-12-24"
+            ],
+            "answer_days": 21,
+            "summons_days": 90,
+            "service_response_days": 14,
+            "summary_judgment_response_days": 21,
+            "motion_tolling_days": 28,
+            "appeal_days": 30,
+            "electronic_service_extra_days": 3,
+            "filing_fee": 402.0,
+            "local_rules_version": "L.R. 1-1 (2027)",
+            "today": "2027-03-27"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve controlled vocabularies used by the docketing tools: nature_of_suit, cause_action, service_method, party_role, document_type, judgment_type, deadline_kind, filing_fee.",
+      "behavior": "Read-only. Returns the reference-data lists. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "nature_of_suit": [
+              "110 Insurance",
+              "140 Negotiable Instrument",
+              "190 Contract: Other",
+              "195 Contract Product Liability",
+              "350 Motor Vehicle",
+              "360 P.I.: Other",
+              "367 Health Care/Pharmaceutical Torts",
+              "440 Civil Rights: Other",
+              "441 Civil Rights: Voting",
+              "442 Civil Rights: Employment",
+              "555 Prison Condition",
+              "790 Labor: Other",
+              "791 ERISA",
+              "830 Patent",
+              "840 Trademark",
+              "850 Securities/Commodities/Exchange",
+              "890 Statutory Actions: Other",
+              "893 Environmental Matters",
+              "896 Arbitration",
+              "899 Administrative Procedure Act/Review of Agency Decision"
+            ],
+            "cause_action": [
+              "28:1331",
+              "28:1332",
+              "42:1983",
+              "42:2000e",
+              "42:12101",
+              "29:621",
+              "29:1001",
+              "15:1125",
+              "35:271"
+            ],
+            "service_method": [
+              "personal",
+              "abode",
+              "agent",
+              "corporation_officer",
+              "mail_acknowledgment",
+              "mail_state_follow",
+              "certified_mail",
+              "foreign_means"
+            ],
+            "party_role": [
+              "plaintiff",
+              "defendant",
+              "third_party_plaintiff",
+              "third_party_defendant",
+              "intervenor",
+              "garnishee"
+            ],
+            "document_type": [
+              "complaint",
+              "summons",
+              "return_of_service",
+              "answer",
+              "motion",
+              "brief",
+              "order",
+              "judgment",
+              "notice",
+              "other"
+            ],
+            "judgment_type": [
+              "default_judgment",
+              "consent",
+              "stipulated_dismissal",
+              "voluntary_dismissal_no_prejudice",
+              "judgment_on_pleadings",
+              "summary_judgment",
+              "verdict",
+              "dismissal_with_prejudice"
+            ],
+            "deadline_kind": [
+              "answer_due",
+              "summons_expire",
+              "motion_response_due",
+              "amended_pleading",
+              "initial_disclosures",
+              "discovery_cutoff",
+              "post_trial_motion",
+              "notice_of_appeal_due",
+              "appeal_record_transmittal"
+            ],
+            "filing_fee": 402.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "The case queue — discover case_number for every downstream tool, filtered by status, service_status, judge, nature of suit or date-filed window.",
+      "behavior": "Read-only. Filters the CivilCase set by the given criteria and returns a paginated list with case headers. Returns empty list when no cases match.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by case status.",
+          "default": null
+        },
+        {
+          "name": "service_status",
+          "type": "string",
+          "description": "Filter by service status (pending|in_progress|served|unserved).",
+          "default": null
+        },
+        {
+          "name": "assigned_judge",
+          "type": "string",
+          "description": "Filter by assigned judge.",
+          "default": null
+        },
+        {
+          "name": "nature_of_suit",
+          "type": "string",
+          "description": "Filter by nature-of-suit code.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Earliest date_filed (inclusive).",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Latest date_filed (inclusive).",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-based.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 25,
+            "total_cases": 1,
+            "cases": [
+              {
+                "case_number": "1:27-cv-00311",
+                "case_name": "DOE v. MERIDIAN LOGISTICS CORP.",
+                "date_filed": "2027-03-02",
+                "nature_of_suit": "792 Labor: Other",
+                "assigned_judge": "Hon. A. Ramirez",
+                "service_status": "served",
+                "status": "at_issue"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case",
+      "goal": "Read the full docket root of a case: parties, counsel, service status, pending deadlines, judgment and appeal linkage.",
+      "behavior": "Read-only. Returns the full CivilCase with nested parties, counsel, summonses, docket entry list, judgment and appeal record. Refuses if the case_number does not exist.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to read, discovered via list_cases.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_number": "1:27-cv-00311",
+            "case_name": "DOE v. MERIDIAN LOGISTICS CORP.",
+            "date_filed": "2027-03-02",
+            "nature_of_suit": "792 Labor: Other",
+            "cause_action": "29:621 Age Discrimination in Employment Act",
+            "jurisdiction": "Federal question (28 U.S.C. 1331)",
+            "assigned_judge": "Hon. A. Ramirez",
+            "referred_magistrate": null,
+            "filing_fee_status": "paid",
+            "filing_fee": 402.0,
+            "service_status": "served",
+            "status": "at_issue",
+            "parties": [
+              {
+                "party_id": "pt-p1",
+                "name": "DOE",
+                "role": "plaintiff",
+                "party_type": "individual"
+              },
+              {
+                "party_id": "pt-d1",
+                "name": "Meridian Logistics Corp.",
+                "role": "defendant",
+                "party_type": "corporation",
+                "answer_due": "2027-03-26",
+                "answered": true,
+                "default_entered": false
+              }
+            ],
+            "answer_clock": [],
+            "docket_entries": [
+              {
+                "seq": 1,
+                "document_number": 1,
+                "short_description": "COMPLAINT"
+              },
+              {
+                "seq": 2,
+                "document_number": 2,
+                "short_description": "SUMMONS Issued"
+              },
+              {
+                "seq": 3,
+                "document_number": 3,
+                "short_description": "RETURN OF SERVICE EXECUTED"
+              },
+              {
+                "seq": 4,
+                "document_number": 4,
+                "short_description": "ANSWER to Complaint"
+              }
+            ],
+            "judgment": null,
+            "appellate": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No case found with number 1:27-cv-00312.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "The intake workflow: create a new CivilCase, assign the PACER-style case number, post the COMPLAINT docket entry (entry 1 / document 1) and open the FRCP 4(m) 90-day summons clock.",
+      "behavior": "Creates a new CivilCase with a sequentially assigned case_number, sets service_status=pending and status=pending_service, posts DocketEntry seq=1 document_type=complaint with the receipt text, and opens the 4(m) summons window (summons_expire deadline). Returns the full case. The date_filed must be on or before today.",
+      "parameters": [
+        {
+          "name": "case_name",
+          "type": "string",
+          "description": "The case name, e.g. DOE v. MERIDIAN LOGISTICS CORP.",
+          "default": null
+        },
+        {
+          "name": "date_filed",
+          "type": "string",
+          "description": "The filing date, starts the 4(m) clock.",
+          "default": null
+        },
+        {
+          "name": "nature_of_suit",
+          "type": "string",
+          "description": "PACER 4-digit nature-of-suit code.",
+          "default": null
+        },
+        {
+          "name": "cause_action",
+          "type": "string",
+          "description": "Jurisdictional statute.",
+          "default": null
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "Federal question (28 U.S.C. 1331) or diversity (1332).",
+          "default": null
+        },
+        {
+          "name": "assigned_judge",
+          "type": "string",
+          "description": "District judge.",
+          "default": null
+        },
+        {
+          "name": "filing_fee_status",
+          "type": "string",
+          "description": "paid|waived|ifp.",
+          "default": "paid"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_number": "1:27-cv-00311",
+            "case_name": "DOE v. MERIDIAN LOGISTICS CORP.",
+            "date_filed": "2027-03-02",
+            "nature_of_suit": "792 Labor: Other",
+            "cause_action": "29:621 Age Discrimination in Employment Act",
+            "jurisdiction": "Federal question (28 U.S.C. 1331)",
+            "assigned_judge": "Hon. A. Ramirez",
+            "filing_fee_status": "paid",
+            "filing_fee": 402.0,
+            "service_status": "pending",
+            "status": "pending_service",
+            "docket_entries": [
+              {
+                "seq": 1,
+                "document_number": 1,
+                "date_filed": "2027-03-02",
+                "short_description": "COMPLAINT against Meridian Logistics Corp.",
+                "docket_text": "Receipt #CAED-100024 in the amount of $402.00. (stp)",
+                "filed_by": "Jos. T. Okafor, Esq.",
+                "attachments": 1,
+                "restricted": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DATE",
+              "message": "date_filed may not be in the future.",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_party",
+      "goal": "Register a party and its counsel of record on a case; the party id (pt-...) is then consumed by issue_summons, docket_filing and the default/answer tools.",
+      "behavior": "Adds a Party to the case, creating or linking a Counsel record when attorney details are given. Returns the created party. The case must exist and not yet have entered judgment.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Party name.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "One of party_role.",
+          "default": null
+        },
+        {
+          "name": "party_type",
+          "type": "string",
+          "description": "individual|corporation|government|other.",
+          "default": null
+        },
+        {
+          "name": "pro_se",
+          "type": "boolean",
+          "description": "Self-represented.",
+          "default": false
+        },
+        {
+          "name": "attorney_id",
+          "type": "string",
+          "description": "Existing counsel to link.",
+          "default": null
+        },
+        {
+          "name": "attorney_name",
+          "type": "string",
+          "description": "New counsel name to create.",
+          "default": null
+        },
+        {
+          "name": "attorney_firm",
+          "type": "string",
+          "description": "Counsel firm.",
+          "default": null
+        },
+        {
+          "name": "attorney_email",
+          "type": "string",
+          "description": "Counsel ECF email.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "party_id": "pt-d1",
+            "case_number": "1:27-cv-00311",
+            "name": "Meridian Logistics Corp.",
+            "role": "defendant",
+            "party_type": "corporation",
+            "pro_se": false,
+            "attorney_ids": [
+              "at-1"
+            ],
+            "answer_due": null,
+            "answered": false,
+            "default_entered": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No case found with number 1:27-cv-00312.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_summons",
+      "goal": "Issue a Summons to a defendant party, setting expires_at = issued_at + 90 days (FRCP 4(m)) and posting the SUMMONS docket entry; opens the summons_expire deadline.",
+      "behavior": "Creates a Summons with expires_at = today + 90 days, posts a SUMMONS DocketEntry, opens the summons_expire deadline and sets service_status to pending if it was. Refuses when the party already has an active unexpired summons (status issued or served). The party must have role defendant and not be already defaulted.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "defendant_party_id",
+          "type": "string",
+          "description": "The defendant to serve, from add_party.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "summons_id": "sm-1",
+            "case_number": "1:27-cv-00311",
+            "defendant_party_id": "pt-d1",
+            "issued_at": "2027-03-02",
+            "expires_at": "2027-05-31",
+            "status": "issued",
+            "returns": [],
+            "docket_entry": {
+              "seq": 2,
+              "document_number": 2,
+              "short_description": "SUMMONS Issued as to Meridian Logistics Corp."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMONS_EXISTS",
+              "message": "A summons is already active for this defendant.",
+              "citation": "FRCP 4",
+              "case_number": "1:27-cv-00311",
+              "defendant_party_id": "pt-d1",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_return_of_service",
+      "goal": "Record proof of service under FRCP 4(l); mark the summons served, set the defendant's answer_due (FRCP 12(a) + 6(d)) and flip the case to at_issue once every defendant is served.",
+      "behavior": "Adds a ReturnOfService to the summons, marking the summons served and creating the return_of_service DocketEntry. Computes the defendant's answer_due = served_at + answer_days (FRCP 6(a) with non-day carry) plus +3 days (FRCP 6(d)) when the method is mail/electronic/third-party commercial carrier. The 4(m) clock is checked: if served_at > expires_at, the summons is marked expired and a violation is flagged (warning). Once every defendant has a served summons, sets case service_status=served and status=at_issue. Refuses if the summons is not issued or the date is before issue.",
+      "parameters": [
+        {
+          "name": "summons_id",
+          "type": "string",
+          "description": "The summons to record service on, from issue_summons.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "One of service_method.",
+          "default": null
+        },
+        {
+          "name": "served_at",
+          "type": "string",
+          "description": "The served date (starts answer clock).",
+          "default": null
+        },
+        {
+          "name": "server",
+          "type": "string",
+          "description": "Marshal/process server/filer.",
+          "default": null
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "Person served.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_id": "rs-1",
+            "summons_id": "sm-1",
+            "method": "personal",
+            "served_at": "2027-03-05",
+            "server": "A. Marsh, U.S. Marshal",
+            "recipient": "J. Reyes, Registered Agent",
+            "within_4m": true,
+            "answer_due": "2027-03-26",
+            "docket_entry": {
+              "seq": 3,
+              "document_number": 3,
+              "short_description": "RETURN OF SERVICE EXECUTED as to Meridian Logistics Corp. served on 3/5/2027"
+            },
+            "case_status": "at_issue",
+            "warnings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMONS_NOT_ISSUED",
+              "message": "The summons is not in status issued and cannot be served.",
+              "case_number": "1:27-cv-00311",
+              "summons_id": "sm-2",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_service_dismissal_order",
+      "goal": "The recovery path for a defendant never served within FRCP 4(m): enter an order dismissing that defendant without prejudice and close its summons clock.",
+      "behavior": "Creates an Order with ruling=other (dismissal), posts the order as a DocketEntry, and marks the defendant's summons as expired. The case transitions: if all defendants are now dismissed or served, the case moves to at_issue (or stays pending_service if other defendants remain). The summons clock is closed (no longer overdue). Refuses if the summons is served.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "defendant_party_id",
+          "type": "string",
+          "description": "The unserved defendant, from issue_summons.",
+          "default": null
+        },
+        {
+          "name": "dismissal_date",
+          "type": "string",
+          "description": "The dismissal order date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "od-1",
+            "case_number": "1:27-cv-00311",
+            "defendant_party_id": "pt-d2",
+            "dismissal_date": "2027-06-30",
+            "dismissal": "without_prejudice",
+            "docket_entry": {
+              "seq": 5,
+              "document_number": 5,
+              "short_description": "ORDER DISMISSING Defendant B for Failure to Serve within 90 days",
+              "document_type": "order"
+            },
+            "summons_status": "expired",
+            "case_status": "pending_service"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PARTY_SERVED",
+              "message": "This defendant has already been served; dismissal is barred.",
+              "citation": "FRCP 4(m)",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_summons",
+      "goal": "Verify which defendants are served and which summonses risk FRCP 4(m) expiry (within the 90-day window).",
+      "behavior": "Read-only. Returns all summonses for the case, optionally filtered by status, each with its expires_at, current status, returns, and whether it is within or past the 4(m) window. No side effects.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by summons status.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_number": "1:27-cv-00311",
+            "summonses": [
+              {
+                "summons_id": "sm-1",
+                "defendant_party_id": "pt-d1",
+                "issued_at": "2027-03-02",
+                "expires_at": "2027-05-31",
+                "status": "served",
+                "within_4m": true,
+                "days_remaining": 65,
+                "returns": [
+                  {
+                    "return_id": "rs-1",
+                    "served_at": "2027-03-05",
+                    "method": "personal"
+                  }
+                ]
+              },
+              {
+                "summons_id": "sm-2",
+                "defendant_party_id": "pt-d2",
+                "issued_at": "2027-03-02",
+                "expires_at": "2027-05-31",
+                "status": "issued",
+                "within_4m": true,
+                "days_remaining": 65,
+                "returns": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "docket_filing",
+      "goal": "The heart of the desk: docket a lawyer-filed document (answer, motion, brief, notice, etc.), auto-assigning seq and document_number, marking answered state and creating motion-response deadlines.",
+      "behavior": "Appends a DocketEntry with the next seq and document_number. If the entry is the first ANSWER for a given defendant, marks that party answered=true and clears its pending answer_due clock. If the entry is a MOTION, auto-creates the response deadline: 14 days (service_response_days) or 21 days (summary_judgment_response_days) from date_filed, plus 3 days (FRCP 6(d)) when served electronically, computed under FRCP 6(a); the deadline kind is motion_response_due. Verifies the entry does not contradict the case state: refuses a first ANSWER for a served defendant who is in default (unless a set-aside is pending), and refuses an ANSWER when the case is not at_issue for that defendant. Returns the new DocketEntry. For a motion, creates a linked pending motion-response deadline.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "answer|motion|brief|notice|other (per document_type).",
+          "default": null
+        },
+        {
+          "name": "short_description",
+          "type": "string",
+          "description": "Short docket text.",
+          "default": null
+        },
+        {
+          "name": "docket_text",
+          "type": "string",
+          "description": "Free-text docket text.",
+          "default": null
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Filing attorney.",
+          "default": null
+        },
+        {
+          "name": "date_filed",
+          "type": "string",
+          "description": "Filing date.",
+          "default": null
+        },
+        {
+          "name": "defendant_party_id",
+          "type": "string",
+          "description": "For an ANSWER, the responding defendant.",
+          "default": null
+        },
+        {
+          "name": "linked_entry",
+          "type": "string",
+          "description": "Entry it responds to / proposes (for motions).",
+          "default": null
+        },
+        {
+          "name": "restricted",
+          "type": "boolean",
+          "description": "Sealed/restricted.",
+          "default": false
+        },
+        {
+          "name": "electronically_served",
+          "type": "boolean",
+          "description": "Whether service was electronic (triggers +3 days FRCP 6(d)).",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "de-4",
+            "case_number": "1:27-cv-00311",
+            "seq": 4,
+            "document_number": 4,
+            "date_filed": "2027-03-26",
+            "short_description": "ANSWER to Complaint by Meridian Logistics Corp.",
+            "document_type": "answer",
+            "filed_by": "M. Alvarez, Esq.",
+            "attachments": 1,
+            "restricted": false,
+            "defendant_answered": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEFAULT_BARS_ANSWER",
+              "message": "This defendant is in default; file a motion to set aside before answering.",
+              "citation": "FRCP 55",
+              "case_number": "1:27-cv-00311",
+              "defendant_party_id": "pt-d1",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_docket_entry",
+      "goal": "Read a single docket entry by seq or entry_id.",
+      "behavior": "Read-only. Returns the full DocketEntry. Refuses if the entry does not exist in the case.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "PACER sequence number.",
+          "default": null
+        },
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Entry identifier, alternative to seq.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "de-4",
+            "case_number": "1:27-cv-00311",
+            "seq": 4,
+            "document_number": 4,
+            "date_filed": "2027-03-26",
+            "short_description": "ANSWER to Complaint by Meridian Logistics Corp.",
+            "docket_text": "Answer by Meridian Logistics Corp. to 1 Complaint.",
+            "document_type": "answer",
+            "filed_by": "M. Alvarez, Esq.",
+            "attachments": 1,
+            "restricted": false,
+            "linked_entry": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTRY_NOT_FOUND",
+              "message": "No docket entry with seq 10 in case 1:27-cv-00311.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_docket_entries",
+      "goal": "The public PACER-style docket report: the full ordered list of docket entries with pagination.",
+      "behavior": "Read-only. Returns a paginated, ordered list of DocketEntry headers for the case, optionally filtered by document_type and from_seq. Includes total_entries for pagination.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "Filter by document type.",
+          "default": null
+        },
+        {
+          "name": "from_seq",
+          "type": "integer",
+          "description": "Start listing from this seq.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_number": "1:27-cv-00311",
+            "page": 1,
+            "page_size": 25,
+            "total_entries": 4,
+            "docket_entries": [
+              {
+                "seq": 1,
+                "document_number": 1,
+                "date_filed": "2027-03-02",
+                "short_description": "COMPLAINT",
+                "document_type": "complaint"
+              },
+              {
+                "seq": 2,
+                "document_number": 2,
+                "date_filed": "2027-03-02",
+                "short_description": "SUMMONS Issued",
+                "document_type": "summons"
+              },
+              {
+                "seq": 3,
+                "document_number": 3,
+                "date_filed": "2027-03-10",
+                "short_description": "RETURN OF SERVICE EXECUTED ... served 3/5/2027",
+                "document_type": "return_of_service"
+              },
+              {
+                "seq": 4,
+                "document_number": 4,
+                "date_filed": "2027-03-26",
+                "short_description": "ANSWER to Complaint",
+                "document_type": "answer"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_order_deadline",
+      "goal": "The court fixes a deadline — extension under FRCP 6(b), discovery cutoff, hearings, amended-pleading date — recorded as an Order and a Deadline row.",
+      "behavior": "Creates an Order with ruling=set_deadline (or set_hearing), posts it as a DocketEntry, and opens a Deadline row of the given kind/due_at/basis linked to the subject. The deadline status is derived. Returns the new order and deadline. The due_at is a fixed court-set date (no 6(a)/6(d) stretch).",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "deadline_kind",
+          "type": "string",
+          "description": "One of deadline_kind (except answer_due/summons_expire/notice_of_appeal_due which are auto-set).",
+          "default": null
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "The court-fixed due date.",
+          "default": null
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "The rule citation.",
+          "default": null
+        },
+        {
+          "name": "order_text",
+          "type": "string",
+          "description": "The order text.",
+          "default": null
+        },
+        {
+          "name": "linked_entry",
+          "type": "string",
+          "description": "Linked docket entry.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "od-3",
+            "case_number": "1:27-cv-00311",
+            "ruling": "set_deadline",
+            "text": "Motion to compel hearing set.",
+            "docket_entry": {
+              "seq": 8,
+              "document_number": 8,
+              "short_description": "ORDER Setting Hearing on Motion to Compel",
+              "document_type": "order"
+            },
+            "deadline": {
+              "kind": "motion_response_due",
+              "subject_type": "document",
+              "subject_id": "de-7",
+              "due_at": "2027-05-10",
+              "basis": "FRCP 6(b)(1)",
+              "status": "open"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DEADLINE_KIND",
+              "message": "deadline_kind answer_due is auto-set on service and cannot be manually fixed.",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_scheduling_order",
+      "goal": "Enter the FRCP 16 case-management order and its deadline rows (initial disclosures, discovery cutoff, motion cutoff, conferences, trial).",
+      "behavior": "Creates a SchedulingOrder, posts it as an Order/DocketEntry, and opens Deadline rows for initial_disclosures and discovery_cutoff (motion_cutoff opens a motion_cutoff deadline of kind motion_response_due or a separate derived row). Sets case status to discovery if it was at_issue. Returns the scheduling order and its deadline rows.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "initial_disclosures_due",
+          "type": "string",
+          "description": "FRCP 26(a)(1) date.",
+          "default": null
+        },
+        {
+          "name": "discovery_cutoff",
+          "type": "string",
+          "description": "Discovery cutoff date.",
+          "default": null
+        },
+        {
+          "name": "motion_cutoff",
+          "type": "string",
+          "description": "Motion cutoff date.",
+          "default": null
+        },
+        {
+          "name": "settlement_conference",
+          "type": "string",
+          "description": "Settlement conference date.",
+          "default": null
+        },
+        {
+          "name": "pretrial_conference",
+          "type": "string",
+          "description": "Pretrial conference date.",
+          "default": null
+        },
+        {
+          "name": "trial_date",
+          "type": "string",
+          "description": "Trial date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "scheduling_id": "sc-1",
+            "case_number": "1:27-cv-00311",
+            "initial_disclosures_due": "2027-04-30",
+            "discovery_cutoff": "2027-09-30",
+            "motion_cutoff": "2027-08-31",
+            "trial_date": "2027-12-01",
+            "docket_entry": {
+              "seq": 9,
+              "document_number": 9,
+              "short_description": "SCHEDULING ORDER (FRCP 16)",
+              "document_type": "order"
+            },
+            "deadlines": [
+              {
+                "kind": "initial_disclosures",
+                "due_at": "2027-04-30",
+                "basis": "FRCP 26(a)(1)"
+              },
+              {
+                "kind": "discovery_cutoff",
+                "due_at": "2027-09-30",
+                "basis": "FRCP 16"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_BAR",
+              "message": "Scheduling order may only be entered at at_issue or later.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "answer_deadline_window",
+      "goal": "Local pure-derivation helper: return the computed FRCP 12(a)/6(d) answer deadline for a defendant for verification.",
+      "behavior": "Computes and returns the answer deadline for a served defendant = served_at + answer_days (FRCP 6(a) with non-day carry) plus +3 days (6(d)) for mail/electronic service — purely derived, never stored. Refuses if the defendant is not served.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "defendant_party_id",
+          "type": "string",
+          "description": "The served defendant.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_number": "1:27-cv-00311",
+            "defendant_party_id": "pt-d1",
+            "served_at": "2027-03-05",
+            "method": "personal",
+            "answer_due": "2027-03-26",
+            "basis": "FRCP 12(a)(1)(A)(i)",
+            "electronic_extra_days_applied": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_SERVED",
+              "message": "The defendant has no return of service.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "enter_default",
+      "goal": "Enter default against a served defendant who filed no responsive pleading (FRCP 55(a)); flips case state and opens the basis for a default-judgment motion.",
+      "behavior": "Creates a Default record for the defendant with the given basis and affidavit_status=true (clerk verified no appearance), sets the party default_entered=true, posts a DEFAULT ENTERED DocketEntry and opens a default judgment opportunity (case may proceed to enter_judgment for that defendant). Refuses if the party is not a served defendant, or if the defendant has answered (filed a responsive pleading), or a default already exists. A motion filed as an appearance stays default.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "defendant_party_id",
+          "type": "string",
+          "description": "The defaulting defendant.",
+          "default": null
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Reason, e.g. No answer filed within FRCP 12(a)(1)(A).",
+          "default": null
+        },
+        {
+          "name": "affidavit_status",
+          "type": "boolean",
+          "description": "Clerk verified lack of appearance.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "default_id": "df-1",
+            "case_number": "1:27-cv-00311",
+            "defendant_party_id": "pt-d2",
+            "basis": "No answer filed within FRCP 12(a)(1)(A)",
+            "affidavit_status": true,
+            "entered_at": "2027-04-20",
+            "status": "entered",
+            "docket_entry": {
+              "seq": 10,
+              "document_number": 10,
+              "short_description": "CLERK'S ENTRY OF DEFAULT as to Defendant B",
+              "document_type": "order"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEFAULT_BARRED",
+              "message": "Default may not be entered: defendant Meridian Logistics Corp. has filed a responsive pleading (Doc. 4, ANSWER). FRCP 55(a) requires that the party 'has failed to plead or otherwise defend.'",
+              "citation": "FRCP 55(a)",
+              "case_number": "1:27-cv-00311",
+              "defendant_party_id": "pt-d1",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_aside_default",
+      "goal": "Set aside a default for good cause under FRCP 55(c); reopens the defendant's answer clock so it can file a responsive pleading.",
+      "behavior": "Updates the Default to status=set_aside with set_aside_at and set_aside_reason, clears the party's default_entered, and reopens the defendant's answer_due clock (computed from the set-aside date). Posts a DocketEntry. Refuses if the default is not in status entered.",
+      "parameters": [
+        {
+          "name": "default_id",
+          "type": "string",
+          "description": "The default to set aside, from enter_default.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Good-cause reason.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Set-aside date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "default_id": "df-1",
+            "case_number": "1:27-cv-00311",
+            "defendant_party_id": "pt-d2",
+            "status": "set_aside",
+            "set_aside_at": "2027-04-25",
+            "set_aside_reason": "Good cause: meritorious defense and excusable neglect",
+            "answer_due_reopened": "2027-05-16",
+            "docket_entry": {
+              "seq": 12,
+              "document_number": 12,
+              "short_description": "ORDER Setting Aside Default",
+              "document_type": "order"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEFAULT_NOT_ENTERED",
+              "message": "The default is not in status entered.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "enter_judgment",
+      "goal": "Enter the final judgment as its own-document docket entry (Rule 58), set the case to judgment_entered and open the FRAP 4(a) appeal clock.",
+      "behavior": "Creates a Judgment with the given type/in_favor_of/amount/relief/entered_at and sets case status to judgment_entered. Posts a separate JUDGMENT DocketEntry (Rule 58 separate document). Opens the notice_of_appeal_due deadline computed as entered_at + appeal_days (30, or 60 if a US party is involved), FRCP 6(a) applied. Also opens the post_trial_motion deadline (28 days, FRCP 59(e)). Refuses if the case already has a judgment, or if judgment is entered before at_issue (unless the type is a dismissal or default judgment).",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "One of judgment_type.",
+          "default": null
+        },
+        {
+          "name": "in_favor_of",
+          "type": "string",
+          "description": "Prevailing party.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Monetary relief.",
+          "default": null
+        },
+        {
+          "name": "relief",
+          "type": "string",
+          "description": "The order text.",
+          "default": null
+        },
+        {
+          "name": "entered_at",
+          "type": "string",
+          "description": "Entry date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "judgment_id": "jg-1",
+            "case_number": "1:27-cv-00311",
+            "type": "summary_judgment",
+            "in_favor_of": "Meridian Logistics Corp.",
+            "amount": 0.0,
+            "relief": "Judgment entered in favor of defendant.",
+            "entered_at": "2027-10-15",
+            "within_30": true,
+            "docket_entry": {
+              "seq": 20,
+              "document_number": 20,
+              "short_description": "JUDGMENT in favor of Meridian Logistics Corp.",
+              "document_type": "judgment"
+            },
+            "case_status": "judgment_entered",
+            "appeal_due": "2027-11-15",
+            "post_trial_motion_due": "2027-11-12"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "JUDGMENT_EXISTS",
+              "message": "A judgment has already been entered.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "docket_notice_of_appeal",
+      "goal": "File the Notice of Appeal under FRAP 3/4: compute timeliness (FRAP 4(a)(1), tolled by a pending FRCP 59(e)/60 motion), open the case to appeal_pending and start the appeal record.",
+      "behavior": "Creates a NoticeOfAppeal with due_at computed from the judgment entered_at (30 or 60 days — 60 if the US is a party). Computes timely=true if filed_at <= due_at (or if a timely FRCP 59/60 motion is pending and tolls the clock — the desk refuses to recommend filing during a pending tolling motion, but if filed anyway, timely reflects tolling). Sets case status=appeal_pending and creates the AppealRecord (transcript_status=not_ordered). Posts a NOTICE OF APPEAL DocketEntry. Refuses if no judgment has been entered, or the appeal is not timely and no tolling applies (returns timely=false error).",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "appellant",
+          "type": "string",
+          "description": "Appealing party.",
+          "default": null
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Filing date.",
+          "default": null
+        },
+        {
+          "name": "cross_appeal",
+          "type": "boolean",
+          "description": "Whether a cross-appeal.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "na-1",
+            "case_number": "1:27-cv-00311",
+            "appellant": "DOE",
+            "filed_at": "2027-11-02",
+            "due_at": "2027-11-15",
+            "timely": true,
+            "cross_appeal": false,
+            "docket_entry": {
+              "seq": 21,
+              "document_number": 21,
+              "short_description": "NOTICE OF APPEAL by DOE re 20 Judgment",
+              "document_type": "notice"
+            },
+            "appeal_record": {
+              "record_id": "ar-1",
+              "transcript_status": "not_ordered"
+            },
+            "case_status": "appeal_pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPEAL_UNTIMELY",
+              "message": "The notice of appeal is untimely: filed 2027-11-20, due 2027-11-15.",
+              "citation": "FRAP 4(a)(1)",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "transmit_appeal_record",
+      "goal": "Record the transmittal of the docket and filings to the appellate clerk under FRAP 11(b).",
+      "behavior": "Updates the AppealRecord: sets transcript_status (ordered or transmitted), transmitted_at and items count. Refuses if the notice does not exist or the record is already transmitted.",
+      "parameters": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "The notice of appeal, from docket_notice_of_appeal.",
+          "default": null
+        },
+        {
+          "name": "transcript_status",
+          "type": "string",
+          "description": "ordered|transmitted.",
+          "default": null
+        },
+        {
+          "name": "transmitted_at",
+          "type": "string",
+          "description": "Transmittal date.",
+          "default": null
+        },
+        {
+          "name": "items",
+          "type": "integer",
+          "description": "Number of docket entries/PDFs transmitted.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_id": "ar-1",
+            "notice_id": "na-1",
+            "transcript_status": "transmitted",
+            "transmitted_at": "2027-11-20",
+            "items": 21,
+            "case_status": "closed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_NOT_FOUND",
+              "message": "No notice of appeal with id na-9.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The derived obligation inventory — one row per open clock with its rule citation, due date, status and days-late.",
+      "behavior": "Derives all deadlines for the case against CourtProfile.today and CourtProfile.federal_holidays using FRCP 6(a)/6(d). Returns the full inventory filtered by kind, due range, status, or horizon. Each deadline is freshly computed. Statuses: open (due in future), due_today, overdue (due before today), met (satisfied). No side effects.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by kind.",
+          "default": null
+        },
+        {
+          "name": "due_from",
+          "type": "string",
+          "description": "Earliest due date (inclusive).",
+          "default": null
+        },
+        {
+          "name": "due_to",
+          "type": "string",
+          "description": "Latest due date (inclusive).",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open|due_today|overdue|met.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only show deadlines due within this many days.",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_number": "1:27-cv-00311",
+            "as_of": "2027-03-27",
+            "deadlines": [
+              {
+                "kind": "answer_due",
+                "subject_type": "party",
+                "subject_id": "pt-d1",
+                "due_at": "2027-03-26",
+                "basis": "FRCP 12(a)(1)(A)(i)",
+                "status": "met"
+              },
+              {
+                "kind": "summons_expire",
+                "subject_type": "summons",
+                "subject_id": "sm-4",
+                "due_at": "2027-05-31",
+                "basis": "FRCP 4(m)",
+                "status": "open",
+                "days_remaining": 65
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "The audit sweep: recompute all deadlines against today, flag overdue obligations (especially the 30-day appeal clock), confirm service dates within FRCP 4(m), and reconcile case status with service/answer/default/judgment state.",
+      "behavior": "Computes all derived deadlines for the case and compares against today. Flags each overdue obligation (status=overdue) with its rule citation. Confirms service dates are within the FRCP 4(m) 90-day window. Reconciles case status against its underlying state: warns if case status differs from what its service/answer/default/judgment state implies (e.g. a served case not at_issue, or an answered defendant not marked). Returns a list of violations and warnings with rule citations. No side effects.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Owning case.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_number": "1:27-cv-00311",
+            "as_of": "2027-03-27",
+            "status_reconciliation": {
+              "reported": "at_issue",
+              "derived": "at_issue",
+              "consistent": true
+            },
+            "violations": [
+              {
+                "kind": "answer_due",
+                "subject_id": "pt-d2",
+                "due_at": "2027-03-20",
+                "status": "overdue",
+                "days_late": 7,
+                "citation": "FRCP 12(a)(1)(A)(i)",
+                "severity": "critical"
+              }
+            ],
+            "warnings": [
+              {
+                "kind": "summons_expire",
+                "subject_id": "sm-3",
+                "due_at": "2027-05-20",
+                "days_remaining": 54,
+                "citation": "FRCP 4(m)",
+                "severity": "advisory"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

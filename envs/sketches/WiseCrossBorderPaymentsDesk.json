@@ -1,0 +1,2191 @@
+{
+  "name": "WiseCrossBorderPaymentsDesk",
+  "description": "A single business customer's cross-border payments and borderless multi-currency cash desk on the Wise Platform. Operates through the canonical flow: price (Quote), add and validate a Recipient, open and fund a Transfer, track its status lifecycle to completion or cancellation, convert between the customer's own currencies, and execute batches of payouts sharing one quote. All counterparty state, clocks, expiry windows, funding deadlines, delivery estimates, and compliance holds live in-desk; the single simulated clock drives every derived date.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Desk identity and the single simulated clock from which every quote expiry, funding deadline, and delivery estimate is derived.",
+      "visibility": "direct",
+      "lifecycle": "Created when the desk is set up; read via get_desk_profile; every date rule (quote window, auto-cancel horizon, delivery estimate) derives from its now_utc.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Desk identifier, default WISE-DESK-0001."
+        },
+        {
+          "name": "desk_name",
+          "type": "string",
+          "description": "Desk name, default Wise Platform Desk."
+        },
+        {
+          "name": "base_currency",
+          "type": "string",
+          "description": "Base currency of the desk, default USD."
+        },
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Default BUSINESS profile id used when a tool is called without profile_id."
+        },
+        {
+          "name": "now_utc",
+          "type": "string",
+          "description": "ISO 8601 UTC simulated current instant; every derived clock reads this."
+        },
+        {
+          "name": "clock_advance_seconds",
+          "type": "integer",
+          "description": "How far each tool call advances now_utc, default 1."
+        },
+        {
+          "name": "guaranteed_rate_window_seconds",
+          "type": "integer",
+          "description": "How long a FIXED quote's rate is held, default 180."
+        },
+        {
+          "name": "auto_cancel_after_days",
+          "type": "integer",
+          "description": "How long an unfunded transfer may sit in incoming_payment_waiting before automatic cancellation, default 45."
+        },
+        {
+          "name": "fee_table_ref",
+          "type": "string",
+          "description": "Key into the shipped fee_schedule reference table."
+        },
+        {
+          "name": "supported_currency_pairs",
+          "type": "list",
+          "description": "The currency pairs Wise prices for this customer."
+        },
+        {
+          "name": "compliance_review_probability",
+          "type": "float",
+          "description": "Probability a funded transfer is flagged for compliance review; deterministic in seeded cases, default 0."
+        }
+      ]
+    },
+    {
+      "name": "Profile",
+      "role": "One of the customer's Wise profiles; the BUSINESS profile is the operative one for all desk operations.",
+      "visibility": "direct",
+      "lifecycle": "Listed on demand via list_profiles; never created or mutated in desk workflows; its id is consumed as profile_id by the other tools.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Wise profile id."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "PERSONAL or BUSINESS."
+        },
+        {
+          "name": "firstName",
+          "type": "string",
+          "description": "Personal profile first name; absent for BUSINESS."
+        },
+        {
+          "name": "lastName",
+          "type": "string",
+          "description": "Personal profile last name; absent for BUSINESS."
+        },
+        {
+          "name": "businessName",
+          "type": "string",
+          "description": "Business profile legal name; absent for PERSONAL."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Profile email."
+        },
+        {
+          "name": "avatar",
+          "type": "string",
+          "description": "Nullable avatar URL."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO 8601 UTC profile creation time."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the profile is active."
+        }
+      ]
+    },
+    {
+      "name": "BorderlessAccount",
+      "role": "A borderless multi-currency account the customer holds in one currency; the target for conversions and the holder of balances.",
+      "visibility": "direct",
+      "lifecycle": "Listed on demand via list_accounts; the target account id is consumed by create_transfer and convert_balance; status never changes in desk workflows.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Wise account id."
+        },
+        {
+          "name": "profileId",
+          "type": "integer",
+          "description": "Owning profile id."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Account currency code."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Account display name."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "STANDARD or WALLET."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO 8601 UTC last update time."
+        }
+      ]
+    },
+    {
+      "name": "Balance",
+      "role": "Per-currency cash the customer holds; the funding source for transfers and conversions.",
+      "visibility": "direct",
+      "lifecycle": "Listed via list_balances, read via get_balance; debited by fund_transfer and convert_balance when paying; credited by convert_balance on completion of a conversion; only AVAILABLE/ACTIVE balances are usable.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Wise balance id."
+        },
+        {
+          "name": "profileId",
+          "type": "integer",
+          "description": "Owning profile id."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Balance currency code."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Available amount as a decimal in minor precision; decreases on debits, increases on conversion credits."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "AVAILABLE — only AVAILABLE balances are usable for funding."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO 8601 UTC balance creation time."
+        }
+      ]
+    },
+    {
+      "name": "Recipient",
+      "role": "The counterparty's bank or payment details; every payout targets exactly one recipient.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_recipient with status invalid; validated via validate_recipient which sets status to valid or invalid and records validatedAt; listed via list_recipients, read via get_recipient; consumed as target_account_id by create_transfer and create_batch_transfer children.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Wise account id."
+        },
+        {
+          "name": "profileId",
+          "type": "integer",
+          "description": "Owning profile id."
+        },
+        {
+          "name": "accountHolderName",
+          "type": "string",
+          "description": "Payee legal name on the account."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Recipient currency code."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO-2 country code."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Scheme key, e.g. iban, sort_code, aba, swift, bic, ach."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "BANK_TRANSFER, SWIFT, SEPA, LOCAL, BALANCE, or CARD; inferred from type/currency/country."
+        },
+        {
+          "name": "details",
+          "type": "dict",
+          "description": "Scheme-specific bank fields, e.g. iban+address or routingNumber+accountNumber; produced by create_recipient and consumed by validate_recipient."
+        },
+        {
+          "name": "legalType",
+          "type": "string",
+          "description": "PRIVATE or BUSINESS."
+        },
+        {
+          "name": "fees",
+          "type": "dict",
+          "description": "Per-channel fee info returned by Wise."
+        },
+        {
+          "name": "validatedAt",
+          "type": "string",
+          "description": "ISO 8601 UTC time of last validation; null until validate_recipient runs."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "valid or invalid; set by validate_recipient."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO 8601 UTC recipient creation time."
+        }
+      ]
+    },
+    {
+      "name": "Quote",
+      "role": "A dated price for converting source to target; the basis of a transfer or batch.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_quote; read via get_quote; created ACTIVE, becomes USED the moment a transfer or batch consumes it, or EXPIRED when its FIXED window passes; consumed as quoteUuid by create_transfer and create_batch_transfer.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Wise quote id."
+        },
+        {
+          "name": "uuid",
+          "type": "string",
+          "description": "Dashed UUID key a transfer or batch references."
+        },
+        {
+          "name": "sourceCurrency",
+          "type": "string",
+          "description": "Source currency code."
+        },
+        {
+          "name": "targetCurrency",
+          "type": "string",
+          "description": "Target currency code."
+        },
+        {
+          "name": "sourceAmount",
+          "type": "float",
+          "description": "Amount in source currency, or null when target-priced."
+        },
+        {
+          "name": "targetAmount",
+          "type": "float",
+          "description": "Amount in target currency, or null when source-priced; equals rate x sourceAmount, or the supplied target_amount when FIXED."
+        },
+        {
+          "name": "rate",
+          "type": "float",
+          "description": "Applied rate including the fee margin."
+        },
+        {
+          "name": "rateWithoutFee",
+          "type": "float",
+          "description": "Rate before the fee margin."
+        },
+        {
+          "name": "rateType",
+          "type": "string",
+          "description": "FIXED when quoted with a target amount; INDICATIVE otherwise."
+        },
+        {
+          "name": "fee",
+          "type": "float",
+          "description": "Wise fee in source currency, from the fee_schedule."
+        },
+        {
+          "name": "payableAmount",
+          "type": "float",
+          "description": "Total the customer pays; sourceAmount plus fee."
+        },
+        {
+          "name": "guaranteedTargetAmount",
+          "type": "float",
+          "description": "Guaranteed payout when rateType=FIXED; equals targetAmount; null for INDICATIVE."
+        },
+        {
+          "name": "paymentOptions",
+          "type": "list",
+          "description": "Each item: payIn, payOut, estimatedDelivery, smartPrice, notSupported; derived from the target currency's channels."
+        },
+        {
+          "name": "priceSetId",
+          "type": "integer",
+          "description": "Price set identifier."
+        },
+        {
+          "name": "createdTime",
+          "type": "string",
+          "description": "ISO 8601 UTC quote creation time."
+        },
+        {
+          "name": "expiresTime",
+          "type": "string",
+          "description": "ISO 8601 UTC expiry; createdTime + guaranteed_rate_window_seconds when FIXED, null when INDICATIVE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, EXPIRED, or USED."
+        }
+      ]
+    },
+    {
+      "name": "Transfer",
+      "role": "The central state machine — a cross-border payment or own-currency conversion from creation to completion or cancellation.",
+      "visibility": "direct",
+      "lifecycle": "Opened by create_transfer in incoming_payment_waiting; advanced to processing by fund_transfer (BALANCE) which debits the source balance; progresses funds_converted → outgoing_payment_sent → funds_converted_out → completed as the clock advances; may be held in processing with complianceReview=true on a compliance seed, then cleared or declined; cancel_transfer returns it to cancelled from incoming_payment_waiting or pre-conversion processing; read via get_transfer and listed via list_transfers.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Wise transfer id."
+        },
+        {
+          "name": "uuid",
+          "type": "string",
+          "description": "Dashed UUID key."
+        },
+        {
+          "name": "quoteUuid",
+          "type": "string",
+          "description": "The quote the transfer uses."
+        },
+        {
+          "name": "customerTransactionId",
+          "type": "string",
+          "description": "Customer idempotency key; reusing it with the same payload reuses the existing transfer."
+        },
+        {
+          "name": "profileId",
+          "type": "integer",
+          "description": "Owning profile id."
+        },
+        {
+          "name": "sourceCurrency",
+          "type": "string",
+          "description": "Source currency code."
+        },
+        {
+          "name": "targetCurrency",
+          "type": "string",
+          "description": "Target currency code."
+        },
+        {
+          "name": "sourceValue",
+          "type": "float",
+          "description": "Source currency amount debited (payableAmount); set from the quote at creation."
+        },
+        {
+          "name": "targetValue",
+          "type": "float",
+          "description": "Target currency amount to pay out; set from the quote at creation."
+        },
+        {
+          "name": "rate",
+          "type": "float",
+          "description": "Applied rate; set from the quote at creation."
+        },
+        {
+          "name": "totalFee",
+          "type": "float",
+          "description": "Equals the quote fee."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "incoming_payment_waiting, processing, funds_converted, outgoing_payment_sent, funds_converted_out, completed, cancelled, or declined."
+        },
+        {
+          "name": "targetAccount",
+          "type": "integer",
+          "description": "Recipient id, or the customer's own borderless account id for a conversion."
+        },
+        {
+          "name": "sourceBalance",
+          "type": "integer",
+          "description": "The balance used to pay for it, if funded from a balance."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Optional payment reference."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "ISO 8601 UTC transfer creation time."
+        },
+        {
+          "name": "estimatedDelivery",
+          "type": "string",
+          "description": "Human delivery estimate from the chosen payment option, e.g. by 4pm."
+        },
+        {
+          "name": "complianceReview",
+          "type": "boolean",
+          "description": "True when a compliance hold pauses the transfer in processing."
+        },
+        {
+          "name": "error",
+          "type": "dict",
+          "description": "Decline reason; non-null only when status is declined."
+        },
+        {
+          "name": "payments",
+          "type": "list",
+          "description": "The TransferPayment records on the transfer."
+        },
+        {
+          "name": "timeline",
+          "type": "list",
+          "description": "TimelineEvent records."
+        }
+      ]
+    },
+    {
+      "name": "TransferPayment",
+      "role": "A funding record of a transfer.",
+      "visibility": "indirect",
+      "lifecycle": "Written by fund_transfer (BALANCE) and convert_balance; read back inside the Transfer's payments list; never mutated independently.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique payment record id."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "BALANCE, BANK_TRANSFER, or CARD — the funding method."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Payment state, e.g. TRANSFER_PAYMENT_INITIATED."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Payment currency code."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Payment amount in the payment currency."
+        }
+      ]
+    },
+    {
+      "name": "BatchTransfer",
+      "role": "A group of payouts that share one quote and execute together.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_batch_transfer in IN_PROGRESS, which holds the quote; executed by fund_batch_transfer which debits the balance, creates and funds each child transfer, and marks the batch COMPLETED; read via get_batch_transfer.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Wise batch id."
+        },
+        {
+          "name": "profile",
+          "type": "integer",
+          "description": "Profile id."
+        },
+        {
+          "name": "quoteUuid",
+          "type": "string",
+          "description": "The shared quote."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Batch name."
+        },
+        {
+          "name": "sourceBalance",
+          "type": "integer",
+          "description": "The funding balance id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IN_PROGRESS, COMPLETED, or CANCELLED."
+        },
+        {
+          "name": "transfers",
+          "type": "list",
+          "description": "The child Transfer records."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "ISO 8601 UTC batch creation time."
+        }
+      ]
+    },
+    {
+      "name": "TimelineEvent",
+      "role": "One milestone in a transfer's tracking history.",
+      "visibility": "indirect",
+      "lifecycle": "Written by the transfer status machine at each transition; read via list_transfer_timeline and inside the Transfer's timeline list; never mutated independently.",
+      "fields": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Milestone title, e.g. Transfer received."
+        },
+        {
+          "name": "context",
+          "type": "string",
+          "description": "The transfer status at that milestone."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COMPLETED or IN_PROGRESS."
+        },
+        {
+          "name": "timestamp",
+          "type": "string",
+          "description": "ISO 8601 UTC milestone time."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Formatted human date."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated-obligation row surfaced to the operator so expiry, funding, delivery, and batch-run obligations are visible.",
+      "visibility": "direct",
+      "lifecycle": "Computed on demand by list_deadlines from DeskProfile.now_utc and stored quote/transfer/batch state; verified by check_compliance; never mutated directly.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Unique deadline id."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "quote_expiry, funding_due, delivery_estimate, or batch_run."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Type of subject, e.g. quote, transfer, or batch."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Id of the subject record."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human description of the obligation."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the obligation was established."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the obligation is due."
+        },
+        {
+          "name": "days_remaining",
+          "type": "float",
+          "description": "Days until due, derived against now_utc."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming, due_soon, or overdue against now_utc."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens if the deadline passes."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies every tool validates against.",
+      "visibility": "indirect",
+      "lifecycle": "Read via get_reference_data; shipped with the environment; never mutated.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name, e.g. currency, currency_pair, fee_schedule, channel, status."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Valid code value."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human description of the code."
+        },
+        {
+          "name": "attributes",
+          "type": "dict",
+          "description": "Additional attributes, e.g. indicative_rate, digits, estimatedDelivery hint."
+        },
+        {
+          "name": "terminal",
+          "type": "boolean",
+          "description": "Whether this is a terminal state."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Return the DeskProfile (now_utc, quote window, fee table key, supported pairs) so every dated rule is known before quoting or funding.",
+      "behavior": "No parameters. Returns the DeskProfile with all clock and configuration fields. Never errors.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "WISE-DESK-0001",
+            "desk_name": "Wise Platform Desk",
+            "base_currency": "USD",
+            "profile_id": 789,
+            "now_utc": "2024-03-01T09:00:00.000Z",
+            "clock_advance_seconds": 1,
+            "guaranteed_rate_window_seconds": 180,
+            "auto_cancel_after_days": 45,
+            "fee_table_ref": "fee_schedule",
+            "supported_currency_pairs": [
+              "GBP-EUR",
+              "EUR-USD",
+              "GBP-USD",
+              "USD-EUR",
+              "USD-JPY",
+              "GBP-INR",
+              "EUR-PLN",
+              "USD-CAD",
+              "AUD-USD",
+              "GBP-CHF",
+              "EUR-CZK",
+              "USD-TRY",
+              "NZD-USD",
+              "SEK-EUR",
+              "JPY-GBP"
+            ],
+            "compliance_review_probability": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Return the valid codes for a shipped controlled-vocabulary table so callers can pick valid inputs.",
+      "behavior": "Takes a table name; returns all rows of that ReferenceTable. For an unknown table, refuses with TABLE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name, e.g. currency, currency_pair, channel, rate_type, payment_type, status, fee_schedule, profile_type.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "currency",
+            "rows": [
+              {
+                "code": "GBP",
+                "description": "British pound",
+                "attributes": {
+                  "digits": 2
+                },
+                "terminal": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "TABLE_NOT_FOUND",
+            "message": "Unknown reference table",
+            "path": "/v1/reference-data",
+            "violations": [
+              {
+                "property": "table",
+                "message": "table not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_profiles",
+      "goal": "Discover the customer's profiles to obtain a profile_id for later calls.",
+      "behavior": "Returns all profiles, optionally limited. Never errors.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum profiles to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 789,
+              "type": "BUSINESS",
+              "businessName": "Acme GmbH",
+              "email": "treasury@acme.com",
+              "avatar": null,
+              "createdAt": "2023-11-01T00:00:00.000Z",
+              "active": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_accounts",
+      "goal": "Discover borderless accounts to find target accounts for conversions and holdings.",
+      "behavior": "Returns borderless accounts for the given profile, optionally filtered by currency and limited. Never errors.",
+      "parameters": [
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Optional currency filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum accounts to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 388,
+              "profileId": 789,
+              "currency": "EUR",
+              "name": "Business",
+              "type": "STANDARD",
+              "status": "ACTIVE",
+              "updatedAt": "2023-11-04T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_balances",
+      "goal": "Inspect per-currency AVAILABLE cash before quoting or funding.",
+      "behavior": "Returns balances for the given profile, optionally filtered by currency and limited. Never errors.",
+      "parameters": [
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Optional currency filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum balances to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 1001,
+              "profileId": 789,
+              "currency": "GBP",
+              "amount": 2517.35,
+              "type": "AVAILABLE",
+              "status": "ACTIVE",
+              "createdAt": "2023-11-04T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_balance",
+      "goal": "Read a single balance including its current amount after debits or credits.",
+      "behavior": "Returns the balance with the given id. Refuses with BALANCE_NOT_FOUND when absent.",
+      "parameters": [
+        {
+          "name": "balance_id",
+          "type": "integer",
+          "description": "Wise balance id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 1001,
+            "profileId": 789,
+            "currency": "GBP",
+            "amount": 2517.35,
+            "type": "AVAILABLE",
+            "status": "ACTIVE",
+            "createdAt": "2023-11-04T00:00:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "BALANCE_NOT_FOUND",
+            "message": "Balance not found",
+            "path": "/v1/balances/9999",
+            "violations": [
+              {
+                "property": "id",
+                "message": "balance not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_currency_pair",
+      "goal": "Report the live indicative rate for a pair and whether it is supported before quoting.",
+      "behavior": "Returns the supported flag and the indicative rate for the given source/target pair. Refuses with PAIR_NOT_SUPPORTED when the pair is not in supported_currency_pairs.",
+      "parameters": [
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Source currency code.",
+          "default": null
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Target currency code.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source": "GBP",
+            "target": "EUR",
+            "rate": 1.1745,
+            "rateType": "INDICATIVE",
+            "supported": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "PAIR_NOT_SUPPORTED",
+            "message": "Currency pair not supported",
+            "path": "/v1/currency-pairs",
+            "violations": [
+              {
+                "property": "pair",
+                "message": "pair not supported"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_quote",
+      "goal": "Price a source-to-target transfer, returning rate, fee, payment options, and delivery estimate, to serve as the basis of a transfer or batch.",
+      "behavior": "Requires exactly one of source_amount or target_amount. Computes the rate from the pair's indicative rate, the fee from the fee_schedule, and sets payableAmount = sourceAmount + fee. When target_amount is given, sets rateType=FIXED, locks guaranteedTargetAmount=targetAmount, and sets expiresTime=now+guaranteed_rate_window_seconds; otherwise rateType=INDICATIVE with expiresTime null. Populates paymentOptions from the target currency's channels with estimatedDelivery hints. Refuses with VALIDATION_ERROR when neither or both amounts are given, PAIR_NOT_SUPPORTED when the pair is unsupported, or FEE_SCHEDULE_MISSING when no fee entry exists.",
+      "parameters": [
+        {
+          "name": "source_currency",
+          "type": "string",
+          "description": "Source currency code.",
+          "default": null
+        },
+        {
+          "name": "target_currency",
+          "type": "string",
+          "description": "Target currency code.",
+          "default": null
+        },
+        {
+          "name": "source_amount",
+          "type": "float",
+          "description": "Amount in source currency; give exactly one of source_amount or target_amount.",
+          "default": null
+        },
+        {
+          "name": "target_amount",
+          "type": "float",
+          "description": "Amount in target currency; giving this forces rateType=FIXED.",
+          "default": null
+        },
+        {
+          "name": "target_account_id",
+          "type": "integer",
+          "description": "Optional recipient or borderless account id to lock the payment options.",
+          "default": null
+        },
+        {
+          "name": "rate_type",
+          "type": "string",
+          "description": "INDICATIVE or FIXED; default INDICATIVE, but passing target_amount forces FIXED.",
+          "default": "INDICATIVE"
+        },
+        {
+          "name": "pay_in",
+          "type": "string",
+          "description": "Optional funding method, e.g. BALANCE or CARD.",
+          "default": null
+        },
+        {
+          "name": "pay_out",
+          "type": "string",
+          "description": "Optional payout method, e.g. BANK_TRANSFER or SEPA.",
+          "default": null
+        },
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 123,
+            "uuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+            "sourceCurrency": "GBP",
+            "targetCurrency": "EUR",
+            "rate": 1.1745,
+            "createdTime": "2024-03-01T09:00:00.000Z",
+            "rateType": "FIXED",
+            "sourceAmount": 1000.0,
+            "targetAmount": 1174.5,
+            "fee": 3.57,
+            "rateWithoutFee": 1.1788,
+            "payableAmount": 1003.57,
+            "guaranteedTargetAmount": 1174.5,
+            "paymentOptions": [
+              {
+                "payOut": "BANK_TRANSFER",
+                "payIn": "BALANCE",
+                "estimatedDelivery": "by 4pm",
+                "smartPrice": true,
+                "notSupported": false
+              }
+            ],
+            "priceSetId": 1,
+            "expiresTime": "2024-03-01T09:03:00.000Z",
+            "status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "VALIDATION_ERROR",
+            "message": "Validation failed",
+            "path": "/v1/quotes",
+            "violations": [
+              {
+                "property": "amounts",
+                "message": "provide exactly one of sourceAmount or targetAmount"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_quote",
+      "goal": "Re-read a quote's rate, fee, window, and status to confirm it is still ACTIVE before creating a transfer.",
+      "behavior": "Returns the quote with the given id. Refuses with QUOTE_NOT_FOUND when absent. Note the quote's status is computed against the current clock when read.",
+      "parameters": [
+        {
+          "name": "quote_id",
+          "type": "integer",
+          "description": "Wise quote id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 123,
+            "uuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+            "sourceCurrency": "GBP",
+            "targetCurrency": "EUR",
+            "rate": 1.1745,
+            "rateType": "FIXED",
+            "sourceAmount": 1000.0,
+            "targetAmount": 1174.5,
+            "fee": 3.57,
+            "payableAmount": 1003.57,
+            "guaranteedTargetAmount": 1174.5,
+            "status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "QUOTE_NOT_FOUND",
+            "message": "Quote not found",
+            "path": "/v1/quotes/9999",
+            "violations": [
+              {
+                "property": "id",
+                "message": "quote not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_recipients",
+      "goal": "Find a payee's recipient id before creating a transfer.",
+      "behavior": "Returns all recipients for the given profile, optionally filtered by currency and by a text query, and limited. Never errors.",
+      "parameters": [
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Optional currency filter.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional free-text query on account holder name or details.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum recipients to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 333,
+              "profileId": 789,
+              "accountHolderName": "Acme Supplies GmbH",
+              "currency": "EUR",
+              "country": "DE",
+              "type": "iban",
+              "channel": "BANK_TRANSFER",
+              "details": {
+                "iban": "DE89 3704 0044 0532 0130 00",
+                "address": {
+                  "city": "Berlin",
+                  "countryCode": "DE",
+                  "postCode": "10115"
+                }
+              },
+              "legalType": "BUSINESS",
+              "fees": {
+                "transferwise": 0
+              },
+              "validatedAt": "2024-03-01T08:50:00.000Z",
+              "status": "valid",
+              "createdAt": "2024-03-01T08:48:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_recipient",
+      "goal": "Read a recipient's details and validation status before paying them.",
+      "behavior": "Returns the recipient with the given id. Refuses with RECIPIENT_NOT_FOUND when absent.",
+      "parameters": [
+        {
+          "name": "recipient_id",
+          "type": "integer",
+          "description": "Wise account id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 333,
+            "profileId": 789,
+            "accountHolderName": "Acme Supplies GmbH",
+            "currency": "EUR",
+            "country": "DE",
+            "type": "iban",
+            "channel": "BANK_TRANSFER",
+            "details": {
+              "iban": "DE89 3704 0044 0532 0130 00",
+              "address": {
+                "city": "Berlin",
+                "countryCode": "DE",
+                "postCode": "10115"
+              }
+            },
+            "legalType": "BUSINESS",
+            "fees": {
+              "transferwise": 0
+            },
+            "validatedAt": "2024-03-01T08:50:00.000Z",
+            "status": "valid",
+            "createdAt": "2024-03-01T08:48:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "RECIPIENT_NOT_FOUND",
+            "message": "Recipient not found",
+            "path": "/v1/accounts/9999",
+            "violations": [
+              {
+                "property": "id",
+                "message": "recipient not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_recipient",
+      "goal": "Add a counterparty's bank or payment details so they can be paid.",
+      "behavior": "Creates a Recipient with status invalid, inferring the channel from type/currency/country. Validates the presence and shape of required bank fields for the scheme; refuses with VALIDATION_ERROR when such fields are missing or malformed.",
+      "parameters": [
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        },
+        {
+          "name": "account_holder_name",
+          "type": "string",
+          "description": "Payee legal name on the account.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Recipient currency code.",
+          "default": null
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO-2 country code.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Scheme key, e.g. iban, sort_code, aba, swift.",
+          "default": null
+        },
+        {
+          "name": "details",
+          "type": "dict",
+          "description": "Scheme-specific bank fields, e.g. iban+address or routingNumber+accountNumber.",
+          "default": null
+        },
+        {
+          "name": "legal_type",
+          "type": "string",
+          "description": "PRIVATE or BUSINESS.",
+          "default": "PRIVATE"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 333,
+            "profileId": 789,
+            "accountHolderName": "Acme Supplies GmbH",
+            "currency": "EUR",
+            "country": "DE",
+            "type": "iban",
+            "channel": "BANK_TRANSFER",
+            "details": {
+              "iban": "DE89 3704 0044 0532 0130 00",
+              "address": {
+                "city": "Berlin",
+                "countryCode": "DE",
+                "postCode": "10115"
+              }
+            },
+            "legalType": "BUSINESS",
+            "fees": {
+              "transferwise": 0
+            },
+            "validatedAt": null,
+            "status": "invalid",
+            "createdAt": "2024-03-01T08:48:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "VALIDATION_ERROR",
+            "message": "Validation failed",
+            "path": "/v1/accounts",
+            "violations": [
+              {
+                "property": "iban",
+                "message": "invalid IBAN for country DE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate_recipient",
+      "goal": "Confirm the recipient's bank details are usable before funding a transfer to them.",
+      "behavior": "Runs scheme-specific checks (IBAN checksum, ABA/US routing shape, sort code). Sets status to valid or invalid and records validatedAt. Returns the recipient and a validation object. Never errors; an invalid detail yields a successful body with status invalid.",
+      "parameters": [
+        {
+          "name": "recipient_id",
+          "type": "integer",
+          "description": "Wise account id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recipient": {
+              "id": 333,
+              "profileId": 789,
+              "accountHolderName": "Acme Supplies GmbH",
+              "currency": "EUR",
+              "country": "DE",
+              "type": "iban",
+              "channel": "BANK_TRANSFER",
+              "details": {
+                "iban": "DE89 3704 0044 0532 0130 00",
+                "address": {
+                  "city": "Berlin",
+                  "countryCode": "DE",
+                  "postCode": "10115"
+                }
+              },
+              "legalType": "BUSINESS",
+              "fees": {
+                "transferwise": 0
+              },
+              "validatedAt": "2024-03-01T08:50:00.000Z",
+              "status": "valid",
+              "createdAt": "2024-03-01T08:48:00.000Z"
+            },
+            "validation": {
+              "valid": true,
+              "checks": [
+                "iban_checksum"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_transfer",
+      "goal": "Open a transfer against an ACTIVE quote targeting a valid recipient or borderless account, to begin a cross-border payment or conversion.",
+      "behavior": "Requires an ACTIVE quote (refuses QUOTE_EXPIRED or QUOTE_USED), a target account that exists, and a non-duplicate customer_transaction_id. Creates the Transfer in incoming_payment_waiting with sourceValue/targetValue/rate/totalFee and estimatedDelivery from the chosen payment option, marks the quote USED, and writes the initial TimelineEvent. Reusing customer_transaction_id with an identical payload reuses the existing transfer; with a different payload refuses DUPLICATE_TRANSACTION.",
+      "parameters": [
+        {
+          "name": "target_account_id",
+          "type": "integer",
+          "description": "Recipient id or borderless account id for a conversion.",
+          "default": null
+        },
+        {
+          "name": "quote_uuid",
+          "type": "string",
+          "description": "The dashed UUID of an ACTIVE quote.",
+          "default": null
+        },
+        {
+          "name": "customer_transaction_id",
+          "type": "string",
+          "description": "Customer idempotency key.",
+          "default": null
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Optional payment reference.",
+          "default": null
+        },
+        {
+          "name": "source_balance_id",
+          "type": "integer",
+          "description": "Optional source balance to associate at creation.",
+          "default": null
+        },
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 456,
+            "uuid": "b3f6a9d2-3c8e-4f1a-8d0b-9a2c1f3e7b50",
+            "quoteUuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+            "customerTransactionId": "pay-2024-0001",
+            "profileId": 789,
+            "sourceCurrency": "GBP",
+            "targetCurrency": "EUR",
+            "sourceValue": 1003.57,
+            "targetValue": 1174.5,
+            "rate": 1.1745,
+            "totalFee": 3.57,
+            "status": "incoming_payment_waiting",
+            "targetAccount": 333,
+            "sourceBalance": 1001,
+            "reference": "Invoice #8812",
+            "created": "2024-03-01T09:02:00.000Z",
+            "estimatedDelivery": "by 4pm",
+            "complianceReview": false,
+            "payments": [],
+            "timeline": [
+              {
+                "title": "Transfer created",
+                "context": "incoming_payment_waiting",
+                "status": "COMPLETED",
+                "timestamp": "2024-03-01T09:02:00.000Z",
+                "date": "1 Mar 2024"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:04:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "VALIDATION_ERROR",
+            "message": "Validation failed",
+            "path": "/v1/transfers",
+            "violations": [
+              {
+                "property": "quoteUuid",
+                "message": "quote has expired"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transfer",
+      "goal": "Read a transfer's status, amounts, payments, compliance hold, and timeline to track it.",
+      "behavior": "Returns the transfer with the given id; its current status and timeline are computed against the current clock when read. Refuses with TRANSFER_NOT_FOUND when absent.",
+      "parameters": [
+        {
+          "name": "transfer_id",
+          "type": "integer",
+          "description": "Wise transfer id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 456,
+            "quoteUuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+            "customerTransactionId": "pay-2024-0001",
+            "sourceCurrency": "GBP",
+            "targetCurrency": "EUR",
+            "sourceValue": 1003.57,
+            "targetValue": 1174.5,
+            "rate": 1.1745,
+            "totalFee": 3.57,
+            "status": "completed",
+            "estimatedDelivery": "by 4pm",
+            "complianceReview": false,
+            "payments": [
+              {
+                "id": 812,
+                "type": "BALANCE",
+                "state": "TRANSFER_PAYMENT_INITIATED",
+                "currency": "GBP",
+                "amount": 1003.57
+              }
+            ],
+            "timeline": [
+              {
+                "title": "Transfer created",
+                "context": "incoming_payment_waiting",
+                "status": "COMPLETED",
+                "timestamp": "2024-03-01T09:02:00.000Z",
+                "date": "1 Mar 2024"
+              },
+              {
+                "title": "Payment received",
+                "context": "processing",
+                "status": "COMPLETED",
+                "timestamp": "2024-03-01T09:02:30.000Z",
+                "date": "1 Mar 2024"
+              },
+              {
+                "title": "Money converted",
+                "context": "funds_converted",
+                "status": "COMPLETED",
+                "timestamp": "2024-03-01T09:03:00.000Z",
+                "date": "1 Mar 2024"
+              },
+              {
+                "title": "Sent to recipient bank",
+                "context": "outgoing_payment_sent",
+                "status": "COMPLETED",
+                "timestamp": "2024-03-01T09:04:00.000Z",
+                "date": "1 Mar 2024"
+              },
+              {
+                "title": "Funds received",
+                "context": "completed",
+                "status": "COMPLETED",
+                "timestamp": "2024-03-01T09:05:00.000Z",
+                "date": "1 Mar 2024"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "TRANSFER_NOT_FOUND",
+            "message": "Transfer not found",
+            "path": "/v1/transfers/9999",
+            "violations": [
+              {
+                "property": "id",
+                "message": "transfer not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transfers",
+      "goal": "Provide the operator's work queue of transfers by profile and status.",
+      "behavior": "Returns transfers for the given profile, optionally filtered by status and created-since, and limited. Never errors.",
+      "parameters": [
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional transfer status filter.",
+          "default": null
+        },
+        {
+          "name": "since",
+          "type": "string",
+          "description": "Optional ISO 8601 UTC filter on created time.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum transfers to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 456,
+              "quoteUuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+              "customerTransactionId": "pay-2024-0001",
+              "sourceCurrency": "GBP",
+              "targetCurrency": "EUR",
+              "sourceValue": 1003.57,
+              "targetValue": 1174.5,
+              "rate": 1.1745,
+              "totalFee": 3.57,
+              "status": "processing",
+              "estimatedDelivery": "by 4pm",
+              "complianceReview": false,
+              "payments": [],
+              "timeline": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fund_transfer",
+      "goal": "Advance a pending transfer by paying from a borderless balance (BALANCE) or fetching bank-transfer funding instructions (BANK_TRANSFER).",
+      "behavior": "For payment_type=BALANCE, requires the transfer to be in incoming_payment_waiting; debits the source balance by payableAmount (refusing INSUFFICIENT_BALANCE when it does not cover it), writes a BALANCE TransferPayment, and advances status to processing. On a deterministic compliance seed, sets complianceReview=true and holds in processing. For payment_type=BANK_TRANSFER, returns the customer's bank funding instructions but leaves the transfer in incoming_payment_waiting with funds expected. Refuses TRANSFER_STATE_INVALID when the transfer is not pending and BALANCE_NOT_FOUND when the balance is absent.",
+      "parameters": [
+        {
+          "name": "transfer_id",
+          "type": "integer",
+          "description": "Wise transfer id.",
+          "default": null
+        },
+        {
+          "name": "payment_type",
+          "type": "string",
+          "description": "BALANCE or BANK_TRANSFER.",
+          "default": null
+        },
+        {
+          "name": "source_balance_id",
+          "type": "integer",
+          "description": "The funding balance id; required for payment_type=BALANCE.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payments": [
+              {
+                "id": 812,
+                "type": "BALANCE",
+                "state": "TRANSFER_PAYMENT_INITIATED",
+                "currency": "GBP",
+                "amount": 1003.57
+              }
+            ],
+            "status": "processing"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "INSUFFICIENT_BALANCE",
+            "message": "Insufficient balance",
+            "path": "/v1/transfers/456/payments",
+            "violations": [
+              {
+                "property": "sourceBalanceId",
+                "message": "balance 1001 has 2517.35, needs 1003.57"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_transfer",
+      "goal": "Cancel a funded transfer before funds leave, refunding any debited balance.",
+      "behavior": "Allowed only from incoming_payment_waiting (BANK_TRANSFER) or before conversion completes in processing; refuses CANCELLATION_WINDOW_EXPIRED from funds_converted onward. Refunds any debited balance to its AVAILABLE balance and sets status to cancelled.",
+      "parameters": [
+        {
+          "name": "transfer_id",
+          "type": "integer",
+          "description": "Wise transfer id.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional cancellation reason.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 456,
+            "quoteUuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+            "customerTransactionId": "pay-2024-0001",
+            "sourceCurrency": "GBP",
+            "targetCurrency": "EUR",
+            "sourceValue": 1003.57,
+            "targetValue": 1174.5,
+            "rate": 1.1745,
+            "totalFee": 3.57,
+            "status": "cancelled",
+            "estimatedDelivery": "by 4pm",
+            "complianceReview": false,
+            "payments": [],
+            "timeline": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "CANCELLATION_WINDOW_EXPIRED",
+            "message": "Cancellation window expired",
+            "path": "/v1/transfers/456/cancel",
+            "violations": [
+              {
+                "property": "status",
+                "message": "transfer already funds_converted"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transfer_timeline",
+      "goal": "Read the tracking milestones of a transfer.",
+      "behavior": "Returns the timeline events of the transfer with the given id. Refuses with TRANSFER_NOT_FOUND when absent.",
+      "parameters": [
+        {
+          "name": "transfer_id",
+          "type": "integer",
+          "description": "Wise transfer id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "title": "Transfer created",
+              "context": "incoming_payment_waiting",
+              "status": "COMPLETED",
+              "timestamp": "2024-03-01T09:02:00.000Z",
+              "date": "1 Mar 2024"
+            },
+            {
+              "title": "Payment received",
+              "context": "processing",
+              "status": "COMPLETED",
+              "timestamp": "2024-03-01T09:02:30.000Z",
+              "date": "1 Mar 2024"
+            }
+          ]
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "TRANSFER_NOT_FOUND",
+            "message": "Transfer not found",
+            "path": "/v1/transfers/9999/timeline",
+            "violations": [
+              {
+                "property": "id",
+                "message": "transfer not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "convert_balance",
+      "goal": "Move money between the customer's own currencies — quote, create, fund, and complete a conversion onto a borderless account.",
+      "behavior": "Finds the target borderless account in target_currency (refusing TARGET_ACCOUNT_NOT_FOUND when absent and IDENTICAL_CURRENCIES when source and target match). Creates a FIXED quote, opens a transfer targeting the borderless account, funds it from source_balance (refusing INSUFFICIENT_BALANCE when it does not cover the payable), advances it through the lifecycle to completed, and credits the target balance with targetValue. Returns the completed Transfer.",
+      "parameters": [
+        {
+          "name": "source_balance_id",
+          "type": "integer",
+          "description": "The funding balance id.",
+          "default": null
+        },
+        {
+          "name": "target_currency",
+          "type": "string",
+          "description": "Target currency code.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Amount in the source currency to convert.",
+          "default": null
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Optional reference for the conversion transfer.",
+          "default": null
+        },
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 468,
+            "quoteUuid": "7c1a95d0-6b4e-4a3f-9d2c-5f8e0a1b3c60",
+            "customerTransactionId": "conv-2024-0221",
+            "sourceCurrency": "GBP",
+            "targetCurrency": "EUR",
+            "sourceValue": 1003.57,
+            "targetValue": 1174.5,
+            "rate": 1.1745,
+            "totalFee": 3.57,
+            "status": "completed",
+            "targetAccount": 388,
+            "sourceBalance": 1001,
+            "reference": "Treasury top-up",
+            "created": "2024-03-01T10:00:00.000Z",
+            "complianceReview": false,
+            "payments": [
+              {
+                "id": 819,
+                "type": "BALANCE",
+                "state": "TRANSFER_PAYMENT_INITIATED",
+                "currency": "GBP",
+                "amount": 1003.57
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "TARGET_ACCOUNT_NOT_FOUND",
+            "message": "Target account not found",
+            "path": "/v1/transfers",
+            "violations": [
+              {
+                "property": "targetCurrency",
+                "message": "no borderless account in EUR"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_batch_transfer",
+      "goal": "Open a batch that shares one quote so multiple payouts execute together.",
+      "behavior": "Requires an ACTIVE quote (refusing QUOTE_EXPIRED or QUOTE_USED); creates the batch in IN_PROGRESS and holds the quote. Returns the BatchTransfer.",
+      "parameters": [
+        {
+          "name": "profile_id",
+          "type": "integer",
+          "description": "Profile id; defaults to the desk profile.",
+          "default": null
+        },
+        {
+          "name": "quote_uuid",
+          "type": "string",
+          "description": "The dashed UUID of an ACTIVE quote.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Batch name.",
+          "default": null
+        },
+        {
+          "name": "source_balance_id",
+          "type": "integer",
+          "description": "Optional funding balance id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 777,
+            "profile": 789,
+            "quoteUuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+            "name": "March supplier payroll",
+            "sourceBalance": null,
+            "status": "IN_PROGRESS",
+            "created": "2024-03-01T09:10:00.000Z",
+            "transfers": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:04:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "VALIDATION_ERROR",
+            "message": "Validation failed",
+            "path": "/v1/batch-transfers",
+            "violations": [
+              {
+                "property": "quoteUuid",
+                "message": "quote has expired"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_batch_transfer",
+      "goal": "Read a batch and its child transfers.",
+      "behavior": "Returns the batch with the given id and its child transfers. Refuses with BATCH_NOT_FOUND when absent.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "integer",
+          "description": "Wise batch id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 777,
+            "profile": 789,
+            "quoteUuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+            "name": "March supplier payroll",
+            "sourceBalance": 1001,
+            "status": "COMPLETED",
+            "created": "2024-03-01T09:10:00.000Z",
+            "transfers": [
+              {
+                "id": 590,
+                "status": "completed",
+                "sourceCurrency": "GBP",
+                "targetCurrency": "EUR",
+                "targetValue": 1174.5,
+                "targetAccount": 333
+              },
+              {
+                "id": 591,
+                "status": "completed",
+                "sourceCurrency": "GBP",
+                "targetCurrency": "USD",
+                "targetValue": 975.0,
+                "targetAccount": 335
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "BATCH_NOT_FOUND",
+            "message": "Batch not found",
+            "path": "/v1/batch-transfers/9999",
+            "violations": [
+              {
+                "property": "id",
+                "message": "batch not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "fund_batch_transfer",
+      "goal": "Execute all batch payments from a balance, creating and funding each child transfer.",
+      "behavior": "Refuses BATCH_STATE_INVALID unless the batch is IN_PROGRESS, and QUOTE_EXPIRED if the quote is no longer ACTIVE. Debits the source balance by the sum of the child payableAmounts (refusing INSUFFICIENT_BALANCE when it does not cover the total), creates each child transfer with its own customerTransactionId and target account, funds each in BALANCE mode, advances them through the lifecycle to completed, and marks the batch COMPLETED. Returns the BatchTransfer with child transfers.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "integer",
+          "description": "Wise batch id.",
+          "default": null
+        },
+        {
+          "name": "source_balance_id",
+          "type": "integer",
+          "description": "The funding balance id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 777,
+            "profile": 789,
+            "quoteUuid": "9f7c2e81-4a6d-4c9a-9f20-5b1d3e7a0c41",
+            "name": "March supplier payroll",
+            "sourceBalance": 1001,
+            "status": "COMPLETED",
+            "created": "2024-03-01T09:10:00.000Z",
+            "transfers": [
+              {
+                "id": 590,
+                "status": "completed",
+                "sourceCurrency": "GBP",
+                "targetCurrency": "EUR",
+                "targetValue": 1174.5,
+                "targetAccount": 333
+              },
+              {
+                "id": 591,
+                "status": "completed",
+                "sourceCurrency": "GBP",
+                "targetCurrency": "USD",
+                "targetValue": 975.0,
+                "targetAccount": 335
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "timestamp": "2024-03-01T09:00:00.000Z",
+            "status": 400,
+            "error": "Bad Request",
+            "errorName": "INSUFFICIENT_BALANCE",
+            "message": "Insufficient balance",
+            "path": "/v1/batch-transfers/777/payments",
+            "violations": [
+              {
+                "property": "sourceBalanceId",
+                "message": "balance 1001 has 1978.57, needs 2542.14"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Surface the derived dated-obligation inventory — quote expiry, funding due, delivery estimate, and batch run — against the current clock.",
+      "behavior": "Computes Deadline rows from stored quote/transfer/batch state and DeskProfile.now_utc. Optionally filters by category and subject_id, limits to a horizon in days, and includes or excludes overdue rows. Never errors.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Optional category filter: quote_expiry, funding_due, delivery_estimate, or batch_run.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "integer",
+          "description": "Optional filter on the subject record id.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "How far ahead to include deadlines.",
+          "default": 30
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Whether to include already-overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "deadline_id": "dl-quote-123",
+              "category": "quote_expiry",
+              "subject_type": "quote",
+              "subject_id": "123",
+              "obligation": "rate no longer guaranteed; re-quote",
+              "basis_at": "2024-03-01T09:00:00.000Z",
+              "due_at": "2024-03-01T09:03:00.000Z",
+              "days_remaining": 0.0,
+              "status": "due_soon",
+              "consequence": "rate no longer guaranteed; re-quote"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit gate recomputing all clocks and cross-checks — expired or unused quotes, unfunded-over-grace transfers, pending compliance holds, batch quote coverage, and balance sufficiency.",
+      "behavior": "Recomputes every deadline and invariant against the requested as_of instant (default now_utc). Optionally scoped to one transfer or one batch. Returns a status and a list of findings, each with level (error or warning), rule, message, and remediation. Never errors.",
+      "parameters": [
+        {
+          "name": "transfer_id",
+          "type": "integer",
+          "description": "Optional transfer id to scope the audit.",
+          "default": null
+        },
+        {
+          "name": "batch_id",
+          "type": "integer",
+          "description": "Optional batch id to scope the audit.",
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "ISO 8601 UTC instant to evaluate against; defaults to now_utc.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "OK",
+            "findings": [
+              {
+                "level": "warning",
+                "rule": "quote_expiry",
+                "message": "Quote 123 expires in 120s",
+                "remediation": "fund transfer before expiry"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

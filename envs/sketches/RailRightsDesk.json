@@ -1,0 +1,2280 @@
+{
+  "name": "RailRightsDesk",
+  "description": "A rail-journey ticketing and passenger-rights desk for one European long-distance rail operator/retailer, reproducing the Deutsche Bahn/Hafas journeys-to-fare-offers-to-booking-to-ticket lifecycle overlaid with EU Regulation 2021/782 passenger-rights obligations (delay compensation, refund, rerouting).",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Holds operator configuration and the simulated clock used to derive all dated statutory obligations.",
+      "visibility": "internal",
+      "lifecycle": "Seeded once; read by get_desk_profile; referenced by every rights-deadline computation.",
+      "fields": [
+        {
+          "name": "operator_name",
+          "type": "string",
+          "description": "Name of the rail operator/retailer."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO currency code, always 'EUR'."
+        },
+        {
+          "name": "default_class",
+          "type": "string",
+          "description": "Default travel class, '1' or '2'."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "compensation_pay_days=30, refund_pay_days=14, reroute_window_hours=72, travel_credit_validity_months=12."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated clock, ISO datetime; basis for all due_at/hours_remaining derivations."
+        }
+      ]
+    },
+    {
+      "name": "Station",
+      "role": "Read-only reference lookup for origin and destination EVA (IBNR) codes used in journey planning.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; discovered via search_stations/get_station; consumed by list_journeys.",
+      "fields": [
+        {
+          "name": "eva_id",
+          "type": "integer",
+          "description": "EVA/IBNR station code."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Station display name."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Federal state or country."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Full station title."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Station category."
+        },
+        {
+          "name": "location",
+          "type": "dict",
+          "description": "latitude and longitude."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone."
+        }
+      ]
+    },
+    {
+      "name": "Journey",
+      "role": "A planned trip between origin and destination on a given date/class, with legs and realtime status.",
+      "visibility": "direct",
+      "lifecycle": "Created by list_journeys; refreshed by get_journey; target of booking creation and rerouting.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Journey id, 'jny_' prefixed."
+        },
+        {
+          "name": "origin_eva_id",
+          "type": "integer",
+          "description": "Origin station EVA code."
+        },
+        {
+          "name": "destination_eva_id",
+          "type": "integer",
+          "description": "Destination station EVA code."
+        },
+        {
+          "name": "planned_departure",
+          "type": "string",
+          "description": "Scheduled departure ISO datetime."
+        },
+        {
+          "name": "planned_arrival",
+          "type": "string",
+          "description": "Scheduled arrival ISO datetime."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Total duration in minutes."
+        },
+        {
+          "name": "transfers",
+          "type": "integer",
+          "description": "Number of transfers."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "'1' or '2'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PLANNED, ADDED, ALTERED, PART_CANCELLED, or CANCELLED."
+        },
+        {
+          "name": "legs",
+          "type": "list",
+          "description": "Array of TrainLeg objects."
+        },
+        {
+          "name": "fares_available",
+          "type": "boolean",
+          "description": "Whether fare offers are available."
+        }
+      ]
+    },
+    {
+      "name": "TrainLeg",
+      "role": "A single train product on a journey, used to assess delays and match delay events to bookings.",
+      "visibility": "indirect",
+      "lifecycle": "Created within list_journeys; refreshed by get_journey; referenced by DelayEvent linking.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Leg id, 'leg_' prefixed."
+        },
+        {
+          "name": "journey_id",
+          "type": "string",
+          "description": "Owning journey id."
+        },
+        {
+          "name": "line_name",
+          "type": "string",
+          "description": "Service name, e.g. 'ICE 78'."
+        },
+        {
+          "name": "product_type",
+          "type": "string",
+          "description": "high_speed, intercity, regional, or night."
+        },
+        {
+          "name": "carrier_name",
+          "type": "string",
+          "description": "Operating carrier."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "Direction text."
+        },
+        {
+          "name": "scheduled_departure",
+          "type": "string",
+          "description": "Scheduled departure ISO datetime."
+        },
+        {
+          "name": "scheduled_arrival",
+          "type": "string",
+          "description": "Scheduled arrival ISO datetime."
+        },
+        {
+          "name": "stops",
+          "type": "list",
+          "description": "Array of Stop objects."
+        },
+        {
+          "name": "track",
+          "type": "string",
+          "description": "Platform/track."
+        },
+        {
+          "name": "remarks",
+          "type": "list",
+          "description": "Free-text remarks."
+        }
+      ]
+    },
+    {
+      "name": "Stop",
+      "role": "Origin, intermediate, or destination point on a leg, carrying scheduled/predicted delays.",
+      "visibility": "indirect",
+      "lifecycle": "Created within journey legs; refreshed by get_journey; delay minutes read for compensation logic.",
+      "fields": [
+        {
+          "name": "eva_id",
+          "type": "integer",
+          "description": "Station EVA code."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Station name."
+        },
+        {
+          "name": "scheduled_arrival",
+          "type": "string",
+          "description": "Scheduled arrival ISO datetime."
+        },
+        {
+          "name": "scheduled_departure",
+          "type": "string",
+          "description": "Scheduled departure ISO datetime."
+        },
+        {
+          "name": "predicted_arrival",
+          "type": "string",
+          "description": "Predicted arrival ISO datetime."
+        },
+        {
+          "name": "predicted_departure",
+          "type": "string",
+          "description": "Predicted departure ISO datetime."
+        },
+        {
+          "name": "arrival_status",
+          "type": "string",
+          "description": "SCHEDULED, PREDICTED, CANCELLED, or PLATFORM_CHANGED."
+        },
+        {
+          "name": "scheduled_platform",
+          "type": "string",
+          "description": "Planned platform."
+        },
+        {
+          "name": "predicted_platform",
+          "type": "string",
+          "description": "Predicted platform."
+        },
+        {
+          "name": "arrival_delay_minutes",
+          "type": "integer",
+          "description": "Predicted minus scheduled arrival, in minutes."
+        },
+        {
+          "name": "departure_delay_minutes",
+          "type": "integer",
+          "description": "Predicted minus scheduled departure, in minutes."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Order on the leg."
+        }
+      ]
+    },
+    {
+      "name": "FareOffer",
+      "role": "A priced product for a journey and class, with exchange/refund conditions and expiry.",
+      "visibility": "direct",
+      "lifecycle": "Created by list_fare_offers; read by get_fare_offer; consumed by create_booking; expires_at gates issue_ticket.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Offer id, 'off_' prefixed."
+        },
+        {
+          "name": "journey_id",
+          "type": "string",
+          "description": "Owning journey id."
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Super Sparpreis, Sparpreis, or Flexpreis."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "'1' or '2'."
+        },
+        {
+          "name": "price_per_passenger",
+          "type": "dict",
+          "description": "amount (string decimal EUR) and currency."
+        },
+        {
+          "name": "total_price",
+          "type": "dict",
+          "description": "amount (string decimal EUR) and currency."
+        },
+        {
+          "name": "railcard_reduction",
+          "type": "dict",
+          "description": "type (BahnCard 25/50/100) and discount_percent."
+        },
+        {
+          "name": "conditions",
+          "type": "dict",
+          "description": "exchangeable, refundable, seat_reservation_required booleans."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Offer expiry ISO datetime; past expiry blocks issue_ticket."
+        }
+      ]
+    },
+    {
+      "name": "Booking",
+      "role": "A confirmed contract linking a fare offer to passengers, moving from RESERVED to CONFIRMED to TICKETED, or CANCELLED pre-ticket.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_booking (RESERVED); confirmed/ticketed by issue_ticket; cancelled by cancel_booking; refund target.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Booking id, 'bk_' prefixed."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Human reference, e.g. 'BR-8F3K2L'."
+        },
+        {
+          "name": "journey_id",
+          "type": "string",
+          "description": "Linked journey id."
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Linked fare offer id."
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Array of BookingPassenger objects."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "'1' or '2'."
+        },
+        {
+          "name": "total_amount",
+          "type": "dict",
+          "description": "amount (string decimal EUR) and currency."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RESERVED, CONFIRMED, TICKETED, or CANCELLED."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Payment method used at issue."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation ISO datetime."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Confirmation ISO datetime."
+        },
+        {
+          "name": "ticketed_at",
+          "type": "string",
+          "description": "Ticketing ISO datetime."
+        },
+        {
+          "name": "ticket_ids",
+          "type": "list",
+          "description": "Ids of issued tickets."
+        }
+      ]
+    },
+    {
+      "name": "BookingPassenger",
+      "role": "A traveller on a booking, carrying type, birth date, and optional railcard.",
+      "visibility": "indirect",
+      "lifecycle": "Created within create_booking; referenced by ticket issuance and compensation claims.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Passenger id, 'psg_' prefixed."
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Owning booking id."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Surname."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "adult, child, youth, or senior."
+        },
+        {
+          "name": "birth_date",
+          "type": "string",
+          "description": "ISO date."
+        },
+        {
+          "name": "railcard",
+          "type": "dict",
+          "description": "type (BahnCard 25/50/100) and discount_percent."
+        },
+        {
+          "name": "seat_preferences",
+          "type": "dict",
+          "description": "Optional seat preferences."
+        }
+      ]
+    },
+    {
+      "name": "Ticket",
+      "role": "Issued proof of carriage; moves ISSUED→USED/EXPIRED or CANCELLED via refund; basis for claims.",
+      "visibility": "direct",
+      "lifecycle": "Created by issue_ticket (ISSUED); USED on effective travel date; EXPIRED after travel_period_end; CANCELLED only via processed refund.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Ticket id, 'tic_' prefixed."
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Owning booking id."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Reference of the booking."
+        },
+        {
+          "name": "passenger_ids",
+          "type": "list",
+          "description": "Passenger ids covered."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, USED, EXPIRED, or CANCELLED."
+        },
+        {
+          "name": "travel_period_start",
+          "type": "string",
+          "description": "Start of validity ISO datetime."
+        },
+        {
+          "name": "travel_period_end",
+          "type": "string",
+          "description": "End of validity ISO datetime."
+        },
+        {
+          "name": "seat_reservation",
+          "type": "dict",
+          "description": "coach, seat, car_class."
+        },
+        {
+          "name": "document_url",
+          "type": "string",
+          "description": "URL to ticket document."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issuance ISO datetime."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Cancellation ISO datetime, set on refund."
+        }
+      ]
+    },
+    {
+      "name": "DelayEvent",
+      "role": "Inbound disruption from the operations feed; the statutory trigger for passenger rights.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_delay_event; read by compute_compensation and submit_compensation_claim; cause drives liability.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Delay event id, 'dly_' prefixed."
+        },
+        {
+          "name": "train_number",
+          "type": "string",
+          "description": "Train number."
+        },
+        {
+          "name": "offering_line",
+          "type": "string",
+          "description": "Service line."
+        },
+        {
+          "name": "leg_start_stop_id",
+          "type": "string",
+          "description": "Stop id at leg start."
+        },
+        {
+          "name": "leg_end_stop_id",
+          "type": "string",
+          "description": "Stop id at leg end."
+        },
+        {
+          "name": "departure_planned",
+          "type": "string",
+          "description": "Planned departure ISO datetime."
+        },
+        {
+          "name": "departure_predicted",
+          "type": "string",
+          "description": "Predicted departure ISO datetime."
+        },
+        {
+          "name": "arrival_planned",
+          "type": "string",
+          "description": "Planned arrival ISO datetime."
+        },
+        {
+          "name": "arrival_predicted",
+          "type": "string",
+          "description": "Predicted arrival ISO datetime."
+        },
+        {
+          "name": "arrival_delay_minutes",
+          "type": "integer",
+          "description": "Delay at arrival, in minutes."
+        },
+        {
+          "name": "cause",
+          "type": "string",
+          "description": "operator, rolling_stock, passenger_incident, infrastructure, weather, or force_majeure."
+        },
+        {
+          "name": "journey_status_after",
+          "type": "string",
+          "description": "Journey status after event."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Delivery ISO datetime."
+        },
+        {
+          "name": "acknowledged",
+          "type": "boolean",
+          "description": "Whether acknowledged by the desk."
+        }
+      ]
+    },
+    {
+      "name": "PassengerClaim",
+      "role": "A rights action opened against a DelayEvent: compensation, refund, rerouting, or seat refund.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_compensation_claim/request_ticket_refund/request_rerouting; decided via pay_compensation/process_ticket_refund/rebook_passenger; read by list_passenger_claims/get_passenger_claim.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Claim id, 'clm_' prefixed."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "compensation, refund, rerouting, or seat_refund."
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking the claim relates to."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket the claim relates to."
+        },
+        {
+          "name": "delay_event_id",
+          "type": "string",
+          "description": "Triggering delay event id."
+        },
+        {
+          "name": "claimant_name",
+          "type": "string",
+          "description": "Claimant name."
+        },
+        {
+          "name": "claimed_amount",
+          "type": "dict",
+          "description": "amount (string decimal EUR) and currency."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED, RESPONSIBLE, EXCLUDED, APPROVED, PAID, or DECLINED."
+        },
+        {
+          "name": "liability",
+          "type": "string",
+          "description": "responsible or excluded."
+        },
+        {
+          "name": "decision_notes",
+          "type": "string",
+          "description": "Free-text decision rationale."
+        },
+        {
+          "name": "payout",
+          "type": "dict",
+          "description": "mode (money/credit), amount, currency, reference, paid_at, valid_until."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Statutory payment deadline ISO datetime."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Resolution ISO datetime."
+        }
+      ]
+    },
+    {
+      "name": "PassengerRightsDeadline",
+      "role": "Derived obligation row computing the statutory due_at and hours_remaining for each open claim; never stored.",
+      "visibility": "indirect",
+      "lifecycle": "Computed by list_deadlines/check_compliance from DeskProfile.today and claim state.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Stable identifier."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "claim or booking."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Claim or booking id."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "compensation, refund, or rerouting."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Description of the obligation."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Reference time ISO datetime."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Statutory deadline ISO datetime."
+        },
+        {
+          "name": "hours_remaining",
+          "type": "float",
+          "description": "Hours from now to due_at; negative if overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, due_soon, overdue, or met."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Penalty on violation."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Closed vocabulary of domain constants used for validation and decision logic.",
+      "visibility": "internal",
+      "lifecycle": "Seeded; read by get_reference_data; consumed across all tools for validation.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Vocabulary name."
+        },
+        {
+          "name": "entries",
+          "type": "list",
+          "description": "Rows of the vocabulary."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Provide the operator's configuration and simulated clock so the caller can derive dated obligations.",
+      "behavior": "Returns the DeskProfile record with policy windows and today's simulated datetime.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operator_name": "DB Fernverkehr",
+            "currency": "EUR",
+            "default_class": "2",
+            "policy_windows": {
+              "compensation_pay_days": 30,
+              "refund_pay_days": 14,
+              "reroute_window_hours": 72,
+              "travel_credit_validity_months": 12
+            },
+            "today": "2026-09-10T10:00:00+02:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Expose closed vocabularies (fare products, delay causes, compensation rates, statuses, error codes).",
+      "behavior": "Returns the requested reference table, optionally filtered by a substring query. Unknown table -> error.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Vocabulary name (e.g. fare_products, delay_causes, compensation_rates).",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional substring filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows to return.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "compensation_rates",
+            "data": [
+              {
+                "min_delay": 60,
+                "percent": 25
+              },
+              {
+                "min_delay": 120,
+                "percent": 50
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_TABLE",
+              "message": "Unknown reference table.",
+              "fields": [
+                "table"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_stations",
+      "goal": "Discover EVA/IBNR codes before journey planning, matching by name substring.",
+      "behavior": "Returns stations whose name or title contains the query, limited by limit. Empty query -> error.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Substring to search station names.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum station count.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "eva_id": 8011160,
+                "name": "Berlin Hbf",
+                "title": "Berlin Hauptbahnhof",
+                "category": "ICE",
+                "state": "Berlin",
+                "location": {
+                  "latitude": 52.5251,
+                  "longitude": 13.3694
+                },
+                "timezone": "Europe/Berlin"
+              }
+            ],
+            "count": 1,
+            "next": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_QUERY",
+              "message": "Query must not be empty.",
+              "fields": [
+                "query"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_station",
+      "goal": "Read one station by EVA code for confirmation before planning.",
+      "behavior": "Returns the station with the given eva_id, or error if not found.",
+      "parameters": [
+        {
+          "name": "eva_id",
+          "type": "integer",
+          "description": "EVA/IBNR station code.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "eva_id": 8002549,
+            "name": "Hamburg Hbf",
+            "title": "Hamburg Hauptbahnhof",
+            "category": "ICE",
+            "state": "Hamburg",
+            "location": {
+              "latitude": 53.5528,
+              "longitude": 10.0066
+            },
+            "timezone": "Europe/Berlin"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATION_NOT_FOUND",
+              "message": "Unknown station.",
+              "fields": [
+                "eva_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_journeys",
+      "goal": "Plan journeys between two stations on a date/class, returning legs, realtime status, and fare availability.",
+      "behavior": "Returns journeys matching origin/destination/date/class/passenger count and filters. Journeys with no connection -> empty list. Passenger count affects fare availability.",
+      "parameters": [
+        {
+          "name": "origin_eva_id",
+          "type": "integer",
+          "description": "Origin EVA code.",
+          "default": null
+        },
+        {
+          "name": "destination_eva_id",
+          "type": "integer",
+          "description": "Destination EVA code.",
+          "default": null
+        },
+        {
+          "name": "departing_at",
+          "type": "string",
+          "description": "Departure datetime (ISO 8601).",
+          "default": null
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "'1' or '2'.",
+          "default": "2"
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Passenger types e.g. [\"adult\"].",
+          "default": [
+            "adult"
+          ]
+        },
+        {
+          "name": "max_transfers",
+          "type": "integer",
+          "description": "Maximum transfers allowed.",
+          "default": 3
+        },
+        {
+          "name": "filter_products",
+          "type": "list",
+          "description": "Allowed product types.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "next": null,
+            "data": [
+              {
+                "id": "jny_1A2B",
+                "origin_eva_id": 8011160,
+                "destination_eva_id": 8002549,
+                "planned_departure": "2026-09-14T08:12:00+02:00",
+                "planned_arrival": "2026-09-14T11:45:00+02:00",
+                "duration_minutes": 213,
+                "transfers": 0,
+                "class": "2",
+                "status": "PLANNED",
+                "fares_available": true,
+                "legs": [
+                  {
+                    "id": "leg_11",
+                    "line_name": "ICE 78",
+                    "product_type": "high_speed",
+                    "carrier_name": "DB Fernverkehr",
+                    "scheduled_departure": "2026-09-14T08:12:00+02:00",
+                    "scheduled_arrival": "2026-09-14T11:45:00+02:00",
+                    "stops": [
+                      {
+                        "eva_id": 8011160,
+                        "name": "Berlin Hbf",
+                        "scheduled_departure": "2026-09-14T08:12:00+02:00",
+                        "predicted_departure": "2026-09-14T08:18:00+02:00",
+                        "departure_delay_minutes": 6,
+                        "scheduled_platform": "5",
+                        "predicted_platform": "5",
+                        "sequence": 0
+                      },
+                      {
+                        "eva_id": 8002549,
+                        "name": "Hamburg Hbf",
+                        "scheduled_arrival": "2026-09-14T11:45:00+02:00",
+                        "predicted_arrival": "2026-09-14T12:01:00+02:00",
+                        "arrival_delay_minutes": 16,
+                        "arrival_status": "PREDICTED",
+                        "predicted_platform": "14",
+                        "sequence": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_journey",
+      "goal": "Refresh one journey, including the latest prognosis.",
+      "behavior": "Returns the journey with the given id, or error if not found.",
+      "parameters": [
+        {
+          "name": "journey_id",
+          "type": "string",
+          "description": "Journey id from list_journeys.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "jny_1A2B",
+            "origin_eva_id": 8011160,
+            "destination_eva_id": 8002549,
+            "status": "ALTERED",
+            "legs": [
+              {
+                "id": "leg_11",
+                "line_name": "ICE 78",
+                "product_type": "high_speed",
+                "scheduled_departure": "2026-09-14T08:12:00+02:00",
+                "scheduled_arrival": "2026-09-14T11:45:00+02:00",
+                "stops": [
+                  {
+                    "eva_id": 8011160,
+                    "name": "Berlin Hbf",
+                    "scheduled_departure": "2026-09-14T08:12:00+02:00",
+                    "predicted_departure": "2026-09-14T08:12:00+02:00",
+                    "departure_delay_minutes": 0,
+                    "scheduled_platform": "5",
+                    "predicted_platform": "5",
+                    "sequence": 0
+                  },
+                  {
+                    "eva_id": 8002549,
+                    "name": "Hamburg Hbf",
+                    "scheduled_arrival": "2026-09-14T11:45:00+02:00",
+                    "predicted_arrival": "2026-09-14T12:01:00+02:00",
+                    "arrival_delay_minutes": 16,
+                    "arrival_status": "PREDICTED",
+                    "predicted_platform": "14",
+                    "sequence": 1
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "JOURNEY_NOT_FOUND",
+              "message": "Unknown journey.",
+              "fields": [
+                "journey_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_fare_offers",
+      "goal": "List priced products for a journey and its passengers.",
+      "behavior": "Returns offers for the journey given passenger count; prices are per passenger with total. No offers -> empty list.",
+      "parameters": [
+        {
+          "name": "journey_id",
+          "type": "string",
+          "description": "Journey id.",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Passenger types, e.g. [\"adult\"].",
+          "default": [
+            "adult"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "off_5C6D",
+                "journey_id": "jny_1A2B",
+                "product_name": "Sparpreis",
+                "class": "2",
+                "price_per_passenger": {
+                  "amount": "39.90",
+                  "currency": "EUR"
+                },
+                "total_price": {
+                  "amount": "39.90",
+                  "currency": "EUR"
+                },
+                "railcard_reduction": {
+                  "type": "BahnCard 25",
+                  "discount_percent": 25
+                },
+                "conditions": {
+                  "exchangeable": false,
+                  "refundable": false,
+                  "seat_reservation_required": false
+                },
+                "expires_at": "2026-09-12T23:59:00+02:00"
+              }
+            ],
+            "count": 1,
+            "next": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fare_offer",
+      "goal": "Read one offer's conditions and expiry before booking.",
+      "behavior": "Returns the offer with the given id, or error if not found.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Offer id from list_fare_offers.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "off_5C6D",
+            "journey_id": "jny_1A2B",
+            "product_name": "Sparpreis",
+            "class": "2",
+            "price_per_passenger": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "total_price": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "railcard_reduction": {
+              "type": "BahnCard 25",
+              "discount_percent": 25
+            },
+            "conditions": {
+              "exchangeable": false,
+              "refundable": false,
+              "seat_reservation_required": false
+            },
+            "expires_at": "2026-09-12T23:59:00+02:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_FOUND",
+              "message": "Unknown offer.",
+              "fields": [
+                "offer_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_booking",
+      "goal": "Reserve a fare offer into a RESERVED booking with passenger details.",
+      "behavior": "Creates a booking in RESERVED status with a fresh booking_reference. Validates offer existence and passenger validity. Returns booking reference and booking id.",
+      "parameters": [
+        {
+          "name": "selected_offer",
+          "type": "dict",
+          "description": "Offer id and optionally class.",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Array of passenger dicts with first_name, last_name, type, birth_date, railcard.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "payment method, e.g. 'card'.",
+          "default": null
+        },
+        {
+          "name": "seat_reservations",
+          "type": "list",
+          "description": "Optional seat reservations.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "bk_8E9F",
+            "booking_reference": "BR-8F3K2L",
+            "journey_id": "jny_1A2B",
+            "offer_id": "off_5C6D",
+            "status": "RESERVED",
+            "class": "2",
+            "total_amount": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "payment_method": "card",
+            "created_at": "2026-09-10T10:00:00+02:00",
+            "confirmed_at": null,
+            "ticketed_at": null,
+            "ticket_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_FOUND",
+              "message": "Unknown offer.",
+              "fields": [
+                "selected_offer"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_booking",
+      "goal": "Verification read for a booking's current state.",
+      "behavior": "Returns the booking with the given id, or error if not found.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id from create_booking.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "bk_8E9F",
+            "booking_reference": "BR-8F3K2L",
+            "journey_id": "jny_1A2B",
+            "offer_id": "off_5C6D",
+            "status": "RESERVED",
+            "class": "2",
+            "total_amount": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "passengers": [
+              {
+                "id": "psg_1",
+                "first_name": "Anna",
+                "last_name": "Schmidt",
+                "type": "adult",
+                "railcard": {
+                  "type": "BahnCard 25"
+                }
+              }
+            ],
+            "payment_method": "card",
+            "created_at": "2026-09-10T10:00:00+02:00",
+            "confirmed_at": null,
+            "ticketed_at": null,
+            "ticket_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BOOKING_NOT_FOUND",
+              "message": "Unknown booking.",
+              "fields": [
+                "booking_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_bookings",
+      "goal": "Desk queue of bookings filtered by passenger, departure window, status.",
+      "behavior": "Returns bookings matching filters, most recent first. Departure filters apply to the underlying journey's planned departure.",
+      "parameters": [
+        {
+          "name": "passenger_name",
+          "type": "string",
+          "description": "Substring of passenger last name.",
+          "default": null
+        },
+        {
+          "name": "departure_from",
+          "type": "string",
+          "description": "Lower departure bound.",
+          "default": null
+        },
+        {
+          "name": "departure_to",
+          "type": "string",
+          "description": "Upper departure bound.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Booking status filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "bk_8E9F",
+                "booking_reference": "BR-8F3K2L",
+                "journey_id": "jny_1A2B",
+                "status": "RESERVED",
+                "class": "2"
+              }
+            ],
+            "count": 1,
+            "next": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_ticket",
+      "goal": "Confirm payment, tick the booking, and mint Ticket(s), optionally with seat reservation.",
+      "behavior": "Requires booking in RESERVED status and offer not expired. Sets booking to CONFIRMED then TICKETED, creates Ticket(s) in ISSUED status with travel period from journey legs. Returns ticket ids and document_url. Refuses if offer expired or status not RESERVED.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id to ticket.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "bk_8E9F",
+            "booking_reference": "BR-8F3K2L",
+            "journey_id": "jny_1A2B",
+            "offer_id": "off_5C6D",
+            "status": "TICKETED",
+            "class": "2",
+            "total_amount": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "passengers": [
+              {
+                "id": "psg_1",
+                "first_name": "Anna",
+                "last_name": "Schmidt",
+                "type": "adult",
+                "railcard": {
+                  "type": "BahnCard 25"
+                }
+              }
+            ],
+            "tickets": [
+              {
+                "id": "tic_77AA",
+                "booking_reference": "BR-8F3K2L",
+                "status": "ISSUED",
+                "travel_period_start": "2026-09-14T08:12:00+02:00",
+                "travel_period_end": "2026-09-14T11:45:00+02:00",
+                "seat_reservation": {
+                  "coach": "21",
+                  "seat": "42",
+                  "car_class": "2"
+                },
+                "issued_at": "2026-09-10T10:04:00+02:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_EXPIRED",
+              "message": "The selected fare offer is no longer available; refresh get_fare_offer and rebook.",
+              "fields": [
+                "offer_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tickets",
+      "goal": "Ticket inventory for a booking or across statuses.",
+      "behavior": "Returns tickets matching filters, most recent first.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id filter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Ticket status filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "tic_77AA",
+                "booking_reference": "BR-8F3K2L",
+                "status": "ISSUED",
+                "travel_period_start": "2026-09-14T08:12:00+02:00",
+                "travel_period_end": "2026-09-14T11:45:00+02:00"
+              }
+            ],
+            "count": 1,
+            "next": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ticket",
+      "goal": "Read one ticket, including travel window and seat.",
+      "behavior": "Returns the ticket with the given id, or error if not found.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "tic_77AA",
+            "booking_id": "bk_8E9F",
+            "booking_reference": "BR-8F3K2L",
+            "passenger_ids": [
+              "psg_1"
+            ],
+            "status": "ISSUED",
+            "travel_period_start": "2026-09-14T08:12:00+02:00",
+            "travel_period_end": "2026-09-14T11:45:00+02:00",
+            "seat_reservation": {
+              "coach": "21",
+              "seat": "42",
+              "car_class": "2"
+            },
+            "document_url": "https://example.com/tickets/tic_77AA.pdf",
+            "issued_at": "2026-09-10T10:04:00+02:00",
+            "cancelled_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TICKET_NOT_FOUND",
+              "message": "Unknown ticket.",
+              "fields": [
+                "ticket_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delay_event",
+      "goal": "Deliver an inbound disruption into desk state and link eligible bookings whose legs it covers.",
+      "behavior": "Creates a DelayEvent and links it to tickets whose journey legs match the train number and stop range. Does not auto-open claims. Returns the delay event and list of affected ticket ids.",
+      "parameters": [
+        {
+          "name": "train_number",
+          "type": "string",
+          "description": "Train number.",
+          "default": null
+        },
+        {
+          "name": "offering_line",
+          "type": "string",
+          "description": "Service line.",
+          "default": null
+        },
+        {
+          "name": "leg_start_stop_id",
+          "type": "string",
+          "description": "Leg start stop id.",
+          "default": null
+        },
+        {
+          "name": "leg_end_stop_id",
+          "type": "string",
+          "description": "Leg end stop id.",
+          "default": null
+        },
+        {
+          "name": "departure_planned",
+          "type": "string",
+          "description": "Planned departure datetime.",
+          "default": null
+        },
+        {
+          "name": "departure_predicted",
+          "type": "string",
+          "description": "Predicted departure datetime.",
+          "default": null
+        },
+        {
+          "name": "arrival_planned",
+          "type": "string",
+          "description": "Planned arrival datetime.",
+          "default": null
+        },
+        {
+          "name": "arrival_predicted",
+          "type": "string",
+          "description": "Predicted arrival datetime.",
+          "default": null
+        },
+        {
+          "name": "arrival_delay_minutes",
+          "type": "integer",
+          "description": "Delay at arrival.",
+          "default": null
+        },
+        {
+          "name": "cause",
+          "type": "string",
+          "description": "Delay cause category.",
+          "default": null
+        },
+        {
+          "name": "journey_status_after",
+          "type": "string",
+          "description": "Journey status after event.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "dly_5BA1",
+            "train_number": "ICE 78",
+            "arrival_delay_minutes": 76,
+            "cause": "operator",
+            "acknowledged": false,
+            "linked_ticket_ids": [
+              "tic_77AA"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CAUSE",
+              "message": "Unknown delay cause.",
+              "fields": [
+                "cause"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_compensation",
+      "goal": "Read-only decision support computing compensation percent, amount, and liability.",
+      "behavior": "Given a booking or delay event, computes 25%/50% by arrival delay minutes (>=60/>=120) of the journey price, and liability responsible/excluded from the delay cause. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id (alternative to delay_event_id).",
+          "default": null
+        },
+        {
+          "name": "delay_event_id",
+          "type": "string",
+          "description": "Delay event id (alternative to booking_id).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "liability": "responsible",
+            "percent": 25,
+            "delay_minutes": 76,
+            "amount": {
+              "amount": "9.98",
+              "currency": "EUR"
+            },
+            "basis_price": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "notes": "arrival delay 76min => 25% of price"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSUFFICIENT_INPUT",
+              "message": "Provide either booking_id or delay_event_id.",
+              "fields": [
+                "booking_id",
+                "delay_event_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_compensation_claim",
+      "goal": "Open a compensation claim against a DelayEvent with a 30-day payment deadline.",
+      "behavior": "Creates a claim in SUBMITTED status with liability from the delay cause and due_at = today + 30 days. Rejects duplicates for the same (booking, delay_event_id) pairing. Requires delay >=60 minutes.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id.",
+          "default": null
+        },
+        {
+          "name": "delay_event_id",
+          "type": "string",
+          "description": "Delay event id.",
+          "default": null
+        },
+        {
+          "name": "claimant_name",
+          "type": "string",
+          "description": "Claimant display name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_9D0E",
+            "kind": "compensation",
+            "booking_id": "bk_8E9F",
+            "ticket_id": "tic_77AA",
+            "delay_event_id": "dly_5BA1",
+            "claimant_name": "Anna Schmidt",
+            "claimed_amount": {
+              "amount": "9.98",
+              "currency": "EUR"
+            },
+            "liability": "responsible",
+            "status": "SUBMITTED",
+            "due_at": "2026-10-10T23:59:59+02:00",
+            "resolved_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_CLAIM",
+              "message": "A claim already exists for this booking and delay event.",
+              "fields": [
+                "booking_id",
+                "delay_event_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_compensation",
+      "goal": "Pay an approved compensation claim in money or mint travel credit, marking it PAID.",
+      "behavior": "Sets claim status to PAID with a payout record. If mode=credit, mints credit with validity = today + 12 months. If today is after due_at, still processes but flags a violation flag in the result. Requires claim in SUBMITTED or APPROVED state and liability responsible.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim id.",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "money or credit.",
+          "default": "money"
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "Payment datetime.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_9D0E",
+            "kind": "compensation",
+            "booking_id": "bk_8E9F",
+            "ticket_id": "tic_77AA",
+            "delay_event_id": "dly_5BA1",
+            "claimant_name": "Anna Schmidt",
+            "claimed_amount": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "liability": "responsible",
+            "status": "PAID",
+            "decision_notes": "arrival delay 76min => 25% of price",
+            "due_at": "2026-10-15T23:59:59+02:00",
+            "payout": {
+              "mode": "money",
+              "amount": "9.98",
+              "currency": "EUR",
+              "reference": "PY-44321",
+              "paid_at": "2026-09-16T12:30:00+02:00",
+              "valid_until": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_NOT_APPROVED",
+              "message": "Claim is not in a payable state.",
+              "fields": [
+                "claim_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_ticket_refund",
+      "goal": "Open a refund claim for a cancelled or not-provided service, with a 14-day payment deadline.",
+      "behavior": "Creates a refund claim in SUBMITTED status with claimed_amount = 100% of the ticket price and due_at = today + 14 days. Requires the ticket to be ISSUED and not already refunded.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id (alternative to ticket_id).",
+          "default": null
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket id (alternative to booking_id).",
+          "default": null
+        },
+        {
+          "name": "full_or_partial",
+          "type": "string",
+          "description": "full or partial.",
+          "default": "full"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_RF01",
+            "kind": "refund",
+            "booking_id": "bk_8E9F",
+            "ticket_id": "tic_77AA",
+            "delay_event_id": null,
+            "claimant_name": "Anna Schmidt",
+            "claimed_amount": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "liability": "responsible",
+            "status": "SUBMITTED",
+            "due_at": "2026-09-24T23:59:59+02:00",
+            "resolved_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TICKET_NOT_REFUNDABLE",
+              "message": "Ticket is not in a refundable state.",
+              "fields": [
+                "ticket_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "process_ticket_refund",
+      "goal": "Settle a refund claim in money or credit, voiding the ticket's onward validity.",
+      "behavior": "Sets claim to PAID with payout, sets the ticket status to CANCELLED with cancelled_at. If mode=credit, mints credit with 12-month validity that remains refundable to money on request. Requires claim in SUBMITTED state.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Refund claim id.",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "money or credit.",
+          "default": "money"
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "Payment datetime.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_RF01",
+            "kind": "refund",
+            "booking_id": "bk_8E9F",
+            "ticket_id": "tic_77AA",
+            "status": "PAID",
+            "payout": {
+              "mode": "money",
+              "amount": "39.90",
+              "currency": "EUR",
+              "reference": "RF-99887",
+              "paid_at": "2026-09-12T09:00:00+02:00",
+              "valid_until": null
+            },
+            "resolved_at": "2026-09-12T09:00:00+02:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_NOT_SUBMITTED",
+              "message": "Claim is not in a refundable state.",
+              "fields": [
+                "claim_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_rerouting",
+      "goal": "Open a rerouting claim for a comparable alternative at no extra cost.",
+      "behavior": "Creates a rerouting claim in SUBMITTED status. The preferred window filters comparable journeys. Returns the claim and list of candidate new journeys.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id.",
+          "default": null
+        },
+        {
+          "name": "delay_event_id",
+          "type": "string",
+          "description": "Delay event id.",
+          "default": null
+        },
+        {
+          "name": "preferred_window",
+          "type": "dict",
+          "description": "Earliest/latest acceptable departure range.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_RR01",
+            "kind": "rerouting",
+            "booking_id": "bk_8E9F",
+            "ticket_id": "tic_77AA",
+            "delay_event_id": "dly_5BA1",
+            "status": "SUBMITTED",
+            "candidate_journeys": [
+              {
+                "id": "jny_7C8D",
+                "planned_departure": "2026-09-14T12:14:00+02:00",
+                "planned_arrival": "2026-09-14T15:30:00+02:00",
+                "status": "PLANNED"
+              }
+            ],
+            "due_at": "2026-09-14T11:12:00+02:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_ALTERNATIVE",
+              "message": "No comparable alternative found in window.",
+              "fields": [
+                "preferred_window"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rebook_passenger",
+      "goal": "Move a passenger to a comparable service at no extra cost, closing the rerouting claim.",
+      "behavior": "Creates a new booking for the same passengers on the new journey/offer with the same price as the original, tickets it, sets the rerouting claim to RESOLVED, and marks the original ticket CANCELLED. Requires claim in SUBMITTED state.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Rerouting claim id.",
+          "default": null
+        },
+        {
+          "name": "new_journey_id",
+          "type": "string",
+          "description": "New journey id.",
+          "default": null
+        },
+        {
+          "name": "new_offer_id",
+          "type": "string",
+          "description": "New offer id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_RR01",
+            "kind": "rerouting",
+            "status": "RESOLVED",
+            "new_booking_id": "bk_4F5G",
+            "new_ticket_id": "tic_88BB",
+            "notes": "Rebooked to comparable service at no extra cost"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_NOT_OPEN",
+              "message": "Claim is not in a rebookable state.",
+              "fields": [
+                "claim_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_booking",
+      "goal": "Cancel a RESERVED booking pre-ticketing as a recovery path.",
+      "behavior": "Sets a RESERVED booking to CANCELLED. Refuses if the booking is already TICKETED or CANCELLED. Does not affect tickets (none exist).",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id to cancel.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "bk_8E9F",
+            "booking_reference": "BR-8F3K2L",
+            "status": "CANCELLED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BOOKING_NOT_CANCELLABLE",
+              "message": "Booking is not in a cancellable state.",
+              "fields": [
+                "booking_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_passenger_claims",
+      "goal": "Rights work queue filtered by kind, status, and due horizon.",
+      "behavior": "Returns claims matching filters, optionally only those due before a given datetime. Most recent first.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "compensation, refund, rerouting, or seat_refund.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Claim status filter.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only claims with due_at before this datetime.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "clm_9D0E",
+                "kind": "compensation",
+                "booking_id": "bk_8E9F",
+                "status": "SUBMITTED",
+                "due_at": "2026-10-10T23:59:59+02:00"
+              }
+            ],
+            "count": 1,
+            "next": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_passenger_claim",
+      "goal": "Decision and payout verification for one claim.",
+      "behavior": "Returns the claim with the given id, or error if not found.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_9D0E",
+            "kind": "compensation",
+            "booking_id": "bk_8E9F",
+            "ticket_id": "tic_77AA",
+            "delay_event_id": "dly_5BA1",
+            "claimant_name": "Anna Schmidt",
+            "claimed_amount": {
+              "amount": "39.90",
+              "currency": "EUR"
+            },
+            "liability": "responsible",
+            "status": "PAID",
+            "decision_notes": "arrival delay 76min => 25% of price",
+            "due_at": "2026-10-15T23:59:59+02:00",
+            "payout": {
+              "mode": "money",
+              "amount": "9.98",
+              "currency": "EUR",
+              "reference": "PY-44321",
+              "paid_at": "2026-09-16T12:30:00+02:00",
+              "valid_until": null
+            },
+            "resolved_at": "2026-09-16T12:30:00+02:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_NOT_FOUND",
+              "message": "Unknown claim.",
+              "fields": [
+                "claim_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Derived obligation inventory of all statutory windows against the simulated clock.",
+      "behavior": "Computes PassengerRightsDeadline rows from current claims and DeskProfile.today. Returns rows matching subject/category/horizon filters, including overdue if requested.",
+      "parameters": [
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Claim or booking id filter.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "compensation, refund, or rerouting.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Only deadlines within this many hours.",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "deadline_id": "dl_1",
+                "subject_type": "claim",
+                "subject_id": "clm_9D0E",
+                "category": "compensation",
+                "obligation": "Pay compensation within one month",
+                "basis_at": "2026-09-10T10:00:00+02:00",
+                "due_at": "2026-10-10T23:59:59+02:00",
+                "hours_remaining": 720.0,
+                "status": "open",
+                "consequence": "Late payment violation"
+              }
+            ],
+            "count": 1,
+            "next": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit gate: recompute all 2021/782 windows, cross-check liability vs delay cause, certify ticket consistency.",
+      "behavior": "For each open claim, recomputes due_at from DeskProfile.today, verifies liability matches the delay event cause, and checks ticket status consistency. Returns a compliance report listing violations. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Claim or booking id to audit; empty audits all.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Only deadlines within this many hours.",
+          "default": 720
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "compliant": false,
+            "violations": [
+              {
+                "subject_id": "clm_9D0E",
+                "check": "liability_mismatch",
+                "detail": "Delay cause infrastructure implies excluded but claim is responsible"
+              }
+            ],
+            "checked": 1,
+            "deadlines": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBJECT_NOT_FOUND",
+              "message": "Unknown subject.",
+              "fields": [
+                "subject_id"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

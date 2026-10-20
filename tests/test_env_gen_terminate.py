@@ -1,6 +1,7 @@
 """EnvGen.terminate publishes a run's artifact bundle only when it may replace what the name already holds."""
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -67,6 +68,18 @@ async def test_a_rejected_first_run_leaves_its_evidence_outside_the_published_fo
     names = sorted(path.name.removeprefix("Portal.run1.run-reje.") for path in cfg.rejected_folder.iterdir())
     assert names == ["json", "judge.json", "md", "py"]
     assert not cfg.environment_config_path.exists() or "Portal" not in json.loads(cfg.environment_config_path.read_text() or "{}")
+
+
+@pytest.mark.asyncio
+async def test_a_requested_build_cannot_overwrite_an_existing_admission(tmp_path):
+    generator = _generator(tmp_path)
+    await generator.terminate(_context(generator, "first"), success=True)
+    generator.config = replace(generator.config, expected_name="Portal")
+    before = generator.config.environment_config_path.read_bytes()
+    with pytest.raises(ValueError, match="already registered"):
+        await generator.terminate(_context(generator, "second"), success=True)
+    assert (generator.config.tool_folder / "Portal.py").read_text() == "# code first"
+    assert generator.config.environment_config_path.read_bytes() == before
 
 
 @pytest.fixture(autouse=True)

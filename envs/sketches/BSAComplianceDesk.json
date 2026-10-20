@@ -1,0 +1,2314 @@
+{
+  "name": "BSAComplianceDesk",
+  "description": "A FinCEN Bank Secrecy Act compliance desk for a licensed money services business (MSB). It onboards Customers with CIP identity verification and CDD beneficial ownership, records CashTransactions, aggregates same-day same-customer cash activity, files CurrencyTransactionReports (Form 112) on the 15-day clock, logs monetary instrument purchases, detects suspicious activity via MonitoringAlert and files SuspiciousActivityReports (Form 111) on the 30/60/90-day detection clocks, answers inbound 314(a) requests, and adjudicates OFAC screening hits. Date-derived obligations are surfaced as Deadlines.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "MSBProfile",
+      "role": "Singleton seed holding the MSB's identity, regulatory thresholds, filing windows, retention period, and holiday calendar. Every date-derived obligation (deadline, due date, retention) reads MSBProfile.today and the threshold/filing window fields from this record.",
+      "visibility": "internal",
+      "lifecycle": "Seeded once at environment creation. Read by get_msb_profile and by every computation (compute_daily_aggregate, create_ctr due_date, create_sar filing_due_date, receive_314a_request response_due_at, list_deadlines, log_monetary_instrument retained_until). Never mutated.",
+      "fields": [
+        {
+          "name": "msb_id",
+          "type": "string",
+          "description": "Unique identifier for this MSB."
+        },
+        {
+          "name": "msb_name",
+          "type": "string",
+          "description": "Legal name of the money services business."
+        },
+        {
+          "name": "finCen_msb_registration_number",
+          "type": "string",
+          "description": "FinCEN MSB registration number (used as filer_id on CTRs and SARs)."
+        },
+        {
+          "name": "primary_state_license_id",
+          "type": "string",
+          "description": "Primary state money transmitter license identifier."
+        },
+        {
+          "name": "record_retention_years",
+          "type": "integer",
+          "description": "Retention period in years (5) applied to reports, logs, and supporting records."
+        },
+        {
+          "name": "ctr_filing_days",
+          "type": "integer",
+          "description": "Filing window in days (15) for a Currency Transaction Report."
+        },
+        {
+          "name": "sar_detection_days",
+          "type": "integer",
+          "description": "Filing window in days (30) from detection for a Suspicious Activity Report."
+        },
+        {
+          "name": "sar_no_suspect_extension_days",
+          "type": "integer",
+          "description": "Extra days (30) granted when no suspect is identified at detection."
+        },
+        {
+          "name": "sar_ongoing_extension_days",
+          "type": "integer",
+          "description": "Extra days (30) granted for ongoing criminal activity."
+        },
+        {
+          "name": "monetary_instrument_log_min_usd",
+          "type": "integer",
+          "description": "Lower threshold (3000) for logging a monetary instrument purchase."
+        },
+        {
+          "name": "monetary_instrument_log_max_usd",
+          "type": "integer",
+          "description": "Upper threshold (10000) for logging a monetary instrument purchase; at or above routes to the CTR path."
+        },
+        {
+          "name": "ctr_threshold_usd",
+          "type": "integer",
+          "description": "Aggregation threshold (10000) requiring a CTR."
+        },
+        {
+          "name": "travel_rule_threshold_usd",
+          "type": "integer",
+          "description": "Threshold (3000) above which a transmittal requires travel-rule originator/beneficiary record retention."
+        },
+        {
+          "name": "ofac_screen_required",
+          "type": "boolean",
+          "description": "Whether OFAC screening is mandatory (true) for customers and cash transactions."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Current business date (derived from the environment clock, not a stored field); basis for all due/retention computations."
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "dict",
+          "description": "Holiday calendar used for business-date derivations (e.g. filing day counting)."
+        }
+      ]
+    },
+    {
+      "name": "Customer",
+      "role": "The transacting counterparty onboarded with CIP identity verification and, for legal entities, CDD beneficial ownership. Its OFAC status and blocked status gate whether transactions are permitted.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_customer (status=active, cip_status=not_verified, ofac_status=pending). Verified by record_cip_verification (cip_status=verified) and record_beneficial_ownership (legal entities). Screened by screen_for_ofac (ofac_status=cleared|blocked); a blocked decision via adjudicate_ofac_hit sets status=blocked. Read by list_customers/get_customer. Blocked customers are refused by record_cash_transaction and screen_for_ofac.",
+      "fields": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Unique customer identifier (cu_...)."
+        },
+        {
+          "name": "customer_type",
+          "type": "string",
+          "description": "individual | legal_entity."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Legal name on record."
+        },
+        {
+          "name": "dba_name",
+          "type": "string",
+          "description": "Doing-business-as name, if any."
+        },
+        {
+          "name": "id_document_type",
+          "type": "string",
+          "description": "CIP ID document type from cip_id_document_types (DL, PASSPORT, STATE_ID, ALIEN_REGISTRATION, OTHER_GOVT_ISSUED)."
+        },
+        {
+          "name": "id_number_masked",
+          "type": "string",
+          "description": "Masked ID document number (identity redacted)."
+        },
+        {
+          "name": "id_expiry",
+          "type": "string",
+          "description": "ID document expiry date."
+        },
+        {
+          "name": "address_country",
+          "type": "string",
+          "description": "Country of the customer's address (ISO code)."
+        },
+        {
+          "name": "tin_masked",
+          "type": "string",
+          "description": "Masked tax identification number."
+        },
+        {
+          "name": "cip_status",
+          "type": "string",
+          "description": "not_verified | verified. Set to verified by record_cip_verification."
+        },
+        {
+          "name": "cip_verified_at",
+          "type": "string",
+          "description": "Date CIP verification was recorded."
+        },
+        {
+          "name": "beneficial_ownership_captured",
+          "type": "boolean",
+          "description": "True once the 4 legal-entity beneficial owners are captured for a legal_entity; required before high-value aggregation."
+        },
+        {
+          "name": "ofac_status",
+          "type": "string",
+          "description": "pending | cleared | blocked. Set to pending at onboarding, cleared by a no-match screen, blocked by an adjudicated block."
+        },
+        {
+          "name": "ofac_cleared_at",
+          "type": "string",
+          "description": "Date the customer last cleared OFAC."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | blocked | closed. A blocked decision sets blocked; blocked customers are excluded from new transactions."
+        }
+      ]
+    },
+    {
+      "name": "CashTransaction",
+      "role": "One cash movement (cash in/out or purchase of a monetary instrument). Its flags (log_required, travel_rule_required, ctr_eligible) decide which downstream compliance records are created.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_cash_transaction (status=recorded), which runs a mandatory OFAC screen. Aggregated into a DailyAggregate by compute_daily_aggregate (status=aggregated) and then into a CTR (status=reported). Read by list_cash_transactions. Blocked customers or open OFAC hits cause a refusal.",
+      "fields": [
+        {
+          "name": "cash_txn_id",
+          "type": "string",
+          "description": "Unique cash transaction identifier."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer who conducted the transaction."
+        },
+        {
+          "name": "txn_type",
+          "type": "string",
+          "description": "cash_in | cash_out | cash_purchase_monetary_instrument | foreign_exchange."
+        },
+        {
+          "name": "amount_usd",
+          "type": "float",
+          "description": "Transaction amount in USD equivalent."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO currency code of the transaction."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Business date of the transaction."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Method of cash movement."
+        },
+        {
+          "name": "monetary_instrument_log_required",
+          "type": "boolean",
+          "description": "True when the transaction is a cash purchase of a monetary instrument between $3,000 and $10,000."
+        },
+        {
+          "name": "travel_rule_required",
+          "type": "boolean",
+          "description": "True when the transaction is a transmittal ≥ $3,000 requiring originator/beneficiary record retention."
+        },
+        {
+          "name": "ctr_eligible",
+          "type": "boolean",
+          "description": "True when the transaction is aggregatable toward the CTR threshold."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "recorded | aggregated | reported."
+        },
+        {
+          "name": "ctr_id",
+          "type": "string",
+          "description": "CTR that aggregated/reported this transaction, once filed."
+        }
+      ]
+    },
+    {
+      "name": "DailyAggregate",
+      "role": "Computed same-day same-customer cash aggregation across currencies (converted to USD) used to determine whether a CTR is required (31 CFR 1010.311).",
+      "visibility": "indirect",
+      "lifecycle": "Created by compute_daily_aggregate for a customer/date; result is below_threshold or ctr_required. A ctr_required aggregate is the basis for create_ctr. Read via list_deadlines (as ctr obligations) and by create_ctr.",
+      "fields": [
+        {
+          "name": "aggregate_id",
+          "type": "string",
+          "description": "Unique aggregate identifier."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer aggregated."
+        },
+        {
+          "name": "aggregate_date",
+          "type": "string",
+          "description": "Business date of the aggregation."
+        },
+        {
+          "name": "aggregate_amount_usd",
+          "type": "float",
+          "description": "Sum of same-day same-customer cash in USD."
+        },
+        {
+          "name": "transaction_ids",
+          "type": "list",
+          "description": "Cash transaction IDs included in the aggregate."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "below_threshold | ctr_required."
+        },
+        {
+          "name": "ctr_id",
+          "type": "string",
+          "description": "CTR created from this aggregate, once filed."
+        },
+        {
+          "name": "computed_at",
+          "type": "string",
+          "description": "Date the aggregation was computed."
+        }
+      ]
+    },
+    {
+      "name": "CurrencyTransactionReport",
+      "role": "FinCEN Form 112 filed when same-day same-customer cash activity exceeds $10,000. Carries the 15-day filing clock and FinCEN BSA ID confirmation.",
+      "visibility": "direct",
+      "lifecycle": "Created (draft) by create_ctr from a ctr_required DailyAggregate; amended by update_ctr before filing; filed by file_ctr (terminal, sets status=filed and bsa_id). Read by list_ctrs/get_ctr. A filed CTR cannot be amended or refiled.",
+      "fields": [
+        {
+          "name": "ctr_id",
+          "type": "string",
+          "description": "Unique CTR identifier (ctr_...)."
+        },
+        {
+          "name": "form_type",
+          "type": "string",
+          "description": "Always 'FinCEN FORM 112'."
+        },
+        {
+          "name": "customers",
+          "type": "list",
+          "description": "Nested customer list: name, TIN (masked), ID type, address."
+        },
+        {
+          "name": "transaction_date",
+          "type": "string",
+          "description": "Date the reportable transaction occurred."
+        },
+        {
+          "name": "aggregate_amount_usd",
+          "type": "float",
+          "description": "Aggregate amount reported in USD."
+        },
+        {
+          "name": "multiple_transactions",
+          "type": "boolean",
+          "description": "True when the CTR aggregates multiple cash transactions."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency of the reported transaction."
+        },
+        {
+          "name": "transaction_type",
+          "type": "string",
+          "description": "From ctr_transaction_types (DEPOSIT, WITHDRAWAL, CASH_PURCHASE, EXCHANGE, PAYMENT, OTHER)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | filed. Drafts may be amended; filed is terminal."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "transaction_date + 15 calendar days (ctr_filing_days)."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Date the CTR was filed."
+        },
+        {
+          "name": "bsa_id",
+          "type": "string",
+          "description": "FinCEN BSA confirmation ID returned by file_ctr."
+        },
+        {
+          "name": "filer_name",
+          "type": "string",
+          "description": "MSB legal name (from MSBProfile)."
+        },
+        {
+          "name": "filer_id",
+          "type": "string",
+          "description": "FinCEN MSB registration number (from MSBProfile)."
+        },
+        {
+          "name": "retained_until",
+          "type": "string",
+          "description": "filed_at + 5 years record retention."
+        }
+      ]
+    },
+    {
+      "name": "MonetaryInstrumentLog",
+      "role": "Retained record (no filing) of cash sales of monetary instruments between $3,000 and $10,000 (31 CFR 1022.410(b)), retained 5 years.",
+      "visibility": "direct",
+      "lifecycle": "Created by log_monetary_instrument from a cash_purchase_monetary_instrument cash transaction with amount $3,000–$10,000. Read by list_monetary_instrument_logs. Retention period surfaced as retained_until in list_deadlines.",
+      "fields": [
+        {
+          "name": "mil_id",
+          "type": "string",
+          "description": "Unique monetary instrument log identifier (mil_...)."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Purchasing customer."
+        },
+        {
+          "name": "instrument_type",
+          "type": "string",
+          "description": "From mil_instrument_types (MONEY_ORDER, TRAVELERS_CHECK, CASHIERS_CHECK, FOREIGN_DRAFT, OFFICIAL_BANK_CHECK)."
+        },
+        {
+          "name": "instrument_serial_masked",
+          "type": "string",
+          "description": "Masked serial number of the instrument."
+        },
+        {
+          "name": "amount_usd",
+          "type": "float",
+          "description": "Purchase amount in USD ($3,000–$10,000)."
+        },
+        {
+          "name": "purchase_date",
+          "type": "string",
+          "description": "Date of purchase."
+        },
+        {
+          "name": "payee_name",
+          "type": "string",
+          "description": "Name of the payee."
+        },
+        {
+          "name": "payee_address",
+          "type": "string",
+          "description": "Address of the payee."
+        },
+        {
+          "name": "retained_until",
+          "type": "string",
+          "description": "purchase_date + 5 years retention."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always 'logged'."
+        }
+      ]
+    },
+    {
+      "name": "MonitoringAlert",
+      "role": "A scenario-detected event requiring review. Drives the SAR detection clock when opened.",
+      "visibility": "direct",
+      "lifecycle": "Created automatically by the environment upon a record_cash_transaction (or reference-data seeded scenario) with a scenario_code. Reviewed by review_monitoring_alert, which either sets status=cleared or creates a SAR (setting status=filed-linked). Read by list_monitoring_alerts.",
+      "fields": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "Unique alert identifier (alert_...)."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Subject customer."
+        },
+        {
+          "name": "scenario_code",
+          "type": "string",
+          "description": "From monitoring_scenario_codes (STRUCT_AVOIDANCE, RAPID_PAYOUT, FOREIGN_EXCHANGE_ROUND_TRIP, RAPID_CDD_CHANGE, GEO_RISK, HIGH_RISK_OCCUPATION, AMOUNT_MISMATCH, PEER_TO_PEER_CONCENTRATION, TRAVEL_RULE_NONCOMPLIANCE, SANCTIONED_JURISDICTION_LINK)."
+        },
+        {
+          "name": "trigger_summary",
+          "type": "string",
+          "description": "Free-text summary of the detected activity."
+        },
+        {
+          "name": "amount_usd",
+          "type": "float",
+          "description": "Amount involved in the detected activity."
+        },
+        {
+          "name": "detected_date",
+          "type": "string",
+          "description": "Date the alert was detected (the SAR detection moment)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | filed | cleared. Opened by environment; cleared or filed by review_monitoring_alert."
+        },
+        {
+          "name": "sar_id",
+          "type": "string",
+          "description": "SAR created from this alert, when filed."
+        },
+        {
+          "name": "reviewed_by",
+          "type": "string",
+          "description": "Officer who reviewed/cleared or filed."
+        }
+      ]
+    },
+    {
+      "name": "SuspiciousActivityReport",
+      "role": "FinCEN Form 111 filed on suspicious activity detected, on the 30/60/90-day detection clock. Filed reports are retained 5 years.",
+      "visibility": "direct",
+      "lifecycle": "Created (open) by review_monitoring_alert (detection date set) or by create_sar; extended by extend_sar (no_suspect → +30 → 60 total; ongoing → +30 → 90 total); filed by file_sar (terminal, sets fincen_control_number). Read by list_sars/get_sar.",
+      "fields": [
+        {
+          "name": "sar_id",
+          "type": "string",
+          "description": "Unique SAR identifier (sar_...)."
+        },
+        {
+          "name": "form_type",
+          "type": "string",
+          "description": "Always 'FinCEN FORM 111'."
+        },
+        {
+          "name": "filing_type",
+          "type": "string",
+          "description": "initial | corrective | joint. A corrective SAR corrects a prior submission."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Nested subject info: name, address, ID."
+        },
+        {
+          "name": "activity_types",
+          "type": "list",
+          "description": "From sar_activity_types Part V codes (FRAUD, MONEY_LAUNDERING, STRUCTURING, ...)."
+        },
+        {
+          "name": "character_of_activity",
+          "type": "string",
+          "description": "From sar_character_codes Part VI code (SUSPICIOUS, CONCEALMENT, EVASION, ...)."
+        },
+        {
+          "name": "amounts",
+          "type": "dict",
+          "description": "Currency, amount, and type of suspicious amounts."
+        },
+        {
+          "name": "transaction_date_range",
+          "type": "dict",
+          "description": "Start/end date range of the related transactions."
+        },
+        {
+          "name": "narrative_text_ref",
+          "type": "string",
+          "description": "Reference to the narrative text describing the activity."
+        },
+        {
+          "name": "detection_date",
+          "type": "string",
+          "description": "Date detected (the SAR clock starts here)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | extended | filed. Filed is terminal."
+        },
+        {
+          "name": "filing_due_date",
+          "type": "string",
+          "description": "detection_date + 30 days."
+        },
+        {
+          "name": "extension_type",
+          "type": "string",
+          "description": "none | no_suspect | ongoing."
+        },
+        {
+          "name": "extended_due_date",
+          "type": "string",
+          "description": "detection_date + 60 (no_suspect) or +90 (ongoing), set by extend_sar."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Date filed."
+        },
+        {
+          "name": "fincen_control_number",
+          "type": "string",
+          "description": "FinCEN control number returned by file_sar."
+        },
+        {
+          "name": "retained_until",
+          "type": "string",
+          "description": "filed_at + 5 years retention."
+        }
+      ]
+    },
+    {
+      "name": "314aRequest",
+      "role": "Inbound FinCEN 314(a) information-sharing notice requiring a consolidated record search and response within 14 days (or 24 hours when expedited).",
+      "visibility": "direct",
+      "lifecycle": "Created by receive_314a_request (status=received, response_due_at computed). Searched and responded by respond_314a_request (status=responded). Read by list_314a_requests.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Unique 314(a) request identifier (req_...)."
+        },
+        {
+          "name": "fincen_notice_number",
+          "type": "string",
+          "description": "FinCEN notice number."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Date the notice was received."
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "True → response due within 24 hours; false → within 14 days."
+        },
+        {
+          "name": "subject_keywords",
+          "type": "list",
+          "description": "Names/IDs to search records against."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received | searched | responded."
+        },
+        {
+          "name": "response_due_at",
+          "type": "string",
+          "description": "received_date + 14 days (standard) or +24h (expedited)."
+        },
+        {
+          "name": "responded_at",
+          "type": "string",
+          "description": "Date the response was transmitted."
+        },
+        {
+          "name": "response_summary",
+          "type": "string",
+          "description": "Summarizes searched records; may note 'no records found'."
+        }
+      ]
+    },
+    {
+      "name": "OFACScreeningHit",
+      "role": "A sanctions match on a customer or cash transaction that must be adjudicated (blocked freezes the subject; released permits it).",
+      "visibility": "direct",
+      "lifecycle": "Created by screen_for_ofac when an exact or strong-fuzzy match is found (status=open). Adjudicated by adjudicate_ofac_hit (status=blocked sets Customer.status=blocked or freezes the transaction; status=released permits it). Read via adjudicate_ofac_hit context and list_deadlines (aging open hits).",
+      "fields": [
+        {
+          "name": "hit_id",
+          "type": "string",
+          "description": "Unique hit identifier (ofac_hit_...)."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "customer | cash_transaction."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "ID of the matched customer or cash transaction."
+        },
+        {
+          "name": "sdn_reference",
+          "type": "string",
+          "description": "OFAC SDN reference entry."
+        },
+        {
+          "name": "sdn_name_masked",
+          "type": "string",
+          "description": "Masked SDN name."
+        },
+        {
+          "name": "match_type",
+          "type": "string",
+          "description": "exact | fuzzy_strong | fuzzy_weak."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | blocked | released."
+        },
+        {
+          "name": "decision_at",
+          "type": "string",
+          "description": "Date adjudicated."
+        },
+        {
+          "name": "decision_by",
+          "type": "string",
+          "description": "Officer who adjudicated."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated-obligation inventory (never stored) surfacing every statutory due date (CTR, SAR, 314(a), OFAC hit aging, retention) against MSBProfile.today.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on demand by list_deadlines and check_compliance against the current records and MSBProfile.today. Not persisted.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Unique derived deadline identifier."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "ctr_filing | sar_filing | 314a_response | ofac_hit_aging | retention."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "currency_transaction_report | suspicious_activity_report | 314a_request | ofac_screening_hit | monetary_instrument_log."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "ID of the subject record."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human-readable obligation description."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Date the obligation is measured from."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Statutory due date."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Days remaining until due (can be negative when overdue)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | overdue | satisfied."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Penalty consequence on failure (e.g. BSA civil penalty)."
+        },
+        {
+          "name": "regulation",
+          "type": "string",
+          "description": "Regulation citation (e.g. 31 CFR 1010.306)."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies (enums) validated before writes by the relevant tools. Resolved via get_reference_data.",
+      "visibility": "internal",
+      "lifecycle": "Read by get_reference_data and validated by create/update tools. Never mutated.",
+      "fields": [
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "Name of the reference table (customer_types, cip_id_document_types, cip_statuses, txn_types, monitoring_scenario_codes, sar_activity_types, sar_character_codes, mil_instrument_types, ofac_match_types, ctr_transaction_types, ctr_statuses, sar_statuses, 314a_statuses, usd_currency_iso, error_codes, ofac_sdn_seeds)."
+        },
+        {
+          "name": "values",
+          "type": "list",
+          "description": "List of valid enum values for the table."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_msb_profile",
+      "goal": "Read the singleton MSBProfile seed containing today's date, thresholds, filing windows, retention period, and filer identity. Every date-derived computation (deadlines, due dates, retentions) and filer identity read from this profile.",
+      "behavior": "Returns the full MSBProfile record for the current desk. No preconditions; no state change. today reflects the environment clock at call time.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "msb_profile",
+            "msb_id": "msb_01",
+            "msb_name": "GLOBALWIRE REMITTANCE CO",
+            "finCen_msb_registration_number": "31000012345678",
+            "primary_state_license_id": "MT-2241-CA",
+            "record_retention_years": 5,
+            "ctr_filing_days": 15,
+            "sar_detection_days": 30,
+            "sar_no_suspect_extension_days": 30,
+            "sar_ongoing_extension_days": 30,
+            "monetary_instrument_log_min_usd": 3000,
+            "monetary_instrument_log_max_usd": 10000,
+            "ctr_threshold_usd": 10000,
+            "travel_rule_threshold_usd": 3000,
+            "ofac_screen_required": true,
+            "today": "2030-03-12",
+            "holiday_calendar": {
+              "holidays": [
+                "2030-07-04",
+                "2030-12-25"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve controlled vocabularies for all tools: customer types, ID document types, transaction types, monitoring scenario codes, SAR activity/character codes, monetary instrument types, OFAC match types, CTR transaction types, statuses, currency ISO codes, error codes, and the shipped OFAC SDN seed list.",
+      "behavior": "Returns the full set of reference tables. When a table_name is supplied, returns only that table. No preconditions; no state change.",
+      "parameters": [
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "Optional; the specific reference table to return. If omitted, returns all tables.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "reference_data",
+            "customer_types": [
+              "individual",
+              "legal_entity"
+            ],
+            "cip_id_document_types": [
+              "DL",
+              "PASSPORT",
+              "STATE_ID",
+              "ALIEN_REGISTRATION",
+              "OTHER_GOVT_ISSUED"
+            ],
+            "txn_types": [
+              "cash_in",
+              "cash_out",
+              "cash_purchase_monetary_instrument",
+              "foreign_exchange"
+            ],
+            "monitoring_scenario_codes": [
+              "STRUCT_AVOIDANCE",
+              "RAPID_PAYOUT",
+              "FOREIGN_EXCHANGE_ROUND_TRIP",
+              "RAPID_CDD_CHANGE",
+              "GEO_RISK",
+              "HIGH_RISK_OCCUPATION",
+              "AMOUNT_MISMATCH",
+              "PEER_TO_PEER_CONCENTRATION",
+              "TRAVEL_RULE_NONCOMPLIANCE",
+              "SANCTIONED_JURISDICTION_LINK"
+            ],
+            "sar_activity_types": [
+              "FRAUD",
+              "MONEY_LAUNDERING",
+              "TERRORIST_FINANCING",
+              "STRUCTURING",
+              "IDENTITY_THEFT",
+              "ELDER_FINANCIAL_EXPLOITATION",
+              "UNLICENSED_MONEY_SERVICES",
+              "BULK_CASH_SMUGGLING",
+              "CYBER_EVENT",
+              "OTHER"
+            ],
+            "sar_character_codes": [
+              "SUSPICIOUS",
+              "CONCEALMENT",
+              "EVASION",
+              "DECEPTION",
+              "FICTITIOUS",
+              "FRAUD",
+              "TERRORIST_FINANCING",
+              "MONEY_LAUNDERING",
+              "OTHER"
+            ],
+            "mil_instrument_types": [
+              "MONEY_ORDER",
+              "TRAVELERS_CHECK",
+              "CASHIERS_CHECK",
+              "FOREIGN_DRAFT",
+              "OFFICIAL_BANK_CHECK"
+            ],
+            "ofac_match_types": [
+              "exact",
+              "fuzzy_strong",
+              "fuzzy_weak"
+            ],
+            "ctr_transaction_types": [
+              "DEPOSIT",
+              "WITHDRAWAL",
+              "CASH_PURCHASE",
+              "EXCHANGE",
+              "PAYMENT",
+              "OTHER"
+            ],
+            "ctr_statuses": [
+              "draft",
+              "filed"
+            ],
+            "sar_statuses": [
+              "open",
+              "extended",
+              "filed"
+            ],
+            "314a_statuses": [
+              "received",
+              "searched",
+              "responded"
+            ],
+            "usd_currency_iso": [
+              "USD",
+              "EUR",
+              "GBP",
+              "CAD",
+              "MXN",
+              "CNY",
+              "JPY",
+              "AED",
+              "SAR",
+              "KWD",
+              "NGN",
+              "KES",
+              "TRY",
+              "INR"
+            ],
+            "ofac_sdn_seeds": [
+              "AL_BASSAM_TRADING",
+              "NORD_STREAM_FINANCE",
+              "HADIYAT_AL_IKHLAS",
+              "DAR_AL_HIKMA",
+              "JAMAL_KHAN_IMPORT",
+              "BLUEHARBOR_ASSETMGMT",
+              "QATAR_AL_AHLI_BANK",
+              "IRIS_SHIPPING_LTD",
+              "GLOBAL_RELIEF_NETWORK",
+              "SUDAN_MERCANTILE",
+              "VOSTOK_DYNAMICS",
+              "MANSOUR_AL_RAHMAN",
+              "YEMENI_COMMERCE_HOUSE",
+              "CRESTLINE_FINANCIAL",
+              "PACIFIC_ORION_TRADING",
+              "GOLDENMORNING_EXCHANGE"
+            ],
+            "error_codes": [
+              "CUSTOMER_BLOCKED",
+              "CIP_NOT_VERIFIED",
+              "BENEFICIAL_OWNERSHIP_REQUIRED",
+              "OFAC_OPEN_HIT",
+              "AGGREGATION_TOO_LOW",
+              "SAR_ALREADY_FILED",
+              "CTR_ALREADY_FILED",
+              "SAR_OUTSIDE_EXTENSION"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_customer",
+      "goal": "Onboard a new customer. Sets cip_status=not_verified and ofac_status=pending, firing the mandatory initial OFAC screen (which may create an open hit if the customer matches the SDN list).",
+      "behavior": "Validates customer_type and id_document_type against reference data. Creates a Customer with status=active, cip_status=not_verified, ofac_status=pending. Immediately runs the mandatory OFAC screen against the SDN reference list; if an exact or strong-fuzzy match is found, creates an OFACScreeningHit (status=open) and returns it alongside the customer. Returns the created Customer. Refuses (error code) if inputs fail validation (e.g. invalid customer_type or id_document_type).",
+      "parameters": [
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Legal name of the customer.",
+          "default": null
+        },
+        {
+          "name": "customer_type",
+          "type": "string",
+          "description": "individual | legal_entity.",
+          "default": null
+        },
+        {
+          "name": "dba_name",
+          "type": "string",
+          "description": "DBA name (optional).",
+          "default": null
+        },
+        {
+          "name": "id_document_type",
+          "type": "string",
+          "description": "CIP ID document type (DL, PASSPORT, STATE_ID, ALIEN_REGISTRATION, OTHER_GOVT_ISSUED).",
+          "default": null
+        },
+        {
+          "name": "id_number_masked",
+          "type": "string",
+          "description": "Masked ID document number.",
+          "default": null
+        },
+        {
+          "name": "id_expiry",
+          "type": "string",
+          "description": "ID document expiry date.",
+          "default": null
+        },
+        {
+          "name": "address_country",
+          "type": "string",
+          "description": "Country of address (ISO code).",
+          "default": null
+        },
+        {
+          "name": "tin_masked",
+          "type": "string",
+          "description": "Masked TIN.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "customer",
+            "customer_id": "cu_2231",
+            "customer_type": "individual",
+            "legal_name": "MARIA ALFARO",
+            "dba_name": null,
+            "id_document_type": "STATE_ID",
+            "id_number_masked": "*****442",
+            "id_expiry": "2032-05-01",
+            "address_country": "US",
+            "tin_masked": "***-*-4421",
+            "cip_status": "not_verified",
+            "cip_verified_at": null,
+            "beneficial_ownership_captured": false,
+            "ofac_status": "pending",
+            "ofac_cleared_at": null,
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "INVALID_CUSTOMER_TYPE",
+              "message": "customer_type must be one of [individual, legal_entity].",
+              "field": "customer_type",
+              "regulation": "31 CFR 1022.210",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_cip_verification",
+      "goal": "Record identity document verification at account opening, setting cip_status=verified.",
+      "behavior": "Precondition: the customer exists and cip_status=not_verified. Sets cip_status=verified and cip_verified_at=today. Returns the updated Customer. Refuses (CIP_NOT_VERIFIED or CUSTOMER_NOT_FOUND) when the customer does not exist or is already verified.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer to verify.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "customer",
+            "customer_id": "cu_2231",
+            "cip_status": "verified",
+            "cip_verified_at": "2030-03-12",
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "CUSTOMER_NOT_FOUND",
+              "message": "Customer cu_9999 does not exist.",
+              "field": "customer_id",
+              "regulation": "31 CFR 1022.210",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_beneficial_ownership",
+      "goal": "Capture the 4 legal-entity beneficial owners (CDD requirement, 31 CFR 1010.230) for legal_entity customers. Required before high-value aggregation.",
+      "behavior": "Precondition: customer_type=legal_entity and beneficial_ownership_captured=false. Sets beneficial_ownership_captured=true. Returns the updated Customer. Refuses when the customer is an individual or beneficial ownership is already captured.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Legal-entity customer to capture ownership for.",
+          "default": null
+        },
+        {
+          "name": "beneficial_owners",
+          "type": "list",
+          "description": "List of 4 beneficial owner records (name, address, ID type, ID masked).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "customer",
+            "customer_id": "cu_5588",
+            "customer_type": "legal_entity",
+            "legal_name": "ALFARO DISTRIBUTORS LLC",
+            "beneficial_ownership_captured": true,
+            "cip_status": "verified",
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "BENEFICIAL_OWNERSHIP_NOT_APPLICABLE",
+              "message": "Beneficial ownership is only applicable to legal_entity customers.",
+              "field": "customer_id",
+              "regulation": "31 CFR 1010.230",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "screen_for_ofac",
+      "goal": "Run a sanctions screen against a subject (customer or cash transaction) against the shipped SDN list. Creates an open OFACScreeningHit if an exact or strong-fuzzy match is found; otherwise clears the subject.",
+      "behavior": "Precondition: subject exists; if subject is a customer, the customer is not already blocked. Screens the subject name against the SDN seed list. On exact or strong-fuzzy match: creates an OFACScreeningHit (status=open). On no match: sets customer ofac_status=cleared and ofac_cleared_at=today (for a customer), or marks no hit for a transaction. Returns the hit (if created) or the cleared subject. Refuses (CUSTOMER_BLOCKED) when the customer is already blocked.",
+      "parameters": [
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "customer | cash_transaction.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "ID of the customer or cash transaction to screen.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "ofac_screening_hit",
+            "hit_id": "ofac_hit_77",
+            "subject_type": "customer",
+            "subject_id": "cu_2231",
+            "sdn_reference": "SDN-5512",
+            "sdn_name_masked": "AL-BASSAM TRADING",
+            "match_type": "fuzzy_strong",
+            "status": "open",
+            "decision_at": null,
+            "decision_by": null
+          }
+        },
+        {
+          "label": "success_cleared",
+          "return": {
+            "object": "customer",
+            "customer_id": "cu_2231",
+            "ofac_status": "cleared",
+            "ofac_cleared_at": "2030-03-12",
+            "status": "active"
+          }
+        }
+      ]
+    },
+    {
+      "name": "adjudicate_ofac_hit",
+      "goal": "Adjudicate an open OFAC hit: a 'blocked' decision freezes the subject (customer status=blocked); a 'released' decision permits it.",
+      "behavior": "Precondition: the hit exists and status=open. A 'blocked' decision sets hit status=blocked, decision_at=today, decision_by; if the subject is a customer, sets Customer.status=blocked; if a cash transaction, freezes it (it cannot be aggregated or reported). A 'released' decision sets hit status=released; if a customer subject, the customer remains active with ofac_status=cleared. Returns the updated hit. Refuses when the hit is not open or the decision is invalid.",
+      "parameters": [
+        {
+          "name": "hit_id",
+          "type": "string",
+          "description": "The open OFAC hit to adjudicate.",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "blocked | released.",
+          "default": null
+        },
+        {
+          "name": "decision_by",
+          "type": "string",
+          "description": "Officer making the decision.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "ofac_screening_hit",
+            "hit_id": "ofac_hit_77",
+            "subject_type": "customer",
+            "subject_id": "cu_2231",
+            "status": "blocked",
+            "decision_at": "2030-03-12",
+            "decision_by": "OFFICER_DOE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "OFAC_HIT_NOT_OPEN",
+              "message": "Hit ofac_hit_77 has already been adjudicated.",
+              "field": "hit_id",
+              "regulation": "31 CFR 1010.220",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_cash_transaction",
+      "goal": "Post a cash in/out/purchase/foreign-exchange transaction. Runs a mandatory OFAC screen, computes monetary_instrument_log_required, travel_rule_required, and ctr_eligible, and may trigger a MonitoringAlert.",
+      "behavior": "Preconditions: the customer exists, cip_status=verified, status=active (not blocked), no open exact/strong OFAC hit; for legal_entity customers involved in a cash purchase or aggregation, beneficial_ownership_captured=true. Records the CashTransaction (status=recorded). Runs a mandatory OFAC screen; a hit blocks the transaction (or remains open pending adjudication — the transaction is frozen). Computes: monetary_instrument_log_required for cash_purchase_monetary_instrument with $3,000 ≤ amount < $10,000; travel_rule_required for transmittals ≥ $3,000; ctr_eligible for aggregatable cash. Triggers a MonitoringAlert (status=open) when a scenario matches (e.g. STRUCT_AVOIDANCE for multiple sub-threshold cash ins). Returns the created CashTransaction. Refuses (CUSTOMER_BLOCKED, CIP_NOT_VERIFIED, BENEFICIAL_OWNERSHIP_REQUIRED, OFAC_OPEN_HIT) per error code.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer transacting.",
+          "default": null
+        },
+        {
+          "name": "txn_type",
+          "type": "string",
+          "description": "cash_in | cash_out | cash_purchase_monetary_instrument | foreign_exchange.",
+          "default": null
+        },
+        {
+          "name": "amount_usd",
+          "type": "float",
+          "description": "Transaction amount in USD.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO currency code.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Business date of transaction.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Method of cash movement.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "cash_transaction",
+            "cash_txn_id": "ct_1001",
+            "customer_id": "cu_2231",
+            "txn_type": "cash_in",
+            "amount_usd": 12500.0,
+            "currency": "USD",
+            "effective_date": "2030-03-04",
+            "method": "TELLER_TICKET",
+            "monetary_instrument_log_required": false,
+            "travel_rule_required": true,
+            "ctr_eligible": true,
+            "status": "recorded",
+            "ctr_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "CUSTOMER_BLOCKED",
+              "message": "Customer cu_2231 is under an OFAC block (hit ofac_hit_77); no cash transaction may be recorded.",
+              "field": "customer_id",
+              "regulation": "31 CFR 1010.220 / 1010.311",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cash_transactions",
+      "goal": "Read the cash ledger by customer/date/amount, returning full transaction detail.",
+      "behavior": "Lists CashTransactions filtered by optional customer_id, date range, and txn_type. Returns a paginated list envelope. No state change.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Filter by customer.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Show transactions on or after this date.",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Show transactions on or before this date.",
+          "default": null
+        },
+        {
+          "name": "txn_type",
+          "type": "string",
+          "description": "Filter by transaction type.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 25).",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "cash_txn_id": "ct_1001",
+                "customer_id": "cu_2231",
+                "txn_type": "cash_in",
+                "amount_usd": 12500.0,
+                "currency": "USD",
+                "effective_date": "2030-03-04",
+                "method": "TELLER_TICKET",
+                "monetary_instrument_log_required": false,
+                "travel_rule_required": true,
+                "ctr_eligible": true,
+                "status": "recorded",
+                "ctr_id": null
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_daily_aggregate",
+      "goal": "Run the same-day same-customer cash aggregation across currencies (31 CFR 1010.311) and return whether a CTR is required.",
+      "behavior": "Precondition: the customer exists and has recorded cash transactions on the given date. Aggregates same-customer, same-business-day, ctr_eligible cash transactions into USD (using the environment's FX conversion) and creates/updates the DailyAggregate (status updated, transaction_ids). Returns the aggregate with result=ctr_required when aggregate_amount_usd > $10,000, else below_threshold. Refuses (AGGREGATION_TOO_LOW) when the aggregate does not reach the threshold AND the caller requests a CTR (enforced at create_ctr); this tool itself always returns the computed result.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer to aggregate.",
+          "default": null
+        },
+        {
+          "name": "aggregate_date",
+          "type": "string",
+          "description": "Business date of the aggregation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_ctr_required",
+          "return": {
+            "object": "daily_aggregate",
+            "aggregate_id": "agg_4401",
+            "customer_id": "cu_2231",
+            "aggregate_date": "2030-03-04",
+            "aggregate_amount_usd": 12500.0,
+            "transaction_ids": [
+              "ct_1001",
+              "ct_1002"
+            ],
+            "result": "ctr_required",
+            "ctr_id": null,
+            "computed_at": "2030-03-12"
+          }
+        },
+        {
+          "label": "success_below_threshold",
+          "return": {
+            "object": "daily_aggregate",
+            "aggregate_id": "agg_4402",
+            "customer_id": "cu_2231",
+            "aggregate_date": "2030-03-05",
+            "aggregate_amount_usd": 8500.0,
+            "transaction_ids": [
+              "ct_1003"
+            ],
+            "result": "below_threshold",
+            "ctr_id": null,
+            "computed_at": "2030-03-12"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_ctr",
+      "goal": "Draft a Form 112 CTR from a ctr_required DailyAggregate, setting the 15-day filing clock.",
+      "behavior": "Precondition: the DailyAggregate exists with result=ctr_required and no CTR already created for it. Creates a CurrencyTransactionReport (status=draft) with transaction_date=aggregate_date, aggregate_amount_usd, due_date=aggregate_date+15 calendar days, and the customer nested data. Returns the draft CTR. Refuses when the aggregate is below_threshold (AGGREGATION_TOO_LOW) or a CTR already exists (CTR_ALREADY_FILED).",
+      "parameters": [
+        {
+          "name": "aggregate_id",
+          "type": "string",
+          "description": "The ctr_required daily aggregate to file a CTR for.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "currency_transaction_report",
+            "ctr_id": "ctr_19f3b2c8417a",
+            "form_type": "FinCEN FORM 112",
+            "status": "draft",
+            "bsa_id": null,
+            "multiple_transactions": true,
+            "transaction_date": "2030-03-04",
+            "aggregate_amount_usd": 12500.0,
+            "currency": "USD",
+            "customers": [
+              {
+                "name": "ALFARO DISTRIBUTORS LLC",
+                "tin_masked": "***-*-4421",
+                "id_type": "STATE_ID"
+              }
+            ],
+            "transaction_type": "DEPOSIT",
+            "due_date": "2030-03-19",
+            "filed_at": null,
+            "retained_until": null,
+            "filer_name": "GLOBALWIRE REMITTANCE CO",
+            "filer_id": "31000012345678"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "AGGREGATION_TOO_LOW",
+              "message": "Aggregate agg_4402 is $8,500, below the $10,000 CTR threshold.",
+              "field": "aggregate_id",
+              "regulation": "31 CFR 1010.311",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_ctr",
+      "goal": "Amend a draft Form 112 CTR before filing.",
+      "behavior": "Precondition: the CTR exists and status=draft. Updates mutable fields (customers, transaction_type, currency, aggregate_amount_usd). Returns the updated draft CTR. Refuses when the CTR is already filed (CTR_ALREADY_FILED).",
+      "parameters": [
+        {
+          "name": "ctr_id",
+          "type": "string",
+          "description": "The draft CTR to amend.",
+          "default": null
+        },
+        {
+          "name": "customers",
+          "type": "list",
+          "description": "Updated nested customer list.",
+          "default": null
+        },
+        {
+          "name": "transaction_type",
+          "type": "string",
+          "description": "Updated transaction type from ctr_transaction_types.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "currency_transaction_report",
+            "ctr_id": "ctr_19f3b2c8417a",
+            "form_type": "FinCEN FORM 112",
+            "status": "draft",
+            "bsa_id": null,
+            "multiple_transactions": true,
+            "transaction_date": "2030-03-04",
+            "aggregate_amount_usd": 12500.0,
+            "currency": "USD",
+            "customers": [
+              {
+                "name": "ALFARO DISTRIBUTORS LLC",
+                "tin_masked": "***-*-4421",
+                "id_type": "STATE_ID"
+              }
+            ],
+            "transaction_type": "CASH_PURCHASE",
+            "due_date": "2030-03-19",
+            "filed_at": null,
+            "retained_until": null,
+            "filer_name": "GLOBALWIRE REMITTANCE CO",
+            "filer_id": "31000012345678"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "CTR_ALREADY_FILED",
+              "message": "CTR ctr_19f3b2c8417a has already been filed and cannot be amended.",
+              "field": "ctr_id",
+              "regulation": "31 CFR 1010.306",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_ctr",
+      "goal": "Submit the Form 112 to FinCEN. Terminal: returns the FinCEN BSA ID and sets status=filed.",
+      "behavior": "Precondition: the CTR exists and status=draft. Sets status=filed, filed_at=today, bsa_id=generated FinCEN BSA ID, retained_until=filed_at+5 years. Returns the filed CTR with the BSA confirmation. Refuses (CTR_ALREADY_FILED) when already filed. The filing is terminal and irreversible.",
+      "parameters": [
+        {
+          "name": "ctr_id",
+          "type": "string",
+          "description": "The draft CTR to file.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "currency_transaction_report",
+            "ctr_id": "ctr_19f3b2c8417a",
+            "form_type": "FinCEN FORM 112",
+            "bsa_id": "B0000FINCEN123456",
+            "status": "filed",
+            "multiple_transactions": true,
+            "transaction_date": "2030-03-04",
+            "aggregate_amount_usd": 12500.0,
+            "currency": "USD",
+            "customers": [
+              {
+                "name": "ALFARO DISTRIBUTORS LLC",
+                "tin_masked": "***-*-4421",
+                "id_type": "STATE_ID"
+              }
+            ],
+            "due_date": "2030-03-19",
+            "filed_at": "2030-03-12",
+            "retained_until": "2035-03-12",
+            "transaction_type": "DEPOSIT",
+            "filer_name": "GLOBALWIRE REMITTANCE CO",
+            "filer_id": "31000012345678"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "CTR_ALREADY_FILED",
+              "message": "CTR ctr_19f3b2c8417a has already been filed.",
+              "field": "ctr_id",
+              "regulation": "31 CFR 1010.306",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ctrs",
+      "goal": "Audit the CTR ledger and verify filing status.",
+      "behavior": "Lists CurrencyTransactionReports by optional status/date filters, returning full detail in a paginated envelope. No state change.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by draft | filed.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Show CTRs with transaction_date on/after.",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Show CTRs with transaction_date on/before.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 25).",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "ctr_id": "ctr_19f3b2c8417a",
+                "status": "filed",
+                "bsa_id": "B0000FINCEN123456",
+                "transaction_date": "2030-03-04",
+                "aggregate_amount_usd": 12500.0,
+                "due_date": "2030-03-19",
+                "filed_at": "2030-03-12"
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "log_monetary_instrument",
+      "goal": "Record a cash monetary-instrument purchase of $3,000–$10,000 into the retained log (31 CFR 1022.410(b)).",
+      "behavior": "Precondition: the associated cash transaction exists with txn_type=cash_purchase_monetary_instrument, monetary_instrument_log_required=true, and the customer is active/verified. Creates a MonetaryInstrumentLog (status=logged) with retained_until=purchase_date+5 years. Returns the log record. Refuses (out of range) when the amount is outside $3,000–$10,000 (sales ≥ $10,000 route to the CTR path, not the log).",
+      "parameters": [
+        {
+          "name": "cash_txn_id",
+          "type": "string",
+          "description": "The source cash purchase transaction.",
+          "default": null
+        },
+        {
+          "name": "instrument_type",
+          "type": "string",
+          "description": "From mil_instrument_types.",
+          "default": null
+        },
+        {
+          "name": "instrument_serial_masked",
+          "type": "string",
+          "description": "Masked serial number.",
+          "default": null
+        },
+        {
+          "name": "payee_name",
+          "type": "string",
+          "description": "Payee name.",
+          "default": null
+        },
+        {
+          "name": "payee_address",
+          "type": "string",
+          "description": "Payee address.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "monetary_instrument_log",
+            "mil_id": "mil_6601",
+            "customer_id": "cu_2231",
+            "instrument_type": "MONEY_ORDER",
+            "instrument_serial_masked": "*****8891",
+            "amount_usd": 7500.0,
+            "purchase_date": "2030-03-12",
+            "payee_name": "A. VARGAS",
+            "payee_address": "2210 Market St, SF",
+            "retained_until": "2035-03-12",
+            "status": "logged"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "AMOUNT_OUT_OF_RANGE",
+              "message": "Monetary instrument sales at or above $10,000 must be reported via the CTR path, not the log.",
+              "field": "cash_txn_id",
+              "regulation": "31 CFR 1022.410(b)",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_monetary_instrument_logs",
+      "goal": "Read back the retained monetary instrument log.",
+      "behavior": "Lists MonetaryInstrumentLog records by optional customer/date filters, returning full detail in a paginated envelope. No state change.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Filter by customer.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Show log entries with purchase_date on/after.",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Show log entries with purchase_date on/before.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 25).",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "mil_id": "mil_6601",
+                "customer_id": "cu_2231",
+                "instrument_type": "MONEY_ORDER",
+                "instrument_serial_masked": "*****8891",
+                "amount_usd": 7500.0,
+                "purchase_date": "2030-03-12",
+                "payee_name": "A. VARGAS",
+                "payee_address": "2210 Market St, SF",
+                "retained_until": "2035-03-12",
+                "status": "logged"
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_monitoring_alerts",
+      "goal": "Read the monitoring alert queue, surfaced by the environment on recorded transactions.",
+      "behavior": "Lists MonitoringAlert records by optional status/customer/date filters, returning full detail in a paginated envelope. No state change.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by open | filed | cleared.",
+          "default": null
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Filter by customer.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 25).",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "alert_id": "alert_aa01",
+                "customer_id": "cu_2231",
+                "scenario_code": "STRUCT_AVOIDANCE",
+                "trigger_summary": "3 sub-threshold cash ins within one day",
+                "amount_usd": 19500.0,
+                "detected_date": "2030-03-12",
+                "status": "open",
+                "sar_id": null,
+                "reviewed_by": null
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_monitoring_alert",
+      "goal": "Review a detected alert and either clear it or open a SAR (the SAR detection moment that starts the 30-day clock).",
+      "behavior": "Precondition: the alert exists and status=open. A 'clear' decision sets status=cleared and reviewed_by. A 'file_sar' decision creates a SuspiciousActivityReport (status=open) with detection_date=alert.detected_date, activity_types (Part V), character_of_activity (Part VI), amounts, transaction_date_range, and filing_due_date=detection_date+30 days; sets the alert status=filed, sar_id, and reviewed_by. Returns the updated alert and, when filed, the created SAR. Refuses when the alert is not open.",
+      "parameters": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "The open alert to review.",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "clear | file_sar.",
+          "default": null
+        },
+        {
+          "name": "reviewed_by",
+          "type": "string",
+          "description": "Officer reviewing.",
+          "default": null
+        },
+        {
+          "name": "activity_types",
+          "type": "list",
+          "description": "SAR activity types (Part V) when filing.",
+          "default": null
+        },
+        {
+          "name": "character_of_activity",
+          "type": "string",
+          "description": "SAR character code (Part VI) when filing.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_file_sar",
+          "return": {
+            "object": "monitoring_alert",
+            "alert_id": "alert_aa01",
+            "status": "filed",
+            "sar_id": "sar_aa11",
+            "reviewed_by": "OFFICER_DOE",
+            "scenario_code": "STRUCT_AVOIDANCE",
+            "detected_date": "2030-03-02"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "ALERT_NOT_OPEN",
+              "message": "Alert alert_aa01 has already been reviewed.",
+              "field": "alert_id",
+              "regulation": "31 CFR 1022.320",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "extend_sar",
+      "goal": "Extend the SAR filing clock: no_suspect grants +30 days (60 total); ongoing grants +30 days (90 total) when a prior extension exists.",
+      "behavior": "Precondition: the SAR exists and status=open. A no_suspect extension sets extension_type=no_suspect, extended_due_date=detection_date+60 days, status=extended. An ongoing extension requires a prior no_suspect extension; sets extension_type=ongoing, extended_due_date=detection_date+90 days, status=extended. Returns the updated SAR. Refuses (SAR_OUTSIDE_EXTENSION) when the requested extension is not permitted (ongoing without prior no_suspect, or the SAR is already filed or already at the max extension).",
+      "parameters": [
+        {
+          "name": "sar_id",
+          "type": "string",
+          "description": "The open SAR to extend.",
+          "default": null
+        },
+        {
+          "name": "extension_type",
+          "type": "string",
+          "description": "no_suspect | ongoing.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "suspicious_activity_report",
+            "sar_id": "sar_aa11",
+            "status": "extended",
+            "extension_type": "no_suspect",
+            "filing_due_date": "2030-04-01",
+            "extended_due_date": "2030-05-01",
+            "detection_date": "2030-03-02"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "SAR_OUTSIDE_EXTENSION",
+              "message": "Ongoing extension requires a prior no_suspect extension.",
+              "field": "extension_type",
+              "regulation": "31 CFR 1022.320",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_sar",
+      "goal": "File the Form 111 SAR. Terminal: returns the FinCEN control number and sets status=filed, retained 5 years.",
+      "behavior": "Precondition: the SAR exists and status is open or extended. Sets status=filed, filed_at=today, fincen_control_number=generated, retained_until=filed_at+5 years. Returns the filed SAR. Refuses (SAR_ALREADY_FILED) when already filed. Filing is terminal and cannot be withdrawn.",
+      "parameters": [
+        {
+          "name": "sar_id",
+          "type": "string",
+          "description": "The open/extended SAR to file.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "suspicious_activity_report",
+            "sar_id": "sar_aa11",
+            "form_type": "FinCEN FORM 111",
+            "filing_type": "initial",
+            "subject": {
+              "name_masked": "M. ALFARO",
+              "address": "2210 Market St, SF",
+              "id_masked": "*****442"
+            },
+            "activity_types": [
+              "STRUCTURING"
+            ],
+            "character_of_activity": "EVASION",
+            "amounts": {
+              "currency": "USD",
+              "amount": 48500.0,
+              "type": "CASH"
+            },
+            "transaction_date_range": {
+              "start": "2030-02-20",
+              "end": "2030-03-02"
+            },
+            "narrative_text_ref": "narr_88",
+            "detection_date": "2030-03-02",
+            "status": "filed",
+            "filing_due_date": "2030-04-01",
+            "extension_type": "none",
+            "extended_due_date": null,
+            "filed_at": "2030-03-20",
+            "fincen_control_number": "FINCEN-22113344",
+            "retained_until": "2035-03-20"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "SAR_ALREADY_FILED",
+              "message": "SAR sar_aa11 has already been filed and cannot be withdrawn.",
+              "field": "sar_id",
+              "regulation": "31 CFR 1022.320",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sars",
+      "goal": "Audit the SAR ledger and verify filing/extension status.",
+      "behavior": "Lists SuspiciousActivityReports by optional status/date filters, returning full detail in a paginated envelope. No state change.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by open | extended | filed.",
+          "default": null
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Filter by subject customer (via subject).",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 25).",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "sar_id": "sar_aa11",
+                "status": "open",
+                "filing_due_date": "2030-04-01",
+                "activity_types": [
+                  "STRUCTURING"
+                ],
+                "subject_name_masked": "M. ALFARO",
+                "amount_usd": 48500.0,
+                "detection_date": "2030-03-02"
+              }
+            ],
+            "has_more": true,
+            "next_cursor": "sar_zz99",
+            "total_count": 12
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_314a_request",
+      "goal": "Accept an inbound FinCEN 314(a) information-sharing notice, computing the statutory response window (14 days standard, 24 hours expedited).",
+      "behavior": "Creates a 314aRequest (status=received) with response_due_at computed from received_date. Returns the created request. No preconditions beyond valid input (expedited bool, subject_keywords list).",
+      "parameters": [
+        {
+          "name": "fincen_notice_number",
+          "type": "string",
+          "description": "FinCEN notice number.",
+          "default": null
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Date the notice was served.",
+          "default": null
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "True → response due within 24 hours; false → within 14 days.",
+          "default": false
+        },
+        {
+          "name": "subject_keywords",
+          "type": "list",
+          "description": "Names/IDs to search records against.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "314a_request",
+            "request_id": "req_314a_01",
+            "fincen_notice_number": "FN-2044-ALFA",
+            "received_date": "2030-03-10",
+            "expedited": false,
+            "subject_keywords": [
+              "ALFARO",
+              "AL-BASSAM TRADING"
+            ],
+            "status": "received",
+            "response_due_at": "2030-03-24",
+            "responded_at": null,
+            "response_summary": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_314a_request",
+      "goal": "Search the institution's records against the request's subject keywords and transmit the consolidated response.",
+      "behavior": "Precondition: the request exists and status is received or searched. Searches customer, transaction, and report records against subject_keywords, sets status=responded, responded_at=today, and response_summary (may note 'no records found'). Returns the updated request. Refuses when the request is already responded.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "The 314(a) request to respond to.",
+          "default": null
+        },
+        {
+          "name": "matched_records",
+          "type": "list",
+          "description": "Optional list of matched record IDs/summaries; if omitted, 'no records found' is recorded.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "314a_request",
+            "request_id": "req_314a_01",
+            "status": "responded",
+            "responded_at": "2030-03-11",
+            "response_summary": "Matched 1 record: cu_2231 (MARIA ALFARO).",
+            "fincen_notice_number": "FN-2044-ALFA",
+            "response_due_at": "2030-03-24"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "object": "error",
+              "code": "314A_ALREADY_RESPONDED",
+              "message": "Request req_314a_01 has already been responded.",
+              "field": "request_id",
+              "regulation": "31 CFR 1010.520",
+              "request_id": "req_8c1f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_314a_requests",
+      "goal": "Read the 314(a) response queue.",
+      "behavior": "Lists 314aRequest records by optional status/date filters, returning full detail in a paginated envelope. No state change.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by received | searched | responded.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 25).",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "request_id": "req_314a_01",
+                "fincen_notice_number": "FN-2044-ALFA",
+                "received_date": "2030-03-10",
+                "expedited": false,
+                "subject_keywords": [
+                  "ALFARO",
+                  "AL-BASSAM TRADING"
+                ],
+                "status": "received",
+                "response_due_at": "2030-03-24",
+                "responded_at": null,
+                "response_summary": null
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Inventory every derived dated obligation (CTR due, SAR due, 314(a) due, OFAC hit aging, retention) against MSBProfile.today.",
+      "behavior": "Computes, on demand from current records and today, a Deadline row for every open/pending obligation: unfiled CTRs (due_at=ctr.due_date), unfiled SARs (due_at=filing_due_date or extended_due_date), unanswered 314(a) requests (due_at=response_due_at), open OFAC hits (aging), and records approaching/in retention (retained_until). Returns the list sorted by due_at. No state change.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by pending | overdue | satisfied.",
+          "default": null
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by ctr_filing | sar_filing | 314a_response | ofac_hit_aging | retention.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 50).",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "deadline_id": "dl_ctr_01",
+                "kind": "ctr_filing",
+                "subject_type": "currency_transaction_report",
+                "subject_id": "ctr_19f3b2c8417a",
+                "basis_at": "2030-03-04",
+                "due_at": "2030-03-19",
+                "days_remaining": 7,
+                "status": "pending",
+                "consequence": "BSA civil penalty",
+                "regulation": "31 CFR 1010.306"
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit gate sweeping CTR/SAR/314(a)/OFAC/retention completeness with citations.",
+      "behavior": "Recomputes all derived obligations via list_deadlines logic and cross-checks: all ctr_required aggregates have a filed CTR; all open alerts have been reviewed or the SAR clock is honored; all 314(a) requests are responded within the window; no open OFAC hits are un-adjudicated; all monetary instrument logs are retained. Returns a compliance summary with per-obligation status and regulation citations. No state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "compliance_report",
+            "summary": {
+              "ctr_complete": true,
+              "sar_complete": true,
+              "314a_complete": true,
+              "ofac_hits_open": 0,
+              "retention_complete": true
+            },
+            "violations": [],
+            "as_of": "2030-03-12",
+            "citations": {
+              "ctr": "31 CFR 1010.306/1010.311",
+              "sar": "31 CFR 1022.320",
+              "314a": "31 CFR 1010.520",
+              "ofac": "31 CFR 1010.220",
+              "retention": "31 CFR 1010.430"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

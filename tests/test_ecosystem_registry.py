@@ -1,17 +1,20 @@
 """Registry and real stage wiring, with model/search boundaries strictly offline."""
 
+import json
 import logging
 import random
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import yaml
 
 from src.gen import GenContextManager
 from src.gen.query_gen import QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig, ScenGenContext
 from src.gen.scen_gen.ecosystem import (
-    load_ecosystems, save_ecosystems, validate_ecosystem,
+    load_ecosystems, load_pending, save_ecosystems, validate_ecosystem,
 )
 from src.utils.decorator import ModelOutputError
 
@@ -19,6 +22,24 @@ from src.utils.decorator import ModelOutputError
 def spec(name="Requests", envs=("A", "B")):
     return {"name": name, "description": "Related requests and decisions; no implicit synchronization.",
             "keywords": ["requests"], "environments": {e: f"Owns {e} records." for e in envs}}
+
+
+def test_shipped_configs_share_one_accounted_environment_library():
+    root = Path(__file__).resolve().parents[1]
+    registry = json.loads((root / "configs/environment_config.json").read_text())
+    ecosystems = load_ecosystems(root / "configs/ecosystem_config.json")
+    covered = set()
+    for spec in ecosystems.values():
+        assert set(spec["environments"]) <= registry.keys()
+        assert len(spec["environments"]) <= 16
+        covered.update(spec["environments"])
+    pending = set(load_pending(root / "configs/ecosystem_pending.json")["pending"])
+    assert not covered & pending
+    assert covered | pending == registry.keys()
+    for name in ("env_gen", "scen_gen", "query_gen"):
+        config = yaml.safe_load((root / f"configs/gen/{name}.yaml").read_text())
+        assert config["environment_config_path"] == "configs/environment_config.json"
+    assert not list((root / "configs").glob("environment_config_*.json"))
 
 
 def generator(tmp_path, **overrides):

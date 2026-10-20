@@ -1,0 +1,2093 @@
+{
+  "name": "SecEdgarReportingDesk",
+  "description": "EDGAR disclosure-filing desk of a single U.S. public reporting company: owns the periodic (10-Q/10-K), current (8-K), Section 16 (Form 3/4/5), proxy (DEF 14A), and Schedule 13G reporting lifecycles from draft to EDGAR acceptance, with an on-demand deadline calendar and compliance audit gate.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ReportingProfile",
+      "role": "Seed identity and policy configuration read by every deadline, fee, and filer-category computation.",
+      "visibility": "internal",
+      "lifecycle": "Created at environment seed; read by get_reporting_profile; not mutated. today field is derived from current_time.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Stable desk identifier."
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Registrant legal name."
+        },
+        {
+          "name": "cik",
+          "type": "string",
+          "description": "10-digit EDGAR CIK, e.g. 0000320193."
+        },
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Trading symbol."
+        },
+        {
+          "name": "exchange",
+          "type": "string",
+          "description": "NYSE or NASDAQ; header field only."
+        },
+        {
+          "name": "sic_code",
+          "type": "string",
+          "description": "SIC industry code."
+        },
+        {
+          "name": "filer_category",
+          "type": "string",
+          "description": "large_accelerated | accelerated | non_accelerated | smaller_reporting_company; determines 10-K/10-Q day counts."
+        },
+        {
+          "name": "fiscal_year_end",
+          "type": "string",
+          "description": "MM-DD date on which the fiscal year ends, e.g. 12-31."
+        },
+        {
+          "name": "public_float_usd",
+          "type": "float",
+          "description": "Public float dollar value used to classify filer category."
+        },
+        {
+          "name": "registration_fee_rate_usd",
+          "type": "float",
+          "description": "Fee rate per $1,000,000, per Securities Act §6(b), re-set bi-annually."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Day counts per deadline kind and filer category (10-K, 10-Q, 8-K, form_3, form_4, form_5, def_14a, sc_13g)."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Current desk date, derived from current_time."
+        }
+      ]
+    },
+    {
+      "name": "Insider",
+      "role": "A Section 16 filer subject to beneficial ownership reporting; source of Form 3/4/5 obligations.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_insider; read by list_insiders/get_insider; form_3_due_date and form_3_filed updated when Form 3 is filed or when the insider's obligation is otherwise satisfied.",
+      "fields": [
+        {
+          "name": "insider_id",
+          "type": "string",
+          "description": "Stable insider identifier, e.g. ins_0001."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Insider's legal name."
+        },
+        {
+          "name": "cik",
+          "type": "string",
+          "description": "10-digit EDGAR CIK for the insider."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "director | officer | ten_percent_holder | officer_and_director | director_by_deputization."
+        },
+        {
+          "name": "officer_title",
+          "type": "string",
+          "description": "Title if role is officer or officer_and_director; null otherwise."
+        },
+        {
+          "name": "form_3_due_date",
+          "type": "string",
+          "description": "Date Form 3 is due, 10 calendar days after becoming an insider."
+        },
+        {
+          "name": "form_3_filed",
+          "type": "boolean",
+          "description": "Whether the initial Form 3 has been accepted; set true when a Form 3 filing reaches filed status, also set true when the insider's first reportable transaction is recorded."
+        },
+        {
+          "name": "is_section_16",
+          "type": "boolean",
+          "description": "Whether the insider is subject to Section 16."
+        },
+        {
+          "name": "is_institutional_10pct",
+          "type": "boolean",
+          "description": "Whether this is an institutional 10% holder; only these may have 13G obligations."
+        },
+        {
+          "name": "signing_authority",
+          "type": "boolean",
+          "description": "Whether the insider has signing authority for filings."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | former | deceased; a former insider still has open Form 4 obligations for prior transactions."
+        }
+      ]
+    },
+    {
+      "name": "CorporateEvent",
+      "role": "Inbound trigger record opened by an external corporate event; generates 8-K item obligations and may carry insider obligations.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_corporate_event; read by list_corporate_events; obligation_status transitions open to filed when a corresponding 8-K reaches filed status.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Stable event identifier."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Category of triggering event, e.g. acquisition, director_change, earnings, agreement."
+        },
+        {
+          "name": "triggered_at",
+          "type": "string",
+          "description": "ISO timestamp when the event occurred; the 4-business-day 8-K clock starts here."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-form description of the event."
+        },
+        {
+          "name": "reported_items",
+          "type": "list",
+          "description": "List of 8-K item codes the event maps to, discovered via get_reference_data table=eightk_item."
+        },
+        {
+          "name": "insider_ids",
+          "type": "list",
+          "description": "Insider IDs affected, if any (e.g., for a 5.02 director change)."
+        },
+        {
+          "name": "material_amount_usd",
+          "type": "float",
+          "description": "Material dollar amount if applicable; null for non-monetary events."
+        },
+        {
+          "name": "furnished_only",
+          "type": "boolean",
+          "description": "True if all reported_items are furnished-not-filed (e.g. 7.01 only events)."
+        },
+        {
+          "name": "obligation_status",
+          "type": "string",
+          "description": "open | filed; open until an 8-K covering all reported items reaches filed status."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp when the record was created."
+        }
+      ]
+    },
+    {
+      "name": "InsiderTransaction",
+      "role": "One trade, option exercise, or gift by an insider that opens a Form 4 obligation.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_insider_transaction; read via get_insider or list_deadlines; form_4_obligation_status transitions open to filed when a Form 4 covering the transaction reaches filed status.",
+      "fields": [
+        {
+          "name": "txn_id",
+          "type": "string",
+          "description": "Stable transaction identifier."
+        },
+        {
+          "name": "insider_id",
+          "type": "string",
+          "description": "Insider who executed the transaction."
+        },
+        {
+          "name": "execution_date",
+          "type": "string",
+          "description": "Date the trade executed; the 2-business-day Form 4 clock starts here."
+        },
+        {
+          "name": "settlement_date",
+          "type": "string",
+          "description": "Settlement date, typically execution + 2 business days."
+        },
+        {
+          "name": "security_title",
+          "type": "string",
+          "description": "Title of the security traded."
+        },
+        {
+          "name": "transaction_code",
+          "type": "string",
+          "description": "Form 4 code: P, S, G, A, M, X, D, F, C, L, J, W."
+        },
+        {
+          "name": "shares",
+          "type": "integer",
+          "description": "Number of shares transacted."
+        },
+        {
+          "name": "price_per_share",
+          "type": "float",
+          "description": "Price per share; 0 for gifts."
+        },
+        {
+          "name": "is_derivative",
+          "type": "boolean",
+          "description": "Whether the security is a derivative (option, warrant, etc.)."
+        },
+        {
+          "name": "is_10b5_1",
+          "type": "boolean",
+          "description": "Whether the transaction was under a planned 10b5-1 plan."
+        },
+        {
+          "name": "discretionary",
+          "type": "boolean",
+          "description": "Whether the transaction was discretionary; false for scheduled 10b5-1 transactions."
+        },
+        {
+          "name": "form_4_due_at",
+          "type": "string",
+          "description": "Date Form 4 is due: 2 business days after execution, or 5 business days (2+3 extension) for non-discretionary scheduled 10b5-1 transactions."
+        },
+        {
+          "name": "form_4_obligation_status",
+          "type": "string",
+          "description": "open | filed; open until a Form 4 covering this transaction reaches filed status."
+        }
+      ]
+    },
+    {
+      "name": "Filing",
+      "role": "Aggregate root of one EDGAR submission package; owns the submission state machine.",
+      "visibility": "direct",
+      "lifecycle": "Created by prepare_filing (draft); advanced to ready via add_filing_document/compute_filing_fee; submitted via submit_filing; accepted (with accession_number) or rejected; accepted becomes filed (terminal); rejected passes through respond_to_submission_rejection to corrected then resubmitted; amendments created by file_amendment.",
+      "fields": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Stable filing identifier, e.g. fil_000123."
+        },
+        {
+          "name": "accession_number",
+          "type": "string",
+          "description": "EDGAR accession number, format 0000320193-26-000087; null until accepted. Required for filed status."
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "10-K, 10-K/A, 10-Q, 10-Q/A, 8-K, 8-K/A, DEF 14A, SC 13G, 3, 4, 5, S-8, S-4."
+        },
+        {
+          "name": "form_type",
+          "type": "string",
+          "description": "Derived base form type; e.g. 8-K for 8-K/A."
+        },
+        {
+          "name": "fiscal_period",
+          "type": "string",
+          "description": "e.g. FY2025, Q2-2026; null for Form 3/4/5."
+        },
+        {
+          "name": "event_items",
+          "type": "list",
+          "description": "8-K item codes covered; for 8-K filings only."
+        },
+        {
+          "name": "report_period_end",
+          "type": "string",
+          "description": "Date of the fiscal period end the filing reports."
+        },
+        {
+          "name": "filer_category",
+          "type": "string",
+          "description": "Snapshot of the registrant's filer category used for deadline computation."
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "FilingDocument records attached to this filing; empty until add_filing_document."
+        },
+        {
+          "name": "fee",
+          "type": "dict",
+          "description": "Fee record if fee-bearing; null otherwise."
+        },
+        {
+          "name": "is_amendment_of",
+          "type": "string",
+          "description": "Parent filing_id if this is an amendment; null for original filings."
+        },
+        {
+          "name": "amendment_number",
+          "type": "integer",
+          "description": "Amendment sequence number; null for originals."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO timestamp when submitted."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "ISO timestamp when EDGAR accepted; null until accepted."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO timestamp when filed (same as accepted_at)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | ready | submitted | accepted | rejected | corrected | filed."
+        },
+        {
+          "name": "edgar_status",
+          "type": "string",
+          "description": "PENDING | FILED | REJECTED; null until submitted."
+        },
+        {
+          "name": "error_code",
+          "type": "string",
+          "description": "EDGAR error code on rejection; null otherwise."
+        },
+        {
+          "name": "error_message",
+          "type": "string",
+          "description": "Human-readable error message on rejection; null otherwise."
+        },
+        {
+          "name": "dispatch_mode",
+          "type": "string",
+          "description": "test | live; live required for a filing to be accepted in normal course."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp when created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO timestamp of last mutation."
+        }
+      ]
+    },
+    {
+      "name": "FilingDocument",
+      "role": "One disclosure document attached to a Filing; validated for format, sequence, and signature.",
+      "visibility": "indirect",
+      "lifecycle": "Created by add_filing_document; read within get_filing/list_filings as part of the parent Filing; not directly mutated except via add_filing_document/add_documents in respond_to_submission_rejection.",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Stable document identifier."
+        },
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Parent filing."
+        },
+        {
+          "name": "doc_name",
+          "type": "string",
+          "description": "EDGAR document name, e.g. k2102.htm, ex101.htm."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "8-K, 10-K, EX-10.1, EX-101.INS, etc."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "html | ascii | ixbrl | xml | pdf."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "Size of the document in bytes."
+        },
+        {
+          "name": "is_signed",
+          "type": "boolean",
+          "description": "Whether the document is signed."
+        },
+        {
+          "name": "is_xbrl",
+          "type": "boolean",
+          "description": "Whether the document is an XBRL/Inline XBRL exhibit."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "SHA-256 hash of the document content."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "attached | rejected | corrected; reflects latest submission outcome for this document."
+        }
+      ]
+    },
+    {
+      "name": "Fee",
+      "role": "Computed registration fee for fee-bearing submissions (Securities Act / §14).",
+      "visibility": "indirect",
+      "lifecycle": "Created by compute_filing_fee; read via get_filing as part of the parent Filing.",
+      "fields": [
+        {
+          "name": "fee_id",
+          "type": "string",
+          "description": "Stable fee identifier."
+        },
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Parent filing."
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "Form type the fee applies to."
+        },
+        {
+          "name": "proposed_max_aggregate_offering_price_usd",
+          "type": "float",
+          "description": "Proposed maximum aggregate offering price."
+        },
+        {
+          "name": "fee_rate_usd",
+          "type": "float",
+          "description": "Applicable rate per $1,000,000 as of the filing date."
+        },
+        {
+          "name": "fee_total_usd",
+          "type": "float",
+          "description": "Computed total fee = price × rate / 1,000,000."
+        },
+        {
+          "name": "fee_table",
+          "type": "list",
+          "description": "Per-tranche breakdown if multiple tranches."
+        },
+        {
+          "name": "computed_at",
+          "type": "string",
+          "description": "ISO timestamp of computation."
+        }
+      ]
+    },
+    {
+      "name": "AccessionConfirmation",
+      "role": "EDGAR acceptance payload returned on an accepted submission.",
+      "visibility": "indirect",
+      "lifecycle": "Created by submit_filing on acceptance; stored and read via get_filing.",
+      "fields": [
+        {
+          "name": "confirm_id",
+          "type": "string",
+          "description": "Stable confirmation identifier."
+        },
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Parent filing."
+        },
+        {
+          "name": "accession_number",
+          "type": "string",
+          "description": "EDGAR accession number in form 0000320193-26-000087."
+        },
+        {
+          "name": "edgar_status",
+          "type": "string",
+          "description": "FILED."
+        },
+        {
+          "name": "acceptance_datetime",
+          "type": "string",
+          "description": "ISO timestamp of acceptance."
+        },
+        {
+          "name": "returned_filer_cik",
+          "type": "string",
+          "description": "CIK returned by EDGAR."
+        },
+        {
+          "name": "document_errors",
+          "type": "list",
+          "description": "Per-document errors, typically empty on success."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionRejection",
+      "role": "EDGAR refusal payload driving the recovery path.",
+      "visibility": "indirect",
+      "lifecycle": "Created by submit_filing on rejection; cleared/replaced by respond_to_submission_rejection; read via get_filing.",
+      "fields": [
+        {
+          "name": "rejection_id",
+          "type": "string",
+          "description": "Stable rejection identifier."
+        },
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Parent filing."
+        },
+        {
+          "name": "error_code",
+          "type": "string",
+          "description": "EDGAR error code, e.g. DOC-FMT-001, FEE-002."
+        },
+        {
+          "name": "error_message",
+          "type": "string",
+          "description": "Human-readable error message."
+        },
+        {
+          "name": "error_category",
+          "type": "string",
+          "description": "header | document_format | fee | xbrl_validation | sequencing."
+        },
+        {
+          "name": "rejected_at",
+          "type": "string",
+          "description": "ISO timestamp of rejection."
+        },
+        {
+          "name": "correction_required",
+          "type": "boolean",
+          "description": "True; always requires correction before resubmission."
+        }
+      ]
+    },
+    {
+      "name": "ShareholderMeeting",
+      "role": "Proxy context anchoring the DEF 14A filing duty.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded in desk state; read by file_proxy_statement; def_14a_filed set true when the DEF 14A filing reaches filed status.",
+      "fields": [
+        {
+          "name": "meeting_id",
+          "type": "string",
+          "description": "Stable meeting identifier."
+        },
+        {
+          "name": "meeting_date",
+          "type": "string",
+          "description": "Date of the shareholder meeting."
+        },
+        {
+          "name": "record_date",
+          "type": "string",
+          "description": "Record date for voting eligibility."
+        },
+        {
+          "name": "dissemination_date",
+          "type": "string",
+          "description": "Derived: meeting_date - 10 calendar days."
+        },
+        {
+          "name": "def_14a_filed",
+          "type": "boolean",
+          "description": "Whether the DEF 14A has been filed; set true when the proxy filing reaches filed status."
+        },
+        {
+          "name": "meeting_type",
+          "type": "string",
+          "description": "annual | special."
+        },
+        {
+          "name": "voting_items",
+          "type": "list",
+          "description": "List of voting matters."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived obligation inventory, recomputed on demand against ReportingProfile.today; never stored.",
+      "visibility": "direct",
+      "lifecycle": "Computed by list_deadlines and list_obligations; consumed by check_compliance; not stored.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Stable derived identifier."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "10-Q | 10-K | 8-K | form_3 | form_4 | form_5 | def_14a | sc_13g."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "filing | insider | insider_transaction | corporate_event | meeting."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "ID of the underlying subject."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Reference date from which the deadline is measured (period end, trigger date, meeting date)."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Date the obligation is due."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Difference between due_at and today; negative if overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | filed | overdue."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Penalty description if late."
+        },
+        {
+          "name": "regulation_citation",
+          "type": "string",
+          "description": "Regulation governing the deadline."
+        }
+      ]
+    },
+    {
+      "name": "FilingEvent",
+      "role": "Append-only audit ledger for every Filing transition.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every state-changing Filing tool; never mutated.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Stable event identifier."
+        },
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Parent filing."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "created | document_added | fee_computed | submitted | accepted | rejected | corrected | amendment_filed."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "Tool that produced the event."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp."
+        },
+        {
+          "name": "payload_ref",
+          "type": "string",
+          "description": "Reference to associated payload (confirmation/rejection ID)."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Controlled vocabulary shipped for input discovery and validation before writes.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data read by get_reference_data; not mutated.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the reference table requested."
+        },
+        {
+          "name": "total_results",
+          "type": "integer",
+          "description": "Number of rows returned."
+        },
+        {
+          "name": "items",
+          "type": "list",
+          "description": "Rows of the requested table; shape varies by table."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_reporting_profile",
+      "goal": "Retrieve the registrant's identity and policy configuration used to derive all deadlines and fees. No inputs needed; output consumed by any tool that needs CIK, filer category, windows, or fee rate.",
+      "behavior": "Returns the ReportingProfile with today derived from current_time; no state changes. Always succeeds when called by the desk operator.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "sec_desk_01",
+            "company_name": "Acme Corporation",
+            "cik": "0000320193",
+            "ticker": "ACME",
+            "exchange": "NYSE",
+            "sic_code": "3674",
+            "filer_category": "large_accelerated",
+            "fiscal_year_end": "12-31",
+            "public_float_usd": 1200000000.0,
+            "registration_fee_rate_usd": 147.6,
+            "policy_windows": {
+              "form_10_k_days": {
+                "large_accelerated": 60,
+                "accelerated": 75,
+                "non_accelerated": 90,
+                "smaller_reporting_company": 90
+              },
+              "form_10_q_days": {
+                "large_accelerated": 40,
+                "accelerated": 40,
+                "non_accelerated": 45,
+                "smaller_reporting_company": 45
+              },
+              "form_8_k_business_days": 4,
+              "form_3_calendar_days": 10,
+              "form_4_business_days": 2,
+              "form_5_days_after_fye": 45,
+              "proxy_dissemination_calendar_days": 10,
+              "sc_13g_annual_days_after_cye": 45
+            },
+            "today": "2026-10-03"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover valid controlled-vocabulary inputs (submission types, 8-K item codes, transaction codes, filer categories, formats, error categories, exchanges, deadline kinds, fee rates) before authoring filings or events.",
+      "behavior": "Reads the shipped ReferenceTable for the requested table name. Returns the table with items and total_results. Refuses (with an error object) if table is not one of the known table names.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name: submission_type, eightk_item, filer_category, insider_transaction_code, document_format, edgar_error_category, exchange, deadline_kind, registration_fee_rate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "eightk_item",
+            "total_results": 16,
+            "items": [
+              {
+                "item_code": "1.01",
+                "label": "Entry into a Material Definitive Agreement",
+                "filed_or_furnished": "filed"
+              },
+              {
+                "item_code": "2.02",
+                "label": "Results of Operations and Financial Condition",
+                "filed_or_furnished": "furnished"
+              },
+              {
+                "item_code": "5.02",
+                "label": "Departure of Directors or Certain Officers; Election of Directors",
+                "filed_or_furnished": "filed"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REF-001",
+              "message": "Unknown reference table: quarterly_reports",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_obligations",
+      "goal": "Show what is due next by deadline kind — the desk's disclosure calendar. Used to decide which filing to prepare next and to consume the open-obligation inventory.",
+      "behavior": "Computes outstanding obligations of the given kind (or all kinds) against ReportingProfile.today within horizon_days. Rows are derived as Deadline records; those with include_overdue=true include overdue rows. Optionally filtered by insider_id for Section 16 obligations. Returns deadline rows with total_results. No state changes.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Deadline kind filter: 10-Q, 10-K, 8-K, form_3, form_4, form_5, def_14a, sc_13g; null for all.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Look-ahead window in days from today.",
+          "default": 90
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Whether to include overdue obligations.",
+          "default": true
+        },
+        {
+          "name": "insider_id",
+          "type": "string",
+          "description": "If set, restrict to this insider's obligations.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadline_id": "dl_0001",
+                "kind": "10-Q",
+                "subject_type": "filing",
+                "subject_id": "fil_000118",
+                "fiscal_period": "Q3-2026",
+                "basis_date": "2026-09-30",
+                "due_at": "2026-11-16",
+                "days_remaining": 30,
+                "status": "open",
+                "consequence": "late-filed if not EDGAR-accepted by 5:30 p.m. ET on due date",
+                "regulation_citation": "Reg. S-K / Form 10-Q Instruction"
+              },
+              {
+                "deadline_id": "dl_0007",
+                "kind": "form_4",
+                "subject_type": "insider_transaction",
+                "subject_id": "txn_0009",
+                "insider": "ins_0001",
+                "transaction_code": "S",
+                "basis_date": "2026-10-01",
+                "due_at": "2026-10-05",
+                "days_remaining": 2,
+                "status": "open",
+                "consequence": "Exchange Act §16(b) liability if Form 4 not accepted within 2 business days",
+                "regulation_citation": "Exchange Act §16(a)"
+              }
+            ],
+            "total_results": 21
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_insiders",
+      "goal": "List Section 16 filers and their obligation status; discover insider_id values for later authoring tools.",
+      "behavior": "Returns Insider records matching role/status filters. With form_3_pending_only=true, returns only insiders whose Form 3 is due but not yet filed. Returns list with total_results. No state changes.",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Filter by role: director, officer, ten_percent_holder, officer_and_director, director_by_deputization.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status: active, former, deceased.",
+          "default": null
+        },
+        {
+          "name": "form_3_pending_only",
+          "type": "boolean",
+          "description": "Only insiders with an unfiled, due Form 3 obligation.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "insiders": [
+              {
+                "insider_id": "ins_0001",
+                "name": "Jane R. Director",
+                "cik": "0001451209",
+                "role": "officer_and_director",
+                "officer_title": "Chief Financial Officer",
+                "form_3_due_date": "2026-09-15",
+                "form_3_filed": true,
+                "is_section_16": true,
+                "is_institutional_10pct": false,
+                "signing_authority": true,
+                "status": "active"
+              }
+            ],
+            "total_results": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_insider",
+      "goal": "Retrieve detailed Insider state including their transactions and open Form obligations, to verify Section 16 status before authoring a Form 3/4/5.",
+      "behavior": "Returns the Insider record by insider_id, including associated InsiderTransaction records and computed open Form 3/4/5 obligations. Refuses if insider_id does not exist.",
+      "parameters": [
+        {
+          "name": "insider_id",
+          "type": "string",
+          "description": "Insider to retrieve; discovered via list_insiders.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "insider_id": "ins_0001",
+            "name": "Jane R. Director",
+            "cik": "0001451209",
+            "role": "officer_and_director",
+            "officer_title": "Chief Financial Officer",
+            "form_3_due_date": "2026-09-15",
+            "form_3_filed": true,
+            "is_section_16": true,
+            "is_institutional_10pct": false,
+            "signing_authority": true,
+            "status": "active",
+            "transactions": [
+              {
+                "txn_id": "txn_0009",
+                "execution_date": "2026-10-01",
+                "transaction_code": "S",
+                "shares": 2000,
+                "price_per_share": 45.5,
+                "is_derivative": false,
+                "form_4_due_at": "2026-10-05",
+                "form_4_obligation_status": "open"
+              }
+            ],
+            "open_obligations": [
+              {
+                "kind": "form_4",
+                "subject_id": "txn_0009",
+                "due_at": "2026-10-05",
+                "days_remaining": 2,
+                "status": "open"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSIDER-404",
+              "message": "Insider not found: ins_9999",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_insider",
+      "goal": "Onboard a Section 16 filer — officer, director, or 10% holder — and open their initial Form 3 obligation (due 10 calendar days after becoming an insider).",
+      "behavior": "Creates an Insider record. Sets form_3_due_date = became_insider_date + 10 calendar days and form_3_filed = false. Marks is_section_16 from the flag; if is_institutional_10pct is true, roles default to ten_percent_holder and a 13G obligation may be opened on the annual cycle. Refuses if name is empty or role is invalid. Returns the created Insider.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Insider legal name.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "director | officer | ten_percent_holder | officer_and_director | director_by_deputization.",
+          "default": null
+        },
+        {
+          "name": "officer_title",
+          "type": "string",
+          "description": "Title if role is officer or officer_and_director; null otherwise.",
+          "default": null
+        },
+        {
+          "name": "became_insider_date",
+          "type": "string",
+          "description": "Date the person became an insider; Form 3 is due 10 calendar days after this date.",
+          "default": null
+        },
+        {
+          "name": "is_section_16",
+          "type": "boolean",
+          "description": "Whether the insider is subject to Section 16.",
+          "default": true
+        },
+        {
+          "name": "is_institutional_10pct",
+          "type": "boolean",
+          "description": "Whether this is an institutional 10% holder.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "insider_id": "ins_0003",
+            "name": "Mark T. General",
+            "cik": "0001092901",
+            "role": "officer",
+            "officer_title": "General Counsel",
+            "form_3_due_date": "2026-10-13",
+            "form_3_filed": false,
+            "is_section_16": true,
+            "is_institutional_10pct": false,
+            "signing_authority": false,
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSIDER-VAL-001",
+              "message": "Role 'chairman' is not a valid Section 16 role",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_insider_transaction",
+      "goal": "Register a trade, option exercise, or gift by an insider that opens a Form 4 obligation (due within 2 business days of execution; 5 business days for non-discretionary scheduled 10b5-1 trades).",
+      "behavior": "Creates an InsiderTransaction. Derives form_4_due_at: if is_10b5_1 is true and discretionary is false, due = execution + 5 business days (2 + 3 extension); otherwise execution + 2 business days. If the insider's form_3_filed is false, sets it to true (a reportable transaction satisfies the initial Form 3 obligation). Refuses if insider_id does not exist, shares <= 0, or price_per_share < 0. Returns the InsiderTransaction with derived due date.",
+      "parameters": [
+        {
+          "name": "insider_id",
+          "type": "string",
+          "description": "Insider who transacted; discovered via list_insiders.",
+          "default": null
+        },
+        {
+          "name": "execution_date",
+          "type": "string",
+          "description": "Trade execution date; the Form 4 clock starts here.",
+          "default": null
+        },
+        {
+          "name": "security_title",
+          "type": "string",
+          "description": "Security traded, e.g. Common Stock, $0.01 par value.",
+          "default": null
+        },
+        {
+          "name": "transaction_code",
+          "type": "string",
+          "description": "Form 4 code: P, S, G, A, M, X, D, F, C, L, J, W.",
+          "default": null
+        },
+        {
+          "name": "shares",
+          "type": "integer",
+          "description": "Number of shares transacted.",
+          "default": null
+        },
+        {
+          "name": "price_per_share",
+          "type": "float",
+          "description": "Price per share; 0 for gifts and exercises.",
+          "default": 0
+        },
+        {
+          "name": "is_derivative",
+          "type": "boolean",
+          "description": "Whether the security is a derivative.",
+          "default": false
+        },
+        {
+          "name": "is_10b5_1",
+          "type": "boolean",
+          "description": "Whether traded under a 10b5-1 plan.",
+          "default": false
+        },
+        {
+          "name": "discretionary",
+          "type": "boolean",
+          "description": "Whether the trade was discretionary; false for scheduled 10b5-1 trades.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "txn_id": "txn_0009",
+            "insider_id": "ins_0001",
+            "execution_date": "2026-10-01",
+            "settlement_date": "2026-10-05",
+            "security_title": "Common Stock, $0.01 par value",
+            "transaction_code": "S",
+            "shares": 2000,
+            "price_per_share": 45.5,
+            "is_derivative": false,
+            "is_10b5_1": false,
+            "discretionary": true,
+            "form_4_due_at": "2026-10-05",
+            "form_4_obligation_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TXN-VAL-001",
+              "message": "shares must be a positive integer",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_corporate_events",
+      "goal": "Read the inbound corporate-event feed to identify open 8-K item obligations and discover event_id for later prepares.",
+      "behavior": "Returns CorporateEvent records matching event_type and/or obligation_status. Returns list with total_results. No state changes.",
+      "parameters": [
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Filter by category: acquisition, director_change, earnings, agreement, etc.",
+          "default": null
+        },
+        {
+          "name": "obligation_status",
+          "type": "string",
+          "description": "Filter by open | filed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "evt_0002",
+                "event_type": "director_change",
+                "triggered_at": "2026-09-28T10:15:00Z",
+                "description": "Chief Accounting Officer resigns, successor appointed",
+                "reported_items": [
+                  "5.02"
+                ],
+                "insider_ids": [
+                  "ins_0001",
+                  "ins_0004"
+                ],
+                "material_amount_usd": null,
+                "furnished_only": false,
+                "obligation_status": "open",
+                "created_at": "2026-09-28T10:15:00Z"
+              }
+            ],
+            "total_results": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_corporate_event",
+      "goal": "Register a triggering corporate event that opens 8-K item obligations due 4 business days after triggered_at.",
+      "behavior": "Creates a CorporateEvent with obligation_status = open. Validates reported_items against the 8-K item reference table; refuses on unknown item codes or items that cannot co-occur (e.g. furnished_only with filed items). If any insider_ids are provided, opens or surfaces associated Form 4/5 obligations for those insiders. Returns the created CorporateEvent.",
+      "parameters": [
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Category of triggering event.",
+          "default": null
+        },
+        {
+          "name": "triggered_at",
+          "type": "string",
+          "description": "ISO timestamp of the event; 4-business-day 8-K clock starts here.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-form description.",
+          "default": null
+        },
+        {
+          "name": "reported_items",
+          "type": "list",
+          "description": "List of 8-K item codes the event obligates; discovered via get_reference_data table=eightk_item.",
+          "default": null
+        },
+        {
+          "name": "material_amount_usd",
+          "type": "float",
+          "description": "Material dollar amount if any; null otherwise.",
+          "default": null
+        },
+        {
+          "name": "furnished_only",
+          "type": "boolean",
+          "description": "True if all items are furnished-not-filed.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "evt_0002",
+            "event_type": "director_change",
+            "triggered_at": "2026-09-28T10:15:00Z",
+            "description": "Chief Accounting Officer resigns, successor appointed",
+            "reported_items": [
+              "5.02"
+            ],
+            "insider_ids": [
+              "ins_0001"
+            ],
+            "material_amount_usd": null,
+            "furnished_only": false,
+            "obligation_status": "open",
+            "created_at": "2026-09-28T10:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVT-VAL-001",
+              "message": "Unknown 8-K item code: 6.01",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_filing",
+      "goal": "Open a draft Filing for a chosen submission type, auto-deriving form_type, fiscal_period, event_items, insider linkage, and fee basis where applicable.",
+      "behavior": "Creates a Filing in draft with derived fields: for 10-Q/10-K, derives fiscal_period from report_period_end (Q1–Q3 for 10-Q, FY for 10-K) and sets filer_category snapshot; for 8-K, sets event_items from the list of open CorporateEvent item codes and requires at least one; for 3/4/5, links insider_id and form_type. Sets is_amendment_of/amendment_number when submission_type is -A (amendment_number defaults to prior filed amendment's + 1 or 1). Refuses if submission_type is unknown, fiscal_period conflicts with a prior open filing of the same type/period (duplicate check), or required inputs are missing for the type. Returns the draft Filing.",
+      "parameters": [
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "10-K, 10-Q, 8-K, 8-K/A, 10-K/A, 10-Q/A, DEF 14A, SC 13G, 3, 4, 5, S-8, S-4.",
+          "default": null
+        },
+        {
+          "name": "fiscal_period",
+          "type": "string",
+          "description": "e.g. FY2025, Q2-2026; required for periodic forms; null for 8-K/3/4/5.",
+          "default": null
+        },
+        {
+          "name": "event_items",
+          "type": "list",
+          "description": "8-K item codes to cover; required for 8-K.",
+          "default": null
+        },
+        {
+          "name": "insider_id",
+          "type": "string",
+          "description": "Insider for Form 3/4/5; required for those types.",
+          "default": null
+        },
+        {
+          "name": "report_period_end",
+          "type": "string",
+          "description": "Fiscal period end date; used to derive fiscal_period.",
+          "default": null
+        },
+        {
+          "name": "dispatch_mode",
+          "type": "string",
+          "description": "test | live; defaults to test.",
+          "default": "test"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "fil_000120",
+            "submission_type": "8-K",
+            "form_type": "8-K",
+            "fiscal_period": "Q3-2026",
+            "event_items": [
+              "5.02"
+            ],
+            "report_period_end": "2026-09-30",
+            "filer_category": "large_accelerated",
+            "status": "draft",
+            "dispatch_mode": "test",
+            "accession_number": null,
+            "created_at": "2026-10-03T09:00:00Z",
+            "updated_at": "2026-10-03T09:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FILING-VAL-002",
+              "message": "A 10-Q for Q2-2026 already exists in a non-terminal state",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_filing_document",
+      "goal": "Attach disclosure document(s) to a draft or rejected filing, satisfying EDGAR's package requirements before submission.",
+      "behavior": "Creates a FilingDocument attached to the Filing. Validates format is a known document_format; validates doc_name extension matches format (htm/html for html, htm for ascii, htm for ixbrl, xml for xml, pdf for pdf exhibits only). Requires at least one cover document (document_type matching the filing form type, e.g. 8-K for an 8-K) before the filing can reach ready. Returns the updated document list of the Filing. Refuses if filing_id does not exist, filing is not in draft/rejected/corrected status, or validation fails.",
+      "parameters": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Filing to attach to; from prepare_filing.",
+          "default": null
+        },
+        {
+          "name": "doc_name",
+          "type": "string",
+          "description": "EDGAR document name, e.g. k2102.htm, ex101.htm.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "Document type, e.g. 8-K, EX-10.1, EX-101.INS.",
+          "default": null
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "html | ascii | ixbrl | xml | pdf.",
+          "default": null
+        },
+        {
+          "name": "content_ref",
+          "type": "string",
+          "description": "Reference to the document content; used to compute sha256 and size_bytes.",
+          "default": null
+        },
+        {
+          "name": "is_signed",
+          "type": "boolean",
+          "description": "Whether the document has a signature block.",
+          "default": false
+        },
+        {
+          "name": "is_xbrl",
+          "type": "boolean",
+          "description": "Whether the document is XBRL/Inline XBRL.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "fil_000120",
+            "documents": [
+              {
+                "document_id": "doc_0005",
+                "doc_name": "k2102.htm",
+                "document_type": "8-K",
+                "format": "html",
+                "size_bytes": 41230,
+                "is_signed": true,
+                "is_xbrl": false,
+                "sha256": "a1b2c3d4e5f6...",
+                "status": "attached"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DOC-VAL-001",
+              "message": "doc_name .pdf uses format pdf but document_type 8-K is not an exhibit-only type",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_filing_fee",
+      "goal": "Compute the registration fee for fee-bearing submissions (S-8, S-4, DEF 14A with fee) using the current §6(b) rate, producing the exhibit fee table.",
+      "behavior": "Creates a Fee record for the filing: fee_total = proposed_max_aggregate_offering_price × applicable_rate / 1,000,000. The applicable rate is chosen from the registration_fee_rate table: the latest rate whose effective_from is <= today (current_time), or a prior rate if a fee_transition_effective_from is given. Refuses if the filing is non-fee-bearing per its submission_type or if the filing already has a fee (must be recomputed via respond_to_submission_rejection). Returns the Fee record.",
+      "parameters": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Fee-bearing filing; from prepare_filing.",
+          "default": null
+        },
+        {
+          "name": "proposed_max_aggregate_offering_price_usd",
+          "type": "float",
+          "description": "Proposed max aggregate offering price.",
+          "default": null
+        },
+        {
+          "name": "fee_transition_effective_from",
+          "type": "string",
+          "description": "Optional date to select the rate in effect on that date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fee_id": "fee_0003",
+            "filing_id": "fil_000121",
+            "submission_type": "S-8",
+            "proposed_max_aggregate_offering_price_usd": 5000000.0,
+            "fee_rate_usd": 147.6,
+            "fee_total_usd": 738.0,
+            "fee_table": [
+              {
+                "tranche_id": 1,
+                "offering_price_usd": 5000000.0,
+                "rate_per_million_usd": 147.6,
+                "fee_usd": 738.0
+              }
+            ],
+            "computed_at": "2026-10-03T09:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FEE-VAL-002",
+              "message": "Submission type 8-K is not a fee-bearing type",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_filing",
+      "goal": "Send a completed filing package to EDGAR and receive either an AccessionConfirmation (filed) or a SubmissionRejection (rejected); the single verification point for package completeness.",
+      "behavior": "Validates the package: filing must be in ready status (documents attached, cover present, fee present if fee-bearing). On success creates AccessionConfirmation, sets Filing to filed with accession_number (format 0000320193-26-000NNN, sequence derived from a desk counter), filed_at = accepted_at = now, edgar_status = FILED; returns the confirmation. On validation failure or simulated EDGAR error, creates SubmissionRejection, moves Filing to rejected, clears accession_number, sets edgar_status = REJECTED; returns the rejection. Deterministic rejection simulation: if any required document format is non-compliant (e.g. pdf cover), fee is missing/understated, XBRL exhibits fail, or docs are out of sequence, the corresponding edgar_error_category is produced. dispatch_mode=test allows acceptance without live-mode checks but the accession number is still returned. Refuses (no state change) only on structural errors: filing not found, not in ready/draft status, or missing required documents.",
+      "parameters": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Filing to submit; from prepare_filing.",
+          "default": null
+        },
+        {
+          "name": "dispatch_mode",
+          "type": "string",
+          "description": "test | live; defaults to the filing's dispatch_mode.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "fil_000123",
+            "accession_number": "0000320193-26-000087",
+            "submission_type": "8-K",
+            "company_name": "Acme Corporation",
+            "cik": "0000320193",
+            "filing_date": "2026-05-14",
+            "fiscal_period": "Q1-2026",
+            "event_items": [
+              "2.02",
+              "5.02",
+              "9.01"
+            ],
+            "filed": true,
+            "edgar_status": "FILED",
+            "acceptance_datetime": "2026-05-14T16:22:41Z",
+            "documents": [
+              {
+                "doc_name": "k2102.htm",
+                "document_type": "8-K",
+                "format": "html",
+                "size_bytes": 41230
+              },
+              {
+                "doc_name": "k2102ex991.htm",
+                "document_type": "EX-99.1",
+                "format": "html",
+                "size_bytes": 8902
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "filing_id": "fil_000124",
+            "submission_type": "8-K",
+            "status": "REJECTED",
+            "accession_number": null,
+            "filed": false,
+            "error_code": "DOC-FMT-001",
+            "error_category": "document_format",
+            "error_message": "Submission is invalid because the 8-K cover document is not in EDGAR-compliant HTML; correct the header format and resubmit.",
+            "rejected_at": "2026-05-14T16:41:09Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_submission_rejection",
+      "goal": "Recover from an EDGAR rejection by correcting the error (re-add document, recompute fee, fix format) and resubmitting, clearing the prior error state.",
+      "behavior": "On a rejected filing, applies the correction: clears error_code/error_message/error_category, optionally adds new documents (add_documents), and optionally recomputes the fee (recompute_fee with a fresh proposed price in the payload). Moves filing from rejected to corrected, then re-runs the submit_filing sequence automatically; on success returns the re-derived AccessionConfirmation, on failure returns the new SubmissionRejection and the filing is rejected again with the new error. Refuses if the filing is not in rejected status, or the same defect (same error_code) is re-presented in the correction (i.e., correcting a fee error with no fee recompute).",
+      "parameters": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Rejected filing; from a prior submit_filing refusal.",
+          "default": null
+        },
+        {
+          "name": "correction",
+          "type": "string",
+          "description": "Machine-readable correction description; must address the prior error_category.",
+          "default": null
+        },
+        {
+          "name": "add_documents",
+          "type": "list",
+          "description": "Documents to add; discovered via add_filing_document fields.",
+          "default": null
+        },
+        {
+          "name": "recompute_fee",
+          "type": "boolean",
+          "description": "Whether to recompute the fee.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "fil_000124",
+            "accession_number": "0000320193-26-000088",
+            "submission_type": "8-K",
+            "company_name": "Acme Corporation",
+            "cik": "0000320193",
+            "filing_date": "2026-05-15",
+            "fiscal_period": "Q1-2026",
+            "event_items": [
+              "2.02",
+              "5.02",
+              "9.01"
+            ],
+            "filed": true,
+            "edgar_status": "FILED",
+            "acceptance_datetime": "2026-05-15T11:03:22Z",
+            "documents": [
+              {
+                "doc_name": "k2102.htm",
+                "document_type": "8-K",
+                "format": "html",
+                "size_bytes": 43110
+              },
+              {
+                "doc_name": "k2102ex991.htm",
+                "document_type": "EX-99.1",
+                "format": "html",
+                "size_bytes": 8902
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REJECT-409",
+              "message": "Correction does not address the prior error: DOC-FMT-001; re-presenting the same defect is not a valid correction",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_amendment",
+      "goal": "Create and submit an amendment filing (10-K/A, 10-Q/A, 8-K/A) linked to a parent, to correct a previously filed report; the amendment gets its own accession number.",
+      "behavior": "Creates a new Filing of the -A submission type with is_amendment_of = parent_filing_id and amendment_number = (highest prior amendment of parent) + 1. Copies form_type from parent submission base type. Requires the parent to be filed (have an accession number). Attaches the provided documents. Runs the same submission lifecycle as submit_filing (validation, fee if the parent type is fee-bearing, acceptance/rejection). Returns the amendment Filing with its own accession number on acceptance. Refuses if parent is not filed, or submission_type does not match the parent base type + /A.",
+      "parameters": [
+        {
+          "name": "parent_filing_id",
+          "type": "string",
+          "description": "Filed parent filing to amend; from list_filings.",
+          "default": null
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "Amendment type: 10-K/A, 10-Q/A, 8-K/A.",
+          "default": null
+        },
+        {
+          "name": "amendment_number",
+          "type": "integer",
+          "description": "Amendment sequence; derive from parent's prior amendments if null.",
+          "default": null
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "Amendment documents; from add_filing_document fields.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for the amendment.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "fil_000130",
+            "accession_number": "0000320193-26-000095",
+            "submission_type": "8-K/A",
+            "form_type": "8-K",
+            "fiscal_period": "Q1-2026",
+            "is_amendment_of": "fil_000123",
+            "amendment_number": 1,
+            "status": "filed",
+            "edgar_status": "FILED",
+            "filed_at": "2026-05-20T09:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AMEND-VAL-001",
+              "message": "Parent filing fil_000120 is not filed; only filed reports can be amended",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_proxy_statement",
+      "goal": "Prepare and submit the DEF 14A definitive proxy statement, enforcing the dissemination and meeting-date rules.",
+      "behavior": "Creates a Filing with submission_type = DEF 14A linked to the ShareholderMeeting. Validates: (a) dissemination date (meeting_date - 10 calendar days) >= today when submitted; (b) the chosen submission_date <= dissemination_date; (c) meeting_date > today (a proxy cannot be filed after the meeting). If submission_date > dissemination_date, refuses. Attaches provided documents. Runs submission (fee if the proxy carries a fee); on acceptance sets ShareholderMeeting.def_14a_filed = true and returns the Filing plus the derived deadline. Refuses if meeting_id does not exist, dissemination constraint fails, or meeting already passed.",
+      "parameters": [
+        {
+          "name": "meeting_id",
+          "type": "string",
+          "description": "ShareholderMeeting this proxy covers; discovered via list_obligations kind=def_14a.",
+          "default": null
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "Proxy documents; from add_filing_document fields.",
+          "default": null
+        },
+        {
+          "name": "submission_date",
+          "type": "string",
+          "description": "Deemed EDGAR submission date; must be <= dissemination_date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "fil_000131",
+            "accession_number": "0000320193-26-000096",
+            "submission_type": "DEF 14A",
+            "form_type": "DEF 14A",
+            "status": "filed",
+            "edgar_status": "FILED",
+            "filed_at": "2026-06-01T14:00:00Z",
+            "meeting_id": "mtg_0001",
+            "meeting_date": "2026-06-15",
+            "dissemination_date": "2026-06-05",
+            "deadline": {
+              "kind": "def_14a",
+              "due_at": "2026-06-05",
+              "days_remaining": 4,
+              "status": "filed"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PROXY-VAL-001",
+              "message": "submission_date 2026-06-06 is after dissemination_date 2026-06-05; DEF 14A must be filed at or before dissemination",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_filings",
+      "goal": "List the filing cabinet by submission type, status, fiscal period, or date range to locate filings for inspection, amendment, or compliance verification.",
+      "behavior": "Returns Filing rows matching filters, each with nested documents, fee, confirmation, and rejection objects where present. Paginated with page/total_results. Refuses on unsupported filters. No state changes.",
+      "parameters": [
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "Filter by submission type.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by Filing status.",
+          "default": null
+        },
+        {
+          "name": "fiscal_period",
+          "type": "string",
+          "description": "Filter by fiscal period.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Earliest created_at inclusive.",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Latest created_at inclusive.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filings": [
+              {
+                "form_type": "10-Q",
+                "company_name": "Acme Corporation",
+                "cik": "0000320193",
+                "fiscal_period": "Q2-2026",
+                "filing_date": "2026-08-12",
+                "accession_number": "0000320193-26-000045",
+                "status": "FILED"
+              },
+              {
+                "form_type": "8-K",
+                "company_name": "Acme Corporation",
+                "cik": "0000320193",
+                "fiscal_period": "Q2-2026",
+                "event_items": [
+                  "5.02"
+                ],
+                "status": "DRAFT"
+              },
+              {
+                "form_type": "4",
+                "company_name": "Jane R. Director",
+                "cik": "0001451209",
+                "fiscal_period": "Q2-2026",
+                "insider": {
+                  "insider_id": "ins_0001",
+                  "role": "director"
+                },
+                "status": "REJECTED",
+                "error_code": "FEE-002"
+              }
+            ],
+            "total_results": 14,
+            "page": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_filing",
+      "goal": "Retrieve one Filing with full nested state (documents, fee, confirmation, rejection, events) to verify every mutation and inspect the current submission status.",
+      "behavior": "Returns the complete Filing by filing_id or accession_number, including documents, fee record, AccessionConfirmation or SubmissionRejection (latest), and the appended FilingEvent audit trail. Refuses if neither identifier matches a known filing.",
+      "parameters": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Filing ID; from prepare_filing or list_filings.",
+          "default": null
+        },
+        {
+          "name": "accession_number",
+          "type": "string",
+          "description": "Accession number; from submit_filing success or list_filings.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "fil_000123",
+            "accession_number": "0000320193-26-000087",
+            "submission_type": "8-K",
+            "form_type": "8-K",
+            "fiscal_period": "Q1-2026",
+            "event_items": [
+              "2.02",
+              "5.02",
+              "9.01"
+            ],
+            "filer_category": "large_accelerated",
+            "documents": [
+              {
+                "document_id": "doc_0005",
+                "doc_name": "k2102.htm",
+                "document_type": "8-K",
+                "format": "html",
+                "size_bytes": 41230,
+                "is_signed": true,
+                "is_xbrl": false,
+                "sha256": "a1b2c3d4e5f6...",
+                "status": "attached"
+              }
+            ],
+            "fee": null,
+            "accession_confirmation": {
+              "confirm_id": "cfm_0007",
+              "accession_number": "0000320193-26-000087",
+              "edgar_status": "FILED",
+              "acceptance_datetime": "2026-05-14T16:22:41Z",
+              "returned_filer_cik": "0000320193",
+              "document_errors": []
+            },
+            "submission_rejection": null,
+            "status": "filed",
+            "edgar_status": "FILED",
+            "filed_at": "2026-05-14T16:22:41Z",
+            "dispatch_mode": "live",
+            "created_at": "2026-05-10T09:00:00Z",
+            "updated_at": "2026-05-14T16:22:41Z",
+            "events": [
+              {
+                "event_id": "evt_0101",
+                "filing_id": "fil_000123",
+                "type": "created",
+                "origin": "prepare_filing",
+                "created_at": "2026-05-10T09:00:00Z"
+              },
+              {
+                "event_id": "evt_0102",
+                "filing_id": "fil_000123",
+                "type": "submitted",
+                "origin": "submit_filing",
+                "created_at": "2026-05-14T16:22:41Z"
+              },
+              {
+                "event_id": "evt_0103",
+                "filing_id": "fil_000123",
+                "type": "accepted",
+                "origin": "submit_filing",
+                "created_at": "2026-05-14T16:22:41Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FILING-404",
+              "message": "Filing not found for filing_id=fil_9999 or accession_number=0000320193-26-999999",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Recompute the complete obligation inventory against ReportingProfile.today across all deadline kinds, for the desk or a single subject.",
+      "behavior": "Computes all Deadline records from live state: periodic (10-K/10-Q by filer category from fiscal end), current (8-K from open CorporateEvents, 4 business days), Section 16 (Form 3/4/5 from insiders and transactions), proxy (DEF 14A from meetings), and 13G (annual). Each includes basis_date, due_at, days_remaining relative to ReportingProfile.today, status (open/filed/overdue), consequence, and regulation_citation. Filtered by kind and/or subject_id. A filing that is rejected is still open (obligation not discharged). Returns deadlines with total_results. No state changes.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Deadline kind filter; null for all.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Restrict to one subject (insider_id, filing_id, event_id, meeting_id).",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Include obligations due within this many days from today.",
+          "default": 365
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Whether to include overdue obligations.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadline_id": "dl_0001",
+                "kind": "10-Q",
+                "subject_type": "filing",
+                "subject_id": "fil_000118",
+                "fiscal_period": "Q3-2026",
+                "basis_date": "2026-09-30",
+                "due_at": "2026-11-16",
+                "days_remaining": 30,
+                "status": "open",
+                "consequence": "late-filed if not EDGAR-accepted by 5:30 p.m. ET on due date",
+                "regulation_citation": "Reg. S-K / Form 10-Q Instruction"
+              },
+              {
+                "deadline_id": "dl_0007",
+                "kind": "form_4",
+                "subject_type": "insider_transaction",
+                "subject_id": "txn_0009",
+                "insider": "ins_0001",
+                "transaction_code": "S",
+                "basis_date": "2026-10-01",
+                "due_at": "2026-10-05",
+                "days_remaining": 2,
+                "status": "open",
+                "consequence": "Exchange Act §16(b) liability if Form 4 not accepted within 2 business days",
+                "regulation_citation": "Exchange Act §16(a)"
+              }
+            ],
+            "total_results": 21
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit gate proving every open obligation is either filed or not yet due, and that filed reports carry accepted accession numbers; the terminal verification for the desk's disclosure calendar.",
+      "behavior": "Recomputes all Deadline records and checks: (a) every 8-K item from each CorporateEvent is covered by a filed 8-K (or the filing is not yet due); (b) each insider's open Form 3/4/5 obligations are filed or not yet due; (c) each fiscal period 10-Q/10-K for the given fiscal_year is filed (with an accession number) or not yet due; (d) SC 13G filed for the annual holder or not yet due; (e) proxy filed before dissemination. Returns a compliance summary with pass/fail per category, listing any violations (e.g., open obligation past due, filed without accession number). Refuses on unknown fiscal_year format. No state changes.",
+      "parameters": [
+        {
+          "name": "fiscal_year",
+          "type": "string",
+          "description": "Fiscal year to audit, e.g. 2026.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Obligations due within this window are audited; beyond is ignored.",
+          "default": 365
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fiscal_year": 2026,
+            "compliance_status": "PASS",
+            "categories": {
+              "periodic": {
+                "status": "PASS",
+                "filings_checked": 4,
+                "violations": []
+              },
+              "current_8k": {
+                "status": "PASS",
+                "events_checked": 2,
+                "violations": []
+              },
+              "section_16": {
+                "status": "PASS",
+                "insider_obligations_checked": 5,
+                "violations": []
+              },
+              "proxy": {
+                "status": "PASS",
+                "meetings_checked": 1,
+                "violations": []
+              },
+              "sc_13g": {
+                "status": "PASS",
+                "obligations_checked": 1,
+                "violations": []
+              }
+            },
+            "summary": "All disclosure obligations are filed or not yet due; all filed reports carry accepted accession numbers."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COMPLIANCE-VAL-001",
+              "message": "fiscal_year must be a 4-digit year",
+              "status": 400
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

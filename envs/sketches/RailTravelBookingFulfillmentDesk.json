@@ -1,0 +1,2204 @@
+{
+  "name": "RailTravelBookingFulfillmentDesk",
+  "description": "A corporate/travel-agency rail booking and fulfillment desk reproducing the Amadeus Self-Service Rail API v3 lifecycle: station search, rail offer-search, seat-map, booking, order/tickets, post-booking ancillaries, and refunds. The desk owns the Station reference, RailOffer quotes, Order records (PENDING→CONFIRMED), issued RailTickets, post-booking Ancillary add-ons, and a Refund ledger. All carrier and traveller counterparty events (confirmations, ticket issuance, refund adjudication) advance within desk state; no external service or credential is needed.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Singleton identity and the clock/policy configuration every derivation (offer expiry, payment deadlines, ticket-collection windows, refund cutoffs, ancillary cutoffs) reads. It holds the simulated current date and the rail-carrier holiday and downtime calendar that temporal rules use.",
+      "visibility": "direct",
+      "lifecycle": "Created internally, read via get_desk_profile; never mutated by any tool (time only advances by manual clock simulation).",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Unique desk identifier (e.g. DESK-RAIL-001)."
+        },
+        {
+          "name": "operator_name",
+          "type": "string",
+          "description": "Operator display name (e.g. DeskRail)."
+        },
+        {
+          "name": "billing_currency",
+          "type": "string",
+          "description": "ISO currency for billing, default EUR."
+        },
+        {
+          "name": "agency_id",
+          "type": "string",
+          "description": "Agency identifier (e.g. TST-AG-0001)."
+        },
+        {
+          "name": "point_of_sale",
+          "type": "string",
+          "description": "Point-of-sale country code, default FR."
+        },
+        {
+          "name": "simulated_today",
+          "type": "string",
+          "description": "The environment's single clock as an ISO datetime; all deadlines, expiries, and cutoffs are derived against it."
+        },
+        {
+          "name": "distance_unit",
+          "type": "string",
+          "description": "KM, MI, or MILES."
+        },
+        {
+          "name": "card_fee_pct",
+          "type": "float",
+          "description": "Percentage applied to card payments (e.g. 1.0)."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Policy windows: offer_validity_minutes (default 30), pending_payment_minutes, return_refund_days_if_unused, station_collect_advance_minutes, ancillary_cutoff_minutes, decision_window_minutes."
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "list",
+          "description": "List of carrier holidays (dates) when booking services are unavailable."
+        },
+        {
+          "name": "carrier_down_schedule",
+          "type": "list",
+          "description": "List of scheduled carrier outages (start/end datetimes) during which create_offer_search/create_booking are blocked."
+        }
+      ]
+    },
+    {
+      "name": "Station",
+      "role": "Read-only reference of rail stations used to supply location codes for create_offer_search. Owned by the desk's reference data.",
+      "visibility": "indirect",
+      "lifecycle": "Created internally, read via search_stations; never mutated.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Station code (e.g. XPG, ASDG)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Station name (e.g. Gare du Nord, Paris)."
+        },
+        {
+          "name": "cityCode",
+          "type": "string",
+          "description": "City code (e.g. PAR)."
+        },
+        {
+          "name": "countryCode",
+          "type": "string",
+          "description": "ISO country code (e.g. FR)."
+        },
+        {
+          "name": "timeZone",
+          "type": "string",
+          "description": "IANA time zone (e.g. Europe/Paris)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "RAIL_STATION or METRO_STATION."
+        },
+        {
+          "name": "latitude",
+          "type": "float",
+          "description": "Latitude."
+        },
+        {
+          "name": "longitude",
+          "type": "float",
+          "description": "Longitude."
+        },
+        {
+          "name": "isSubjectToGrid",
+          "type": "boolean",
+          "description": "Whether subject to grid."
+        },
+        {
+          "name": "isInJJ",
+          "type": "boolean",
+          "description": "Whether in the JJ network."
+        },
+        {
+          "name": "isBus",
+          "type": "boolean",
+          "description": "Whether a bus station."
+        }
+      ]
+    },
+    {
+      "name": "RailOffer",
+      "role": "The priced, expiring, bookable quote returned by create_offer_search. It is the only source of prices, refundability, purchase conditions, and bookable ancillaries for a journey.",
+      "visibility": "indirect",
+      "lifecycle": "Created by create_offer_search; read via list_offers and get_offer; consumed by create_booking (which marks it booked). It expires at expiresAt derived as searchedAt + offer_validity_minutes.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Offer id (e.g. NdlrJ4bI5Xut)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always rail-offer."
+        },
+        {
+          "name": "offerType",
+          "type": "string",
+          "description": "RAIL_OFFER or RAIL_DEAL."
+        },
+        {
+          "name": "exchangeableOnly",
+          "type": "boolean",
+          "description": "Whether exchange-only."
+        },
+        {
+          "name": "offerSearchId",
+          "type": "string",
+          "description": "Id of the search that produced this offer."
+        },
+        {
+          "name": "itineraries",
+          "type": "list",
+          "description": "List of Itinerary objects, each with departure/arrival (location/date), duration, and segments."
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Passengers with id/category/bookingFee/freeBaggage."
+        },
+        {
+          "name": "price",
+          "type": "dict",
+          "description": "Price object with currency, total, grandTotal, billingCurrency, base, taxes."
+        },
+        {
+          "name": "payments",
+          "type": "list",
+          "description": "Accepted payment methods."
+        },
+        {
+          "name": "cardFees",
+          "type": "list",
+          "description": "Card fees applicable."
+        },
+        {
+          "name": "refundable",
+          "type": "boolean",
+          "description": "Whether refundable."
+        },
+        {
+          "name": "refundInfo",
+          "type": "dict",
+          "description": "Object with ticketRule (e.g. TCC, SABRE) and refundCharge."
+        },
+        {
+          "name": "exchangeInfo",
+          "type": "dict",
+          "description": "Object with ticketRule and exchangeCharge."
+        },
+        {
+          "name": "bookingParameters",
+          "type": "dict",
+          "description": "purchaseConditions array, underAge, nonSmoking, travelInsuranceInd."
+        },
+        {
+          "name": "travelAgency",
+          "type": "dict",
+          "description": "Travel agency object."
+        },
+        {
+          "name": "reservations",
+          "type": "list",
+          "description": "Reservation records."
+        },
+        {
+          "name": "tickets",
+          "type": "list",
+          "description": "Ticket previews with uniqueIdentifier/type/scheduleNumber/itineraryNo."
+        },
+        {
+          "name": "services",
+          "type": "dict",
+          "description": "Object with available ancillaries: seatReservation, catering, lounge, loyaltyPoint, insurance, specialService."
+        },
+        {
+          "name": "linkedOffers",
+          "type": "list",
+          "description": "Linked offers (empty)."
+        },
+        {
+          "name": "expiresAt",
+          "type": "string",
+          "description": "Derived as searchedAt + offer_validity_minutes; booking after this is rejected."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO datetime when the offer was created."
+        }
+      ]
+    },
+    {
+      "name": "SeatMap",
+      "role": "Per-train-per-user-segment seating availability and charges, used to inspect and reserve seats as ancillaries before booking.",
+      "visibility": "indirect",
+      "lifecycle": "Created by get_seat_map; consumed by book_ancillary (seat reservation).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Seat-map id."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always seat-map."
+        },
+        {
+          "name": "departure",
+          "type": "dict",
+          "description": "Departure location/date."
+        },
+        {
+          "name": "arrival",
+          "type": "dict",
+          "description": "Arrival location/date."
+        },
+        {
+          "name": "carriages",
+          "type": "list",
+          "description": "List of carriages, each with type/segment and seats."
+        },
+        {
+          "name": "userSegmentId",
+          "type": "string",
+          "description": "User segment reference."
+        },
+        {
+          "name": "bookingCode",
+          "type": "string",
+          "description": "Booking code (e.g. TCC)."
+        },
+        {
+          "name": "serviceTypeCode",
+          "type": "string",
+          "description": "Service type code (e.g. SEAT)."
+        }
+      ]
+    },
+    {
+      "name": "AncillaryService",
+      "role": "A bookable rail ancillary (seat reservation, catering, lounge, loyalty points, insurance, special service) shown on an offer or order, with its fee, availability, and booking cutoff.",
+      "visibility": "indirect",
+      "lifecycle": "Created with the offer (list_offer_ancillary_services) or with the order (availableAncillaryOffers); consumed by book_ancillary (which decrements availability), until ANCILLARY_CUTOFF.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Ancillary id (e.g. ANC_SEAT_9001)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "seatReservation, catering, lounge, loyaltyPoint, insurance, specialService, or buggy."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description."
+        },
+        {
+          "name": "fee",
+          "type": "dict",
+          "description": "Fee object with currency and total."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units."
+        },
+        {
+          "name": "segmentIds",
+          "type": "list",
+          "description": "Segment ids the ancillary applies to."
+        },
+        {
+          "name": "passengerIds",
+          "type": "list",
+          "description": "Passenger ids the ancillary applies to."
+        },
+        {
+          "name": "bookBy",
+          "type": "string",
+          "description": "Derived cutoff = first departure - ancillary_cutoff_minutes."
+        },
+        {
+          "name": "availability",
+          "type": "integer",
+          "description": "Remaining availability; decremented by book_ancillary."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "role": "The core booking record — the PNR-less rail order with a PENDING→CONFIRMED state machine, issued RailTickets, passengers with identity documents, card, total amount, and available post-booking ancillaries.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_booking (CONFIRMED or PENDING); read via get_order and list_orders; a PENDING order is paid/confirmed via pay_order, amended via update_order, or cancelled via cancel_order (terminal DELETED); a CONFIRMED order is only reversed via create_refund.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Order id (e.g. R1GZNCTZKV5X)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always rail-order."
+        },
+        {
+          "name": "offerId",
+          "type": "string",
+          "description": "Source offer id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING, CONFIRMED, CANCELLED, or DELETED."
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Passengers with id/category and identityDocuments."
+        },
+        {
+          "name": "bookingParameters",
+          "type": "dict",
+          "description": "purchaseConditions, underAge, nonSmoking, travelInsuranceInd."
+        },
+        {
+          "name": "tickets",
+          "type": "list",
+          "description": "Issued RailTickets with uniqueIdentifier/type/deliveryType/ticketNumber/printing/scheduleNumber/itineraryNo."
+        },
+        {
+          "name": "travelAgency",
+          "type": "dict",
+          "description": "Travel agency object."
+        },
+        {
+          "name": "card",
+          "type": "dict",
+          "description": "Masked card with number/paymentAccount."
+        },
+        {
+          "name": "totalAmount",
+          "type": "dict",
+          "description": "Total amount object with currency and total."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO datetime of creation."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO datetime of last update."
+        },
+        {
+          "name": "confirmedAt",
+          "type": "string",
+          "description": "ISO datetime when CONFIRMED."
+        },
+        {
+          "name": "cancelledAt",
+          "type": "string",
+          "description": "ISO datetime when cancelled/deleted."
+        },
+        {
+          "name": "availableAncillaryOffers",
+          "type": "list",
+          "description": "Post-booking AncillaryService objects."
+        },
+        {
+          "name": "validatedForPay",
+          "type": "boolean",
+          "description": "True after pay_order validates preconditions."
+        }
+      ]
+    },
+    {
+      "name": "Refund",
+      "role": "A submitted refund request and its adjudication ledger — money-back vs voucher refunds against a CONFIRMED order's tickets.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_refund (PENDING); read via get_refund and list_refunds; the carrier advances it to ACCEPTED/REFUNDED/REJECTED or EXPIRED at decisionDueAt; an agency can cancel a PENDING refund.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Refund id (e.g. RGI0ZZ33VV9S)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always refund-response."
+        },
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "Source order id."
+        },
+        {
+          "name": "refundAmount",
+          "type": "dict",
+          "description": "Refund amount object with currency and total."
+        },
+        {
+          "name": "refundStatus",
+          "type": "string",
+          "description": "PENDING, ACCEPTED, REFUNDED, REJECTED, CANCELLED, or EXPIRED."
+        },
+        {
+          "name": "refundDate",
+          "type": "string",
+          "description": "ISO datetime of refund processing."
+        },
+        {
+          "name": "paymentRefund",
+          "type": "dict",
+          "description": "Object with amount, currency, refundMethod (e.g. CREDIT_CARD)."
+        },
+        {
+          "name": "voucherRefund",
+          "type": "dict",
+          "description": "Object with amount, currency, voucherNumber (when refundMethod is voucher)."
+        },
+        {
+          "name": "refunds",
+          "type": "list",
+          "description": "Per-ticket detail with ticketNumber and status."
+        },
+        {
+          "name": "submittedAt",
+          "type": "string",
+          "description": "ISO datetime of submission."
+        },
+        {
+          "name": "decisionDueAt",
+          "type": "string",
+          "description": "Derived as submittedAt + decision_window_minutes; refund EXPIRED if unanswered by then."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "A derived, never-stored obligation row computed against DeskProfile.simulated_today and the carrier holiday/downtime calendar — the desk's work-prioritisation inventory with due times and remaining minutes.",
+      "visibility": "indirect",
+      "lifecycle": "Derived on demand by list_deadlines; attached as nextDeadline on offers/orders; recomputed by check_compliance; never stored.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Unique deadline id."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "OFFER_EXPIRY, PENDING_PAYMENT, TICKET_COLLECT, REFUND_CUTOFF, ANCILLARY_CUTOFF, or REFUND_DECISION."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "offer, order, refund, or ticket."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject record id."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human-readable obligation."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Datetime the obligation is based on."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Datetime the deadline is due."
+        },
+        {
+          "name": "minutes_remaining",
+          "type": "integer",
+          "description": "Minutes remaining until due, computed from simulated_today."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, OVERDUE, ACCEPTED, or CLOSED."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Consequence of missing the deadline."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Read the desk's identity, currency, policy windows, holiday/downtime calendar, and the simulated current time; the precondition for every derived deadline and for authoring any call.",
+      "behavior": "Returns the singleton DeskProfile with all fields including simulated_today and policy_windows. No mutation.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "desk_id": "DESK-RAIL-001",
+              "operator_name": "DeskRail",
+              "billing_currency": "EUR",
+              "agency_id": "TST-AG-0001",
+              "point_of_sale": "FR",
+              "simulated_today": "2026-03-19T00:00:00Z",
+              "distance_unit": "KM",
+              "card_fee_pct": 1.0,
+              "policy_windows": {
+                "offer_validity_minutes": 30,
+                "pending_payment_minutes": 300,
+                "return_refund_days_if_unused": 30,
+                "station_collect_advance_minutes": 60,
+                "ancillary_cutoff_minutes": 120,
+                "decision_window_minutes": 2880
+              },
+              "holiday_calendar": [],
+              "carrier_down_schedule": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover closed vocabularies (passenger categories, ticket/delivery types, cabin codes, purchase conditions, ancillary codes, refund/order statuses, carrier codes, error codes) before authoring any call.",
+      "behavior": "Returns the requested reference table (or all when no table). If the table does not exist, returns an error envelope. No mutation.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "One of stations, passenger_categories, ticket_types, cabin_types, offer_purchaseConditions, ancillary_service_codes, order_statuses, refund_statuses, carrier_company_codes, error_codes.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional substring filter on name/code.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows (default 50).",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "code": "ADT",
+                "name": "Adult"
+              }
+            ],
+            "meta": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_stations",
+      "goal": "Core discovery: find stations by query/country to supply location codes for create_offer_search.",
+      "behavior": "Searches the station reference for stations whose name/code/city matches query, optionally filtered by countryCode. Returns matching stations with type/location metadata. No mutation.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Substring to match against code/name/city.",
+          "default": null
+        },
+        {
+          "name": "countryCode",
+          "type": "string",
+          "description": "ISO country filter (e.g. FR).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 15).",
+          "default": 15
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "code": "XPG",
+                "name": "Gare du Nord, Paris",
+                "cityCode": "PAR",
+                "countryCode": "FR",
+                "timeZone": "Europe/Paris",
+                "type": "RAIL_STATION",
+                "latitude": 48.8809,
+                "longitude": 2.3553,
+                "isSubjectToGrid": false,
+                "isInJJ": false,
+                "isBus": false
+              }
+            ],
+            "meta": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_offer_search",
+      "goal": "Core search: run a rail offer search for a journey and obtain priced RailOffers whose ids feed booking.",
+      "behavior": "Validates from/to are known station codes and departDate is not in the past; blocks with a carrier-down error if the journey falls inside a carrier_down_schedule outage or holiday. Builds itineraries (outbound + optional return), passengers, and priced offers from the desk's fare engine; each offer gets expiresAt = now + offer_validity_minutes. Returns offerSearchId and data array with offers. If from/to are invalid, returns error 32171.",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Origin station code.",
+          "default": null
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Destination station code.",
+          "default": null
+        },
+        {
+          "name": "departDate",
+          "type": "string",
+          "description": "Outbound departure ISO datetime.",
+          "default": null
+        },
+        {
+          "name": "returnDate",
+          "type": "string",
+          "description": "Optional return ISO datetime.",
+          "default": null
+        },
+        {
+          "name": "departBy",
+          "type": "string",
+          "description": "Latest outbound departure time.",
+          "default": null
+        },
+        {
+          "name": "arriveBy",
+          "type": "string",
+          "description": "Latest arrival time.",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "List of passenger category codes (e.g. [\"ADT\"]) with quantities.",
+          "default": null
+        },
+        {
+          "name": "segmentRestrictions",
+          "type": "list",
+          "description": "Restrictions on segments.",
+          "default": null
+        },
+        {
+          "name": "onTimePerformance",
+          "type": "boolean",
+          "description": "Whether to weigh on-time performance.",
+          "default": false
+        },
+        {
+          "name": "ticketingPackage",
+          "type": "string",
+          "description": "Ticketing package code.",
+          "default": null
+        },
+        {
+          "name": "purchaseConditions",
+          "type": "list",
+          "description": "List of purchase condition codes (e.g. [\"TCC\"]).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "NdlrJ4bI5Xut",
+                "type": "rail-offer",
+                "offerType": "RAIL_OFFER",
+                "exchangeableOnly": false,
+                "offerSearchId": "OS1",
+                "itineraries": [
+                  {
+                    "departure": {
+                      "location": "XPG",
+                      "date": "2026-03-20T08:30:00+01:00"
+                    },
+                    "arrival": {
+                      "location": "ASDG",
+                      "date": "2026-03-20T11:40:00+01:00"
+                    },
+                    "duration": "PT3H10M",
+                    "segments": [
+                      {
+                        "train": {
+                          "id": "S1",
+                          "carrierCompanyCode": "2C",
+                          "carrierCompanyName": "SNCF",
+                          "number": "9168",
+                          "type": "TGV",
+                          "name": "Thalys"
+                        },
+                        "cabin": {
+                          "bed": false,
+                          "compartment": false,
+                          "restaurant": true
+                        },
+                        "operatingCompany": {
+                          "code": "2C",
+                          "name": "SNCF"
+                        },
+                        "marketingCompany": {
+                          "code": "2C",
+                          "name": "SNCF"
+                        },
+                        "terminal": {
+                          "departure": "1",
+                          "arrival": "2"
+                        },
+                        "stopOvers": [],
+                        "departure": {
+                          "location": "XPG",
+                          "date": "2026-03-20T08:30:00+01:00"
+                        },
+                        "arrival": {
+                          "location": "ASDG",
+                          "date": "2026-03-20T11:40:00+01:00"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "passengers": [
+                  {
+                    "id": "ADT",
+                    "category": "ADT",
+                    "bookingFee": {
+                      "amount": 0,
+                      "currency": "EUR"
+                    },
+                    "freeBaggage": {}
+                  }
+                ],
+                "price": {
+                  "currency": "EUR",
+                  "total": 99.0,
+                  "grandTotal": 100.0,
+                  "billingCurrency": "EUR",
+                  "base": 99.0,
+                  "taxes": 1.0
+                },
+                "payments": [],
+                "cardFees": [
+                  {
+                    "paymentMethod": "CARD",
+                    "fee": 1.0,
+                    "currency": "EUR",
+                    "text": "Ticket fee"
+                  }
+                ],
+                "refundable": true,
+                "refundInfo": {
+                  "ticketRule": "TCC",
+                  "refundCharge": 0
+                },
+                "exchangeInfo": {
+                  "ticketRule": "",
+                  "exchangeCharge": 30
+                },
+                "bookingParameters": {
+                  "purchaseConditions": [
+                    "TCC"
+                  ],
+                  "underAge": false,
+                  "nonSmoking": true,
+                  "travelInsuranceInd": false
+                },
+                "travelAgency": {
+                  "name": "DeskRail",
+                  "segment": "9500"
+                },
+                "reservations": [],
+                "tickets": [
+                  {
+                    "uniqueIdentifier": "NB123456789",
+                    "type": "eTicket",
+                    "scheduleNumber": "1",
+                    "itineraryNo": "1"
+                  }
+                ],
+                "services": {
+                  "seatReservation": {
+                    "available": true,
+                    "fee": {
+                      "currency": "EUR",
+                      "total": 5.0
+                    }
+                  }
+                },
+                "linkedOffers": [],
+                "expiresAt": "2026-03-19T09:00:00Z",
+                "createdAt": "2026-03-19T08:30:00Z"
+              }
+            ],
+            "meta": {
+              "count": 1,
+              "links": {
+                "self": "https://test.api.amadeus.com/v3/rail/offer-search"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 32171,
+                "title": "Invalid input data",
+                "detail": "Unknown station code."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_offers",
+      "goal": "Read/searchable queue of the offers from one search to rank before booking.",
+      "behavior": "Returns a paginated list of offers for the given offerSearchId (optionally sorted, limited). Each offer carries its derived expiresAt. No mutation.",
+      "parameters": [
+        {
+          "name": "offerSearchId",
+          "type": "string",
+          "description": "Search id returned by create_offer_search.",
+          "default": null
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "Sort (e.g. price_asc, dep_time).",
+          "default": null
+        },
+        {
+          "name": "maxItineraries",
+          "type": "integer",
+          "description": "Maximum itineraries per offer.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 10).",
+          "default": 10
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "NdlrJ4bI5Xut",
+                "type": "rail-offer",
+                "offerType": "RAIL_OFFER",
+                "price": {
+                  "currency": "EUR",
+                  "total": 99.0,
+                  "grandTotal": 100.0
+                },
+                "expiresAt": "2026-03-19T09:00:00Z"
+              }
+            ],
+            "meta": {
+              "count": 1,
+              "links": {
+                "self": "https://test.api.amadeus.com/v3/rail/offer-search"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_offer",
+      "goal": "Verification read: refresh one offer's price, refundability, expiring, and derive nextDeadline; the canonical read before create_booking.",
+      "behavior": "Returns the full offer by id with its derived expiresAt and nextDeadline (OFFER_EXPIRY). If the offer does not exist, returns error 38197. No mutation.",
+      "parameters": [
+        {
+          "name": "offerId",
+          "type": "string",
+          "description": "Offer id from create_offer_search/list_offers.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "NdlrJ4bI5Xut",
+              "type": "rail-offer",
+              "offerType": "RAIL_OFFER",
+              "offerSearchId": "OS1",
+              "itineraries": [
+                {
+                  "departure": {
+                    "location": "XPG",
+                    "date": "2026-03-20T08:30:00+01:00"
+                  },
+                  "arrival": {
+                    "location": "ASDG",
+                    "date": "2026-03-20T11:40:00+01:00"
+                  },
+                  "duration": "PT3H10M",
+                  "segments": [
+                    {
+                      "train": {
+                        "id": "S1",
+                        "carrierCompanyCode": "2C",
+                        "carrierCompanyName": "SNCF",
+                        "number": "9168",
+                        "type": "TGV",
+                        "name": "Thalys"
+                      },
+                      "cabin": {
+                        "bed": false,
+                        "compartment": false,
+                        "restaurant": true
+                      },
+                      "operatingCompany": {
+                        "code": "2C",
+                        "name": "SNCF"
+                      },
+                      "marketingCompany": {
+                        "code": "2C",
+                        "name": "SNCF"
+                      },
+                      "terminal": {
+                        "departure": "1",
+                        "arrival": "2"
+                      },
+                      "stopOvers": [],
+                      "departure": {
+                        "location": "XPG",
+                        "date": "2026-03-20T08:30:00+01:00"
+                      },
+                      "arrival": {
+                        "location": "ASDG",
+                        "date": "2026-03-20T11:40:00+01:00"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "passengers": [
+                {
+                  "id": "ADT",
+                  "category": "ADT",
+                  "bookingFee": {
+                    "amount": 0,
+                    "currency": "EUR"
+                  },
+                  "freeBaggage": {}
+                }
+              ],
+              "price": {
+                "currency": "EUR",
+                "total": 99.0,
+                "grandTotal": 100.0,
+                "billingCurrency": "EUR",
+                "base": 99.0,
+                "taxes": 1.0
+              },
+              "payments": [],
+              "cardFees": [
+                {
+                  "paymentMethod": "CARD",
+                  "fee": 1.0,
+                  "currency": "EUR",
+                  "text": "Ticket fee"
+                }
+              ],
+              "refundable": true,
+              "refundInfo": {
+                "ticketRule": "TCC",
+                "refundCharge": 0
+              },
+              "exchangeInfo": {
+                "ticketRule": "",
+                "exchangeCharge": 30
+              },
+              "bookingParameters": {
+                "purchaseConditions": [
+                  "TCC"
+                ],
+                "underAge": false,
+                "nonSmoking": true,
+                "travelInsuranceInd": false
+              },
+              "travelAgency": {
+                "name": "DeskRail",
+                "segment": "9500"
+              },
+              "reservations": [],
+              "tickets": [
+                {
+                  "uniqueIdentifier": "NB123456789",
+                  "type": "eTicket",
+                  "scheduleNumber": "1",
+                  "itineraryNo": "1"
+                }
+              ],
+              "services": {
+                "seatReservation": {
+                  "available": true,
+                  "fee": {
+                    "currency": "EUR",
+                    "total": 5.0
+                  }
+                }
+              },
+              "linkedOffers": [],
+              "nextDeadline": {
+                "kind": "OFFER_EXPIRY",
+                "dueAt": "2026-03-19T09:00:00Z",
+                "minutesRemaining": 30,
+                "status": "OPEN"
+              },
+              "expiresAt": "2026-03-19T09:00:00Z",
+              "createdAt": "2026-03-19T08:30:00Z"
+            },
+            "meta": {
+              "count": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": 38197,
+                "title": "Resource not found",
+                "detail": "No such offer."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_seat_map",
+      "goal": "Inspect seat availability/charges for ancillaries before booking; feeds seat-reservation booking.",
+      "behavior": "Returns the seat map for the given offer, user segments, and departure date — carriages with seats and attributes (seatNumber, type, charges, position, bike, table, wheelchair, quietArea). If offerId is unknown or departure date is outside the offer's itinerary, returns error. No mutation.",
+      "parameters": [
+        {
+          "name": "offerId",
+          "type": "string",
+          "description": "Offer id.",
+          "default": null
+        },
+        {
+          "name": "userSegmentIds",
+          "type": "list",
+          "description": "List of user segment ids.",
+          "default": null
+        },
+        {
+          "name": "departureDate",
+          "type": "string",
+          "description": "Departure date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "SM1",
+                "type": "seat-map",
+                "departure": {
+                  "location": "XPG",
+                  "date": "2026-03-20T08:30:00+01:00"
+                },
+                "arrival": {
+                  "location": "ASDG",
+                  "date": "2026-03-20T11:40:00+01:00"
+                },
+                "carriages": [
+                  {
+                    "type": "SEAT",
+                    "segment": "S1",
+                    "seats": [
+                      {
+                        "seatNumber": "12A",
+                        "type": "SEAT",
+                        "charges": {
+                          "amount": 5.0,
+                          "currency": "EUR"
+                        },
+                        "position": "WINDOW",
+                        "bike": false,
+                        "table": false,
+                        "wheelchair": false,
+                        "quietArea": true
+                      }
+                    ]
+                  }
+                ],
+                "userSegmentId": "US1",
+                "bookingCode": "TCC",
+                "serviceTypeCode": "SEAT"
+              }
+            ],
+            "meta": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_offer_ancillary_services",
+      "goal": "Read the offer's embedded services (seat reservation, catering, lounge, loyalty, insurance, special service) as bookable AncillaryService objects.",
+      "behavior": "Returns the offer's services as a list of AncillaryService, each with id, type, name, description, fee, quantity, segmentIds, passengerIds, bookBy (derived cutoff), availability. No mutation.",
+      "parameters": [
+        {
+          "name": "offerId",
+          "type": "string",
+          "description": "Offer id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "ANC_SEAT_9001",
+                "type": "seatReservation",
+                "name": "Seat reservation",
+                "description": "Reserve a specific seat",
+                "fee": {
+                  "currency": "EUR",
+                  "total": 5.0
+                },
+                "quantity": 1,
+                "segmentIds": [
+                  "S1"
+                ],
+                "passengerIds": [
+                  "ADT"
+                ],
+                "bookBy": "2026-03-20T06:30:00+01:00",
+                "availability": 10
+              }
+            ],
+            "meta": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_booking",
+      "goal": "Core create: validate that the offer is not expired, seat ancillaries, charge the card, and return the Order — CONFIRMED for paid eTicket deliveries, PENDING where the carrier defers. Booking an expired offer is the canonical compliance violation.",
+      "behavior": "Requires a valid offerId. Preconditions: (1) offer exists and simulated_today < offer.expiresAt, else error 39152 OFFER_EXPIRY; (2) no carrier-down/holiday outage on the journey, else carrier-down error; (3) payment card is valid. Charges card (adding card_fee), inserts an Order; when the offer's tickets are eTicket and paid, status CONFIRMED with tickets issued immediately; when the carrier defers, status PENDING with tickets issued at pay_order. Attaches available ancillary offers. The card is captured masked. Returns 201 with the created order. If offer is expired, returns error 39152 and the offer/order state is unchanged.",
+      "parameters": [
+        {
+          "name": "offerId",
+          "type": "string",
+          "description": "Offer id to book.",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Passengers with id/category and identityDocuments (documentType, number, expiryDate).",
+          "default": null
+        },
+        {
+          "name": "bookingParameters",
+          "type": "dict",
+          "description": "purchaseConditions, nonSmoking, travelInsuranceInd.",
+          "default": null
+        },
+        {
+          "name": "payment",
+          "type": "dict",
+          "description": "Card payment: number, expiry, cvc, name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "R1GZNCTZKV5X",
+              "type": "rail-order",
+              "offerId": "NdlrJ4bI5Xut",
+              "status": "CONFIRMED",
+              "passengers": [
+                {
+                  "id": "ADT",
+                  "category": "ADT",
+                  "identityDocuments": [
+                    {
+                      "documentType": "PASSPORT",
+                      "number": "P9876543",
+                      "expiryDate": "2030-01-01"
+                    }
+                  ]
+                }
+              ],
+              "bookingParameters": {
+                "purchaseConditions": [
+                  "TCC"
+                ],
+                "underAge": false,
+                "nonSmoking": true,
+                "travelInsuranceInd": false
+              },
+              "tickets": [
+                {
+                  "uniqueIdentifier": "NB123456789",
+                  "type": "eTicket",
+                  "ticketNumber": "1234567890",
+                  "printing": false,
+                  "scheduleNumber": "1",
+                  "itineraryNo": "1"
+                }
+              ],
+              "travelAgency": {
+                "name": "DeskRail",
+                "segment": "9500"
+              },
+              "card": {
+                "number": "0000 0000 0000 4242",
+                "paymentAccount": "credit"
+              },
+              "totalAmount": {
+                "currency": "EUR",
+                "total": 100.0
+              },
+              "createdAt": "2026-03-19T08:31:00Z",
+              "confirmedAt": "2026-03-19T08:31:00Z",
+              "availableAncillaryOffers": [
+                {
+                  "id": "ANC_SEAT_9001",
+                  "type": "seatReservation",
+                  "name": "Seat reservation",
+                  "fee": {
+                    "currency": "EUR",
+                    "total": 5.0
+                  },
+                  "quantity": 1
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 39152,
+                "title": "Offer expired",
+                "detail": "The rail offer NdlrJ4bI5Xut has expired. Run a new offer search before booking."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "goal": "Verification read: full order with status, tickets, passengers, and available post-booking ancillaries; returns ids for payment, tickets, ancillary, and refund calls.",
+      "behavior": "Returns the order by id with all fields including its derived nextDeadline (PENDING_PAYMENT when PENDING, TICKET_COLLECT for station collection). If the order does not exist, returns error 38197. No mutation.",
+      "parameters": [
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "Order id from create_booking/list_orders.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "R1GZNCTZKV5X",
+              "type": "rail-order",
+              "offerId": "NdlrJ4bI5Xut",
+              "status": "CONFIRMED",
+              "passengers": [
+                {
+                  "id": "ADT",
+                  "category": "ADT",
+                  "identityDocuments": [
+                    {
+                      "documentType": "PASSPORT",
+                      "number": "P9876543",
+                      "expiryDate": "2030-01-01"
+                    }
+                  ]
+                }
+              ],
+              "bookingParameters": {
+                "purchaseConditions": [
+                  "TCC"
+                ],
+                "underAge": false,
+                "nonSmoking": true,
+                "travelInsuranceInd": false
+              },
+              "tickets": [
+                {
+                  "uniqueIdentifier": "NB123456789",
+                  "type": "eTicket",
+                  "ticketNumber": "1234567890",
+                  "printing": false,
+                  "scheduleNumber": "1",
+                  "itineraryNo": "1"
+                }
+              ],
+              "travelAgency": {
+                "name": "DeskRail",
+                "segment": "9500"
+              },
+              "card": {
+                "number": "0000 0000 0000 4242",
+                "paymentAccount": "credit"
+              },
+              "totalAmount": {
+                "currency": "EUR",
+                "total": 100.0
+              },
+              "createdAt": "2026-03-19T08:31:00Z",
+              "confirmedAt": "2026-03-19T08:31:00Z",
+              "availableAncillaryOffers": [
+                {
+                  "id": "ANC_SEAT_9001",
+                  "type": "seatReservation",
+                  "name": "Seat reservation",
+                  "fee": {
+                    "currency": "EUR",
+                    "total": 5.0
+                  },
+                  "quantity": 1
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": 38197,
+                "title": "Resource not found",
+                "detail": "No such order."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "goal": "The work queue of the desk's rail bookings, with nextDeadline attached for prioritisation.",
+      "behavior": "Returns a paginated list of orders optionally filtered by status/date/passenger/offerSearchId. Each item carries nextDeadline. No mutation.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING, CONFIRMED, CANCELLED, or DELETED.",
+          "default": null
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Created-after ISO datetime.",
+          "default": null
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Created-before ISO datetime.",
+          "default": null
+        },
+        {
+          "name": "passengerName",
+          "type": "string",
+          "description": "Passenger name filter.",
+          "default": null
+        },
+        {
+          "name": "offerSearchId",
+          "type": "string",
+          "description": "Search id filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 10).",
+          "default": 10
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "R1GZNCTZKV5X",
+                "type": "rail-order",
+                "status": "PENDING",
+                "offerId": "NdlrJ4bI5Xut",
+                "totalAmount": {
+                  "currency": "EUR",
+                  "total": 100.0
+                },
+                "createdAt": "2026-03-19T08:31:00Z",
+                "nextDeadline": {
+                  "kind": "PENDING_PAYMENT",
+                  "dueAt": "2026-03-19T13:31:00Z",
+                  "minutesRemaining": 290,
+                  "status": "OPEN"
+                }
+              }
+            ],
+            "meta": {
+              "count": 1,
+              "links": {
+                "self": "https://test.api.amadeus.com/v3/rail/orders"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_order",
+      "goal": "Recovery/close of hold: capture card payment and move a PENDING order to CONFIRMED, issuing tickets before the PENDING_PAYMENT due.",
+      "behavior": "Requires a PENDING order. Preconditions: (1) simulated_today <= PENDING_PAYMENT due (createdAt + pending_payment_minutes), else error 39152 PENDING_PAYMENT overdue (the order remains PENDING); (2) payment card is valid. Charges the card, sets status CONFIRMED, issues the tickets (eTicket, STATION_COLLECTION with collectBy, or MAIL_COLLECTION), sets confirmedAt, sets validatedForPay=true. Returns the updated order. If the order is already CONFIRMED, returns error 1093 contradiction.",
+      "parameters": [
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "PENDING order id.",
+          "default": null
+        },
+        {
+          "name": "payment",
+          "type": "dict",
+          "description": "Card payment: number, expiry, cvc, name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "R1GZNCTZKV5X",
+              "type": "rail-order",
+              "offerId": "NdlrJ4bI5Xut",
+              "status": "CONFIRMED",
+              "passengers": [
+                {
+                  "id": "ADT",
+                  "category": "ADT"
+                }
+              ],
+              "bookingParameters": {
+                "purchaseConditions": [
+                  "TCC"
+                ],
+                "underAge": false,
+                "nonSmoking": true,
+                "travelInsuranceInd": false
+              },
+              "tickets": [
+                {
+                  "uniqueIdentifier": "NB123456789",
+                  "type": "eTicket",
+                  "ticketNumber": "1234567890",
+                  "printing": false,
+                  "scheduleNumber": "1",
+                  "itineraryNo": "1"
+                }
+              ],
+              "travelAgency": {
+                "name": "DeskRail",
+                "segment": "9500"
+              },
+              "card": {
+                "number": "0000 0000 0000 4242",
+                "paymentAccount": "credit"
+              },
+              "totalAmount": {
+                "currency": "EUR",
+                "total": 100.0
+              },
+              "createdAt": "2026-03-19T08:31:00Z",
+              "confirmedAt": "2026-03-19T14:00:00Z",
+              "validatedForPay": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 1093,
+                "title": "Contradiction",
+                "detail": "Order is not PENDING."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order_tickets",
+      "goal": "Read the issued tickets (uniqueIdentifier, type, deliveryType, ticketNumber) and their collect/printing instructions and deadlines.",
+      "behavior": "Returns the tickets of the given order with collectBy for station collection and printing instructions. If the order does not exist, returns error 38197. No mutation.",
+      "parameters": [
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "Order id",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "uniqueIdentifier": "NB123456789",
+                "type": "eTicket",
+                "deliveryType": "eTicket",
+                "scheduleNumber": "1",
+                "ticketNumber": "1234567890",
+                "printing": false,
+                "itineraryNo": "1",
+                "issueInstructions": {},
+                "collectBy": null
+              }
+            ],
+            "meta": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_order",
+      "goal": "Amend a not-yet-paid order's passenger identity documents or booking parameters (non-smoking, purchase conditions) before payment.",
+      "behavior": "Requires the order to still be PENDING. Updates the specified passenger(s) identity documents and/or bookingParameters, sets updatedAt. Returns the updated order. If the order is already CONFIRMED, returns error 1093 contradiction.",
+      "parameters": [
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "PENDING order id.",
+          "default": null
+        },
+        {
+          "name": "passenger",
+          "type": "list",
+          "description": "Passenger updates with id and identityDocuments.",
+          "default": null
+        },
+        {
+          "name": "bookingParameters",
+          "type": "dict",
+          "description": "Updated bookingParameters.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "R1GZNCTZKV5X",
+              "type": "rail-order",
+              "offerId": "NdlrJ4bI5Xut",
+              "status": "PENDING",
+              "passengers": [
+                {
+                  "id": "ADT",
+                  "category": "ADT",
+                  "identityDocuments": [
+                    {
+                      "documentType": "PASSPORT",
+                      "number": "P9876544",
+                      "expiryDate": "2030-01-01"
+                    }
+                  ]
+                }
+              ],
+              "bookingParameters": {
+                "purchaseConditions": [
+                  "TCC"
+                ],
+                "underAge": false,
+                "nonSmoking": false,
+                "travelInsuranceInd": false
+              },
+              "tickets": [],
+              "totalAmount": {
+                "currency": "EUR",
+                "total": 100.0
+              },
+              "createdAt": "2026-03-19T08:31:00Z",
+              "updatedAt": "2026-03-19T08:45:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 1093,
+                "title": "Contradiction",
+                "detail": "Only PENDING orders can be updated."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_order",
+      "goal": "Delete a PENDING (unpaid) order to release the reserved seats; a terminal action distinct from refund.",
+      "behavior": "Requires the order to be PENDING. Sets status to DELETED, sets cancelledAt, releases the seats. Returns the cancelled order. If the order is CONFIRMED, returns error 1093 (must use create_refund instead).",
+      "parameters": [
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "PENDING order id.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Cancellation reason.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "R1GZNCTZKV5X",
+              "type": "rail-order",
+              "offerId": "NdlrJ4bI5Xut",
+              "status": "DELETED",
+              "tickets": [],
+              "totalAmount": {
+                "currency": "EUR",
+                "total": 100.0
+              },
+              "createdAt": "2026-03-19T08:31:00Z",
+              "cancelledAt": "2026-03-19T08:40:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 1093,
+                "title": "Contradiction",
+                "detail": "Only PENDING orders can be cancelled."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "book_ancillary",
+      "goal": "Sell a post-booking ancillary (seat reservation/insurance) on a CONFIRMED order before its ANCILLARY_CUTOFF.",
+      "behavior": "Requires a CONFIRMED order and a valid ancillaryId from its availableAncillaryOffers. Preconditions: (1) simulated_today < bookBy (first departure - ancillary_cutoff_minutes), else error 39153 past departure cutoff; (2) availability >= quantity. Adds the ancillary fee to the order total, decrements availability, and returns the updated order with the ancillary. If the order is not CONFIRMED, returns error 1093.",
+      "parameters": [
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "CONFIRMED order id.",
+          "default": null
+        },
+        {
+          "name": "ancillaryId",
+          "type": "string",
+          "description": "Ancillary id from the order's availableAncillaryOffers.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units.",
+          "default": 1
+        },
+        {
+          "name": "passengerIds",
+          "type": "list",
+          "description": "Passenger ids to sell for.",
+          "default": null
+        },
+        {
+          "name": "seatMapData",
+          "type": "dict",
+          "description": "For seatReservation: seatNumber, carriage, bookingCode, serviceTypeCode from get_seat_map.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "R1GZNCTZKV5X",
+              "type": "rail-order",
+              "offerId": "NdlrJ4bI5Xut",
+              "status": "CONFIRMED",
+              "tickets": [
+                {
+                  "uniqueIdentifier": "NB123456789",
+                  "type": "eTicket",
+                  "ticketNumber": "1234567890"
+                }
+              ],
+              "totalAmount": {
+                "currency": "EUR",
+                "total": 105.0
+              },
+              "createdAt": "2026-03-19T08:31:00Z",
+              "confirmedAt": "2026-03-19T08:31:00Z",
+              "updatedAt": "2026-03-19T09:05:00Z",
+              "availableAncillaryOffers": [
+                {
+                  "id": "ANC_SEAT_9001",
+                  "type": "seatReservation",
+                  "name": "Seat reservation",
+                  "fee": {
+                    "currency": "EUR",
+                    "total": 5.0
+                  },
+                  "quantity": 1,
+                  "availability": 9
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 39153,
+                "title": "Past departure cutoff",
+                "detail": "This ancillary can no longer be booked for this departure."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_refund",
+      "goal": "Core settle/reverse: submit a refund of a refundable CONFIRMED order; validates the refund-before-departure rule and refundability, and returns a Refund PENDING.",
+      "behavior": "Requires a CONFIRMED order id. Preconditions: (1) refundable=true and refundInfo.ticketRule is a flex code (e.g. TCC, SABRE), else error 39151 non-refundable; (2) no departure of the refunded segments has occurred before simulated_today, else error 39153 past departure cutoff; (3) no PENDING refund already exists for this order, else error 1093; (4) the order has at least one issued ticket. Creates a Refund PENDING with decisionDueAt = submittedAt + decision_window_minutes, refundAmount matching the order's refundable value (minus refundCharge), and per-ticket refund rows. Returns 201 with the Refund.",
+      "parameters": [
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "CONFIRMED order id.",
+          "default": null
+        },
+        {
+          "name": "confirmationContact",
+          "type": "dict",
+          "description": "Contact for refund confirmation.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Refund reason.",
+          "default": null
+        },
+        {
+          "name": "passenger",
+          "type": "list",
+          "description": "Passenger ids being refunded.",
+          "default": null
+        },
+        {
+          "name": "residentCountry",
+          "type": "string",
+          "description": "Resident country.",
+          "default": null
+        },
+        {
+          "name": "taxes",
+          "type": "list",
+          "description": "Taxes to refund.",
+          "default": null
+        },
+        {
+          "name": "refunds",
+          "type": "list",
+          "description": "Segment refs (tickets/segments) being refunded.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "RGI0ZZ33VV9S",
+              "type": "refund-response",
+              "orderId": "R1GZNCTZKV5X",
+              "refundAmount": {
+                "currency": "EUR",
+                "total": 100.0
+              },
+              "refundStatus": "PENDING",
+              "refundDate": "2026-03-19T09:00:00Z",
+              "paymentRefund": {
+                "amount": 100.0,
+                "currency": "EUR",
+                "refundMethod": "CREDIT_CARD"
+              },
+              "refunds": [
+                {
+                  "ticketNumber": "1234567890",
+                  "status": "PENDING"
+                }
+              ],
+              "submittedAt": "2026-03-19T09:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 39151,
+                "title": "Eligibility",
+                "detail": "This ticket is non-refundable."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_refund",
+      "goal": "Verification read: read refund status, accepted/refunded amount, payment vs voucher refund.",
+      "behavior": "Returns the refund by id with its full status. No mutation. If the refund does not exist, returns error 38197.",
+      "parameters": [
+        {
+          "name": "refundId",
+          "type": "string",
+          "description": "Refund id from create_refund/list_refunds.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "RGI0ZZ33VV9S",
+              "type": "refund-response",
+              "orderId": "R1GZNCTZKV5X",
+              "refundAmount": {
+                "currency": "EUR",
+                "total": 100.0
+              },
+              "refundStatus": "PENDING",
+              "refundDate": "2026-03-19T09:00:00Z",
+              "paymentRefund": {
+                "amount": 100.0,
+                "currency": "EUR",
+                "refundMethod": "CREDIT_CARD"
+              },
+              "refunds": [
+                {
+                  "ticketNumber": "1234567890",
+                  "status": "PENDING"
+                }
+              ],
+              "submittedAt": "2026-03-19T09:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": 38197,
+                "title": "Resource not found",
+                "detail": "No such refund."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_refunds",
+      "goal": "Queue/history of refunds with derived REFUND_DECISION deadlines.",
+      "behavior": "Returns a paginated list of refunds filtered by orderId/status/date range, each with decisionDueAt. No mutation.",
+      "parameters": [
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "Filter by order id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING, ACCEPTED, REFUNDED, REJECTED, CANCELLED, or EXPIRED.",
+          "default": null
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Submitted-after ISO datetime.",
+          "default": null
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Submitted-before ISO datetime.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size (default 10).",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "RGI0ZZ33VV9S",
+                "type": "refund-response",
+                "orderId": "R1GZNCTZKV5X",
+                "refundAmount": {
+                  "currency": "EUR",
+                  "total": 100.0
+                },
+                "refundStatus": "PENDING",
+                "submittedAt": "2026-03-19T09:00:00Z",
+                "decisionDueAt": "2026-03-21T09:00:00Z"
+              }
+            ],
+            "meta": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The derived obligation inventory recomputed against DeskProfile.simulated_today and the holiday/downtime calendar — used to prioritise the desk's work.",
+      "behavior": "Recomputes all OPEN/OVERDUE deadlines across offers, orders, tickets, and refunds against the current simulated_today, optionally filtered by kind/subject and horizon. Returns the deadlines with kind/subject/obligation/basis_at/due_at/minutes_remaining/status/consequence. No mutation.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "OFFER_EXPIRY, PENDING_PAYMENT, TICKET_COLLECT, REFUND_CUTOFF, ANCILLARY_CUTOFF, or REFUND_DECISION.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by subject id.",
+          "default": null
+        },
+        {
+          "name": "horizon_minutes",
+          "type": "integer",
+          "description": "Only deadlines due within this many minutes (optional).",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Whether to include overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "deadline_id": "DL1",
+                "kind": "PENDING_PAYMENT",
+                "subject_type": "order",
+                "subject_id": "R1GZNCTZKV5X",
+                "obligation": "Pay pending order before the carrier releases seats",
+                "basis_at": "2026-03-19T08:31:00Z",
+                "due_at": "2026-03-19T13:31:00Z",
+                "minutes_remaining": 290,
+                "status": "OPEN",
+                "consequence": "Carrier releases reserved seats"
+              }
+            ],
+            "meta": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit one order or the whole desk for expired offers booked, unpaid PENDING orders past due, uncollected station tickets, refunds past the departure cutoff, and reconcile order vs ticket state.",
+      "behavior": "Runs the compliance audit against the given order (or all orders when no orderId) and returns a list of compliance findings: each finding references a deadline kind, subject, severity (VIOLATION/WARNING/OK), and detail. Standard findings include: booking an expired offer, PENDING past due, CONFIRMED order with zero tickets, STATION_COLLECTION uncollected by departure, and refund after departure. No mutation.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Audit as-of datetime (optional), defaults to simulated_today.",
+          "default": null
+        },
+        {
+          "name": "horizon_minutes",
+          "type": "integer",
+          "description": "Look-ahead horizon in minutes (optional).",
+          "default": null
+        },
+        {
+          "name": "orderId",
+          "type": "string",
+          "description": "Audit a single order (optional; all when omitted).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "orderId": "R1GZNCTZKV5X",
+                "status": "VIOLATION",
+                "deadlineKind": "OFFER_EXPIRY",
+                "detail": "Offer NdlrJ4bI5Xut was already expired when booked."
+              }
+            ],
+            "meta": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

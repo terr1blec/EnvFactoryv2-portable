@@ -1,0 +1,4425 @@
+{
+  "name": "PharmacyBenefitAdjudicationDesk",
+  "description": "A pharmacy benefit manager's real-time point-of-sale claim adjudication, benefit-accumulator, drug prior-authorization and Part D reporting desk. It owns the plan/benefit-design/formulary/member-accumulator reference layer, the pharmacy and prescriber registries, the NCPDP D.0 claim state machine, the prior-authorization and Part D coverage-determination/appeal ledgers, and the PDE submission and pharmacy price-concession/remittance ledgers that hang off every paid Part D claim. All clocks derive from the desk's single current_time.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Singleton desk configuration that every dated derivation and routing decision reads first.",
+      "visibility": "direct",
+      "lifecycle": "Created with the desk and returned by get_desk_profile; read-only configuration consumed by every other tool (BIN/PCN routing, extension policy, reversal window, holiday calendar, PDE/Part D contract identity).",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Desk identity, default 'PBM-DESK-001'."
+        },
+        {
+          "name": "processor_name",
+          "type": "string",
+          "description": "PBM legal/operating name."
+        },
+        {
+          "name": "bin",
+          "type": "string",
+          "description": "6-char issuer BIN the desk answers to (101-A1)."
+        },
+        {
+          "name": "processor_control_numbers",
+          "type": "list[string]",
+          "description": "Accepted PCNs (104-A4); any other value refuses as unknown_pcn."
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "list[string]",
+          "description": "Federal holiday dates used as the business-day base for desk-side operational notices."
+        },
+        {
+          "name": "default_plan_year",
+          "type": "integer",
+          "description": "Plan year applied when a transaction identifies none."
+        },
+        {
+          "name": "part_d_contracts",
+          "type": "list[dict]",
+          "description": "CMS Part D contract_id / pbp_code / plan_year combinations the desk reports under."
+        },
+        {
+          "name": "pharmacy_help_desk_number",
+          "type": "string",
+          "description": "Contact number surfaced in reject messages."
+        },
+        {
+          "name": "edit_stack_version",
+          "type": "string",
+          "description": "Version of the ordered adjudication edit sequence."
+        },
+        {
+          "name": "coverage_determination_extension_policy",
+          "type": "dict",
+          "description": "{standard_days: 14, expedited_hours: 72} caps on decision-clock extensions."
+        },
+        {
+          "name": "reversal_window_days",
+          "type": "integer",
+          "description": "Calendar-day window after adjudication in which a paid claim may be reversed; default 60."
+        }
+      ]
+    },
+    {
+      "name": "Plan",
+      "role": "Benefit plan (BIN/PCN + group routing identity) whose type selects the clock set and benefit model.",
+      "visibility": "direct",
+      "lifecycle": "Read through list_plans/get_plan; referenced by members, claims, prior authorizations, coverage determinations, PDEs and reconciliations; its status and pde_reporting_enabled gate adjudication and PDE generation.",
+      "fields": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Primary key, e.g. 'PLN-MEDD-0001'."
+        },
+        {
+          "name": "plan_name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "commercial | medicare_part_d | medicaid_ffs | exchange | egwp; determines which statutory clocks apply."
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Group the member's card carries (301-C1)."
+        },
+        {
+          "name": "bin",
+          "type": "string",
+          "description": "6-char routing BIN (101-A1)."
+        },
+        {
+          "name": "pcn",
+          "type": "string",
+          "description": "Processor control number (104-A4)."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Benefit year (2024-2026)."
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "CMS contract, Part D only."
+        },
+        {
+          "name": "pbp_code",
+          "type": "string",
+          "description": "CMS plan benefit package code, Part D only."
+        },
+        {
+          "name": "benefit_design_id",
+          "type": "string",
+          "description": "FK to the active benefit design used to price claims."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Plan availability start; a service date before it cannot pay."
+        },
+        {
+          "name": "termination_date",
+          "type": "string",
+          "description": "Plan availability end; a service date after it cannot pay."
+        },
+        {
+          "name": "retail_days_supply_limit",
+          "type": "integer",
+          "description": "POS retail day-supply cap (405-D5), default 30."
+        },
+        {
+          "name": "mail_order_days_supply_limit",
+          "type": "integer",
+          "description": "Mail/specialty day-supply cap, default 90."
+        },
+        {
+          "name": "refill_too_soon_percent",
+          "type": "number",
+          "description": "Percent of prior days supply that must elapse, default 80.0; drives the next-eligible-fill date."
+        },
+        {
+          "name": "duplicate_edit_same_day_only",
+          "type": "boolean",
+          "description": "Scope of duplicate detection."
+        },
+        {
+          "name": "other_insurance_required",
+          "type": "boolean",
+          "description": "Whether a COB segment must accompany a claim; default true on Part D."
+        },
+        {
+          "name": "pde_reporting_enabled",
+          "type": "boolean",
+          "description": "Whether each paid claim must become a pde_record; default true on Part D."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | terminated; a terminated plan cannot pay."
+        }
+      ]
+    },
+    {
+      "name": "BenefitDesign",
+      "role": "The cost-share mathematics (deductible, TrOOP threshold, phase rules, tier rules, LICS overrides) that prices a claim.",
+      "visibility": "direct",
+      "lifecycle": "Returned nested in get_plan(include_benefit_design=true); consumed by adjudicate_claim pricing/cost-share steps and by decide_prior_authorization for approval windows.",
+      "fields": [
+        {
+          "name": "benefit_design_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Owning plan."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Benefit year."
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "defined_standard_partd_2025 | defined_standard_partd_2026 | commercial_deductible_copay | medicaid_no_cost_share."
+        },
+        {
+          "name": "deductible_amount",
+          "type": "number",
+          "description": "Annual deductible; 2025 Part D 590.00, 2026 615.00."
+        },
+        {
+          "name": "out_of_pocket_threshold",
+          "type": "number",
+          "description": "TrOOP cap that ends member cost sharing; 2025 2000.00, 2026 2100.00."
+        },
+        {
+          "name": "catastrophic_member_cost_share",
+          "type": "number",
+          "description": "Post-cap member cost share, 0.00 under the redesign."
+        },
+        {
+          "name": "brand_manufacturer_discount_percent",
+          "type": "number",
+          "description": "Manufacturer discount in initial_coverage for Part D brands, counts toward the OOP threshold."
+        },
+        {
+          "name": "phase_rules",
+          "type": "list[dict]",
+          "description": "Ordered coverage_phase_rule entries (phase, sequence, enters_when_out_of_pocket_reaches, applies_to_tiers, member_cost_share_override)."
+        },
+        {
+          "name": "tier_rules",
+          "type": "list[dict]",
+          "description": "tier_rule entries (tier, member_cost_type, cost_share_by_phase, deductible_applies, days_supply_limit, quantity_limit_required)."
+        },
+        {
+          "name": "prior_authorization_required_tiers",
+          "type": "list[integer]",
+          "description": "Tiers where PA is mandatory, default [4,5]."
+        },
+        {
+          "name": "step_therapy_required",
+          "type": "boolean",
+          "description": "Whether step therapy applies to non-preferred tiers."
+        },
+        {
+          "name": "lics_cost_sharing",
+          "type": "list[dict]",
+          "description": "LICS 1-4 cost-sharing overrides (42 CFR 423.780)."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Design start."
+        },
+        {
+          "name": "termination_date",
+          "type": "string",
+          "description": "Design end."
+        }
+      ]
+    },
+    {
+      "name": "FormularyEntry",
+      "role": "Drug-level coverage and edit profile for one NDC on one benefit design.",
+      "visibility": "direct",
+      "lifecycle": "Found through search_drugs; consumed by adjudicate_claim coverage/quantity/PA/step-therapy edits and by prior-authorization decisions; its effective/termination dates gate payment at date_of_service.",
+      "fields": [
+        {
+          "name": "formulary_entry_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "benefit_design_id",
+          "type": "string",
+          "description": "FK to the design this entry belongs to."
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "11-digit product/service ID (407-D7)."
+        },
+        {
+          "name": "ndc_10",
+          "type": "string",
+          "description": "Convenience 10-digit NDC."
+        },
+        {
+          "name": "labeler",
+          "type": "string",
+          "description": "Manufacturer labeler name."
+        },
+        {
+          "name": "drug_name",
+          "type": "string",
+          "description": "Dispensed display name."
+        },
+        {
+          "name": "generic_name",
+          "type": "string",
+          "description": "Generic name."
+        },
+        {
+          "name": "brand_name",
+          "type": "string",
+          "description": "Brand name, if any."
+        },
+        {
+          "name": "is_brand",
+          "type": "boolean",
+          "description": "Drives MAC and DAW pricing treatment and manufacturer discount accrual."
+        },
+        {
+          "name": "tier",
+          "type": "integer",
+          "description": "Formulary tier 1-5; resolves the tier_rule used for cost share."
+        },
+        {
+          "name": "drug_type",
+          "type": "string",
+          "description": "generic | brand | specialty | biosimilar | vaccine."
+        },
+        {
+          "name": "protected_class",
+          "type": "string",
+          "description": "USP protected class or null; protected drugs cannot be excluded."
+        },
+        {
+          "name": "prior_authorization_required",
+          "type": "boolean",
+          "description": "Gates reject 75."
+        },
+        {
+          "name": "step_therapy_required",
+          "type": "boolean",
+          "description": "Whether step therapy must be satisfied."
+        },
+        {
+          "name": "step_therapy_alternatives",
+          "type": "list[string]",
+          "description": "NDCs that must be tried first."
+        },
+        {
+          "name": "quantity_limit",
+          "type": "number",
+          "description": "Quantity edit ceiling."
+        },
+        {
+          "name": "quantity_limit_unit",
+          "type": "string",
+          "description": "EA | ML | GM."
+        },
+        {
+          "name": "quantity_limit_per_days",
+          "type": "integer",
+          "description": "Days over which the quantity limit applies."
+        },
+        {
+          "name": "days_supply_limit",
+          "type": "integer",
+          "description": "Per-fill day-supply cap."
+        },
+        {
+          "name": "specialty_pharmacy_required",
+          "type": "boolean",
+          "description": "Specialty network gate."
+        },
+        {
+          "name": "maintenance_drug",
+          "type": "boolean",
+          "description": "90-day/mail eligibility."
+        },
+        {
+          "name": "controlled_schedule",
+          "type": "string",
+          "description": "II-V or null; requires a controlled-substance-authorized prescriber."
+        },
+        {
+          "name": "coverage_status",
+          "type": "string",
+          "description": "covered | non_formulary | excluded | part_d_excluded; gates reject 70."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Coverage start at date_of_service."
+        },
+        {
+          "name": "termination_date",
+          "type": "string",
+          "description": "Coverage end at date_of_service."
+        }
+      ]
+    },
+    {
+      "name": "Member",
+      "role": "Benefit-eligible person (cardholder + person code) whose coverage window, LICS level, COB and hospice/nursing state gate payment.",
+      "visibility": "direct",
+      "lifecycle": "Found through search_members and read with get_member; referenced by claims, prior authorizations and coverage determinations; coverage dates and status are evaluated only at adjudication.",
+      "fields": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Cardholder ID (312-CC), ≤20 chars."
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index (313-CD), default '01'."
+        },
+        {
+          "name": "relationship_code",
+          "type": "string",
+          "description": "1 cardholder | 2 spouse | 3 child | 4 other (306-C6)."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "DOB, transmitted CCYYMMDD."
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "M | F | U."
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Group routing value."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Coverage plan."
+        },
+        {
+          "name": "bin",
+          "type": "string",
+          "description": "Card BIN."
+        },
+        {
+          "name": "pcn",
+          "type": "string",
+          "description": "Card PCN."
+        },
+        {
+          "name": "coverage_effective_date",
+          "type": "string",
+          "description": "Eligibility start; earlier service dates reject 65."
+        },
+        {
+          "name": "coverage_termination_date",
+          "type": "string",
+          "description": "Eligibility end; later service dates reject 65."
+        },
+        {
+          "name": "lics_level",
+          "type": "string",
+          "description": "1-4 or null; overrides cost sharing."
+        },
+        {
+          "name": "dual_eligible",
+          "type": "boolean",
+          "description": "Medicare/Medicaid dual status."
+        },
+        {
+          "name": "hospice",
+          "type": "boolean",
+          "description": "Benefit-exclusion gate."
+        },
+        {
+          "name": "nursing_facility_resident",
+          "type": "boolean",
+          "description": "Benefit-exclusion gate."
+        },
+        {
+          "name": "medicare_beneficiary_id",
+          "type": "string",
+          "description": "11-char MBI."
+        },
+        {
+          "name": "other_insurance",
+          "type": "list[dict]",
+          "description": "COB records: payer_id, payer_name, payer_sequence, coverage_type, effective_date, termination_date, cob_required."
+        },
+        {
+          "name": "mail_order_eligible",
+          "type": "boolean",
+          "description": "Mail channel eligibility."
+        },
+        {
+          "name": "maintenance_90_day_eligible",
+          "type": "boolean",
+          "description": "90-day supply eligibility."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Residence state."
+        },
+        {
+          "name": "zip",
+          "type": "string",
+          "description": "Residence ZIP."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | terminated | suspended; non-active rejects 07/56."
+        }
+      ]
+    },
+    {
+      "name": "MemberAccumulator",
+      "role": "Per member/person/plan-year benefit position (deductible, TrOOP, phase, fill history) that determines the price of the next claim.",
+      "visibility": "direct",
+      "lifecycle": "Created per plan year; returned in get_member and in every adjudication response; mutated only by adjudicate_claim on payment and restored to the pre-claim snapshot by reverse_claim.",
+      "fields": [
+        {
+          "name": "accumulator_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Key part."
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Key part."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Key part."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Key part; a new row is created on 1 January of the plan year."
+        },
+        {
+          "name": "current_phase",
+          "type": "string",
+          "description": "deductible | initial_coverage | coverage_gap | catastrophic; advanced by payment."
+        },
+        {
+          "name": "deductible_applied",
+          "type": "number",
+          "description": "Deductible dollars satisfied year-to-date."
+        },
+        {
+          "name": "deductible_remaining",
+          "type": "number",
+          "description": "deductible_amount minus deductible_applied."
+        },
+        {
+          "name": "troop_applied",
+          "type": "number",
+          "description": "True out-of-pocket (member cost share + applicable manufacturer discount)."
+        },
+        {
+          "name": "out_of_pocket_threshold",
+          "type": "number",
+          "description": "Cap in effect for the plan year."
+        },
+        {
+          "name": "out_of_pocket_remaining",
+          "type": "number",
+          "description": "threshold minus troop_applied."
+        },
+        {
+          "name": "catastrophic_effective_date",
+          "type": "string",
+          "description": "Date the cap was reached, or null."
+        },
+        {
+          "name": "total_drug_cost_ytd",
+          "type": "number",
+          "description": "Total drug cost year-to-date."
+        },
+        {
+          "name": "plan_paid_ytd",
+          "type": "number",
+          "description": "Plan-paid dollars year-to-date."
+        },
+        {
+          "name": "lics_level_in_effect",
+          "type": "string",
+          "description": "LICS level applied, or null."
+        },
+        {
+          "name": "last_fill_history",
+          "type": "list[dict]",
+          "description": "prescription_reference_number, pharmacy_id, last_fill_date, last_days_supply, last_quantity, fill_number, last_ndc_11; powers refill-too-soon and duplicate edits."
+        },
+        {
+          "name": "last_claim_date",
+          "type": "string",
+          "description": "Date of the most recent paid claim."
+        },
+        {
+          "name": "pde_reported_through",
+          "type": "string",
+          "description": "PDE coverage watermark; reset on 1 January."
+        }
+      ]
+    },
+    {
+      "name": "Pharmacy",
+      "role": "Network counterparty whose contract terms, cost basis and credentialing determine whether and how a claim pays.",
+      "visibility": "direct",
+      "lifecycle": "Read through get_pharmacy; referenced by claims, remittances and reconciliations; network status, contract window, credentialing expiry and 340B flag are evaluated at date_of_service inside adjudicate_claim.",
+      "fields": [
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "7-char NCPDP provider ID."
+        },
+        {
+          "name": "npi",
+          "type": "string",
+          "description": "10-digit NPI."
+        },
+        {
+          "name": "service_provider_id_qualifier",
+          "type": "string",
+          "description": "202-B2, default '01' (NPI)."
+        },
+        {
+          "name": "store_name",
+          "type": "string",
+          "description": "Store display name."
+        },
+        {
+          "name": "chain_name",
+          "type": "string",
+          "description": "Chain name."
+        },
+        {
+          "name": "chain_code",
+          "type": "string",
+          "description": "Chain code."
+        },
+        {
+          "name": "pharmacy_type",
+          "type": "string",
+          "description": "retail | chain | mail | specialty | long_term_care | home_infusion | indian_health_service | federal; gates specialty/mail edits."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Street address."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State."
+        },
+        {
+          "name": "zip",
+          "type": "string",
+          "description": "ZIP."
+        },
+        {
+          "name": "network_status",
+          "type": "string",
+          "description": "in_network | out_of_network | terminated; non-network rejects 40 unless a 423.124 circumstance is recorded."
+        },
+        {
+          "name": "contract_effective_date",
+          "type": "string",
+          "description": "Contract start; earlier service dates cannot pay."
+        },
+        {
+          "name": "contract_termination_date",
+          "type": "string",
+          "description": "Contract end; later service dates cannot pay."
+        },
+        {
+          "name": "cost_basis_type",
+          "type": "string",
+          "description": "awp_discount | nadac | wac_acquisition | mac; drives 423-DN."
+        },
+        {
+          "name": "cost_basis_percent",
+          "type": "number",
+          "description": "Discount from the basis, e.g. 15.0 (AWP minus 15%)."
+        },
+        {
+          "name": "dispensing_fee",
+          "type": "number",
+          "description": "Standard contracted dispensing fee."
+        },
+        {
+          "name": "generic_dispensing_fee",
+          "type": "number",
+          "description": "Generic dispensing fee."
+        },
+        {
+          "name": "specialty_dispensing_fee",
+          "type": "number",
+          "description": "Specialty dispensing fee."
+        },
+        {
+          "name": "ninety_day_dispensing_fee",
+          "type": "number",
+          "description": "90-day dispensing fee."
+        },
+        {
+          "name": "usual_and_customary_pricing",
+          "type": "boolean",
+          "description": "Whether payment is capped by submitted U&C (426-DQ)."
+        },
+        {
+          "name": "specialty_accredited",
+          "type": "boolean",
+          "description": "URAC/ACHC specialty accreditation."
+        },
+        {
+          "name": "contract_340b",
+          "type": "boolean",
+          "description": "340B contract pharmacy flag."
+        },
+        {
+          "name": "credentialing_expires_on",
+          "type": "string",
+          "description": "Credentialing expiry; a service date after it cannot pay."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | suspended | terminated."
+        }
+      ]
+    },
+    {
+      "name": "Prescriber",
+      "role": "Ordering counterparty validated inside adjudication and referenced by prior authorizations and coverage determinations.",
+      "visibility": "indirect",
+      "lifecycle": "No direct read tool; resolved by prescriber_id/qualifier during adjudicate_claim (status active, controlled-substance authority) and referenced by prior_authorization and coverage_determination records.",
+      "fields": [
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "NPI or DEA value (411-DB)."
+        },
+        {
+          "name": "prescriber_id_qualifier",
+          "type": "string",
+          "description": "01 NPI | 08 DEA | 12 state license (466-EZ)."
+        },
+        {
+          "name": "npi",
+          "type": "string",
+          "description": "NPI when present."
+        },
+        {
+          "name": "dea_number",
+          "type": "string",
+          "description": "DEA number when present."
+        },
+        {
+          "name": "state_license_number",
+          "type": "string",
+          "description": "State license when present."
+        },
+        {
+          "name": "license_state",
+          "type": "string",
+          "description": "State of licensure."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name."
+        },
+        {
+          "name": "credential",
+          "type": "string",
+          "description": "e.g. MD, NP."
+        },
+        {
+          "name": "specialty",
+          "type": "string",
+          "description": "Practice specialty."
+        },
+        {
+          "name": "practice_name",
+          "type": "string",
+          "description": "Practice name."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Street address."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State."
+        },
+        {
+          "name": "zip",
+          "type": "string",
+          "description": "ZIP."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone."
+        },
+        {
+          "name": "in_network",
+          "type": "boolean",
+          "description": "Network participation."
+        },
+        {
+          "name": "controlled_substance_authorized",
+          "type": "boolean",
+          "description": "Required for schedule II-V claims."
+        },
+        {
+          "name": "epcs_enabled",
+          "type": "boolean",
+          "description": "Electronic prescribing enabled."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | inactive; inactive prescriber rejects."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "role": "Central NCPDP D.0 transaction state machine: submitted segments on the request side, adjudication response, accumulator snapshot, PDE and reversal linkage on the response side.",
+      "visibility": "direct",
+      "lifecycle": "receive_pharmacy_claim creates `received`; adjudicate_claim moves it to paid/rejected/duplicate (112-AN P/R/D); cancel_claim voids a `received` claim; resubmit_corrected_claim supersedes a `rejected` claim with a new linked B1; reverse_claim moves a `paid` claim to `reversed` with a B2 record.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Primary key, e.g. 'CLM-2025-0004821'."
+        },
+        {
+          "name": "transaction_code",
+          "type": "string",
+          "description": "B1 billing | B2 reversal | E1 eligibility | N1/N2 information reporting | P1/P2/P3/P4 PA transactions."
+        },
+        {
+          "name": "version_release",
+          "type": "string",
+          "description": "Always 'D0'."
+        },
+        {
+          "name": "transaction_count",
+          "type": "integer",
+          "description": "Count of transactions in the transmission."
+        },
+        {
+          "name": "bin",
+          "type": "string",
+          "description": "Submitted BIN (101-A1)."
+        },
+        {
+          "name": "pcn",
+          "type": "string",
+          "description": "Submitted PCN (104-A4)."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Cardholder ID (312-CC)."
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index (313-CD)."
+        },
+        {
+          "name": "relationship_code",
+          "type": "string",
+          "description": "306-C6."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "DOB (401-D1 family)."
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Group (301-C1)."
+        },
+        {
+          "name": "service_provider_id",
+          "type": "string",
+          "description": "201-B1 pharmacy identifier."
+        },
+        {
+          "name": "service_provider_id_qualifier",
+          "type": "string",
+          "description": "202-B2."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Resolved pharmacy."
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "411-DB."
+        },
+        {
+          "name": "prescriber_id_qualifier",
+          "type": "string",
+          "description": "466-EZ."
+        },
+        {
+          "name": "date_of_service",
+          "type": "string",
+          "description": "401-D1, CCYYMMDD."
+        },
+        {
+          "name": "date_prescription_written",
+          "type": "string",
+          "description": "414-DE."
+        },
+        {
+          "name": "prescription_reference_number",
+          "type": "string",
+          "description": "402-D2; keys refill and duplicate edits."
+        },
+        {
+          "name": "fill_number",
+          "type": "integer",
+          "description": "403-D3."
+        },
+        {
+          "name": "product_service_id",
+          "type": "string",
+          "description": "407-D7 NDC-11."
+        },
+        {
+          "name": "product_service_id_qualifier",
+          "type": "string",
+          "description": "436-E1, '03'."
+        },
+        {
+          "name": "quantity_dispensed",
+          "type": "number",
+          "description": "442-E7."
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "405-D5."
+        },
+        {
+          "name": "quantity_prescribed",
+          "type": "number",
+          "description": "460-ET."
+        },
+        {
+          "name": "compound_code",
+          "type": "string",
+          "description": "406-D6."
+        },
+        {
+          "name": "dispense_as_written",
+          "type": "integer",
+          "description": "408-D8 DAW 0-9."
+        },
+        {
+          "name": "prescription_origin_code",
+          "type": "string",
+          "description": "419-DJ 0-5."
+        },
+        {
+          "name": "submission_clarification_codes",
+          "type": "list[string]",
+          "description": "420-DK, up to 4; may authorize refill/quantity exceptions."
+        },
+        {
+          "name": "ingredient_cost_submitted",
+          "type": "string",
+          "description": "409-D9 wire amount, two implied decimals."
+        },
+        {
+          "name": "dispensing_fee_submitted",
+          "type": "string",
+          "description": "412-DC wire amount."
+        },
+        {
+          "name": "usual_and_customary_charge_submitted",
+          "type": "string",
+          "description": "426-DQ wire amount; caps total paid."
+        },
+        {
+          "name": "gross_amount_due_submitted",
+          "type": "string",
+          "description": "430-DU wire amount."
+        },
+        {
+          "name": "patient_paid_amount_submitted",
+          "type": "string",
+          "description": "433-DX wire amount."
+        },
+        {
+          "name": "other_payers",
+          "type": "list[dict]",
+          "description": "COB segments: other_payer_id, qualifier, benefit_type, amount_paid."
+        },
+        {
+          "name": "dur_pss",
+          "type": "list[dict]",
+          "description": "Up to 3 conflicts: reason_for_service_code (439-E4), professional_service_code (440-E5), result_of_service_code (441-E6)."
+        },
+        {
+          "name": "authorization_number_submitted",
+          "type": "string",
+          "description": "503-F3 quoted on the claim."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timestamp the transaction was accepted."
+        },
+        {
+          "name": "adjudicated_at",
+          "type": "string",
+          "description": "Timestamp of adjudication; the basis date for PDE due dates and the reversal window."
+        },
+        {
+          "name": "adjudication_status",
+          "type": "string",
+          "description": "received | paid | rejected | duplicate | captured | approved | reversed | cancelled."
+        },
+        {
+          "name": "transaction_response_status",
+          "type": "string",
+          "description": "112-AN: P | R | D | A | C."
+        },
+        {
+          "name": "reject_count",
+          "type": "string",
+          "description": "510-FA."
+        },
+        {
+          "name": "reject_codes",
+          "type": "list[dict]",
+          "description": "511-FB…514-FE with descriptions; set by the first blocking edit group."
+        },
+        {
+          "name": "pricing_response",
+          "type": "dict",
+          "description": "418-DJ ingredient cost paid, 420-DK dispensing fee paid, 521-FL incentive, 426-DQ U&C, 430-DU gross due, 505-F5 patient pay, 509-F9 total paid, 517-FH deductible applied, 518-FI copay, 519-FJ benefit maximum applied, 520-FK amount exceeding maximum, 423-DN basis of cost."
+        },
+        {
+          "name": "coverage_phase_applied",
+          "type": "string",
+          "description": "Phase used for the cost share on this claim."
+        },
+        {
+          "name": "member_accumulator_after",
+          "type": "dict",
+          "description": "Accumulator snapshot after payment (phase, deductible, TrOOP, remaining, YTD totals)."
+        },
+        {
+          "name": "additional_message_information",
+          "type": "list[dict]",
+          "description": "504-F4 / 526-FQ message pairs surfaced to the pharmacy."
+        },
+        {
+          "name": "authorization_number_returned",
+          "type": "string",
+          "description": "503-F3 returned by the desk."
+        },
+        {
+          "name": "reversal",
+          "type": "dict",
+          "description": "reversal_id, original_claim_id, reversal_date, reversal_reason, status when transaction_code = B2."
+        },
+        {
+          "name": "original_claim_id",
+          "type": "string",
+          "description": "Set on a B2 reversal."
+        },
+        {
+          "name": "resubmission_of_claim_id",
+          "type": "string",
+          "description": "Set on a corrected B1."
+        },
+        {
+          "name": "resolution_of_reject_code",
+          "type": "string",
+          "description": "Reject code this resubmission resolves."
+        },
+        {
+          "name": "pde",
+          "type": "dict",
+          "description": "pde_id, submitted_at, cms_status, due_date, adjustment_of_pde_id."
+        }
+      ]
+    },
+    {
+      "name": "PriorAuthorization",
+      "role": "Drug prior-authorization / step-therapy / quantity-limit / formulary-exception ledger whose approvals mint the 503-F3 authorization number that later claims cite.",
+      "visibility": "direct",
+      "lifecycle": "submit_prior_authorization creates `submitted` or `pended`; decide_prior_authorization moves it to `approved` (authorization number + window + fills) or `denied` (notice obligation + appeal path); it becomes `expired` when the clock passes expiration_date, or `cancelled`; approvals are consumed fill-by-fill by paying claims.",
+      "fields": [
+        {
+          "name": "pa_id",
+          "type": "string",
+          "description": "Primary key, e.g. 'PA-2025-000912'."
+        },
+        {
+          "name": "authorization_number",
+          "type": "string",
+          "description": "503-F3 value issued on approval, e.g. 'A0009123456'."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Requesting member."
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan whose clock set applies."
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "Drug requested."
+        },
+        {
+          "name": "pa_type",
+          "type": "string",
+          "description": "prior_authorization | step_therapy | quantity_limit | formulary_exception | tiering_exception | non_formulary."
+        },
+        {
+          "name": "request_source",
+          "type": "string",
+          "description": "prescriber | pharmacy | member."
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Requesting prescriber."
+        },
+        {
+          "name": "prescriber_id_qualifier",
+          "type": "string",
+          "description": "Qualifier of the prescriber ID."
+        },
+        {
+          "name": "request_date",
+          "type": "string",
+          "description": "Basis date for the decision clock."
+        },
+        {
+          "name": "requested_quantity",
+          "type": "number",
+          "description": "Quantity asked for."
+        },
+        {
+          "name": "requested_days_supply",
+          "type": "integer",
+          "description": "Days supply asked for."
+        },
+        {
+          "name": "requested_fills",
+          "type": "integer",
+          "description": "Fills asked for."
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "Part D expedited handling (72 hours)."
+        },
+        {
+          "name": "step_therapy_tried",
+          "type": "list[string]",
+          "description": "Alternatives already tried."
+        },
+        {
+          "name": "diagnosis_codes",
+          "type": "list[string]",
+          "description": "Supporting diagnoses."
+        },
+        {
+          "name": "clinical_information",
+          "type": "string",
+          "description": "Free-text clinical justification."
+        },
+        {
+          "name": "supporting_documentation_received",
+          "type": "boolean",
+          "description": "False pends the request while the clock runs."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "submitted | pended | approved | denied | expired | cancelled."
+        },
+        {
+          "name": "criteria_met",
+          "type": "list[string]",
+          "description": "Criteria satisfied at decision."
+        },
+        {
+          "name": "approved_quantity",
+          "type": "number",
+          "description": "Authorized quantity."
+        },
+        {
+          "name": "approved_days_supply",
+          "type": "integer",
+          "description": "Authorized days supply."
+        },
+        {
+          "name": "approved_fills",
+          "type": "integer",
+          "description": "Authorized fill count."
+        },
+        {
+          "name": "fills_used",
+          "type": "integer",
+          "description": "Fills consumed by paid claims; gating value."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Authorization start."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Authorization end (default 180 days); a claim after it rejects 75."
+        },
+        {
+          "name": "decision_due_date",
+          "type": "string",
+          "description": "Decision deadline inherited from the plan clock set."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "Date decided."
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "Reviewer identity."
+        },
+        {
+          "name": "denial_reason_code",
+          "type": "string",
+          "description": "Reference-data denial reason."
+        },
+        {
+          "name": "denial_notice_sent_date",
+          "type": "string",
+          "description": "Notice obligation on denial."
+        },
+        {
+          "name": "appeal",
+          "type": "dict",
+          "description": "{level, coverage_determination_id} linkage into the Part D appeal ledger."
+        }
+      ]
+    },
+    {
+      "name": "CoverageDetermination",
+      "role": "Part D formal coverage-determination / exception / redetermination / reconsideration / grievance ledger with statutory decision clocks.",
+      "visibility": "direct",
+      "lifecycle": "submit_coverage_determination creates a level 1-3 request in `received`; record_coverage_determination_decision moves it to approved/denied/partially_approved (with notice); request_redetermination opens a level-2 record linked to the prior level; records close and can be withdrawn or dismissed.",
+      "fields": [
+        {
+          "name": "coverage_determination_id",
+          "type": "string",
+          "description": "Primary key, e.g. 'CD-2025-00077'."
+        },
+        {
+          "name": "request_type",
+          "type": "string",
+          "description": "coverage_determination | exception | formulary_exception | tiering_exception | redetermination | reconsideration | grievance."
+        },
+        {
+          "name": "level",
+          "type": "integer",
+          "description": "1 plan | 2 plan redetermination | 3 IRE reconsideration."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Requesting member."
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan whose clocks apply."
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "CMS Part D contract."
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "Drug in dispute."
+        },
+        {
+          "name": "related_pa_id",
+          "type": "string",
+          "description": "Prior authorization this determination concerns."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Clock basis date."
+        },
+        {
+          "name": "received_via",
+          "type": "string",
+          "description": "oral | written | portal | fax."
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "Expedited request flag."
+        },
+        {
+          "name": "expedited_supported",
+          "type": "boolean",
+          "description": "Whether the expedited clock is honored."
+        },
+        {
+          "name": "prescriber_support_statement_received",
+          "type": "boolean",
+          "description": "Supporting statement status."
+        },
+        {
+          "name": "supporting_information",
+          "type": "string",
+          "description": "Narrative support."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received | pended | approved | denied | partially_approved | withdrawn | dismissed."
+        },
+        {
+          "name": "decision_due_date",
+          "type": "string",
+          "description": "7 calendar days standard / 72 hours expedited; 30 calendar days for grievance."
+        },
+        {
+          "name": "extension_used",
+          "type": "boolean",
+          "description": "Whether the decision clock was extended."
+        },
+        {
+          "name": "extension_due_date",
+          "type": "string",
+          "description": "Extended deadline, capped by desk_profile.coverage_determination_extension_policy."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "Date decided."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "Decision outcome text."
+        },
+        {
+          "name": "denial_reason",
+          "type": "string",
+          "description": "Denial reason code or text."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "Notice issued."
+        },
+        {
+          "name": "notice_sent_date",
+          "type": "string",
+          "description": "Notice dispatch date."
+        },
+        {
+          "name": "notice_delivery_method",
+          "type": "string",
+          "description": "Delivery channel."
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "Reviewer identity."
+        },
+        {
+          "name": "appealed_to_level",
+          "type": "integer",
+          "description": "Level this record was appealed to, if any."
+        },
+        {
+          "name": "closed_date",
+          "type": "string",
+          "description": "Date the record was closed."
+        }
+      ]
+    },
+    {
+      "name": "PdeRecord",
+      "role": "Per-claim Part D prescription drug event that must be submitted to CMS within 7 calendar days of adjudication.",
+      "visibility": "direct",
+      "lifecycle": "Created pending when a Part D claim pays; submit_pde_batch submits them and returns cms_status accepted/rejected with error text, flagging late ones against due_date; reversal of the claim flags or reverses the PDE.",
+      "fields": [
+        {
+          "name": "pde_id",
+          "type": "string",
+          "description": "Primary key, e.g. 'PDE-0004821'."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Source paid claim."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Member."
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index."
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "CMS contract reported under."
+        },
+        {
+          "name": "pbp_code",
+          "type": "string",
+          "description": "CMS PBP code."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Plan year."
+        },
+        {
+          "name": "pde_date",
+          "type": "string",
+          "description": "Date of service / PDE date."
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "Drug NDC."
+        },
+        {
+          "name": "quantity_dispensed",
+          "type": "number",
+          "description": "Quantity dispensed."
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "Days supply."
+        },
+        {
+          "name": "dispensing_status_code",
+          "type": "string",
+          "description": "00 full fill | P partial | O other."
+        },
+        {
+          "name": "drug_coverage_status_code",
+          "type": "string",
+          "description": "CMS coverage-status code."
+        },
+        {
+          "name": "ingredient_cost_paid",
+          "type": "number",
+          "description": "Ingredient cost paid."
+        },
+        {
+          "name": "dispensing_fee_paid",
+          "type": "number",
+          "description": "Dispensing fee paid."
+        },
+        {
+          "name": "total_amount_paid",
+          "type": "number",
+          "description": "Total paid by the plan."
+        },
+        {
+          "name": "patient_pay_amount",
+          "type": "number",
+          "description": "Member cost share."
+        },
+        {
+          "name": "low_income_cost_share_level",
+          "type": "string",
+          "description": "LICS level in effect."
+        },
+        {
+          "name": "manufacturer_discount_amount",
+          "type": "number",
+          "description": "Brand manufacturer discount accrued."
+        },
+        {
+          "name": "gross_drug_cost_above_oop_threshold",
+          "type": "boolean",
+          "description": "Whether the gross cost exceeded the OOP threshold."
+        },
+        {
+          "name": "troop_basis_reported",
+          "type": "number",
+          "description": "TrOOP basis reported to CMS."
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Prescriber."
+        },
+        {
+          "name": "prescriber_id_qualifier",
+          "type": "string",
+          "description": "Prescriber ID qualifier."
+        },
+        {
+          "name": "submission_date",
+          "type": "string",
+          "description": "Date submitted to CMS."
+        },
+        {
+          "name": "submission_batch_id",
+          "type": "string",
+          "description": "Batch this record was submitted in."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "adjudicated_at + 7 calendar days; basis of the late flag."
+        },
+        {
+          "name": "cms_status",
+          "type": "string",
+          "description": "pending | accepted | rejected."
+        },
+        {
+          "name": "cms_error_text",
+          "type": "string",
+          "description": "CMS rejection text."
+        },
+        {
+          "name": "reversal_of_pde_id",
+          "type": "string",
+          "description": "PDE this record reverses, if any."
+        },
+        {
+          "name": "reversed",
+          "type": "boolean",
+          "description": "Whether this PDE was reversed."
+        }
+      ]
+    },
+    {
+      "name": "PharmacyRemittance",
+      "role": "Periodic payment advice summing paid claims for one pharmacy, net of carried price concessions.",
+      "visibility": "direct",
+      "lifecycle": "generate_pharmacy_remittance creates a `draft` from paid claims in the period; record_pharmacy_payment settles it to `paid`, sets payment fields and links the related reconciliation.",
+      "fields": [
+        {
+          "name": "remittance_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Payee pharmacy."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Inclusive period start."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Inclusive period end."
+        },
+        {
+          "name": "claims_paid_count",
+          "type": "integer",
+          "description": "Count of paid claims included."
+        },
+        {
+          "name": "ingredient_cost_total",
+          "type": "number",
+          "description": "Ingredient cost total."
+        },
+        {
+          "name": "dispensing_fee_total",
+          "type": "number",
+          "description": "Dispensing fee total."
+        },
+        {
+          "name": "incentive_total",
+          "type": "number",
+          "description": "Generic incentive total (521-FL)."
+        },
+        {
+          "name": "gross_paid",
+          "type": "number",
+          "description": "Gross paid before concessions."
+        },
+        {
+          "name": "price_concession_reduction",
+          "type": "number",
+          "description": "Concession amount carried from run_price_concession_reconciliation.amount_due_to_plan."
+        },
+        {
+          "name": "net_paid",
+          "type": "number",
+          "description": "gross_paid minus price_concession_reduction."
+        },
+        {
+          "name": "claim_ids",
+          "type": "list[string]",
+          "description": "Sample of included claim ids."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "eft | check | ncpdp_batch."
+        },
+        {
+          "name": "payment_date",
+          "type": "string",
+          "description": "Settlement date."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Payment trace reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | approved | paid."
+        }
+      ]
+    },
+    {
+      "name": "PriceConcessionReconciliation",
+      "role": "Quarterly statement of point-of-sale versus retrospective pharmacy price concessions per pharmacy/plan.",
+      "visibility": "direct",
+      "lifecycle": "run_price_concession_reconciliation creates a `draft` for a (pharmacy, plan, quarter); it can be finalized once, and its amount_due_to_plan carries onto the next remittance.",
+      "fields": [
+        {
+          "name": "reconciliation_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Pharmacy reconciled."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan reconciled."
+        },
+        {
+          "name": "quarter",
+          "type": "string",
+          "description": "e.g. '2025-Q1'."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Quarter start."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Quarter end."
+        },
+        {
+          "name": "pos_concessions_reflected",
+          "type": "number",
+          "description": "Concessions already reflected in the negotiated POS price."
+        },
+        {
+          "name": "retrospective_concessions",
+          "type": "number",
+          "description": "Concessions still to recover."
+        },
+        {
+          "name": "total_concessions",
+          "type": "number",
+          "description": "Sum of POS and retrospective concessions."
+        },
+        {
+          "name": "claims_count",
+          "type": "integer",
+          "description": "Claims in scope."
+        },
+        {
+          "name": "total_ingredient_cost",
+          "type": "number",
+          "description": "Ingredient cost in scope."
+        },
+        {
+          "name": "total_dispensing_fee",
+          "type": "number",
+          "description": "Dispensing fees in scope."
+        },
+        {
+          "name": "amount_due_to_plan",
+          "type": "number",
+          "description": "Net owed to the plan; carried into the next remittance."
+        },
+        {
+          "name": "amount_due_to_pharmacy",
+          "type": "number",
+          "description": "Net owed to the pharmacy."
+        },
+        {
+          "name": "reconciliation_due_date",
+          "type": "string",
+          "description": "Quarter close + 30 calendar days."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | finalized | paid | disputed."
+        },
+        {
+          "name": "remittance_id",
+          "type": "string",
+          "description": "Remittance that settled this reconciliation."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only audit stream that every mutating tool writes and that get_claim surfaces as claim event history.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every state-changing tool (claim.received, claim.adjudicated, claim.reversed, pa.decided, pde.submitted, reconciliation.finalized, …) and read only through the event history embedded in read tools.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Dotted event name, e.g. 'claim.adjudicated'."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Entity type the event concerns."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Identifier of the subject record."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Timestamp derived from the desk clock."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Actor that caused the event."
+        },
+        {
+          "name": "payload",
+          "type": "dict",
+          "description": "Event-specific detail."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Return desk configuration so the operator knows BIN/PCN routing, Part D contracts, extension policy and reversal window before any dated derivation. Its `today` is computed from current_time and is the sole clock used by every other tool.",
+      "behavior": "Read-only. Returns the singleton desk profile with `today` derived from current_time, plus holiday_calendar, part_d_contracts, coverage_determination_extension_policy and reversal_window_days that later tools consume.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "PBM-DESK-001",
+            "processor_name": "NorthbridgeRx Pharmacy Benefit Services",
+            "bin": "610014",
+            "processor_control_numbers": [
+              "PBMADJ01",
+              "PBMADJ02",
+              "PBMMEDD"
+            ],
+            "today": "2025-03-10",
+            "default_plan_year": 2025,
+            "part_d_contracts": [
+              {
+                "contract_id": "S5601",
+                "pbp_code": "000",
+                "plan_year": 2025
+              }
+            ],
+            "pharmacy_help_desk_number": "1-800-555-0142",
+            "edit_stack_version": "EDITS-2025.02",
+            "reversal_window_days": 60,
+            "coverage_determination_extension_policy": {
+              "standard_days": 14,
+              "expedited_hours": 72
+            },
+            "holiday_calendar": [
+              "2025-01-01",
+              "2025-01-20",
+              "2025-02-17",
+              "2025-05-26",
+              "2025-06-19",
+              "2025-07-04",
+              "2025-09-01",
+              "2025-10-13",
+              "2025-11-11",
+              "2025-11-27",
+              "2025-12-25"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "server_error",
+              "code": "desk_unavailable",
+              "message": "Desk profile could not be read.",
+              "param": null,
+              "request_id": "req_8f21c0a4"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve any NCPDP/Part D enum (reject codes, DAW, DUR reason/professional/result codes, transaction codes, 112-AN statuses, basis-of-cost codes, qualifiers, tiers, phases, LICS, denial reasons, units, submission clarification codes) before authoring a receive/adjudicate/decide call.",
+      "behavior": "Read-only. With `table` returns that table's entries, optionally narrowed by `filter` (substring match on code or description); without `table` returns all shipped tables. Unknown table names refuse; no state changes.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name, e.g. 'reject_codes'; omit to return all tables.",
+          "default": null
+        },
+        {
+          "name": "filter",
+          "type": "string",
+          "description": "Substring matched against code or description.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "reject_codes",
+            "entries": [
+              {
+                "code": "79",
+                "description": "Refill Too Soon"
+              },
+              {
+                "code": "75",
+                "description": "Prior Authorization Required"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "unknown_table",
+              "message": "Reference table 'reject_codez' is not shipped by this desk.",
+              "param": "table",
+              "request_id": "req_8f21c0b1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_plans",
+      "goal": "Enumerate benefit plans so the operator can pick a plan_id/plan_type/plan_year before searching drugs, members or claims.",
+      "behavior": "Read-only, paginated. Filters on plan_type, plan_year, group_id and status; returns a plans array with a pagination envelope.",
+      "parameters": [
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "Filter by plan type.",
+          "default": null
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Filter by plan year.",
+          "default": null
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Filter by group.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | terminated.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plans": [
+              {
+                "plan_id": "PLN-MEDD-0001",
+                "plan_name": "NorthbridgeRx Standard PDP 2025",
+                "plan_type": "medicare_part_d",
+                "group_id": "GRP-4410",
+                "plan_year": 2025,
+                "contract_id": "S5601",
+                "pbp_code": "000",
+                "status": "active"
+              }
+            ],
+            "pagination": {
+              "total": 3,
+              "limit": 25,
+              "offset": 0,
+              "has_more": false,
+              "next_offset": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_filter",
+              "message": "plan_year must be between 2024 and 2026.",
+              "param": "plan_year",
+              "request_id": "req_8f21c0c7"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_plan",
+      "goal": "Return one plan and, by default, its benefit design so the operator knows the cost-share math (deductible, TrOOP threshold, phase rules, tier rules, LICS overrides) before adjudicating a claim or deciding an exception.",
+      "behavior": "Read-only. Requires plan_id; include_benefit_design=true nests the active benefit_design. Unknown plan_id refuses.",
+      "parameters": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan to fetch.",
+          "default": null
+        },
+        {
+          "name": "include_benefit_design",
+          "type": "boolean",
+          "description": "Nest the active benefit design.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_id": "PLN-MEDD-0001",
+            "plan_name": "NorthbridgeRx Standard PDP 2025",
+            "plan_type": "medicare_part_d",
+            "group_id": "GRP-4410",
+            "bin": "610014",
+            "pcn": "PBMMEDD",
+            "plan_year": 2025,
+            "contract_id": "S5601",
+            "pbp_code": "000",
+            "benefit_design_id": "BD-MEDD-2025",
+            "retail_days_supply_limit": 30,
+            "mail_order_days_supply_limit": 90,
+            "refill_too_soon_percent": 80.0,
+            "other_insurance_required": true,
+            "pde_reporting_enabled": true,
+            "status": "active",
+            "benefit_design": {
+              "model": "defined_standard_partd_2025",
+              "deductible_amount": 590.0,
+              "out_of_pocket_threshold": 2000.0,
+              "catastrophic_member_cost_share": 0.0,
+              "brand_manufacturer_discount_percent": 10.0,
+              "prior_authorization_required_tiers": [
+                4,
+                5
+              ],
+              "phase_rules": [
+                {
+                  "phase": "deductible",
+                  "sequence": 1,
+                  "enters_when_out_of_pocket_reaches": 0.0
+                },
+                {
+                  "phase": "initial_coverage",
+                  "sequence": 2,
+                  "enters_when_out_of_pocket_reaches": 590.0
+                },
+                {
+                  "phase": "catastrophic",
+                  "sequence": 3,
+                  "enters_when_out_of_pocket_reaches": 2000.0
+                }
+              ],
+              "tier_rules": [
+                {
+                  "tier": 2,
+                  "tier_name": "preferred brand",
+                  "member_cost_type": "copay",
+                  "cost_share_by_phase": {
+                    "deductible": 0.0,
+                    "initial_coverage": 35.0,
+                    "catastrophic": 0.0
+                  },
+                  "deductible_applies": false
+                }
+              ],
+              "lics_cost_sharing": [
+                {
+                  "level": 1,
+                  "deductible": 0.0,
+                  "catastrophic_cost_share": 0.0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "unknown_plan",
+              "message": "Plan 'PLN-MEDD-9999' does not exist.",
+              "param": "plan_id",
+              "request_id": "req_8f21c0d2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_drugs",
+      "goal": "Resolve an NDC and its edit profile (tier, PA, step therapy, quantity limit, day-supply limit, coverage status) on a given plan so the operator can predict adjudication edits and verify coverage at a date of service.",
+      "behavior": "Read-only, paginated. plan_id is required and selects the benefit design to search; remaining parameters filter. Returns formulary entries with their effective/termination windows.",
+      "parameters": [
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "Exact NDC-11 match.",
+          "default": null
+        },
+        {
+          "name": "drug_name",
+          "type": "string",
+          "description": "Substring match on display name.",
+          "default": null
+        },
+        {
+          "name": "generic_name",
+          "type": "string",
+          "description": "Substring match on generic name.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan whose benefit design is searched.",
+          "default": null
+        },
+        {
+          "name": "tier",
+          "type": "integer",
+          "description": "Filter by tier 1-5.",
+          "default": null
+        },
+        {
+          "name": "prior_authorization_required",
+          "type": "boolean",
+          "description": "Filter by PA requirement.",
+          "default": null
+        },
+        {
+          "name": "specialty_only",
+          "type": "boolean",
+          "description": "Restrict to specialty drugs.",
+          "default": null
+        },
+        {
+          "name": "covered",
+          "type": "boolean",
+          "description": "Restrict to coverage_status='covered'.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drugs": [
+              {
+                "formulary_entry_id": "FE-00091",
+                "ndc_11": "00093314098",
+                "drug_name": "Amlodipine 10 mg tablet",
+                "is_brand": false,
+                "tier": 1,
+                "drug_type": "generic",
+                "coverage_status": "covered",
+                "prior_authorization_required": false,
+                "step_therapy_required": false,
+                "quantity_limit": 30,
+                "quantity_limit_unit": "EA",
+                "quantity_limit_per_days": 30,
+                "days_supply_limit": 30,
+                "specialty_pharmacy_required": false,
+                "controlled_schedule": null,
+                "effective_date": "2025-01-01",
+                "termination_date": "2025-12-31"
+              }
+            ],
+            "pagination": {
+              "total": 1,
+              "limit": 25,
+              "offset": 0,
+              "has_more": false,
+              "next_offset": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "unknown_plan",
+              "message": "Plan 'PLN-X' does not exist; plan_id is required for a formulary search.",
+              "param": "plan_id",
+              "request_id": "req_8f21c0e0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_members",
+      "goal": "Find members and their member_id/person_code, the identifiers every downstream claim, PA and determination tool requires.",
+      "behavior": "Read-only, paginated. Any combination of member_id, last_name, date_of_birth, group_id, plan_id and state filters; returns summarized members including the card identifiers.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Cardholder ID.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name, case-insensitive substring.",
+          "default": null
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Exact DOB (CCYYMMDD).",
+          "default": null
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Group filter.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan filter.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Residence state filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "members": [
+              {
+                "member_id": "C4410001234",
+                "person_code": "01",
+                "first_name": "Dana",
+                "last_name": "Whitfield",
+                "date_of_birth": "19560214",
+                "group_id": "GRP-4410",
+                "plan_id": "PLN-MEDD-0001",
+                "status": "active",
+                "coverage_effective_date": "2025-01-01",
+                "coverage_termination_date": "2025-12-31"
+              }
+            ],
+            "pagination": {
+              "total": 1,
+              "limit": 25,
+              "offset": 0,
+              "has_more": false,
+              "next_offset": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_filter",
+              "message": "date_of_birth must be CCYYMMDD.",
+              "param": "date_of_birth",
+              "request_id": "req_8f21c0f3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_member",
+      "goal": "Return a member's coverage window, other-insurance/COB list, LICS level and current benefit accumulator (phase, deductible, TrOOP remaining) so the operator can price the next claim or judge an exception.",
+      "behavior": "Read-only. member_id required; omitting person_code returns all person codes on the card. Includes the current member_accumulator for the default plan year. Unknown member refuses.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Cardholder ID.",
+          "default": null
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index; omit for all.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "relationship_code": "1",
+            "plan_id": "PLN-MEDD-0001",
+            "bin": "610014",
+            "pcn": "PBMMEDD",
+            "coverage_effective_date": "2025-01-01",
+            "coverage_termination_date": "2025-12-31",
+            "lics_level": null,
+            "dual_eligible": false,
+            "hospice": false,
+            "status": "active",
+            "other_insurance": [
+              {
+                "payer_id": "PARTB",
+                "payer_name": "Medicare Part B",
+                "payer_sequence": "secondary",
+                "cob_required": false
+              }
+            ],
+            "member_accumulator": {
+              "accumulator_id": "ACC-2025-C4410001234-01",
+              "plan_year": 2025,
+              "current_phase": "initial_coverage",
+              "deductible_applied": 590.0,
+              "deductible_remaining": 0.0,
+              "troop_applied": 742.5,
+              "out_of_pocket_threshold": 2000.0,
+              "out_of_pocket_remaining": 1257.5,
+              "catastrophic_effective_date": null,
+              "total_drug_cost_ytd": 3114.8,
+              "plan_paid_ytd": 2372.3,
+              "last_claim_date": "2025-03-04",
+              "pde_reported_through": "2025-03-04"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "member_not_found",
+              "message": "No member 'C0000000000' on BIN 610014.",
+              "param": "member_id",
+              "request_id": "req_8f21c104"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_pharmacy",
+      "goal": "Return a pharmacy's network status, contract term dates, cost basis, dispensing fees, credentialing expiry and 340B flag so the operator can predict the pharmacy edit and the pricing basis.",
+      "behavior": "Read-only. Accepts pharmacy_id or npi; returns the pharmacy record. Neither parameter, or no match, refuses.",
+      "parameters": [
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "7-char NCPDP provider ID.",
+          "default": null
+        },
+        {
+          "name": "npi",
+          "type": "string",
+          "description": "10-digit NPI.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pharmacy_id": "1234567",
+            "npi": "1234567893",
+            "service_provider_id_qualifier": "01",
+            "store_name": "Bayside Drug #214",
+            "chain_name": "Bayside",
+            "chain_code": "AKQ",
+            "pharmacy_type": "chain",
+            "network_status": "in_network",
+            "contract_effective_date": "2025-01-01",
+            "contract_termination_date": "2025-12-31",
+            "cost_basis_type": "awp_discount",
+            "cost_basis_percent": 15.0,
+            "dispensing_fee": 1.25,
+            "generic_dispensing_fee": 1.5,
+            "specialty_dispensing_fee": 3.0,
+            "ninety_day_dispensing_fee": 2.0,
+            "usual_and_customary_pricing": true,
+            "specialty_accredited": false,
+            "contract_340b": false,
+            "credentialing_expires_on": "2026-03-31",
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "pharmacy_not_found",
+              "message": "No pharmacy matches pharmacy_id '0000000'.",
+              "param": "pharmacy_id",
+              "request_id": "req_8f21c110"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_member_eligibility",
+      "goal": "Answer a D.0 E1-style eligibility inquiry before a claim is submitted: coverage window, COB list, current phase/deductible/TrOOP position, LICS and whether the drug would require PA.",
+      "behavior": "Read-only and non-mutating to accumulators. Resolves member, optional pharmacy and optional NDC; returns an E1 response with 112-AN 'A'. Writes a desk_event. Unknown member or a date outside coverage still returns a successful eligibility response with the uncovered outcome.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Cardholder ID.",
+          "default": null
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index.",
+          "default": null
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Pharmacy being queried.",
+          "default": null
+        },
+        {
+          "name": "date_of_service",
+          "type": "string",
+          "description": "Service date the eligibility is tested against.",
+          "default": null
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "Drug to test coverage/PA on.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "date_of_service": "2025-03-10",
+            "transaction_response_status": "A",
+            "plan": {
+              "plan_id": "PLN-MEDD-0001",
+              "plan_name": "NorthbridgeRx Standard PDP 2025",
+              "plan_type": "medicare_part_d",
+              "group_id": "GRP-4410",
+              "contract_id": "S5601",
+              "pbp_code": "000"
+            },
+            "coverage": {
+              "status": "active",
+              "effective_date": "2025-01-01",
+              "termination_date": "2025-12-31",
+              "other_insurance": [
+                {
+                  "payer_id": "PARTB",
+                  "payer_name": "Medicare Part B",
+                  "payer_sequence": "secondary"
+                }
+              ]
+            },
+            "benefit_state": {
+              "current_phase": "initial_coverage",
+              "deductible_applied": 590.0,
+              "deductible_remaining": 0.0,
+              "troop_applied": 742.5,
+              "out_of_pocket_remaining": 1257.5,
+              "lics_level": null
+            },
+            "drug_check": {
+              "ndc_11": "00093314098",
+              "covered": true,
+              "tier": 2,
+              "prior_authorization_required": false,
+              "quantity_limit": "30 EA per 30 days"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "member_not_found",
+              "message": "No member 'C0000000000' on BIN 610014.",
+              "param": "member_id",
+              "request_id": "req_8f21c118"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_pharmacy_claim",
+      "goal": "Accept an NCPDP D.0 B1 billing transaction into desk state with format/routing validation only, producing a `received` claim that adjudicate_claim (or cancel_claim/resubmit paths) can act on.",
+      "behavior": "Creates a claim in adjudication_status 'received' after validating BIN (101-A1), PCN (104-A4), version 'D0', required segments and CCYYMMDD/implied-decimal amount formatting. Does not price or edit; accumulators are untouched. Refuses on unknown_bin, unknown_pcn, invalid_transaction_code, or duplicate_reference (same prescription_reference_number + fill_number + date_of_service already received and not yet adjudicated). Writes a claim.received desk_event.",
+      "parameters": [
+        {
+          "name": "transaction_code",
+          "type": "string",
+          "description": "Transaction code; 'B1' for billing.",
+          "default": "B1"
+        },
+        {
+          "name": "bin",
+          "type": "string",
+          "description": "Issuer BIN (101-A1).",
+          "default": null
+        },
+        {
+          "name": "pcn",
+          "type": "string",
+          "description": "Processor control number (104-A4).",
+          "default": null
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Service provider ID (201-B1).",
+          "default": null
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Cardholder ID (312-CC).",
+          "default": null
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index (313-CD).",
+          "default": null
+        },
+        {
+          "name": "date_of_service",
+          "type": "string",
+          "description": "Service date (401-D1, CCYYMMDD).",
+          "default": null
+        },
+        {
+          "name": "prescription_reference_number",
+          "type": "string",
+          "description": "Rx reference number (402-D2).",
+          "default": null
+        },
+        {
+          "name": "fill_number",
+          "type": "integer",
+          "description": "Fill number (403-D3).",
+          "default": null
+        },
+        {
+          "name": "product_service_id",
+          "type": "string",
+          "description": "NDC-11 (407-D7).",
+          "default": null
+        },
+        {
+          "name": "quantity_dispensed",
+          "type": "number",
+          "description": "Quantity dispensed (442-E7).",
+          "default": null
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "Days supply (405-D5).",
+          "default": null
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Prescriber ID (411-DB).",
+          "default": null
+        },
+        {
+          "name": "prescriber_id_qualifier",
+          "type": "string",
+          "description": "Prescriber ID qualifier (466-EZ).",
+          "default": "01"
+        },
+        {
+          "name": "date_prescription_written",
+          "type": "string",
+          "description": "Date written (414-DE).",
+          "default": null
+        },
+        {
+          "name": "quantity_prescribed",
+          "type": "number",
+          "description": "Quantity prescribed (460-ET).",
+          "default": null
+        },
+        {
+          "name": "compound_code",
+          "type": "string",
+          "description": "Compound code (406-D6).",
+          "default": null
+        },
+        {
+          "name": "dispense_as_written",
+          "type": "integer",
+          "description": "DAW code 0-9 (408-D8).",
+          "default": null
+        },
+        {
+          "name": "prescription_origin_code",
+          "type": "string",
+          "description": "Origin code 0-5 (419-DJ).",
+          "default": null
+        },
+        {
+          "name": "submission_clarification_codes",
+          "type": "list[string]",
+          "description": "Up to 4 SCCs (420-DK).",
+          "default": null
+        },
+        {
+          "name": "ingredient_cost_submitted",
+          "type": "string",
+          "description": "Ingredient cost (409-D9), implied decimals.",
+          "default": null
+        },
+        {
+          "name": "dispensing_fee_submitted",
+          "type": "string",
+          "description": "Dispensing fee (412-DC), implied decimals.",
+          "default": null
+        },
+        {
+          "name": "usual_and_customary_charge_submitted",
+          "type": "string",
+          "description": "U&C charge (426-DQ), implied decimals.",
+          "default": null
+        },
+        {
+          "name": "gross_amount_due_submitted",
+          "type": "string",
+          "description": "Gross amount due (430-DU), implied decimals.",
+          "default": null
+        },
+        {
+          "name": "patient_paid_amount_submitted",
+          "type": "string",
+          "description": "Patient paid amount (433-DX), implied decimals.",
+          "default": null
+        },
+        {
+          "name": "other_payers",
+          "type": "list[dict]",
+          "description": "COB segments with other_payer_id, qualifier, benefit_type, amount_paid.",
+          "default": null
+        },
+        {
+          "name": "dur_pss",
+          "type": "list[dict]",
+          "description": "Up to 3 DUR/PPS entries.",
+          "default": null
+        },
+        {
+          "name": "authorization_number_submitted",
+          "type": "string",
+          "description": "Quoted authorization number (503-F3).",
+          "default": null
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Receipt timestamp; defaults to the desk clock now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2025-0004821",
+            "transaction_code": "B1",
+            "version_release": "D0",
+            "adjudication_status": "received",
+            "bin": "610014",
+            "pcn": "PBMADJ01",
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "service_provider_id": "1234567",
+            "prescriber_id": "1234567893",
+            "prescriber_id_qualifier": "01",
+            "date_of_service": "2025-03-10",
+            "date_prescription_written": "2025-03-08",
+            "prescription_reference_number": "7782110933441",
+            "fill_number": 3,
+            "product_service_id": "00093314098",
+            "product_service_id_qualifier": "03",
+            "quantity_dispensed": 30,
+            "days_supply": 30,
+            "dispense_as_written": 0,
+            "prescription_origin_code": "3",
+            "ingredient_cost_submitted": "004000",
+            "dispensing_fee_submitted": "000112",
+            "usual_and_customary_charge_submitted": "006800",
+            "gross_amount_due_submitted": "006123",
+            "authorization_number_submitted": null,
+            "received_at": "2025-03-10T14:20:03Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "unknown_pcn",
+              "message": "Processor control number 'PBMADJ09' is not configured for BIN 610014.",
+              "param": "pcn",
+              "request_id": "req_8f21c0a4"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "adjudicate_claim",
+      "goal": "Run the ordered D.0 edit stack over a `received` claim, price it, mutate the member accumulator on payment, and produce the transaction response (112-AN P/R/D) that the pharmacy acts on.",
+      "behavior": "Precondition: adjudication_status = 'received'. Executes the edit groups in order (routing/format, pharmacy, prescriber, eligibility, drug coverage, quantity/refill/duplicate, PA/step-therapy, DUR/PPS, COB, pricing, cost share/accumulators). The first blocking group sets reject_codes: paid (P) applies pricing plus tier/phase/LICS cost share and updates deductible_applied, troop_applied, current_phase, catastrophic_effective_date, total_drug_cost_ytd, plan_paid_ytd and last_fill_history and creates a pending pde_record on Part D plans with pde_reporting_enabled; rejected (R) and duplicate (D) leave accumulators unchanged; duplicate references the original paid claim. Refuses with claim_not_adjudicable when the claim is already adjudicated or cancelled.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Received claim to adjudicate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2025-0004821",
+            "transaction_code": "B1",
+            "version_release": "D0",
+            "adjudication_status": "paid",
+            "transaction_response_status": "P",
+            "reject_count": "0",
+            "date_of_service": "2025-03-10",
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "service_provider_id": "1234567",
+            "prescription_reference_number": "7782110933441",
+            "fill_number": 3,
+            "product_service_id": "00093314098",
+            "coverage_phase_applied": "initial_coverage",
+            "pricing_response": {
+              "418-DJ": "004011",
+              "420-DK": "000112",
+              "521-FL": "000000",
+              "426-DQ": "006800",
+              "430-DU": "006123",
+              "505-F5": "002000",
+              "509-F9": "004123",
+              "517-FH": "000000",
+              "518-FI": "002000",
+              "520-FK": "000000",
+              "423-DN": "04"
+            },
+            "amounts": {
+              "ingredient_cost_paid": 40.11,
+              "dispensing_fee_paid": 1.12,
+              "total_amount_paid": 41.23,
+              "patient_pay_amount": 20.0,
+              "usual_and_customary_charge": 68.0,
+              "gross_amount_due": 61.23,
+              "amount_of_copay": 20.0,
+              "amount_applied_to_periodic_deductible": 0.0
+            },
+            "member_accumulator_after": {
+              "current_phase": "initial_coverage",
+              "deductible_applied": 590.0,
+              "deductible_remaining": 0.0,
+              "troop_applied": 742.5,
+              "out_of_pocket_remaining": 1257.5,
+              "total_drug_cost_ytd": 3114.8,
+              "plan_paid_ytd": 2372.3
+            },
+            "pde": {
+              "pde_id": "PDE-0004821",
+              "submitted_at": null,
+              "cms_status": "pending",
+              "due_date": "2025-03-17"
+            },
+            "additional_message_information": [
+              {
+                "504-F4": "M0",
+                "526-FQ": [
+                  "CLAIM PAID PER NETWORK CONTRACT"
+                ]
+              }
+            ],
+            "adjudicated_at": "2025-03-10T14:22:41Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "conflict_error",
+              "code": "claim_not_adjudicable",
+              "message": "Claim CLM-2025-0004821 has adjudication_status 'paid' and cannot be adjudicated again.",
+              "param": "claim_id",
+              "request_id": "req_8f21c0b1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Return one claim's full submitted segments, adjudication response block, DUR/PPS, other payers, accumulator snapshot after the claim, PDE and reversal links, and its event history.",
+      "behavior": "Read-only. Requires claim_id; returns the complete claim record including the response block and linked pde/reversal/resubmission identifiers. Unknown claim_id refuses.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2025-0004821",
+            "transaction_code": "B1",
+            "version_release": "D0",
+            "adjudication_status": "paid",
+            "transaction_response_status": "P",
+            "date_of_service": "2025-03-10",
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "service_provider_id": "1234567",
+            "prescription_reference_number": "7782110933441",
+            "fill_number": 3,
+            "product_service_id": "00093314098",
+            "quantity_dispensed": 30,
+            "days_supply": 30,
+            "other_payers": [],
+            "dur_pss": [],
+            "pricing_response": {
+              "418-DJ": "004011",
+              "420-DK": "000112",
+              "509-F9": "004123",
+              "505-F5": "002000",
+              "423-DN": "04"
+            },
+            "member_accumulator_after": {
+              "current_phase": "initial_coverage",
+              "troop_applied": 742.5
+            },
+            "pde": {
+              "pde_id": "PDE-0004821",
+              "submitted_at": null,
+              "cms_status": "pending",
+              "due_date": "2025-03-17"
+            },
+            "original_claim_id": null,
+            "resubmission_of_claim_id": null,
+            "reversal": null,
+            "events": [
+              {
+                "event_id": "EV-00091201",
+                "event_type": "claim.received",
+                "occurred_at": "2025-03-10T14:20:03Z",
+                "actor": "pharmacy:1234567"
+              },
+              {
+                "event_id": "EV-00091202",
+                "event_type": "claim.adjudicated",
+                "occurred_at": "2025-03-10T14:22:41Z",
+                "actor": "desk:auto"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "claim_not_found",
+              "message": "Claim 'CLM-2025-9999999' does not exist.",
+              "param": "claim_id",
+              "request_id": "req_8f21c120"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "Page the adjudication work queue by status, member, pharmacy, plan, transaction code, NDC or date range, showing each claim's next obligation (e.g. PDE due date).",
+      "behavior": "Read-only, paginated. Filters combine with AND; returns a claims array plus a pagination envelope. Each paid Part D claim carries next_obligation for its PDE submission.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "adjudication_status filter.",
+          "default": null
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Member filter.",
+          "default": null
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Pharmacy filter.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan filter.",
+          "default": null
+        },
+        {
+          "name": "transaction_code",
+          "type": "string",
+          "description": "Transaction code filter.",
+          "default": null
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "NDC filter.",
+          "default": null
+        },
+        {
+          "name": "date_of_service_from",
+          "type": "string",
+          "description": "Inclusive lower service date.",
+          "default": null
+        },
+        {
+          "name": "date_of_service_to",
+          "type": "string",
+          "description": "Inclusive upper service date.",
+          "default": null
+        },
+        {
+          "name": "received_from",
+          "type": "string",
+          "description": "Inclusive lower receipt timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claims": [
+              {
+                "claim_id": "CLM-2025-0004821",
+                "transaction_code": "B1",
+                "adjudication_status": "paid",
+                "date_of_service": "2025-03-10",
+                "member_id": "C4410001234",
+                "person_code": "01",
+                "pharmacy_id": "1234567",
+                "product_service_id": "00093314098",
+                "patient_pay_amount": 20.0,
+                "total_amount_paid": 41.23,
+                "next_obligation": {
+                  "category": "pde_submission",
+                  "due_date": "2025-03-17"
+                }
+              },
+              {
+                "claim_id": "CLM-2025-0004822",
+                "transaction_code": "B1",
+                "adjudication_status": "rejected",
+                "date_of_service": "2025-03-10",
+                "member_id": "C4410001234",
+                "person_code": "01",
+                "pharmacy_id": "1234567",
+                "product_service_id": "00093314098",
+                "reject_codes": [
+                  "79",
+                  "75"
+                ],
+                "total_amount_paid": 0.0
+              }
+            ],
+            "pagination": {
+              "total": 412,
+              "limit": 25,
+              "offset": 0,
+              "has_more": true,
+              "next_offset": 25
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_filter",
+              "message": "date_of_service_from must not be after date_of_service_to.",
+              "param": "date_of_service_from",
+              "request_id": "req_8f21c130"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reverse_claim",
+      "goal": "Void a paid claim with a B2 reversal record, restore the member's benefit accumulators to the pre-claim snapshot, and flag the linked PDE for reversal.",
+      "behavior": "Precondition: original claim adjudication_status = 'paid'. Creates a B2 reversal record carrying original_claim_id, sets the original claim to 'reversed', restores deductible_applied, troop_applied, current_phase, catastrophic_effective_date and removes the fill from last_fill_history, and flags the linked pde_record for reversal (or suppresses it if never submitted). Refuses with claim_not_reversible for a never-paid claim, already_reversed for a claim already reversed, and reversal_window_expired when reversal_date is more than desk_profile.reversal_window_days calendar days after adjudicated_at. Writes a claim.reversed desk_event.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Paid claim to reverse.",
+          "default": null
+        },
+        {
+          "name": "reversal_date",
+          "type": "string",
+          "description": "Reversal effective date; defaults to the desk clock today.",
+          "default": null
+        },
+        {
+          "name": "reversal_reason",
+          "type": "string",
+          "description": "Free-text reason recorded on the reversal.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reversal": {
+              "reversal_id": "REV-2025-000307",
+              "original_claim_id": "CLM-2025-0004821",
+              "reversal_date": "2025-03-10",
+              "reversal_reason": "pharmacy billing error",
+              "status": "completed"
+            },
+            "claim": {
+              "claim_id": "CLM-2025-0004821",
+              "adjudication_status": "reversed",
+              "transaction_response_status": "C"
+            },
+            "member_accumulator_after": {
+              "current_phase": "initial_coverage",
+              "deductible_applied": 590.0,
+              "troop_applied": 722.5,
+              "out_of_pocket_remaining": 1277.5,
+              "total_drug_cost_ytd": 3074.8,
+              "plan_paid_ytd": 2332.3
+            },
+            "pde": {
+              "pde_id": "PDE-0004821",
+              "reversed": true,
+              "cms_status": "pending"
+            },
+            "reversed_at": "2025-03-10T15:02:11Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "conflict_error",
+              "code": "claim_not_reversible",
+              "message": "Claim CLM-2025-0004822 has adjudication_status 'rejected' and cannot be reversed; use resubmit_corrected_claim.",
+              "param": "claim_id",
+              "request_id": "req_8f21c0b1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resubmit_corrected_claim",
+      "goal": "Supersede a rejected claim with a corrected B1 that echoes the prior reject codes and links back to the original, giving the operator a clean claim to re-adjudicate.",
+      "behavior": "Precondition: original claim adjudication_status = 'rejected'. Creates a new claim in 'received' copying the original submitted segments with `corrections` applied, sets resubmission_of_claim_id and resolution_of_reject_code, and records resubmission_reason. Refuses with no_rejectable_state when the original is not rejected, and missing_correction when `corrections` changes no submitted field (quantity, days supply, DAW, SCC, other payer amount or authorization number). Does not adjudicate; the operator then calls adjudicate_claim.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Rejected claim being corrected.",
+          "default": null
+        },
+        {
+          "name": "corrections",
+          "type": "dict",
+          "description": "Fields to change: quantity_dispensed, days_supply, dispense_as_written, submission_clarification_codes, other_payers, authorization_number_submitted, patient_paid_amount_submitted.",
+          "default": null
+        },
+        {
+          "name": "resubmission_reason",
+          "type": "string",
+          "description": "Why the claim is being resubmitted.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2025-0004901",
+            "transaction_code": "B1",
+            "adjudication_status": "received",
+            "resubmission_of_claim_id": "CLM-2025-0004822",
+            "resolution_of_reject_code": "75",
+            "prior_reject_codes": [
+              "79",
+              "75"
+            ],
+            "authorization_number_submitted": "A0009123456",
+            "quantity_dispensed": 30,
+            "days_supply": 30,
+            "resubmission_reason": "PA obtained; prior fill too soon window closed",
+            "received_at": "2025-03-10T16:05:44Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "missing_correction",
+              "message": "A corrected claim must change at least one submitted field (quantity, days supply, DAW, submission clarification code, other payer amount, or authorization number).",
+              "param": "corrections",
+              "request_id": "req_8f21c0c7"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_claim",
+      "goal": "Void a claim that has not yet been adjudicated (or an unmatched P1 PA request) so it can never be priced or paid.",
+      "behavior": "Precondition: adjudication_status = 'received'. Sets adjudication_status to 'cancelled' with the supplied reason and writes a desk_event. Refuses with claim_already_adjudicated when the claim is paid, rejected, duplicate or already reversed/cancelled.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Received claim to void.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason recorded on the cancellation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2025-0004821",
+            "adjudication_status": "cancelled",
+            "transaction_response_status": "C",
+            "reason": "duplicate submission by pharmacy",
+            "cancelled_at": "2025-03-10T14:31:09Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "conflict_error",
+              "code": "claim_already_adjudicated",
+              "message": "Claim CLM-2025-0004821 has adjudication_status 'paid'; use reverse_claim.",
+              "param": "claim_id",
+              "request_id": "req_8f21c0d9"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_prior_authorization",
+      "goal": "Open a drug prior-authorization, step-therapy, quantity-limit, formulary-exception, tiering-exception or non-formulary request whose decision clock is inherited from the plan's clock set.",
+      "behavior": "Validates member, plan and NDC exist. Creates a PA in 'submitted' when required criteria/documentation are complete or 'pended' when supporting documentation is missing, and derives decision_due_date from the clock (Part D plans: 7 calendar days standard / 72 hours expedited; commercial plans: 2 business days via the holiday calendar). Writes a pa.submitted desk_event. Unknown member/plan/NDC refuses.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Requesting member.",
+          "default": null
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan whose clock set applies.",
+          "default": null
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "Drug requested.",
+          "default": null
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Requesting prescriber.",
+          "default": null
+        },
+        {
+          "name": "prescriber_id_qualifier",
+          "type": "string",
+          "description": "01 NPI | 08 DEA | 12 state license.",
+          "default": "01"
+        },
+        {
+          "name": "pa_type",
+          "type": "string",
+          "description": "prior_authorization | step_therapy | quantity_limit | formulary_exception | tiering_exception | non_formulary.",
+          "default": null
+        },
+        {
+          "name": "request_source",
+          "type": "string",
+          "description": "prescriber | pharmacy | member.",
+          "default": null
+        },
+        {
+          "name": "requested_quantity",
+          "type": "number",
+          "description": "Quantity requested.",
+          "default": null
+        },
+        {
+          "name": "requested_days_supply",
+          "type": "integer",
+          "description": "Days supply requested.",
+          "default": null
+        },
+        {
+          "name": "requested_fills",
+          "type": "integer",
+          "description": "Fills requested.",
+          "default": null
+        },
+        {
+          "name": "step_therapy_tried",
+          "type": "list[string]",
+          "description": "Alternatives already tried.",
+          "default": null
+        },
+        {
+          "name": "diagnosis_codes",
+          "type": "list[string]",
+          "description": "Supporting diagnoses.",
+          "default": null
+        },
+        {
+          "name": "clinical_information",
+          "type": "string",
+          "description": "Clinical justification.",
+          "default": null
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "Expedited handling (72 hours).",
+          "default": false
+        },
+        {
+          "name": "request_date",
+          "type": "string",
+          "description": "Request date; defaults to the desk clock today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pa_id": "PA-2025-000912",
+            "authorization_number": null,
+            "status": "submitted",
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "plan_id": "PLN-MEDD-0001",
+            "ndc_11": "00093314098",
+            "pa_type": "quantity_limit",
+            "request_source": "pharmacy",
+            "prescriber_id": "1234567893",
+            "prescriber_id_qualifier": "01",
+            "request_date": "2025-03-10",
+            "requested_quantity": 90,
+            "requested_days_supply": 90,
+            "requested_fills": 3,
+            "expedited": false,
+            "supporting_documentation_received": true,
+            "decision_due_date": "2025-03-17",
+            "fills_used": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "unknown_member",
+              "message": "Member 'C0000000000'/01 is not on plan 'PLN-MEDD-0001'.",
+              "param": "member_id",
+              "request_id": "req_8f21c140"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decide_prior_authorization",
+      "goal": "Record the desk's decision on a pending or submitted prior authorization, minting the 503-F3 authorization number and effective window on approval and the notice obligation and appeal path on denial.",
+      "behavior": "Precondition: PA status is 'submitted' or 'pended'. On approval sets status 'approved', issues authorization_number, approved_quantity/days_supply/fills, effective_date and expiration_date (default 180 days), resets fills_used and records criteria_met and the reviewer; on denial sets status 'denied', denial_reason_code and denial_notice_sent_date. Computes within_timeframe against decision_due_date. Refuses with pa_not_decidable when the PA is already decided/cancelled, and invalid_effective_window when effective_date is after expiration_date or the window is in the past relative to the clock.",
+      "parameters": [
+        {
+          "name": "pa_id",
+          "type": "string",
+          "description": "PA to decide.",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "approved | denied.",
+          "default": null
+        },
+        {
+          "name": "criteria_met",
+          "type": "list[string]",
+          "description": "Criteria satisfied, on approval.",
+          "default": null
+        },
+        {
+          "name": "approved_quantity",
+          "type": "number",
+          "description": "Authorized quantity.",
+          "default": null
+        },
+        {
+          "name": "approved_days_supply",
+          "type": "integer",
+          "description": "Authorized days supply.",
+          "default": null
+        },
+        {
+          "name": "approved_fills",
+          "type": "integer",
+          "description": "Authorized fill count.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Authorization start.",
+          "default": null
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Authorization end; defaults to effective_date + 180 days.",
+          "default": null
+        },
+        {
+          "name": "denial_reason_code",
+          "type": "string",
+          "description": "Reference-data denial reason, on denial.",
+          "default": null
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "Reviewer identity.",
+          "default": null
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Decision timestamp; defaults to the desk clock today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pa_id": "PA-2025-000912",
+            "authorization_number": "A0009123456",
+            "status": "approved",
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "ndc_11": "00093314098",
+            "pa_type": "prior_authorization",
+            "approved_quantity": 90,
+            "approved_days_supply": 90,
+            "approved_fills": 3,
+            "fills_used": 0,
+            "effective_date": "2025-03-10",
+            "expiration_date": "2025-09-06",
+            "criteria_met": [
+              "diagnosis_supported",
+              "step_therapy_completed"
+            ],
+            "reviewer_id": "RPH-204",
+            "decision_date": "2025-03-10",
+            "decision_due_date": "2025-03-12",
+            "within_timeframe": true,
+            "notice": {
+              "notice_type": "approval",
+              "notice_sent_date": "2025-03-10",
+              "notice_delivery_method": "portal"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "conflict_error",
+              "code": "pa_not_decidable",
+              "message": "Prior authorization PA-2025-000912 already has status 'approved'.",
+              "param": "pa_id",
+              "request_id": "req_8f21c150"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_prior_authorization",
+      "goal": "Read one prior authorization by pa_id or authorization number, including fills used, remaining fills, expiry and the appeal linkage, so the operator can confirm an authorization before it is cited on a claim.",
+      "behavior": "Read-only. Exactly one of pa_id or authorization_number identifies the record; returns the PA with fills_used, remaining_fills, effective/expiration window and appeal linkage. No match refuses.",
+      "parameters": [
+        {
+          "name": "pa_id",
+          "type": "string",
+          "description": "PA identifier.",
+          "default": null
+        },
+        {
+          "name": "authorization_number",
+          "type": "string",
+          "description": "503-F3 authorization number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pa_id": "PA-2025-000912",
+            "authorization_number": "A0009123456",
+            "status": "approved",
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "plan_id": "PLN-MEDD-0001",
+            "ndc_11": "00093314098",
+            "pa_type": "prior_authorization",
+            "approved_quantity": 90,
+            "approved_days_supply": 90,
+            "approved_fills": 3,
+            "fills_used": 1,
+            "remaining_fills": 2,
+            "effective_date": "2025-03-10",
+            "expiration_date": "2025-09-06",
+            "decision_due_date": "2025-03-12",
+            "decision_date": "2025-03-10",
+            "reviewer_id": "RPH-204",
+            "appeal": {
+              "level": null,
+              "coverage_determination_id": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "pa_not_found",
+              "message": "No prior authorization matches authorization_number 'A0000000000'.",
+              "param": "authorization_number",
+              "request_id": "req_8f21c160"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_prior_authorizations",
+      "goal": "Page the prior-authorization ledger by status, member, prescriber, plan, NDC, decision due date or expiration so the desk can work its UM queue and spot upcoming expiries.",
+      "behavior": "Read-only, paginated. Filters combine with AND; due_before and expires_before return records whose respective dates fall on or before the supplied date. Returns a pagination envelope.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PA status filter.",
+          "default": null
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Member filter.",
+          "default": null
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Prescriber filter.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan filter.",
+          "default": null
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "NDC filter.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Decision due on or before this date.",
+          "default": null
+        },
+        {
+          "name": "expires_before",
+          "type": "string",
+          "description": "Expiration on or before this date.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "prior_authorizations": [
+              {
+                "pa_id": "PA-2025-000912",
+                "authorization_number": "A0009123456",
+                "status": "approved",
+                "member_id": "C4410001234",
+                "person_code": "01",
+                "ndc_11": "00093314098",
+                "pa_type": "prior_authorization",
+                "approved_fills": 3,
+                "fills_used": 1,
+                "effective_date": "2025-03-10",
+                "expiration_date": "2025-09-06",
+                "decision_due_date": "2025-03-12"
+              }
+            ],
+            "pagination": {
+              "total": 57,
+              "limit": 25,
+              "offset": 0,
+              "has_more": true,
+              "next_offset": 25
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_filter",
+              "message": "status 'foo' is not a valid prior authorization status.",
+              "param": "status",
+              "request_id": "req_8f21c170"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_coverage_determination",
+      "goal": "Open a Part D coverage determination, exception, level-2 redetermination, level-3 reconsideration or grievance with its statutory decision clock.",
+      "behavior": "Validates member/plan/NDC and any related_pa_id. Creates the record in 'received' with decision_due_date derived from received_date (7 calendar days standard, 72 hours when expedited and supported, 30 calendar days for a grievance). Writes a desk_event. Refuses if the requested level or request type is inconsistent with the record it must reference.",
+      "parameters": [
+        {
+          "name": "request_type",
+          "type": "string",
+          "description": "coverage_determination | exception | formulary_exception | tiering_exception | redetermination | reconsideration | grievance.",
+          "default": null
+        },
+        {
+          "name": "level",
+          "type": "integer",
+          "description": "1 plan | 2 plan redetermination | 3 IRE reconsideration.",
+          "default": null
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Requesting member.",
+          "default": null
+        },
+        {
+          "name": "person_code",
+          "type": "string",
+          "description": "Family member index.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan whose clocks apply.",
+          "default": null
+        },
+        {
+          "name": "ndc_11",
+          "type": "string",
+          "description": "Drug in dispute.",
+          "default": null
+        },
+        {
+          "name": "received_via",
+          "type": "string",
+          "description": "oral | written | portal | fax.",
+          "default": null
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "Request expedited handling.",
+          "default": false
+        },
+        {
+          "name": "related_pa_id",
+          "type": "string",
+          "description": "Prior authorization this determination concerns.",
+          "default": null
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Supporting prescriber.",
+          "default": null
+        },
+        {
+          "name": "prescriber_support_statement_received",
+          "type": "boolean",
+          "description": "Whether the prescriber support statement has arrived.",
+          "default": null
+        },
+        {
+          "name": "supporting_information",
+          "type": "string",
+          "description": "Narrative support.",
+          "default": null
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Clock basis date; defaults to the desk clock today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_determination_id": "CD-2025-00077",
+            "request_type": "coverage_determination",
+            "level": 1,
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "plan_id": "PLN-MEDD-0001",
+            "contract_id": "S5601",
+            "ndc_11": "00093314098",
+            "related_pa_id": null,
+            "received_date": "2025-03-10",
+            "received_via": "portal",
+            "expedited": false,
+            "expedited_supported": false,
+            "status": "received",
+            "decision_due_date": "2025-03-17",
+            "extension_used": false,
+            "extension_due_date": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_level_reference",
+              "message": "A level 2 redetermination must reference a decided level 1 coverage determination for the same member and ndc_11.",
+              "param": "level",
+              "request_id": "req_8f21c180"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_coverage_determination_decision",
+      "goal": "Decide a coverage determination, compute whether the decision met its clock, and on approval issue or extend the authorization attached to the request.",
+      "behavior": "Precondition: determination status 'received' or 'pended'. Sets status approved/denied/partially_approved, records decision/denial_reason, notice_type/notice_sent_date, reviewer and decision_date, and computes within-timeframe compliance against decision_due_date. An optional extension_days moves extension_due_date but never beyond desk_profile.coverage_determination_extension_policy. On approval supersedes the related PA denial and issues a new authorization number. Writes a desk_event. Refuses when the determination is already decided/withdrawn and when the extension exceeds policy.",
+      "parameters": [
+        {
+          "name": "coverage_determination_id",
+          "type": "string",
+          "description": "Determination to decide.",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "approved | denied | partially_approved.",
+          "default": null
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Decision rationale.",
+          "default": null
+        },
+        {
+          "name": "denial_reason",
+          "type": "string",
+          "description": "Denial reason code or text.",
+          "default": null
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "Notice issued.",
+          "default": null
+        },
+        {
+          "name": "notice_sent_date",
+          "type": "string",
+          "description": "Notice dispatch date.",
+          "default": null
+        },
+        {
+          "name": "extension_days",
+          "type": "integer",
+          "description": "Days to extend the decision clock.",
+          "default": null
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "Reviewer identity.",
+          "default": null
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Decision timestamp; defaults to the desk clock today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_determination_id": "CD-2025-00077",
+            "status": "approved",
+            "decision": "approved",
+            "decision_date": "2025-03-13",
+            "decision_due_date": "2025-03-13",
+            "within_timeframe": true,
+            "extension_used": false,
+            "extension_due_date": null,
+            "notice": {
+              "notice_type": "approval",
+              "notice_sent_date": "2025-03-13",
+              "notice_delivery_method": "portal"
+            },
+            "reviewer_id": "RPH-204",
+            "related_pa_id": "PA-2025-000911",
+            "issued_authorization_number": "A0009123457"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "conflict_error",
+              "code": "determination_already_decided",
+              "message": "Coverage determination CD-2025-00077 already has status 'denied'.",
+              "param": "coverage_determination_id",
+              "request_id": "req_8f21c190"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_redetermination",
+      "goal": "File a level-2 Part D redetermination against a decided level-1 coverage determination, opening a new record with its own 7-calendar-day / 72-hour clock.",
+      "behavior": "Precondition: the referenced coverage determination has status approved/denied/partially_approved and level 1 for the same member and ndc_11. Creates a new level-2 record linked to the prior level with decision_due_date derived (7 calendar days standard / 72 hours expedited) and filed_by/filing_party recorded. Writes a desk_event. Refuses when the prior level is not decided or is not level 1.",
+      "parameters": [
+        {
+          "name": "coverage_determination_id",
+          "type": "string",
+          "description": "Decided level-1 determination being appealed.",
+          "default": null
+        },
+        {
+          "name": "filing_party",
+          "type": "string",
+          "description": "Who filed: member | prescriber | authorized_representative.",
+          "default": null
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Grounds for the redetermination.",
+          "default": null
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "Request expedited handling (72 hours).",
+          "default": false
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Filing date; defaults to the desk clock today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_determination_id": "CD-2025-00082",
+            "request_type": "redetermination",
+            "level": 2,
+            "member_id": "C4410001234",
+            "person_code": "01",
+            "plan_id": "PLN-MEDD-0001",
+            "ndc_11": "00093314098",
+            "received_date": "2025-03-14",
+            "received_via": "written",
+            "expedited": false,
+            "status": "received",
+            "decision_due_date": "2025-03-21",
+            "appealed_from": {
+              "coverage_determination_id": "CD-2025-00077",
+              "level": 1,
+              "decision": "denied"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "prior_level_not_decided",
+              "message": "Coverage determination CD-2025-00077 is still 'received'; a redetermination requires a decided level 1 record.",
+              "param": "coverage_determination_id",
+              "request_id": "req_8f21c1a0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_pde_batch",
+      "goal": "Generate and submit CMS PDE records for paid Part D claims that have not yet been reported, returning per-record CMS status and flagging records that are past the 7-calendar-day due date.",
+      "behavior": "Selects paid Part D claims on plans with pde_reporting_enabled that lack a submitted PDE, optionally scoped by plan_id, contract_id, claim_ids or as_of_date. Creates/updates pde_record rows, sets submission_date and submission_batch_id, returns per-record cms_status accepted/rejected with cms_error_text, and counts late_records against due_date = adjudicated_at + 7 calendar days. No PDE is generated for a non-paid claim. Refuses when no eligible records exist for the given scope.",
+      "parameters": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Restrict to one plan.",
+          "default": null
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Restrict to one CMS contract.",
+          "default": null
+        },
+        {
+          "name": "claim_ids",
+          "type": "list[string]",
+          "description": "Explicit claims to report.",
+          "default": null
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Reporting cutoff; defaults to the desk clock today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "PDE-BATCH-2025-03-10-001",
+            "contract_id": "S5601",
+            "submitted_at": "2025-03-10T17:40:02Z",
+            "records_submitted": 128,
+            "accepted": 126,
+            "rejected": 2,
+            "late_records": 1,
+            "rejections": [
+              {
+                "pde_id": "PDE-0004820",
+                "claim_id": "CLM-2025-0004712",
+                "due_date": "2025-03-07",
+                "days_late": 3,
+                "cms_status": "rejected",
+                "cms_error_text": "PDE DATE PRECEDES PLAN YEAR / NDC NOT PAYABLE"
+              },
+              {
+                "pde_id": "PDE-0004699",
+                "claim_id": "CLM-2025-0004699",
+                "due_date": "2025-03-09",
+                "days_late": 1,
+                "cms_status": "rejected",
+                "cms_error_text": "DUPLICATE PDE"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "no_reportable_claims",
+              "message": "No paid Part D claims on contract 'S5601' are awaiting PDE submission.",
+              "param": "contract_id",
+              "request_id": "req_8f21c1b0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_price_concession_reconciliation",
+      "goal": "Produce a quarterly statement of point-of-sale versus retrospective pharmacy price concessions for a pharmacy/plan pair, returning the net amount due either way and the reconciliation due date.",
+      "behavior": "Computes pos_concessions_reflected from paid claims in the quarter and retrospective_concessions still to be recovered, plus claim/cost totals, and sets status 'draft', amount_due_to_plan / amount_due_to_pharmacy and reconciliation_due_date = quarter close + 30 calendar days. Refuses with reconciliation_already_finalized when a finalized/paid reconciliation already exists for the same pharmacy_id + plan_id + quarter.",
+      "parameters": [
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Pharmacy reconciled.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan reconciled.",
+          "default": null
+        },
+        {
+          "name": "quarter",
+          "type": "string",
+          "description": "Quarter, e.g. '2025-Q1'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation_id": "PCR-2025-Q1-1234567",
+            "pharmacy_id": "1234567",
+            "plan_id": "PLN-MEDD-0001",
+            "quarter": "2025-Q1",
+            "period_start": "2025-01-01",
+            "period_end": "2025-03-31",
+            "pos_concessions_reflected": 18422.1,
+            "retrospective_concessions": 2180.55,
+            "total_concessions": 20602.65,
+            "claims_count": 3410,
+            "total_ingredient_cost": 402118.44,
+            "total_dispensing_fee": 4822.1,
+            "amount_due_to_plan": 2180.55,
+            "amount_due_to_pharmacy": 0.0,
+            "reconciliation_due_date": "2025-04-30",
+            "status": "draft",
+            "remittance_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "conflict_error",
+              "code": "reconciliation_already_finalized",
+              "message": "A finalized reconciliation already exists for pharmacy 1234567 / plan PLN-MEDD-0001 / 2025-Q1.",
+              "param": "quarter",
+              "request_id": "req_8f21c1c0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_pharmacy_remittance",
+      "goal": "Build a draft remittance for one pharmacy over a period, summing the paid claims and applying the carried price-concession reduction.",
+      "behavior": "Selects paid claims for the pharmacy whose adjudicated date falls inside period_start..period_end, sums ingredient cost, dispensing fees, incentives and gross paid, subtracts the outstanding amount_due_to_plan from run_price_concession_reconciliation as price_concession_reduction, and stores net_paid. Creates the record in status 'draft'. Refuses on an invalid period (start after end) or an unknown pharmacy.",
+      "parameters": [
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Payee pharmacy.",
+          "default": null
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Inclusive period start.",
+          "default": null
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Inclusive period end.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "remittance_id": "REM-2025-0142",
+            "pharmacy_id": "1234567",
+            "period_start": "2025-03-01",
+            "period_end": "2025-03-15",
+            "claims_paid_count": 1214,
+            "ingredient_cost_total": 128411.22,
+            "dispensing_fee_total": 1718.4,
+            "incentive_total": 210.0,
+            "gross_paid": 130339.62,
+            "price_concession_reduction": 2180.55,
+            "net_paid": 128159.07,
+            "claim_ids": [
+              "CLM-2025-0004821",
+              "CLM-2025-0004802"
+            ],
+            "status": "draft"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_period",
+              "message": "period_start 2025-03-15 must not be after period_end 2025-03-01.",
+              "param": "period_start",
+              "request_id": "req_8f21c1d0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pharmacy_payment",
+      "goal": "Settle a draft or approved remittance, recording the payment method, date and reference and linking the reconciliation it discharges.",
+      "behavior": "Precondition: remittance status 'draft' or 'approved'. Sets status 'paid', stores payment_date, payment_method and payment_reference, and links and closes the related price_concession_reconciliation (remittance_id set, status advanced). Writes a desk_event. Refuses when the remittance is already paid or cancelled.",
+      "parameters": [
+        {
+          "name": "remittance_id",
+          "type": "string",
+          "description": "Remittance being settled.",
+          "default": null
+        },
+        {
+          "name": "payment_date",
+          "type": "string",
+          "description": "Settlement date.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "eft | check | ncpdp_batch.",
+          "default": null
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Payment trace reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "remittance_id": "REM-2025-0142",
+            "pharmacy_id": "1234567",
+            "period_start": "2025-03-01",
+            "period_end": "2025-03-15",
+            "gross_paid": 130339.62,
+            "price_concession_reduction": 2180.55,
+            "net_paid": 128159.07,
+            "payment_method": "eft",
+            "payment_date": "2025-03-20",
+            "payment_reference": "EFT-88213407",
+            "status": "paid",
+            "reconciliation": {
+              "reconciliation_id": "PCR-2025-Q1-1234567",
+              "status": "paid"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "conflict_error",
+              "code": "remittance_not_payable",
+              "message": "Remittance REM-2025-0142 already has status 'paid'.",
+              "param": "remittance_id",
+              "request_id": "req_8f21c1e0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Inventory every forward-looking obligation derived from the desk clock — PDE submission and reversal, coverage determination and redetermination decisions, grievance responses, PA expirations and remaining fills, next-eligible refill dates, member coverage terminations, pharmacy contract and credentialing expiries, DIR quarter ends and remittance cycles.",
+      "behavior": "Read-only, derived (writes nothing). Filters by category, subject_id, due_from/due_to and status, and returns each deadline with its obligation, basis_date, due_date, days_remaining, status and authority. Categories share their computed dates with check_compliance findings.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Deadline category filter, e.g. pde_submission.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Restrict to one subject identifier.",
+          "default": null
+        },
+        {
+          "name": "due_from",
+          "type": "string",
+          "description": "Inclusive lower due date.",
+          "default": null
+        },
+        {
+          "name": "due_to",
+          "type": "string",
+          "description": "Inclusive upper due date.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | overdue | closed.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadline_id": "DL-2025-019844",
+                "category": "pde_submission",
+                "subject_type": "claim",
+                "subject_id": "CLM-2025-0004821",
+                "obligation": "Part D PDE submission",
+                "basis_date": "2025-03-10",
+                "due_date": "2025-03-17",
+                "days_remaining": 7,
+                "status": "open",
+                "authority": "42 CFR 423.322; CMS PDE data submission requirement (7 calendar days)"
+              },
+              {
+                "deadline_id": "DL-2025-019845",
+                "category": "coverage_determination_decision",
+                "subject_type": "coverage_determination",
+                "subject_id": "CD-2025-00077",
+                "obligation": "Expedited coverage determination decision",
+                "basis_date": "2025-03-10",
+                "due_date": "2025-03-13",
+                "days_remaining": 3,
+                "status": "open",
+                "authority": "42 CFR 423.568 (72 hours expedited)"
+              },
+              {
+                "deadline_id": "DL-2025-019846",
+                "category": "pa_expiration",
+                "subject_type": "prior_authorization",
+                "subject_id": "PA-2025-000912",
+                "obligation": "Prior authorization expiry",
+                "basis_date": "2025-03-10",
+                "due_date": "2025-09-06",
+                "days_remaining": 180,
+                "status": "open",
+                "authority": "plan authorization terms"
+              }
+            ],
+            "pagination": {
+              "total": 238,
+              "limit": 25,
+              "offset": 0,
+              "has_more": true,
+              "next_offset": 25
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_category",
+              "message": "Deadline category 'foo' is not recognized.",
+              "param": "category",
+              "request_id": "req_8f21c1f0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Sweep the desk's Part D and network rules over a horizon and return findings that each cite an authority and the remediation tool that clears them.",
+      "behavior": "Read-only, derived. Scopes to plan_id/pharmacy_id/member_id and looks horizon_days forward from the clock; include_ok adds satisfied rules. Emits findings with severity, rule, subject, detail, authority and remediation mapping (late PDE → submit_pde_batch; undecided determination → record_coverage_determination_decision; claim paid on an expired PA, to a terminated pharmacy, after coverage termination, or missing required COB → reverse_claim, with resubmit_corrected_claim when a correction is required). Writes nothing.",
+      "parameters": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Scope to one plan.",
+          "default": null
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Scope to one pharmacy.",
+          "default": null
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Scope to one member.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Look-ahead window in calendar days.",
+          "default": 30
+        },
+        {
+          "name": "include_ok",
+          "type": "boolean",
+          "description": "Include satisfied rules alongside findings.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "findings": [
+              {
+                "finding_id": "F-2025-0007",
+                "severity": "violation",
+                "rule": "pde_late_submission",
+                "subject_type": "claim",
+                "subject_id": "CLM-2025-0004712",
+                "detail": "PDE not submitted; due 2025-03-07, 3 calendar days late",
+                "authority": "CMS PDE data submission requirement (7 calendar days)",
+                "remediation": "submit_pde_batch"
+              },
+              {
+                "finding_id": "F-2025-0008",
+                "severity": "at_risk",
+                "rule": "coverage_determination_decision_due",
+                "subject_type": "coverage_determination",
+                "subject_id": "CD-2025-00077",
+                "detail": "Expedited decision due 2025-03-13T14:00:00Z; still in 'received'",
+                "authority": "42 CFR 423.568",
+                "remediation": "record_coverage_determination_decision"
+              },
+              {
+                "finding_id": "F-2025-0009",
+                "severity": "violation",
+                "rule": "claim_paid_on_expired_authorization",
+                "subject_type": "claim",
+                "subject_id": "CLM-2025-0004402",
+                "detail": "Claim paid on PA-2025-000311 (expired 2025-02-28)",
+                "authority": "plan authorization terms",
+                "remediation": "reverse_claim"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "unknown_plan",
+              "message": "Plan 'PLN-X' does not exist; cannot sweep compliance for it.",
+              "param": "plan_id",
+              "request_id": "req_8f21c200"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 import asyncio
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -16,6 +17,22 @@ from src.gen.query_gen import QueryGenConfig
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("identifier,model,expected", [
+    ("gen455", "DeepSeek-V4.1-Flash-1013", "20261020_DeepSeek-V4.1-Flash-1013_gen455"),
+    ("20261020_235500_a1b2c3d4", "DeepSeek-V4.1-Flash-1013",
+     "20261020_DeepSeek-V4.1-Flash-1013_235500_a1b2c3d4"),
+    ("gen455", "openai/DeepSeek V4.1 Flash 1013", "20261020_DeepSeek-V4.1-Flash-1013_gen455"),
+])
+def test_run_prefix_includes_resolved_model(monkeypatch, identifier, model, expected):
+    monkeypatch.setattr(run_gen, "run_id", lambda: identifier)
+    monkeypatch.setattr(run_gen, "run_record", lambda: {
+        "started_at": datetime(2026, 10, 20, 12).astimezone().isoformat(),
+    })
+    monkeypatch.setenv("DEEPSEEK_MODEL", model)
+    monkeypatch.setattr(run_gen.Gen, "load_config", lambda *_args: QueryGenConfig(design_model="deepseek"))
+    assert run_gen._run_prefix() == expected
 
 
 @pytest.fixture
@@ -97,6 +114,7 @@ class Result:
     outcome: str
     changed_environments: list
     reason: str = ""
+    action: str | None = None
 
 
 @pytest.mark.asyncio
@@ -123,6 +141,47 @@ async def test_enabled_evolution_publishes_per_lifecycle_without_changing_old_sn
     assert [read(gen.folder / "run.json")["evolution"]["outcome"] for gen in runner.created] == ["published"] * 4
     assert all(item["valid_tasks"] == 2 and item["generation_outcome"] == "completed" for item in evidence)
     assert [(gen.folder / "envs" / "Example.py").read_text() for gen in runner.created] == [gen.source for gen in runner.created]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("matches", [[], ["ExistingWorld"]])
+async def test_requested_admission_is_matched_without_regenerating_ecosystems(runner, monkeypatch, matches):
+    from src.gen.env_gen import EnvGenConfig
+    from src.gen.env_gen.evolve import EvolutionResult
+
+    folder = run_gen._new_batch_folder(0)
+    result = EvolutionResult("published", "Missing capability", "request", ["NewDesk"])
+    evolve = AsyncMock(return_value=result)
+    match = AsyncMock(return_value=matches)
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
+    monkeypatch.setattr(run_gen, "EcosystemGen", lambda _config: SimpleNamespace(match_new_environment=match))
+    config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
+    assert await run_gen._evolve(0, folder, config) is None
+    match.assert_awaited_once_with("NewDesk")
+    saved = read(folder / "run.json")["evolution"]
+    assert saved["outcome"] == "published" and saved["validation"]["ecosystems"] == matches
+    assert saved["validation"]["ecosystem_pending"] is (not bool(matches))
+
+
+@pytest.mark.asyncio
+async def test_requested_admission_keeps_publication_if_matching_fails(runner, monkeypatch):
+    from src.gen.env_gen import EnvGenConfig
+    from src.gen.env_gen.evolve import EvolutionResult
+
+    folder = run_gen._new_batch_folder(0)
+    result = EvolutionResult("published", "Missing capability", "request", ["NewDesk"],
+                             {"admitted": True}, {"NewDesk": {"after": "published-hash"}})
+    evolve = AsyncMock(return_value=result)
+    match = AsyncMock(side_effect=OSError("Registry unavailable"))
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
+    monkeypatch.setattr(run_gen, "EcosystemGen", lambda _config: SimpleNamespace(match_new_environment=match))
+    config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
+    assert isinstance(await run_gen._evolve(0, folder, config), OSError)
+    saved = read(folder / "run.json")["evolution"]
+    assert saved["outcome"] == "published" and saved["validation"]["admitted"]
+    assert saved["source_hashes"] == {"NewDesk": {"after": "published-hash"}}
+    assert saved["validation"]["ecosystem_pending"]
+    assert saved["validation"]["ecosystem_error"] == "Registry unavailable"
 
 
 @pytest.mark.asyncio

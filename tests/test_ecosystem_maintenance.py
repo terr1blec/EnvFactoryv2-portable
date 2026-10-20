@@ -59,6 +59,68 @@ class MaintenanceTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def targeted(self, names):
+        gen = FakeMaintenance(self.root, names)
+        gen.config.environment_config_path = self.root / "environments.json"
+        gen.config.sketch_folder = self.root / "envs/sketches"
+        write_ecosystem_json(gen.config.environment_config_path, {n: {} for n in names})
+        return gen
+
+    def test_targeted_match_adds_only_one_env_and_preserves_concurrent_members(self):
+        g = self.targeted(["EnvA", "NewDesk", "OtherDesk"])
+        save_ecosystems(g.config.ecosystem_config_path, {"Campus": spec("Campus", "EnvA")})
+
+        async def match(_method, env, choices):
+            self.assertEqual(env, "NewDesk")
+            save_ecosystems(g.config.ecosystem_config_path, {"Campus": spec("Campus", "EnvA", "OtherDesk")})
+            return {"matches": [spec("Campus", "EnvA", "NewDesk")], "reason": "Fits"}
+
+        g._operation = match
+        self.assertEqual(asyncio.run(g.match_new_environment("NewDesk")), ["Campus"])
+        self.assertEqual(set(load_ecosystems(g.config.ecosystem_config_path)["Campus"]["environments"]),
+                         {"EnvA", "NewDesk", "OtherDesk"})
+        self.assertEqual(g.batches, [])
+
+    def test_targeted_match_without_a_fit_queues_the_admitted_env(self):
+        g = self.targeted(["EnvA", "NewDesk"])
+        save_ecosystems(g.config.ecosystem_config_path, {"Campus": spec("Campus", "EnvA")})
+        self.assertEqual(asyncio.run(g.match_new_environment("NewDesk")), [])
+        self.assertIn("NewDesk", load_pending(g.config.ecosystem_pending_path)["pending"])
+        self.assertEqual(set(load_ecosystems(g.config.ecosystem_config_path)), {"Campus"})
+        self.assertEqual(g.batches, [])
+
+    def test_targeted_match_reuses_existing_membership(self):
+        g = self.targeted(["EnvA", "NewDesk"])
+        save_ecosystems(g.config.ecosystem_config_path, {"Campus": spec("Campus", "EnvA", "NewDesk")})
+        write_ecosystem_json(g.config.ecosystem_pending_path, {"pending": {"NewDesk": "Earlier match failed"},
+                                                             "last_planned": [], "checked_ecosystems": {}})
+        self.assertEqual(asyncio.run(g.match_new_environment("NewDesk")), ["Campus"])
+        self.assertEqual(g.matches, [])
+        self.assertNotIn("NewDesk", load_pending(g.config.ecosystem_pending_path)["pending"])
+
+    def test_targeted_match_respects_the_member_cap(self):
+        g = self.targeted(["EnvA", "NewDesk"])
+        g.config.max_ecosystem_envs = 1
+        save_ecosystems(g.config.ecosystem_config_path, {"Campus": spec("Campus", "EnvA")})
+        self.assertEqual(asyncio.run(g.match_new_environment("NewDesk")), [])
+        self.assertEqual(g.matches, [])
+        self.assertIn("NewDesk", load_pending(g.config.ecosystem_pending_path)["pending"])
+
+    def test_targeted_match_rechecks_capacity_after_concurrent_assignment(self):
+        g = self.targeted(["EnvA", "NewDesk", "OtherDesk"])
+        g.config.max_ecosystem_envs = 2
+        save_ecosystems(g.config.ecosystem_config_path, {"Campus": spec("Campus", "EnvA")})
+
+        async def match(_method, env, choices):
+            save_ecosystems(g.config.ecosystem_config_path, {"Campus": spec("Campus", "EnvA", "OtherDesk")})
+            return {"matches": [spec("Campus", "EnvA", "NewDesk")], "reason": "Fits"}
+
+        g._operation = match
+        self.assertEqual(asyncio.run(g.match_new_environment("NewDesk")), [])
+        self.assertEqual(set(load_ecosystems(g.config.ecosystem_config_path)["Campus"]["environments"]),
+                         {"EnvA", "OtherDesk"})
+        self.assertIn("member cap", load_pending(g.config.ecosystem_pending_path)["pending"]["NewDesk"])
+
     def test_matching_updates_registry_and_survives_restart(self):
         g = FakeMaintenance(self.root, ["HR", "Payroll"])
         save_ecosystems(g.config.ecosystem_config_path, {"Work": spec("Work", "HR")})

@@ -1,0 +1,2124 @@
+{
+  "name": "Sba7aDesk",
+  "description": "A lender-side SBA 7(a) government-guaranteed small-business loan origination and servicing desk for one participating lender, modeled on SBA SOP 50 10, 13 CFR Part 121, and E-Tran / SBA One portal data conventions. Owns the full lifecycle: eligibility underwriting, SBA authorization, closing with statutory pricing caps and guaranty fee computation, disbursement, monthly borrower payment application, monthly Form 1502 servicing report filing, and the default → liquidation → Form 750 guaranty purchase recovery path.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Lender identity and policy seed from which every cap, window, and clock is computed.",
+      "visibility": "internal",
+      "lifecycle": "Loaded once via get_desk_profile; read by check_eligibility, close_loan, generate_servicing_report, list_deadlines, check_compliance. Immutable after seeding.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Unique desk identifier, e.g. 'desk-7a-001'."
+        },
+        {
+          "name": "lender_name",
+          "type": "string",
+          "description": "Legal name of the participating 7(a) lender."
+        },
+        {
+          "name": "sba_lender_id",
+          "type": "string",
+          "description": "SBA-assigned lender identifier, e.g. 'LEND000123'."
+        },
+        {
+          "name": "prime_rate_pct",
+          "type": "float",
+          "description": "Seeded prime index (default 8.00) used for the interest-rate cap."
+        },
+        {
+          "name": "guarantee_schedule",
+          "type": "list",
+          "description": "Array of {up_to_amount, guarantee_pct} per SOP: 85% up to $150,000, 75% above."
+        },
+        {
+          "name": "guaranty_fee_schedule",
+          "type": "list",
+          "description": "Array of {from_amount, to_amount, fee_pct}: 0% ≤ $150k, 3.0% $150k–$700k, 3.5% > $700k."
+        },
+        {
+          "name": "maturity_windows",
+          "type": "dict",
+          "description": "Max term months per use: {working_capital: 84, equipment: 120, real_estate: 300}."
+        },
+        {
+          "name": "annual_service_fee_pct",
+          "type": "float",
+          "description": "0.50 per year on guaranteed balance when guaranteed portion > $1,000,000."
+        },
+        {
+          "name": "servicing_report_due_day",
+          "type": "integer",
+          "description": "15 — Form 1502 due by the 15th business day of the following month."
+        },
+        {
+          "name": "guaranty_purchase_payment_days",
+          "type": "integer",
+          "description": "60 — SBA payment window after a complete Form 750."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date (ISO-8601); all obligations derived against this."
+        },
+        {
+          "name": "business_day_calendar",
+          "type": "list",
+          "description": "Seeded list of business day dates used to compute due dates."
+        }
+      ]
+    },
+    {
+      "name": "SmallBusiness",
+      "role": "The borrowing entity; eligibility object for size standards and business-type eligibility.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_borrower; read via get_borrower / list_borrowers; referenced by LoanApplication. Eligibility flags computed at creation and read by check_eligibility.",
+      "fields": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "Unique borrower identifier, e.g. 'biz-000091'."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Legal name of the business."
+        },
+        {
+          "name": "dba_name",
+          "type": "string",
+          "description": "Doing-business-as name, if any."
+        },
+        {
+          "name": "ein_masked",
+          "type": "string",
+          "description": "Masked EIN, e.g. 'XX-XXXX123'."
+        },
+        {
+          "name": "naics_code",
+          "type": "string",
+          "description": "6-digit NAICS code driving size standard lookup."
+        },
+        {
+          "name": "avg_annual_receipts_usd",
+          "type": "float",
+          "description": "3-year average annual receipts in USD for receipts-based size standard."
+        },
+        {
+          "name": "employee_count",
+          "type": "integer",
+          "description": "Headcount for the headcount-based size standard."
+        },
+        {
+          "name": "business_type",
+          "type": "string",
+          "description": "Legal form, e.g. 'corporation', 's_corp', 'llc', 'partnership', 'sole_proprietorship'."
+        },
+        {
+          "name": "located_in_us",
+          "type": "boolean",
+          "description": "Whether the business is located in the US."
+        },
+        {
+          "name": "eligible_industry_flag",
+          "type": "boolean",
+          "description": "Whether the NAICS industry is eligible under SOP Chapter 4."
+        },
+        {
+          "name": "size_standard_code",
+          "type": "string",
+          "description": "Looked-up size standard code from reference data."
+        },
+        {
+          "name": "size_qualifies",
+          "type": "boolean",
+          "description": "Derived: whether the business meets the size standard."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the record is active."
+        }
+      ]
+    },
+    {
+      "name": "BorrowerPrincipal",
+      "role": "An individual owner/guarantor supplying SBA Form 413 (PFS) and Form 912 (Personal History).",
+      "visibility": "indirect",
+      "lifecycle": "Created via add_borrower_principal on a SmallBusiness; read via get_borrower.",
+      "fields": [
+        {
+          "name": "principal_id",
+          "type": "string",
+          "description": "Unique principal identifier."
+        },
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "The SmallBusiness this principal belongs to."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Full legal name of the principal."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "e.g. 'owner' or 'guarantor'."
+        },
+        {
+          "name": "ownership_pct",
+          "type": "float",
+          "description": "Ownership percentage; ≥20% owners must guarantee."
+        },
+        {
+          "name": "has_form_413",
+          "type": "boolean",
+          "description": "Whether Form 413 (PFS) is on file."
+        },
+        {
+          "name": "has_form_912",
+          "type": "boolean",
+          "description": "Whether Form 912 (Personal History) is on file."
+        },
+        {
+          "name": "is_guarantor",
+          "type": "boolean",
+          "description": "Derived: true if role is 'guarantor' or ownership_pct ≥ 20%."
+        },
+        {
+          "name": "personal_net_worth_usd",
+          "type": "float",
+          "description": "Personal net worth in USD."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the principal record is active."
+        }
+      ]
+    },
+    {
+      "name": "LoanApplication",
+      "role": "The origination package (Forms 1919/1920) and its SBA authorizations.",
+      "visibility": "direct",
+      "lifecycle": "Created via apply_for_loan; amended via update_application; evaluated via check_eligibility; submitted via submit_application_to_sba; authorized via receive_sba_authorization; terminated via decline_application / withdraw_application; consumed by close_loan.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Unique application identifier, e.g. 'app-7a-000214'."
+        },
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "The SmallBusiness applying."
+        },
+        {
+          "name": "principal_ids",
+          "type": "list",
+          "description": "List of BorrowerPrincipal IDs attached to the application."
+        },
+        {
+          "name": "loan_program",
+          "type": "string",
+          "description": "Always '7a'."
+        },
+        {
+          "name": "subtype",
+          "type": "string",
+          "description": "Optional, e.g. 'standard_7a', 'small_7a'."
+        },
+        {
+          "name": "requested_amount_usd",
+          "type": "float",
+          "description": "Requested loan amount in USD."
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Requested term in months."
+        },
+        {
+          "name": "use_of_proceeds_code",
+          "type": "string",
+          "description": "e.g. 'working_capital', 'equipment', 'real_estate_acquisition', 'refinance', 'acquisition_of_concern'."
+        },
+        {
+          "name": "interest_type",
+          "type": "string",
+          "description": "'fixed' or 'variable'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft → eligibility_under_review → approved_internally → submitted_to_sba → sba_authorized | declined | withdrawn."
+        },
+        {
+          "name": "size_qualifies",
+          "type": "boolean",
+          "description": "Determination from check_eligibility."
+        },
+        {
+          "name": "business_type_eligible",
+          "type": "boolean",
+          "description": "Determination from check_eligibility."
+        },
+        {
+          "name": "use_of_proceeds_eligible",
+          "type": "boolean",
+          "description": "Determination from check_eligibility."
+        },
+        {
+          "name": "credit_elsewhere_finding",
+          "type": "string",
+          "description": "'cannot_obtain' / 'could_obtain' / 'waived'."
+        },
+        {
+          "name": "sba_authorization_number",
+          "type": "string",
+          "description": "Set by receive_sba_authorization."
+        },
+        {
+          "name": "sba_authorization_date",
+          "type": "string",
+          "description": "ISO-8601 date authorization received."
+        },
+        {
+          "name": "decline_reason",
+          "type": "string",
+          "description": "Reason if declined."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp of SBA submission."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp of internal approval."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form credit notes from update_application."
+        }
+      ]
+    },
+    {
+      "name": "Loan",
+      "role": "The central guaranteed loan; owns pricing, guaranty math, and the servicing/delinquency state machine.",
+      "visibility": "direct",
+      "lifecycle": "Created via close_loan from an authorized application; disbursed via disburse_loan; serviced via record_payment; defaulted via open_default; liquidated via complete_liquidation; purchase requested via request_guaranty_purchase; terminal via record_guaranty_payment or paid_in_full; read via list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Unique loan identifier, e.g. 'loan-7a-000178'."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The originating LoanApplication."
+        },
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "The borrowing SmallBusiness."
+        },
+        {
+          "name": "principal_usd",
+          "type": "float",
+          "description": "Principal amount in USD."
+        },
+        {
+          "name": "closing_date",
+          "type": "string",
+          "description": "ISO-8601 closing date."
+        },
+        {
+          "name": "first_payment_date",
+          "type": "string",
+          "description": "ISO-8601 first payment due date."
+        },
+        {
+          "name": "maturity_date",
+          "type": "string",
+          "description": "ISO-8601 maturity date."
+        },
+        {
+          "name": "interest_rate_pct",
+          "type": "float",
+          "description": "Capped per SOP; must not exceed the applicable cap."
+        },
+        {
+          "name": "interest_type",
+          "type": "string",
+          "description": "'fixed' or 'variable'."
+        },
+        {
+          "name": "payment_amount_usd",
+          "type": "float",
+          "description": "Level P&I payment computed at closing."
+        },
+        {
+          "name": "scheduled_payments",
+          "type": "integer",
+          "description": "Total scheduled payments over the term."
+        },
+        {
+          "name": "guarantee_pct",
+          "type": "float",
+          "description": "Derived from guarantee_schedule: 85% up to $150k, 75% above blended."
+        },
+        {
+          "name": "guaranteed_balance",
+          "type": "float",
+          "description": "Principal × guarantee_pct."
+        },
+        {
+          "name": "unguaranteed_balance",
+          "type": "float",
+          "description": "Principal − guaranteed_balance."
+        },
+        {
+          "name": "upfront_guaranty_fee_usd",
+          "type": "float",
+          "description": "Fee on guaranteed portion per guaranty_fee_schedule."
+        },
+        {
+          "name": "annual_service_fee_pct",
+          "type": "float",
+          "description": "0.50 when guaranteed portion > $1,000,000, else 0."
+        },
+        {
+          "name": "service_fee_due",
+          "type": "float",
+          "description": "Monthly service fee amount when applicable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "closed → disbursed → servicing → default → liquidation → guaranty_purchase_requested → guaranty_paid → charged_off, or servicing → paid_in_full."
+        },
+        {
+          "name": "delinquency_days",
+          "type": "integer",
+          "description": "Days past due on the current payment obligation."
+        },
+        {
+          "name": "next_payment_due_date",
+          "type": "string",
+          "description": "ISO-8601 next payment due date, advanced by record_payment."
+        },
+        {
+          "name": "last_payment_date",
+          "type": "string",
+          "description": "ISO-8601 last payment received date."
+        },
+        {
+          "name": "unapplied_funds",
+          "type": "float",
+          "description": "Funds received but not applied to principal/interest."
+        }
+      ]
+    },
+    {
+      "name": "Payment",
+      "role": "One borrower remittance applied to principal/interest/fees.",
+      "visibility": "indirect",
+      "lifecycle": "Created via record_payment; read back through the loan's payment history in record_payment response and used in generate_servicing_report.",
+      "fields": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Unique payment identifier."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "The Loan this payment is for."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "ISO-8601 date funds received."
+        },
+        {
+          "name": "amount_usd",
+          "type": "float",
+          "description": "Total remitted amount in USD."
+        },
+        {
+          "name": "principal",
+          "type": "float",
+          "description": "Portion applied to principal."
+        },
+        {
+          "name": "interest",
+          "type": "float",
+          "description": "Portion applied to interest."
+        },
+        {
+          "name": "late_fee",
+          "type": "float",
+          "description": "Late fee charged and collected, if any."
+        },
+        {
+          "name": "unapplied_balance",
+          "type": "float",
+          "description": "Portion not applied (e.g. overpayment), kept as unapplied funds."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'received', 'applied', or 'returned'."
+        },
+        {
+          "name": "applied_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when applied."
+        }
+      ]
+    },
+    {
+      "name": "ServicingReport",
+      "role": "Monthly SBA Form 1502 record; the desk's recurring filing obligation.",
+      "visibility": "direct",
+      "lifecycle": "Drafted via generate_servicing_report; filed via file_servicing_report; listed via list_servicing_reports; overdue flagged by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Unique report identifier, e.g. 'srv-1502-2028-05-000178'."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "The Loan the report covers."
+        },
+        {
+          "name": "report_month",
+          "type": "string",
+          "description": "YYYY-MM of the report period."
+        },
+        {
+          "name": "guaranteed_balance_outstanding",
+          "type": "float",
+          "description": "Guaranteed balance at end of report month."
+        },
+        {
+          "name": "borrower_payments_received",
+          "type": "float",
+          "description": "Total borrower payments received during the month."
+        },
+        {
+          "name": "new_guaranty_purchases_usd",
+          "type": "float",
+          "description": "New guaranty purchases during the month."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'pending' → 'filed' → 'corrected'."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "ISO-8601 due date: 15th business day of the following month."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "ISO-8601 filing date; null until filed."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason when corrected."
+        }
+      ]
+    },
+    {
+      "name": "Default",
+      "role": "Opened when a loan becomes unrecoverable; owns liquidation and proceeds.",
+      "visibility": "direct",
+      "lifecycle": "Created via open_default on a delinquent loan; liquidated via complete_liquidation; consumed by request_guaranty_purchase; read back via guaranty purchase.",
+      "fields": [
+        {
+          "name": "default_id",
+          "type": "string",
+          "description": "Unique default identifier, e.g. 'def-000011'."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "The Loan in default."
+        },
+        {
+          "name": "default_date",
+          "type": "string",
+          "description": "ISO-8601 date default declared."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "e.g. 'payment_default', 'bankruptcy', 'fraud', 'abandonment'."
+        },
+        {
+          "name": "demand_notice_sent_date",
+          "type": "string",
+          "description": "ISO-8601 date demand notice sent."
+        },
+        {
+          "name": "liquidation_start_date",
+          "type": "string",
+          "description": "ISO-8601 date liquidation began."
+        },
+        {
+          "name": "liquidation_complete_date",
+          "type": "string",
+          "description": "ISO-8601 date liquidation completed."
+        },
+        {
+          "name": "gross_net_liquidation_proceeds_usd",
+          "type": "float",
+          "description": "Gross net liquidation proceeds in USD from complete_liquidation."
+        },
+        {
+          "name": "liquidation_expenses_usd",
+          "type": "float",
+          "description": "Liquidation expenses in USD from complete_liquidation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'noticed' → 'liquidation' → 'liquidation_complete'."
+        }
+      ]
+    },
+    {
+      "name": "GuarantyPurchase",
+      "role": "The SBA Form 750 purchase request and SBA payment; the recovery terminal.",
+      "visibility": "direct",
+      "lifecycle": "Created via request_guaranty_purchase after liquidation complete; paid/denied via record_guaranty_payment; read back in terminal loan status.",
+      "fields": [
+        {
+          "name": "purchase_id",
+          "type": "string",
+          "description": "Unique purchase identifier, e.g. 'gpur-750-000003'."
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "The Loan being purchased."
+        },
+        {
+          "name": "default_id",
+          "type": "string",
+          "description": "The Default driving the purchase."
+        },
+        {
+          "name": "purchase_request_date",
+          "type": "string",
+          "description": "ISO-8601 date Form 750 filed."
+        },
+        {
+          "name": "guaranteed_amount_claimed_usd",
+          "type": "float",
+          "description": "Equals guaranteed_balance at claim time."
+        },
+        {
+          "name": "sba_review_status",
+          "type": "string",
+          "description": "'submitted' → 'sba_approved' → 'paid' | 'denied' | 'partial'."
+        },
+        {
+          "name": "sba_paid_amount_usd",
+          "type": "float",
+          "description": "Amount SBA paid; set by record_guaranty_payment."
+        },
+        {
+          "name": "sba_payment_date",
+          "type": "string",
+          "description": "ISO-8601 date SBA paid; set by record_guaranty_payment."
+        },
+        {
+          "name": "denial_reason",
+          "type": "string",
+          "description": "Reason if denied."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'requested' → 'approved' → 'paid' | 'denied'."
+        },
+        {
+          "name": "payment_due_window_date",
+          "type": "string",
+          "description": "ISO-8601 = purchase_request_date + 60 days policy window."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies and statutory constants.",
+      "visibility": "direct",
+      "lifecycle": "Read via get_reference_data; consumed by check_eligibility and close_loan.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name: 'size_standards', 'business_types', 'ineligible_business_types', 'use_of_proceeds_codes', 'interest_cap_rules', 'guarantee_schedule', 'guaranty_fee_schedule', 'maturity_windows', 'default_reasons', 'loan_statuses', 'application_statuses'."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Row code e.g. NAICS code, business type, use code."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description."
+        },
+        {
+          "name": "attributes",
+          "type": "dict",
+          "description": "Key-value attributes e.g. employee limit, fee percentage."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "description": "Whether the code is terminal/ineligible."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Load lender identity, all caps/windows, current date, and business-day calendar; required before any closing or compliance computation.",
+      "behavior": "Returns the DeskProfile record. No side effects. Always succeeds with the seeded profile.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "desk-7a-001",
+            "lender_name": "Example Community Bank",
+            "sba_lender_id": "LEND000123",
+            "prime_rate_pct": 8.0,
+            "guarantee_schedule": [
+              {
+                "up_to": 150000,
+                "guarantee_pct": 0.85
+              },
+              {
+                "above": 150000,
+                "guarantee_pct": 0.75
+              }
+            ],
+            "guaranty_fee_schedule": [
+              {
+                "to": 150000,
+                "fee_pct": 0.0
+              },
+              {
+                "from": 150000,
+                "to": 700000,
+                "fee_pct": 0.03
+              },
+              {
+                "from": 700000,
+                "to": 1000000,
+                "fee_pct": 0.035
+              },
+              {
+                "from": 1000000,
+                "fee_pct": 0.035
+              }
+            ],
+            "maturity_windows": {
+              "working_capital": 84,
+              "equipment": 120,
+              "real_estate_acquisition": 300,
+              "real_estate_construction": 300
+            },
+            "annual_service_fee_pct": 0.5,
+            "servicing_report_due_day": 15,
+            "guaranty_purchase_payment_days": 60,
+            "today": "2028-06-01",
+            "business_day_calendar": [
+              "2028-06-01",
+              "2028-06-02",
+              "2028-06-05"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve a vocabulary table or statutory constant (size standards, caps, fee schedules) for eligibility and closing checks.",
+      "behavior": "Returns all rows for the requested table. Refuses with an unknown-table error if the table does not exist.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name, e.g. 'size_standards', 'guarantee_schedule', 'interest_cap_rules'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "size_standards",
+            "rows": [
+              {
+                "code": "236220",
+                "description": "Commercial construction",
+                "attributes": {
+                  "employee_limit": 1250
+                }
+              },
+              {
+                "code": "445110",
+                "description": "Supermarkets",
+                "attributes": {
+                  "employee_limit": 60
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request",
+              "code": "REF_UNKNOWN_TABLE",
+              "message": "Unknown reference table 'foo'.",
+              "table": "foo"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_borrowers",
+      "goal": "Discover SmallBusiness records by name/size/eligibility to select one for an application.",
+      "behavior": "Searches SmallBusiness records; filters by q (name/EIN), eligibility_status (qualified/not/ineligible), and limit. Returns a paginated list envelope. Returns empty list if no matches.",
+      "parameters": [
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Search substring against legal_name or dba_name.",
+          "default": null
+        },
+        {
+          "name": "eligibility_status",
+          "type": "string",
+          "description": "Filter: 'qualified', 'not_qualified', 'ineligible', or null for all.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows to return, default 25.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "business_id": "biz-000091",
+                "legal_name": "Acme Manufacturing LLC",
+                "dba_name": "Acme",
+                "ein_masked": "XX-XXXX123",
+                "naics_code": "339910",
+                "avg_annual_receipts_usd": 2500000.0,
+                "employee_count": 120,
+                "business_type": "llc",
+                "located_in_us": true,
+                "size_qualifies": true,
+                "eligible_industry_flag": true,
+                "active": true
+              }
+            ],
+            "has_more": false,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_borrower",
+      "goal": "Read one SmallBusiness with its principals and derived size and eligibility flags for underwriting review.",
+      "behavior": "Returns the SmallBusiness and its BorrowerPrincipal list. Refuses with not-found if business_id is unknown.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "The SmallBusiness ID from list_borrowers/create_borrower.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "business_id": "biz-000091",
+            "legal_name": "Acme Manufacturing LLC",
+            "dba_name": "Acme",
+            "ein_masked": "XX-XXXX123",
+            "naics_code": "339910",
+            "avg_annual_receipts_usd": 2500000.0,
+            "employee_count": 120,
+            "business_type": "llc",
+            "located_in_us": true,
+            "eligible_industry_flag": true,
+            "size_standard_code": "339910",
+            "size_qualifies": true,
+            "active": true,
+            "principals": [
+              {
+                "principal_id": "prin-000001",
+                "full_name": "Jane Smith",
+                "role": "owner",
+                "ownership_pct": 60.0,
+                "has_form_413": true,
+                "has_form_912": true,
+                "is_guarantor": true,
+                "personal_net_worth_usd": 1200000.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "not_found",
+              "code": "BIZ_NOT_FOUND",
+              "message": "Business biz-000999 not found.",
+              "business_id": "biz-000999"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_borrower",
+      "goal": "Onboard a SmallBusiness; compute size_qualifies from the NAICS size-standard lookup for later eligibility checking.",
+      "behavior": "Creates a SmallBusiness record; resolves the size standard for the NAICS code and derives size_qualifies from avg_annual_receipts_usd or employee_count. Sets eligible_industry_flag from business_type eligibility. Returns the created borrower. Refuses if NAICS unknown or business_type ineligible.",
+      "parameters": [
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Legal name.",
+          "default": null
+        },
+        {
+          "name": "ein_masked",
+          "type": "string",
+          "description": "Masked EIN.",
+          "default": null
+        },
+        {
+          "name": "naics_code",
+          "type": "string",
+          "description": "6-digit NAICS code.",
+          "default": null
+        },
+        {
+          "name": "avg_annual_receipts_usd",
+          "type": "float",
+          "description": "3-year average receipts in USD.",
+          "default": null
+        },
+        {
+          "name": "employee_count",
+          "type": "integer",
+          "description": "Headcount.",
+          "default": null
+        },
+        {
+          "name": "business_type",
+          "type": "string",
+          "description": "Legal form, e.g. 'llc', 'corporation'.",
+          "default": null
+        },
+        {
+          "name": "located_in_us",
+          "type": "boolean",
+          "description": "Whether located in the US.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Active flag, default true.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "business_id": "biz-000092",
+            "legal_name": "Beta Logistics Inc",
+            "dba_name": null,
+            "ein_masked": "XX-XXXX456",
+            "naics_code": "484110",
+            "avg_annual_receipts_usd": 1800000.0,
+            "employee_count": 30,
+            "business_type": "corporation",
+            "located_in_us": true,
+            "size_qualifies": true,
+            "eligible_industry_flag": true,
+            "size_standard_code": "484110",
+            "active": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "validation_error",
+              "code": "BIZ_INELIGIBLE_TYPE",
+              "message": "Business type 'speculation' is ineligible for 7(a).",
+              "business_type": "speculation",
+              "reference": "SBA SOP 50 10, Chapter 4"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_borrower_principal",
+      "goal": "Attach an owner/guarantor to a SmallBusiness and record Form 413/912 evidence for the application package.",
+      "behavior": "Creates a BorrowerPrincipal; sets is_guarantor = true when role is 'guarantor' or ownership_pct ≥ 20%, and requires has_form_413 and has_form_912 for guarantors. Returns the created principal. Refuses if the business is unknown or a required guarantor form is missing.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "The SmallBusiness ID.",
+          "default": null
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Principal's full legal name.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "'owner' or 'guarantor'.",
+          "default": null
+        },
+        {
+          "name": "ownership_pct",
+          "type": "float",
+          "description": "Ownership percentage.",
+          "default": null
+        },
+        {
+          "name": "has_form_413",
+          "type": "boolean",
+          "description": "Whether Form 413 is on file.",
+          "default": null
+        },
+        {
+          "name": "has_form_912",
+          "type": "boolean",
+          "description": "Whether Form 912 is on file.",
+          "default": null
+        },
+        {
+          "name": "personal_net_worth_usd",
+          "type": "float",
+          "description": "Personal net worth in USD.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "principal_id": "prin-000002",
+            "business_id": "biz-000092",
+            "full_name": "John Doe",
+            "role": "owner",
+            "ownership_pct": 50.0,
+            "has_form_413": true,
+            "has_form_912": true,
+            "is_guarantor": true,
+            "personal_net_worth_usd": 800000.0,
+            "active": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "validation_error",
+              "code": "PRIN_REQUIRED_FORM_MISSING",
+              "message": "Guarantor with ≥20% ownership must have Forms 413 and 912 on file.",
+              "principal_id": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_for_loan",
+      "goal": "Create a draft LoanApplication (Form 1919 data) for a SmallBusiness to start origination.",
+      "behavior": "Creates a LoanApplication in 'draft' status, copying principal_ids from the SmallBusiness and validated use_of_proceeds_code. Returns the draft application. Refuses if the business is not found or inactive.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "The SmallBusiness ID.",
+          "default": null
+        },
+        {
+          "name": "requested_amount_usd",
+          "type": "float",
+          "description": "Requested loan amount in USD.",
+          "default": null
+        },
+        {
+          "name": "use_of_proceeds_code",
+          "type": "string",
+          "description": "e.g. 'working_capital', 'equipment'.",
+          "default": null
+        },
+        {
+          "name": "interest_type",
+          "type": "string",
+          "description": "'fixed' or 'variable'.",
+          "default": null
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Requested term in months.",
+          "default": null
+        },
+        {
+          "name": "subtype",
+          "type": "string",
+          "description": "e.g. 'standard_7a', 'small_7a'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app-7a-000215",
+            "business_id": "biz-000092",
+            "principal_ids": [
+              "prin-000002"
+            ],
+            "loan_program": "7a",
+            "subtype": "standard_7a",
+            "requested_amount_usd": 500000.0,
+            "term_months": 120,
+            "use_of_proceeds_code": "equipment",
+            "interest_type": "variable",
+            "status": "draft",
+            "size_qualifies": null,
+            "business_type_eligible": null,
+            "use_of_proceeds_eligible": null,
+            "credit_elsewhere_finding": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "not_found",
+              "code": "BIZ_NOT_FOUND",
+              "message": "Business biz-000999 not found.",
+              "business_id": "biz-000999"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_application",
+      "goal": "Fill or amend Form 1919/1920 credit factors and set the credit_elsewhere_finding before eligibility review.",
+      "behavior": "Updates the LoanApplication's use_of_proceeds_code, term_months, requested_amount_usd, credit_elsewhere_finding, and notes. Only allowed in 'draft' or 'eligibility_under_review'. Returns the updated application. Refuses if status is past eligibility review or the application is not found.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The LoanApplication ID.",
+          "default": null
+        },
+        {
+          "name": "use_of_proceeds_code",
+          "type": "string",
+          "description": "e.g. 'working_capital'.",
+          "default": null
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Term in months.",
+          "default": null
+        },
+        {
+          "name": "requested_amount_usd",
+          "type": "float",
+          "description": "Requested amount in USD.",
+          "default": null
+        },
+        {
+          "name": "credit_elsewhere_finding",
+          "type": "string",
+          "description": "'cannot_obtain', 'could_obtain', or 'waived'.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form credit notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app-7a-000215",
+            "use_of_proceeds_code": "equipment",
+            "term_months": 120,
+            "requested_amount_usd": 500000.0,
+            "credit_elsewhere_finding": "cannot_obtain",
+            "notes": "Strong cash flow; no alternative credit.",
+            "status": "draft"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "APP_NOT_EDITABLE",
+              "message": "Application status 'submitted_to_sba' does not allow edits."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_eligibility",
+      "goal": "Run size + business-type + use-of-proceeds checks; move draft to eligibility_under_review and return per-factor pass/fail.",
+      "behavior": "Evaluates: (1) size_qualifies from the SmallBusiness; (2) business_type_eligible per SOP; (3) use_of_proceeds_eligible; (4) credit_elsewhere_finding = cannot_obtain or waived. Moves status from 'draft' to 'eligibility_under_review'. If any factor fails, the application remains in 'eligibility_under_review' (not terminal) and returns an eligibility_failure error envelope. If all pass, returns the application with all determination flags true. Refuses only if the application is not in 'draft'.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The LoanApplication ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app-7a-000215",
+            "status": "eligibility_under_review",
+            "size_qualifies": true,
+            "business_type_eligible": true,
+            "use_of_proceeds_eligible": true,
+            "credit_elsewhere_finding": "cannot_obtain",
+            "all_factors_pass": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "eligibility_failure",
+              "code": "ELIG_INELIGIBLE_BUSINESS_TYPE",
+              "message": "The applicant's business type is ineligible for 7(a).",
+              "application_id": "app-7a-000215",
+              "failed_factors": [
+                "business_type_eligible"
+              ],
+              "detail": {
+                "business_type": "passthrough_investment_holding",
+                "reference": "SBA SOP 50 10, Chapter 4"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_application_to_sba",
+      "goal": "Send an eligible application to the SBA for authorization.",
+      "behavior": "Precondition: application in 'eligibility_under_review' with all eligibility factors passing and credit_elsewhere_finding set to cannot_obtain/waived. Sets status 'submitted_to_sba', submitted_at to the provided timestamp. Returns the application. Refuses if not eligible or not in 'eligibility_under_review'.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The LoanApplication ID.",
+          "default": null
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO-8601 submission timestamp.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app-7a-000215",
+            "status": "submitted_to_sba",
+            "submitted_at": "2028-06-02T10:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "APP_NOT_ELIGIBLE",
+              "message": "Application must pass all eligibility factors before SBA submission."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_sba_authorization",
+      "goal": "Post an inbound SBA authorization record, moving the application to sba_authorized.",
+      "behavior": "Precondition: application in 'submitted_to_sba'. Sets status 'sba_authorized', sba_authorization_number, sba_authorization_date. Returns the application. Refuses if not in 'submitted_to_sba'.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The LoanApplication ID.",
+          "default": null
+        },
+        {
+          "name": "sba_authorization_number",
+          "type": "string",
+          "description": "SBA authorization number, e.g. 'SBA-AUTH-88231'.",
+          "default": null
+        },
+        {
+          "name": "sba_authorization_date",
+          "type": "string",
+          "description": "ISO-8601 authorization date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app-7a-000215",
+            "status": "sba_authorized",
+            "sba_authorization_number": "SBA-AUTH-88231",
+            "sba_authorization_date": "2028-06-10"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "APP_NOT_SUBMITTED",
+              "message": "Application must be submitted_to_sba to receive authorization."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_application",
+      "goal": "Terminate an application at origination for internal or SBA decline.",
+      "behavior": "Precondition: application not already terminal (not declined/withdrawn). Sets status 'declined' and decline_reason. Returns the application. Refuses if already terminal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The LoanApplication ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Decline reason.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app-7a-000215",
+            "status": "declined",
+            "decline_reason": "Credit elsewhere available."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "APP_TERMINAL",
+              "message": "Application already in terminal state 'declined'."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_application",
+      "goal": "Process an applicant's withdrawal of the application.",
+      "behavior": "Precondition: application not already terminal. Sets status 'withdrawn' with reason. Returns the application. Refuses if already terminal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The LoanApplication ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Withdrawal reason.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app-7a-000215",
+            "status": "withdrawn",
+            "decline_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "APP_TERMINAL",
+              "message": "Application already in terminal state 'sba_authorized'."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_loan",
+      "goal": "Turn an SBA-authorized application into a Loan: compute capped rate, guarantee_pct, upfront guaranty fee, maturity, level payment, and service-fee posture per SOP.",
+      "behavior": "Precondition: application in 'sba_authorized'. Computes and validates: (1) interest_rate_pct ≤ Prime + 2.25% for term < 84 months or Prime + 2.75% for term ≥ 84 months (only when principal > $25,000); (2) term ≤ maturity window for use_of_proceeds_code; (3) guarantee_pct blended from guarantee_schedule; (4) upfront_guaranty_fee on guaranteed portion per guaranty_fee_schedule; (5) annual_service_fee_pct = 0.50 when guaranteed portion > $1,000,000 else 0; (6) level P&I payment; (7) maturity_date from closing_date + term (or use provided maturity_date). Sets status 'closed', next_payment_due_date = first_payment_date. Returns the created Loan. Refuses if application not authorized, rate above cap, term beyond window, or maturity mismatch.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The LoanApplication ID (must be sba_authorized).",
+          "default": null
+        },
+        {
+          "name": "principal_usd",
+          "type": "float",
+          "description": "Final principal amount in USD.",
+          "default": null
+        },
+        {
+          "name": "closing_date",
+          "type": "string",
+          "description": "ISO-8601 closing date.",
+          "default": null
+        },
+        {
+          "name": "first_payment_date",
+          "type": "string",
+          "description": "ISO-8601 first payment due date.",
+          "default": null
+        },
+        {
+          "name": "interest_rate_pct",
+          "type": "float",
+          "description": "Capped rate to close at.",
+          "default": null
+        },
+        {
+          "name": "maturity_date",
+          "type": "string",
+          "description": "ISO-8601 maturity date; if null, derived from term_months.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_id": "loan-7a-000178",
+            "application_id": "app-7a-000214",
+            "business_id": "biz-000091",
+            "principal_usd": 500000.0,
+            "interest_rate_pct": 10.75,
+            "interest_type": "variable",
+            "maturity_date": "2038-06-01",
+            "payment_amount_usd": 4785.31,
+            "guarantee_pct": 0.78,
+            "guaranteed_balance": 390000.0,
+            "unguaranteed_balance": 110000.0,
+            "upfront_guaranty_fee_usd": 13650.0,
+            "annual_service_fee_pct": 0.5,
+            "service_fee_applicable": false,
+            "status": "closed",
+            "closing_date": "2028-06-01",
+            "next_payment_due_date": "2028-07-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "pricing_error",
+              "code": "PRICE_RATE_ABOVE_CAP",
+              "message": "Interest rate 12.10% exceeds the SOP cap of 10.75% for a 10-year loan.",
+              "reference": "SBA SOP 50 10, Chapter on lending"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "disburse_loan",
+      "goal": "Record loan disbursement, moving the Loan from closed to disbursed and ready for servicing.",
+      "behavior": "Precondition: Loan in 'closed'. Sets status 'disbursed', records disbursed_amount_usd and disbursement_date. Returns the updated Loan. Refuses if not in 'closed' or amount exceeds principal.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "The Loan ID from close_loan.",
+          "default": null
+        },
+        {
+          "name": "disbursed_amount_usd",
+          "type": "float",
+          "description": "Amount disbursed in USD; must equal principal_usd.",
+          "default": null
+        },
+        {
+          "name": "disbursement_date",
+          "type": "string",
+          "description": "ISO-8601 disbursement date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_id": "loan-7a-000178",
+            "status": "disbursed",
+            "principal_usd": 500000.0,
+            "disbursed_amount_usd": 500000.0,
+            "disbursement_date": "2028-06-15",
+            "next_payment_due_date": "2028-07-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "LOAN_NOT_CLOSED",
+              "message": "Loan must be 'closed' before disbursement."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_payment",
+      "goal": "Receive and apply a borrower payment to interest, principal, and fees; advance payment schedule and compute delinquency.",
+      "behavior": "Precondition: Loan in 'servicing' or 'disbursed'. Applies amount in order: late fee, interest, principal; any excess goes to unapplied_funds. Advances next_payment_due_date one month, updates delinquency_days from DeskProfile.today vs next_payment_due_date. Moves status 'disbursed' → 'servicing' on first payment. Returns the payment and updated loan. Refuses if loan not in a payment-receiving status.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "The Loan ID.",
+          "default": null
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "ISO-8601 date funds received.",
+          "default": null
+        },
+        {
+          "name": "amount_usd",
+          "type": "float",
+          "description": "Total remitted amount in USD.",
+          "default": null
+        },
+        {
+          "name": "late_fee",
+          "type": "float",
+          "description": "Late fee to charge and collect, default 0.",
+          "default": 0.0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_id": "pay-000999",
+            "loan_id": "loan-7a-000178",
+            "received_date": "2028-07-01",
+            "amount_usd": 4785.31,
+            "principal": 1250.1,
+            "interest": 3535.21,
+            "late_fee": 0.0,
+            "unapplied_balance": 0.0,
+            "status": "applied",
+            "applied_at": "2028-07-01T09:00:00Z",
+            "loan": {
+              "loan_id": "loan-7a-000178",
+              "status": "servicing",
+              "next_payment_due_date": "2028-08-01",
+              "delinquency_days": 0,
+              "last_payment_date": "2028-07-01"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "LOAN_INACTIVE_PAYMENT",
+              "message": "Loan status 'guaranty_paid' does not accept borrower payments."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_payment_schedule",
+      "goal": "Dry-run the amortized level payment and term for a loan before or after closing.",
+      "behavior": "Computes level monthly P&I payment from principal, annual interest rate, term, and closing date; returns the schedule and total interest. No state change.",
+      "parameters": [
+        {
+          "name": "principal_usd",
+          "type": "float",
+          "description": "Principal in USD.",
+          "default": null
+        },
+        {
+          "name": "interest_rate_pct",
+          "type": "float",
+          "description": "Annual rate in percent.",
+          "default": null
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Term in months.",
+          "default": null
+        },
+        {
+          "name": "closing_date",
+          "type": "string",
+          "description": "ISO-8601 date for first-payment math.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "principal_usd": 500000.0,
+            "interest_rate_pct": 10.75,
+            "term_months": 120,
+            "payment_amount_usd": 4785.31,
+            "total_interest_usd": 74237.2,
+            "maturity_date": "2038-06-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_servicing_report",
+      "goal": "Draft the monthly Form 1502 for a loan and month, computing guaranteed balance and payments and setting the due date.",
+      "behavior": "Precondition: Loan in 'servicing' or later. Computes guaranteed_balance_outstanding (current guaranteed balance), borrower_payments_received (sum of Payments in report_month), new_guaranty_purchases_usd (0 unless a purchase this month). Sets due_date = 15th business day of month following report_month per DeskProfile calendar. Returns the ServicingReport in 'pending'. Refuses if a report for that month already exists.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "The Loan ID.",
+          "default": null
+        },
+        {
+          "name": "report_month",
+          "type": "string",
+          "description": "YYYY-MM report period.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "srv-1502-2028-05-000178",
+            "loan_id": "loan-7a-000178",
+            "report_month": "2028-05",
+            "guaranteed_balance_outstanding": 384210.42,
+            "borrower_payments_received": 4785.31,
+            "new_guaranty_purchases_usd": 0.0,
+            "due_date": "2028-06-15",
+            "filed_date": null,
+            "status": "pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "duplicate",
+              "code": "SRV_REPORT_EXISTS",
+              "message": "Servicing report for 2028-05 already exists for this loan."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_servicing_report",
+      "goal": "Mark a pending Form 1502 as filed on or after its due date.",
+      "behavior": "Precondition: ServicingReport in 'pending'. Sets status 'filed', filed_date to DeskProfile.today (or provided date). If filed after due_date, flags a compliance violation in check_compliance. Returns the filed report. Refuses if not in 'pending'.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "The ServicingReport ID from generate_servicing_report.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "srv-1502-2028-05-000178",
+            "loan_id": "loan-7a-000178",
+            "report_month": "2028-05",
+            "status": "filed",
+            "due_date": "2028-06-15",
+            "filed_date": "2028-06-15"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "SRV_NOT_PENDING",
+              "message": "Report already filed on 2028-06-15."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_servicing_reports",
+      "goal": "Queue Form 1502 filings by loan, status, or due window for monthly compliance management.",
+      "behavior": "Lists ServicingReport records filtered by loan_id, status, due_before (ISO date), paginated. Returns list envelope with has_more and total_count.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Filter by loan.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status: 'pending', 'filed', 'corrected'.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "ISO-8601 date; only reports with due_date ≤ this.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 25.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "report_id": "srv-1502-2028-05-000178",
+                "loan_id": "loan-7a-000178",
+                "report_month": "2028-05",
+                "guaranteed_balance_outstanding": 384210.42,
+                "borrower_payments_received": 4785.31,
+                "new_guaranty_purchases_usd": 0.0,
+                "due_date": "2028-06-15",
+                "filed_date": null,
+                "status": "pending"
+              }
+            ],
+            "has_more": false,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_default",
+      "goal": "Open a default on a delinquent loan, send the demand notice, and start the liquidation clock.",
+      "behavior": "Precondition: Loan in 'servicing' or 'disbursed' with delinquency_days > 0. Creates a Default with status 'noticed', sets Loan status 'default', records default_date and demand_notice_sent_date. Returns the Default. Refuses if loan not in eligible status or not delinquent.",
+      "parameters": [
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "The Loan ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "e.g. 'payment_default', 'bankruptcy'.",
+          "default": null
+        },
+        {
+          "name": "default_date",
+          "type": "string",
+          "description": "ISO-8601 default date.",
+          "default": null
+        },
+        {
+          "name": "demand_notice_sent_date",
+          "type": "string",
+          "description": "ISO-8601 demand notice date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "default_id": "def-000011",
+            "loan_id": "loan-7a-000017",
+            "default_date": "2028-02-15",
+            "reason": "payment_default",
+            "demand_notice_sent_date": "2028-02-16",
+            "liquidation_start_date": null,
+            "liquidation_complete_date": null,
+            "gross_net_liquidation_proceeds_usd": null,
+            "liquidation_expenses_usd": null,
+            "status": "noticed",
+            "loan_status": "default"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "LOAN_NOT_DELINQUENT",
+              "message": "Loan is not delinquent; cannot open default.",
+              "loan_id": "loan-7a-000178",
+              "delinquency_days": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_liquidation",
+      "goal": "Record liquidation completion and net proceeds, moving Default to liquidation_complete.",
+      "behavior": "Precondition: Default in 'noticed' or 'liquidation'. Sets status 'liquidation_complete', liquidation_complete_date, gross_net_liquidation_proceeds_usd, liquidation_expenses_usd. Loan status → 'liquidation'. Returns the Default. Refuses if default not found or already liquidation_complete.",
+      "parameters": [
+        {
+          "name": "default_id",
+          "type": "string",
+          "description": "The Default ID from open_default.",
+          "default": null
+        },
+        {
+          "name": "liquidation_complete_date",
+          "type": "string",
+          "description": "ISO-8601 liquidation completion date.",
+          "default": null
+        },
+        {
+          "name": "gross_net_liquidation_proceeds_usd",
+          "type": "float",
+          "description": "Gross net liquidation proceeds in USD.",
+          "default": null
+        },
+        {
+          "name": "liquidation_expenses_usd",
+          "type": "float",
+          "description": "Liquidation expenses in USD.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "default_id": "def-000011",
+            "loan_id": "loan-7a-000017",
+            "status": "liquidation_complete",
+            "liquidation_complete_date": "2028-03-05",
+            "gross_net_liquidation_proceeds_usd": 80000.0,
+            "liquidation_expenses_usd": 5000.0,
+            "loan_status": "liquidation"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "DEF_ALREADY_COMPLETE",
+              "message": "Default already liquidation_complete."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_guaranty_purchase",
+      "goal": "File the Form 750 after liquidation, claiming the guaranteed balance and setting the SBA payment window.",
+      "behavior": "Precondition: Default in 'liquidation_complete' and Loan in 'liquidation'. Creates a GuarantyPurchase claiming guaranteed_amount_claimed_usd = Loan.guaranteed_balance. Sets status 'requested', Loan status → 'guaranty_purchase_requested', payment_due_window_date = purchase_request_date + 60 days. Returns the GuarantyPurchase. Refuses if liquidation not complete.",
+      "parameters": [
+        {
+          "name": "default_id",
+          "type": "string",
+          "description": "The Default ID.",
+          "default": null
+        },
+        {
+          "name": "purchase_request_date",
+          "type": "string",
+          "description": "ISO-8601 Form 750 filing date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_id": "gpur-750-000003",
+            "loan_id": "loan-7a-000017",
+            "default_id": "def-000011",
+            "purchase_request_date": "2028-03-10",
+            "guaranteed_amount_claimed_usd": 128750.0,
+            "sba_review_status": "submitted",
+            "sba_paid_amount_usd": null,
+            "sba_payment_date": null,
+            "payment_due_window_date": "2028-05-09",
+            "status": "requested",
+            "loan_status": "guaranty_purchase_requested"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "DEF_LIQUIDATION_INCOMPLETE",
+              "message": "Liquidation must be complete before guaranty purchase request.",
+              "default_id": "def-000011"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_guaranty_payment",
+      "goal": "Post the inbound SBA guaranty payment, moving the purchase to paid and the loan to terminal guaranty_paid.",
+      "behavior": "Precondition: GuarantyPurchase in 'requested' or 'approved'. Sets sba_review_status 'paid', sba_paid_amount_usd, sba_payment_date, status 'paid'; Loan status → 'guaranty_paid'. Returns the purchase with loan_status. Refuses if purchase not in eligible state.",
+      "parameters": [
+        {
+          "name": "purchase_id",
+          "type": "string",
+          "description": "The GuarantyPurchase ID from request_guaranty_purchase.",
+          "default": null
+        },
+        {
+          "name": "sba_paid_amount_usd",
+          "type": "float",
+          "description": "Amount SBA paid in USD.",
+          "default": null
+        },
+        {
+          "name": "sba_payment_date",
+          "type": "string",
+          "description": "ISO-8601 SBA payment date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_id": "gpur-750-000003",
+            "loan_id": "loan-7a-000017",
+            "default_id": "def-000011",
+            "purchase_request_date": "2028-03-10",
+            "guaranteed_amount_claimed_usd": 128750.0,
+            "sba_review_status": "paid",
+            "sba_paid_amount_usd": 128750.0,
+            "sba_payment_date": "2028-05-01",
+            "payment_due_window_date": "2028-05-09",
+            "loan_status": "guaranty_paid"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_state",
+              "code": "PUR_NOT_REQUESTED",
+              "message": "Purchase not in a payable state.",
+              "purchase_id": "gpur-750-000003"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Derived inventory of dated obligations (payment_due, servicing_report_filing, first_payment_due, guaranty_purchase_payment) computed against today.",
+      "behavior": "Computes Deadline rows on demand from loans, servicing reports, defaults, and purchases, filtered by category, subject_type, loan_id, horizon_days, include_overdue. Deadline is never stored; due_date derives from DeskProfile.today and business_day_calendar. Sorted by due_date.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter: 'payment_due', 'servicing_report_filing', 'liquidation_action', 'guaranty_purchase_payment', 'first_payment_due'.",
+          "default": null
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Filter by subject: 'loan', 'servicing_report', 'default', 'guaranty_purchase'.",
+          "default": null
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Filter by loan.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only deadlines within this many days.",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines, default true.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "deadline_id": "dl-pay-000178-2028-07-01",
+                "category": "payment_due",
+                "subject_type": "loan",
+                "subject_id": "loan-7a-000178",
+                "basis_date": "2028-06-01",
+                "due_date": "2028-07-01",
+                "days_remaining": 30,
+                "status": "open",
+                "consequence": "Delinquency accrual"
+              }
+            ],
+            "has_more": false,
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Sweep for violations (late 1502, missed payment, pricing cap breach, guaranty claim outside window) with SOP/CFR citations.",
+      "behavior": "Sweeps all loans (or filter by loan_id) as of as_of_date for: unfiled past-due servicing reports, loans in default with delinquency, any closed loan whose rate breached cap, guaranty purchases unpaid beyond the 60-day window. Returns a compliance report with violations and citations. No state change.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "ISO-8601 date to evaluate compliance as of.",
+          "default": null
+        },
+        {
+          "name": "loan_id",
+          "type": "string",
+          "description": "Optional loan filter; default all loans.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "compliance_report",
+            "as_of_date": "2028-07-01",
+            "violations": [
+              {
+                "type": "late_servicing_report",
+                "severity": "violation",
+                "loan_id": "loan-7a-000178",
+                "report_id": "srv-1502-2028-05-000178",
+                "due_date": "2028-06-15",
+                "citation": "SBA SOP 50 10, Form 1502 filing requirement"
+              }
+            ],
+            "total_violations": 1,
+            "clean": false
+          }
+        }
+      ]
+    }
+  ]
+}

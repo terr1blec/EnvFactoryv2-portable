@@ -187,7 +187,7 @@ async def main() -> None:
         contrast.build_contrast_cases = keep_packet
 
     log_folder = ROOT / "log_v5/GradeGenResume" / args.tag
-    env_config = os.getenv("ENVIRONMENT_CONFIG_PATH", os.fspath(ROOT / "configs/environment_config_v5.json"))
+    env_config = os.getenv("ENVIRONMENT_CONFIG_PATH", os.fspath(ROOT / "configs/environment_config.json"))
     family = {} # Gen.load_config reads GEN_MODEL_FAMILY; --provider pins its own template
     query_models, grade_models = {}, {}
     if args.provider:

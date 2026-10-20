@@ -1,0 +1,1827 @@
+{
+  "name": "PropertyCasualtyPolicyDesk",
+  "description": "A Property & Casualty policy-administration and underwriting desk for a single carrier, reproducing the Socotra Insurance Suite Policy object model: quote, bind, policy periods, premium, endorsements, renewals, cancellations, reinstatements, premium payments, and policy documents. The environment ships its own policyholder master, reference data, and a clock (UnderwritingProfile.today) so every workflow completes self-contained.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "UnderwritingProfile",
+      "role": "Singleton identity and clock of the desk. Seeds every derived deadline, window, and obligation computation.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment start; read by get_underwriting_profile before every deadline, compliance, or window computation.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Unique desk identifier."
+        },
+        {
+          "name": "carrier_name",
+          "type": "string",
+          "description": "Carrier display name."
+        },
+        {
+          "name": "naic_company_code",
+          "type": "string",
+          "description": "NAIC company code."
+        },
+        {
+          "name": "licensed_jurisdictions",
+          "type": "list",
+          "description": "Jurisdictions the carrier is licensed in."
+        },
+        {
+          "name": "default_jurisdiction",
+          "type": "string",
+          "description": "Default jurisdiction for new policies."
+        },
+        {
+          "name": "policy_module_names",
+          "type": "list",
+          "description": "Admitted product modules (e.g., homeowners)."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Clock constants: premium_grace_days (30), binder_issue_days (30), nonpayment_cancel_notice_days (10), underwriting_cancel_notice_days (45), nonrenewal_notice_days (45), reinstatement_window_days (30)."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Current business date, the single clock all deadlines are measured from."
+        },
+        {
+          "name": "business_day_holidays",
+          "type": "list",
+          "description": "Holidays excluded from business-day computations."
+        },
+        {
+          "name": "correspondence_signatory",
+          "type": "string",
+          "description": "Signatory name for notices and documents."
+        }
+      ]
+    },
+    {
+      "name": "Policyholder",
+      "role": "Counterparty master record the policy is issued to. Discovered before quoting.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at environment start; read by list_policyholders and get_policyholder before create_quote.",
+      "fields": [
+        {
+          "name": "policyholder_locator",
+          "type": "string",
+          "description": "Unique policyholder locator."
+        },
+        {
+          "name": "display_id",
+          "type": "string",
+          "description": "Human-readable identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal name."
+        },
+        {
+          "name": "address_line1",
+          "type": "string",
+          "description": "Primary address line."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State/province code."
+        },
+        {
+          "name": "zip",
+          "type": "string",
+          "description": "Postal code."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email."
+        },
+        {
+          "name": "inception_date",
+          "type": "string",
+          "description": "Policyholder relationship inception date."
+        }
+      ]
+    },
+    {
+      "name": "Quote",
+      "role": "Pre-bind modeled proposal with computed premium and payment schedule, reviewed before commitment.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_quote; read by get_quote; consumed by bind_quote (state to bound) or voided via void_policy; otherwise stays quote until bind or inactive.",
+      "fields": [
+        {
+          "name": "quote_locator",
+          "type": "string",
+          "description": "Locator in format quote_<uuid>."
+        },
+        {
+          "name": "quote_state",
+          "type": "string",
+          "description": "One of quote, bound, inactive."
+        },
+        {
+          "name": "policy_module_name",
+          "type": "string",
+          "description": "Admitted module name (e.g., homeowners)."
+        },
+        {
+          "name": "quote_characteristics",
+          "type": "dict",
+          "description": "Fields, perils, and selected exposure characteristics."
+        },
+        {
+          "name": "policy_start_date",
+          "type": "string",
+          "description": "Proposed term start date."
+        },
+        {
+          "name": "policy_end_date",
+          "type": "string",
+          "description": "Proposed term end date."
+        },
+        {
+          "name": "premium",
+          "type": "dict",
+          "description": "Computed Premium block (premiumTotalAmount, charges, taxes, discounts, premiumList)."
+        },
+        {
+          "name": "payment_schedule",
+          "type": "dict",
+          "description": "Computed PaymentSchedule (frequency and installments)."
+        },
+        {
+          "name": "created_dt",
+          "type": "string",
+          "description": "Creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Policy",
+      "role": "Aggregate root and central state machine of the contract.",
+      "visibility": "direct",
+      "lifecycle": "Created by bind_quote (state bound); read by list_policies and get_policy; advanced by issue_endorsement (bound stays), renew_policy (bound / inactive on lapse), create_policy_cancellation (pending), confirm_policy_cancellation (canceled), reinstate_policy (bound), void_policy (void).",
+      "fields": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator in format policy_<uuid>."
+        },
+        {
+          "name": "policy_state",
+          "type": "string",
+          "description": "One of quote, bound, inactive, canceled, pending, void."
+        },
+        {
+          "name": "policy_module_name",
+          "type": "string",
+          "description": "Admitted module name."
+        },
+        {
+          "name": "policy_characteristics",
+          "type": "dict",
+          "description": "Fields, perils, and selected exposure characteristics."
+        },
+        {
+          "name": "policy_periods",
+          "type": "list",
+          "description": "Sequence of PolicyPeriod records, non-overlapping and ordered."
+        },
+        {
+          "name": "policy_cancellations",
+          "type": "list",
+          "description": "Sequence of PolicyCancellation records."
+        },
+        {
+          "name": "created_dt",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "update_dt",
+          "type": "string",
+          "description": "Last update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "PolicyPeriod",
+      "role": "One dated in-force term under the policy; carries premium, exposures, perils, and the payment schedule.",
+      "visibility": "direct",
+      "lifecycle": "Created by bind_quote (first bound period), issue_endorsement (new period, prior closed), renew_policy (next term), reinstate_policy (reopened); read via get_policy and get_payment_schedule; recorded in PolicyTransaction events.",
+      "fields": [
+        {
+          "name": "period_locator",
+          "type": "string",
+          "description": "Locator in format period_<uuid>."
+        },
+        {
+          "name": "period_state",
+          "type": "string",
+          "description": "One of quote, bound, maturation, canceled, void."
+        },
+        {
+          "name": "period_characteristics",
+          "type": "dict",
+          "description": "Characteristics effective during this period."
+        },
+        {
+          "name": "policy_start_date",
+          "type": "string",
+          "description": "Term start date."
+        },
+        {
+          "name": "policy_start_time",
+          "type": "string",
+          "description": "Term start time."
+        },
+        {
+          "name": "policy_end_date",
+          "type": "string",
+          "description": "Term end date."
+        },
+        {
+          "name": "policy_end_time",
+          "type": "string",
+          "description": "Term end time."
+        },
+        {
+          "name": "premium",
+          "type": "dict",
+          "description": "Premium block (premiumTotalAmount, charges, taxes, discounts, premiumList)."
+        },
+        {
+          "name": "payment_schedule",
+          "type": "dict",
+          "description": "PaymentSchedule with frequency and installments (amount, dueDate, status, paidDate, paymentMethodType)."
+        },
+        {
+          "name": "perils",
+          "type": "list",
+          "description": "Peril records effective in this period."
+        },
+        {
+          "name": "exposure_records",
+          "type": "list",
+          "description": "Exposure records effective in this period."
+        },
+        {
+          "name": "covered_duration",
+          "type": "integer",
+          "description": "Number of covered days in the term."
+        }
+      ]
+    },
+    {
+      "name": "PolicyCancellation",
+      "role": "Recorded, confirmable termination that computes return premium and drives the policy from bound to canceled.",
+      "visibility": "direct",
+      "lifecycle": "Created pending by create_policy_cancellation; confirmed by confirm_policy_cancellation (policy to canceled); consumed by reinstate_policy when reinstatable.",
+      "fields": [
+        {
+          "name": "policy_cancellation_locator",
+          "type": "string",
+          "description": "Locator in format policyCancellation_<uuid>."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "One of nonPayment, underwriting, void, claimRelated, fraud, innocentMisrepresentation, insolvency, request, risk, reinstatement."
+        },
+        {
+          "name": "cancellation_type",
+          "type": "string",
+          "description": "full or partial."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Date coverage ceases."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "Date the cancellation is issued."
+        },
+        {
+          "name": "claim_related",
+          "type": "boolean",
+          "description": "Whether the cancellation relates to a claim."
+        },
+        {
+          "name": "premium",
+          "type": "dict",
+          "description": "Return-premium computation (unused days pro-rated against premiumTotalAmount)."
+        },
+        {
+          "name": "policy_modules",
+          "type": "list",
+          "description": "Affected modules with validity windows."
+        },
+        {
+          "name": "confirmed",
+          "type": "boolean",
+          "description": "Whether the cancellation has been confirmed."
+        }
+      ]
+    },
+    {
+      "name": "PolicyDocument",
+      "role": "Stored policy artifact; binder, declarations page, endorsement, or cancellation notice.",
+      "visibility": "direct",
+      "lifecycle": "Uploaded by upload_policy_document; read by list_policy_documents and get_policy_document; binder upload starts the binder-issue duty clock.",
+      "fields": [
+        {
+          "name": "document_locator",
+          "type": "string",
+          "description": "Locator in format document_<uuid>."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "One of binder, declarationsPage, endorsement, cancellationNotice, renewalNotice."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Document display name."
+        },
+        {
+          "name": "content_reference",
+          "type": "string",
+          "description": "Reference to stored content."
+        },
+        {
+          "name": "created_dt",
+          "type": "string",
+          "description": "Upload timestamp."
+        }
+      ]
+    },
+    {
+      "name": "PaymentTransaction",
+      "role": "Premium payment posted against a payment schedule installment; the ledger each installment's paid status reads.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_premium_payment; read via get_payment_schedule (installment status) and get_policy_transactions for the policy.",
+      "fields": [
+        {
+          "name": "transaction_locator",
+          "type": "string",
+          "description": "Unique transaction locator."
+        },
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Owning policy."
+        },
+        {
+          "name": "period_locator",
+          "type": "string",
+          "description": "Owning period."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Payment amount in currency units."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code (e.g., USD)."
+        },
+        {
+          "name": "payment_method_type",
+          "type": "string",
+          "description": "bankAccount, creditCard, or debitCard."
+        },
+        {
+          "name": "method_reference",
+          "type": "string",
+          "description": "External method reference."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Date payment received."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Payment status."
+        }
+      ]
+    },
+    {
+      "name": "PolicyTransaction",
+      "role": "Append-only lifecycle audit ledger for every policy event; consumed by the compliance gate.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by bind_quote (bind), issue_endorsement (change), renew_policy (renew), confirm_policy_cancellation (cancel), reinstate_policy (reinstate), void_policy (void); read by get_policy_transactions and check_compliance.",
+      "fields": [
+        {
+          "name": "transaction_locator",
+          "type": "string",
+          "description": "Unique transaction locator."
+        },
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Owning policy."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of create, bind, change, renew, cancel, reinstate, void."
+        },
+        {
+          "name": "period_locator",
+          "type": "string",
+          "description": "Related period when applicable."
+        },
+        {
+          "name": "created_dt",
+          "type": "string",
+          "description": "Event timestamp."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies and constants that validate tool inputs and drive business rules.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at environment start; read by get_reference_data.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name (cancellation_reasons, cancellation_types, policy_states, period_states, payment_frequencies, payment_method_types, document_types, construction_types, occupancy_types, protection_classes, peril_names, policy_module_names)."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Enum code value."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description."
+        },
+        {
+          "name": "attributes",
+          "type": "dict",
+          "description": "Extended attributes."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "description": "Whether the row is terminal."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_underwriting_profile",
+      "goal": "Return the singleton identity and clock: carrier info, admitted modules, policy_windows constants, and today. Precondition for every deadline and compliance derivation.",
+      "behavior": "No parameters. Returns the full UnderwritingProfile record including today's date and all policy_windows constants. Always succeeds.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deskId": "desk_001",
+            "carrierName": "Socotra P&C Carrier",
+            "naicCompanyCode": "12345",
+            "licensedJurisdictions": [
+              "TX",
+              "CA",
+              "NY"
+            ],
+            "defaultJurisdiction": "TX",
+            "policyModuleNames": [
+              "homeowners"
+            ],
+            "policyWindows": {
+              "premiumGraceDays": 30,
+              "binderIssueDays": 30,
+              "nonpaymentCancelNoticeDays": 10,
+              "underwritingCancelNoticeDays": 45,
+              "nonrenewalNoticeDays": 45,
+              "reinstatementWindowDays": 30
+            },
+            "today": "2025-03-01",
+            "businessDayHolidays": [
+              "2025-01-01",
+              "2025-12-25"
+            ],
+            "correspondenceSignatory": "Jane Smith"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve enum tables for cancellation reasons/types, states, payment frequencies, document types, construction/occupancy codes, protection classes, peril names, and module names. Used to validate acceptable values before other calls.",
+      "behavior": "Returns all ReferenceTable rows grouped by table name. Always succeeds. No parameters.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tables": {
+              "cancellationReasons": [
+                {
+                  "code": "nonPayment",
+                  "description": "Non-payment of premium"
+                }
+              ],
+              "cancellationTypes": [
+                {
+                  "code": "full"
+                },
+                {
+                  "code": "partial"
+                }
+              ],
+              "policyStates": [
+                "quote",
+                "bound",
+                "inactive",
+                "canceled",
+                "pending",
+                "void"
+              ],
+              "periodStates": [
+                "quote",
+                "bound",
+                "maturation",
+                "canceled",
+                "void"
+              ],
+              "paymentFrequencies": [
+                "annual",
+                "semiAnnual",
+                "quarterly",
+                "monthly"
+              ],
+              "paymentMethodTypes": [
+                "bankAccount",
+                "creditCard",
+                "debitCard"
+              ],
+              "documentTypes": [
+                "binder",
+                "declarationsPage",
+                "endorsement",
+                "cancellationNotice",
+                "renewalNotice"
+              ],
+              "constructionTypes": [
+                "frame",
+                "masonryVeneer",
+                "masonry",
+                "steelFrame",
+                "manufactured",
+                "underground",
+                "mixed"
+              ],
+              "occupancyTypes": [
+                "owner",
+                "tenant",
+                "vacant",
+                "seasonal",
+                "rental"
+              ],
+              "protectionClasses": [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8",
+                "9",
+                "10"
+              ],
+              "perilNames": [
+                "fire",
+                "explosion",
+                "smoke",
+                "theft",
+                "vandalism",
+                "waterDamage",
+                "windstorm",
+                "hail",
+                "liability",
+                "medicalPayments"
+              ],
+              "policyModuleNames": [
+                "homeowners"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_policyholders",
+      "goal": "Discover the policyholder counterparty before quoting. Returns policyholder locators for use in create_quote.",
+      "behavior": "Returns a paginated list of policyholders filtered by name substring and/or state. If no filter, returns all. Always succeeds.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Substring filter on policyholder name.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Filter by state code.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 100).",
+          "default": 100
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset (default 0).",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyholders": [
+              {
+                "policyholderLocator": "policyholder_ab12cd34-...",
+                "displayId": "PH-001",
+                "name": "John Doe",
+                "state": "TX"
+              }
+            ],
+            "totalResults": 1,
+            "limit": 100,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policyholder",
+      "goal": "Read a single policyholder record before quoting against it. Supplies the counterparty master fields used in policy characteristics.",
+      "behavior": "Returns the full Policyholder record for the given locator. Refuses with 404 if not found.",
+      "parameters": [
+        {
+          "name": "policyholder_locator",
+          "type": "string",
+          "description": "Locator of the policyholder to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyholderLocator": "policyholder_ab12cd34-...",
+            "displayId": "PH-001",
+            "name": "John Doe",
+            "addressLine1": "11 Main St",
+            "city": "Austin",
+            "state": "TX",
+            "zip": "78701",
+            "email": "john@example.com",
+            "inceptionDate": "2020-01-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/not-found",
+            "title": "Policyholder not found",
+            "status": 404,
+            "detail": "No policyholder with locator policyholder_unknown.",
+            "instance": "policyholder_unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_quote",
+      "goal": "Build a priced proposal with computed premium and payment schedule before binding. The entry point of the quote→bind lifecycle.",
+      "behavior": "Validates policy_module_name is admitted, policy_start_date < policy_end_date, and characteristics are valid for the module. Computes the premium (per-peril lines with charges, taxes, discounts) and a payment schedule from the module defaults. Returns a Quote in state quote with a quote_ locator. Refuses on invalid module, dates, or characteristics.",
+      "parameters": [
+        {
+          "name": "policy_module_name",
+          "type": "string",
+          "description": "Admitted module name, e.g., homeowners.",
+          "default": null
+        },
+        {
+          "name": "policy_characteristics",
+          "type": "dict",
+          "description": "Fields, perils, and selected exposure characteristics for the quote.",
+          "default": null
+        },
+        {
+          "name": "policy_start_date",
+          "type": "string",
+          "description": "Proposed term start (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "policy_end_date",
+          "type": "string",
+          "description": "Proposed term end (YYYY-MM-DD).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quoteLocator": "quote_9a8b7c6d-...",
+            "quoteState": "quote",
+            "policyModuleName": "homeowners",
+            "quoteCharacteristics": {
+              "fields": [
+                {
+                  "name": "firstName",
+                  "value": "John"
+                }
+              ],
+              "perils": [
+                {
+                  "name": "fire",
+                  "hasRisk": false,
+                  "hasPremium": true
+                }
+              ]
+            },
+            "policyStartDate": "2025-01-01",
+            "policyEndDate": "2026-01-01",
+            "premium": {
+              "premiumTotalAmount": 1435.0,
+              "premiumTotalCharges": 1250.0,
+              "premiumTotalTaxes": 185.0,
+              "premiumTotalDiscounts": 0.0,
+              "premiumList": [
+                {
+                  "commission": 0,
+                  "grouping": null,
+                  "policyModuleName": "homeowners",
+                  "perilName": "fire",
+                  "amount": 540.0,
+                  "taxAmount": 79.92,
+                  "riskAmount": 0
+                }
+              ]
+            },
+            "paymentSchedule": {
+              "frequency": "annual",
+              "installments": [
+                {
+                  "amount": 1435.0,
+                  "dueDate": "2025-01-01",
+                  "status": "payable",
+                  "paymentMethodType": null
+                }
+              ]
+            },
+            "createdDT": "2024-12-15T10:02:33Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Invalid quote request",
+            "status": 422,
+            "detail": "policy_start_date must be before policy_end_date.",
+            "instance": "quote_request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_quote",
+      "goal": "Read a quote including its computed premium and payment schedule for review before binding.",
+      "behavior": "Returns the full Quote record for the given locator. Refuses with 404 if not found.",
+      "parameters": [
+        {
+          "name": "quote_locator",
+          "type": "string",
+          "description": "Locator of the quote to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quoteLocator": "quote_9a8b7c6d-...",
+            "quoteState": "quote",
+            "policyModuleName": "homeowners",
+            "quoteCharacteristics": {},
+            "policyStartDate": "2025-01-01",
+            "policyEndDate": "2026-01-01",
+            "premium": {
+              "premiumTotalAmount": 1435.0,
+              "premiumTotalCharges": 1250.0,
+              "premiumTotalTaxes": 185.0,
+              "premiumTotalDiscounts": 0.0,
+              "premiumList": []
+            },
+            "paymentSchedule": {
+              "frequency": "annual",
+              "installments": []
+            },
+            "createdDT": "2024-12-15T10:02:33Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/not-found",
+            "title": "Quote not found",
+            "status": 404,
+            "detail": "No quote with locator quote_unknown.",
+            "instance": "quote_unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bind_quote",
+      "goal": "Bind a quote into an in-force Policy: creates the policy with its first Bound period and starts the binder-issue and premium-due clocks. The core advance of the quote→bind lifecycle.",
+      "behavior": "Precondition: quote is in state quote. Creates a Policy in state bound with the quote's characteristics, a single Bound PolicyPeriod spanning policy_start_date to policy_end_date, the computed premium and payment schedule. Sets the first installment dueDate to policy_start_date. Appends a bind PolicyTransaction. Marks the quote as bound. Returns the Policy with its first period. Refuses if the quote is not in state quote or is already bound.",
+      "parameters": [
+        {
+          "name": "quote_locator",
+          "type": "string",
+          "description": "Locator of the quote to bind.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyLocator": "policy_501d6f1a-6b52-4b2a-9e08-1f9a37f2b3c1",
+            "policyState": "bound",
+            "policyModuleName": "homeowners",
+            "policyPeriods": [
+              {
+                "periodLocator": "period_3dce4f1a-6b52-4b2a-9e08-1f9a37f2b3c1",
+                "periodState": "bound",
+                "policyStartDate": "2025-01-01",
+                "policyEndDate": "2026-01-01",
+                "premium": {
+                  "premiumTotalAmount": 1435.0,
+                  "premiumTotalCharges": 1250.0,
+                  "premiumTotalTaxes": 185.0,
+                  "premiumTotalDiscounts": 0.0
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Quote is not bindable",
+            "status": 422,
+            "detail": "Quote is not in state quote; it cannot be bound.",
+            "instance": "quote_9a8b7c6d-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_policies",
+      "goal": "Inventory the in-force and cancelled policies, filtered by state, module, policyholder, or start-date window. Yields policy_locator values for subsequent reads.",
+      "behavior": "Returns a paginated list of policies matching the filters, with policyLocator, policyState, and policyModuleName. If no filters, returns all policies. Always succeeds.",
+      "parameters": [
+        {
+          "name": "policy_state",
+          "type": "string",
+          "description": "Filter by policy state.",
+          "default": null
+        },
+        {
+          "name": "policy_module_name",
+          "type": "string",
+          "description": "Filter by module name.",
+          "default": null
+        },
+        {
+          "name": "policyholder_locator",
+          "type": "string",
+          "description": "Filter by policyholder.",
+          "default": null
+        },
+        {
+          "name": "start_date_from",
+          "type": "string",
+          "description": "Filter by policy start date >= this date.",
+          "default": null
+        },
+        {
+          "name": "start_date_to",
+          "type": "string",
+          "description": "Filter by policy start date <= this date.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 100).",
+          "default": 100
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset (default 0).",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policies": [
+              {
+                "policyLocator": "policy_501d6f1a-...",
+                "policyState": "bound",
+                "policyModuleName": "homeowners"
+              }
+            ],
+            "totalResults": 1,
+            "limit": 100,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy",
+      "goal": "Read one Policy with nested periods, premium, payment schedule, and cancellations. The verification read after every mutation.",
+      "behavior": "Returns the full Policy record including policyPeriods, policyCancellations, policyCharacteristics, createdDT, and updateDT. Refuses with 404 if not found.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyLocator": "policy_501d6f1a-6b52-4b2a-9e08-1f9a37f2b3c1",
+            "policyState": "bound",
+            "policyModuleName": "homeowners",
+            "policyCharacteristics": {
+              "fields": [
+                {
+                  "name": "firstName",
+                  "value": "John"
+                },
+                {
+                  "name": "lastName",
+                  "value": "Doe"
+                }
+              ],
+              "perils": [
+                {
+                  "name": "fire",
+                  "hasRisk": false,
+                  "hasPremium": true
+                }
+              ],
+              "selectedExposureCharacteristics": []
+            },
+            "policyPeriods": [
+              {
+                "periodLocator": "period_3dce4f1a-...",
+                "periodState": "bound",
+                "periodCharacteristics": {},
+                "policyStartDate": "2025-01-01",
+                "policyStartTime": "0000:00:00",
+                "policyEndDate": "2026-01-01",
+                "policyEndTime": "0000:00:00",
+                "premium": {
+                  "premiumTotalAmount": 1435.0,
+                  "premiumTotalCharges": 1250.0,
+                  "premiumTotalTaxes": 185.0,
+                  "premiumTotalDiscounts": 0.0,
+                  "premiumList": [
+                    {
+                      "commission": 0,
+                      "grouping": null,
+                      "policyModuleName": "homeowners",
+                      "perilName": "fire",
+                      "amount": 540.0,
+                      "taxAmount": 79.92,
+                      "riskAmount": 0
+                    }
+                  ]
+                },
+                "paymentSchedule": {
+                  "frequency": "annual",
+                  "installments": [
+                    {
+                      "amount": 1435.0,
+                      "dueDate": "2025-01-01",
+                      "status": "paid",
+                      "paidDate": "2025-01-01",
+                      "paymentMethodType": "bankAccount"
+                    }
+                  ]
+                }
+              }
+            ],
+            "policyCancellations": [],
+            "createdDT": "2024-12-15T10:02:33Z",
+            "updateDT": "2025-01-01T00:00:05Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/not-found",
+            "title": "Policy not found",
+            "status": 404,
+            "detail": "No policy with locator policy_unknown.",
+            "instance": "policy_unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy_premium",
+      "goal": "Return the full Premium block (total charges, taxes, discounts, per-peril lines) for a bound policy. Used for pricing review and verification.",
+      "behavior": "Returns the Premium block of the current (most recent) bound period of the policy. Refuses with 404 if the policy is not found or has no bound period.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "premium": {
+              "premiumTotalAmount": 1435.0,
+              "premiumTotalCharges": 1250.0,
+              "premiumTotalTaxes": 185.0,
+              "premiumTotalDiscounts": 0.0,
+              "premiumList": [
+                {
+                  "commission": 0,
+                  "grouping": null,
+                  "policyModuleName": "homeowners",
+                  "perilName": "fire",
+                  "amount": 540.0,
+                  "taxAmount": 79.92,
+                  "riskAmount": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Policy has no bound period",
+            "status": 422,
+            "detail": "Policy has no current bound period; premium is unavailable.",
+            "instance": "policy_unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_endorsement",
+      "goal": "Apply a mid-term characteristic change by closing the current Bound period and opening a new Bound period with the updated characteristics and prorated premium. Writes a change PolicyTransaction.",
+      "behavior": "Precondition: policy is in state bound and has an open bound period with policy_end_date > today. Closes the current period (end = effective_change_date - 1) and opens a new period (start = effective_change_date, end = original period end). Prorates the premium by remaining covered days. The new period carries the updated characteristics and a recomputed payment schedule. Appends a change PolicyTransaction. Returns the new period locator and its premium. Refuses if the policy has no open bound period or if effective_change_date is not within the current period.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy to endorse.",
+          "default": null
+        },
+        {
+          "name": "effective_change_date",
+          "type": "string",
+          "description": "Date the characteristic change takes effect (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "policy_characteristics",
+          "type": "dict",
+          "description": "Updated fields, perils, and selected exposure characteristics.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyLocator": "policy_501d6f1a-...",
+            "newPeriodLocator": "period_7f6e5d4c-...",
+            "periodState": "bound",
+            "policyStartDate": "2025-06-01",
+            "policyEndDate": "2026-01-01",
+            "premium": {
+              "premiumTotalAmount": 820.0,
+              "premiumTotalCharges": 720.0,
+              "premiumTotalTaxes": 100.0,
+              "premiumTotalDiscounts": 0.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Policy is not bound",
+            "status": 422,
+            "detail": "An endorsement cannot be issued while the policy has no open bound period; renew or reinstate first.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "renew_policy",
+      "goal": "Add the next term's period (from period end to a new end date) carrying the requested characteristics, recomputing premium. Writes a renew PolicyTransaction. Opens the next term.",
+      "behavior": "Precondition: policy is in state bound and the current period has ended (policy_end_date <= today) or is about to end. Creates a new Bound period starting at the current period's end date and ending at the requested new end date. Recomputes premium for the new term using the requested characteristics. Appends a renew PolicyTransaction. Also checks whether nonrenewal notice is due if today is within nonrenewalNoticeDays of the prior period end; if so, records a warning on the result. Returns the new period. Refuses if the policy is not in state bound or if the new end date is not after the current period end.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy to renew.",
+          "default": null
+        },
+        {
+          "name": "new_end_date",
+          "type": "string",
+          "description": "End date of the renewal term (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "policy_characteristics",
+          "type": "dict",
+          "description": "Characteristics for the renewal term; defaults to current if omitted.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyLocator": "policy_501d6f1a-...",
+            "newPeriodLocator": "period_1a2b3c4d-...",
+            "periodState": "bound",
+            "policyStartDate": "2026-01-01",
+            "policyEndDate": "2027-01-01",
+            "premium": {
+              "premiumTotalAmount": 1495.0,
+              "premiumTotalCharges": 1300.0,
+              "premiumTotalTaxes": 195.0,
+              "premiumTotalDiscounts": 0.0
+            },
+            "warnings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Policy cannot be renewed",
+            "status": 422,
+            "detail": "Policy is not in state bound; renewal is not permitted.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_policy_cancellation",
+      "goal": "Open a termination with reason, cancellation_type, effective_date, and claim_related. Computes the return premium and returns a pending policyCancellation_ locator awaiting confirmation.",
+      "behavior": "Precondition: policy is in state bound. Validates the reason is in cancellation_reasons and cancellation_type is full or partial. Computes return premium = unused days of the affected period(s) pro-rated against premiumTotalAmount. Returns a PolicyCancellation with confirmed=false. Does not change the policy state yet. Refuses if the policy is not bound or if effective_date is outside the current period.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy to cancel.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Cancellation reason (nonPayment, underwriting, void, claimRelated, fraud, etc.).",
+          "default": null
+        },
+        {
+          "name": "cancellation_type",
+          "type": "string",
+          "description": "full or partial.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Date coverage ceases (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "claim_related",
+          "type": "boolean",
+          "description": "Whether the cancellation relates to a claim.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyCancellationLocator": "policyCancellation_7a1b2c3d-...",
+            "reason": "nonPayment",
+            "cancellationType": "full",
+            "effectiveDate": "2025-06-01",
+            "issueDate": "2025-05-20",
+            "claimRelated": false,
+            "premium": {
+              "premiumTotalAmount": 945.0,
+              "premiumTotalCharges": 840.0,
+              "premiumTotalTaxes": 105.0,
+              "premiumTotalDiscounts": 0.0
+            },
+            "policyModules": [
+              {
+                "policyModuleName": "homeowners",
+                "validity": {
+                  "startDate": "2025-01-01",
+                  "endDate": "2025-06-01"
+                }
+              }
+            ],
+            "confirmed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Policy is not cancellable",
+            "status": 422,
+            "detail": "Policy is not in state bound; cancellation is not permitted.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_policy_cancellation",
+      "goal": "Confirm a pending cancellation, moving the policy to canceled, binding the return premium, and opening the reinstatement window when the reason permits. The only path to canceled.",
+      "behavior": "Precondition: a pending (unconfirmed) PolicyCancellation exists for the policy and its issue_date is within the cancellation notice window for the reason. Sets the cancellation confirmed=true. Moves the policy to policy_state=canceled. Closes the affected period(s) at the effective date (period_state=canceled). Sets the return premium into the cancellation's Premium block. If reason is nonPayment, opens the reinstatement window (from effective_date for reinstatementWindowDays). Appends a cancel PolicyTransaction. Returns the updated cancellation and policy. Refuses if no pending cancellation exists or the notice window is not met.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        },
+        {
+          "name": "policy_cancellation_locator",
+          "type": "string",
+          "description": "Locator of the pending cancellation to confirm.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyCancellationLocator": "policyCancellation_7a1b2c3d-...",
+            "reason": "nonPayment",
+            "cancellationType": "full",
+            "effectiveDate": "2025-06-01",
+            "confirmed": true,
+            "premium": {
+              "premiumTotalAmount": 945.0,
+              "premiumTotalCharges": 840.0,
+              "premiumTotalTaxes": 105.0,
+              "premiumTotalDiscounts": 0.0
+            },
+            "policyLocator": "policy_501d6f1a-...",
+            "policyState": "canceled",
+            "reinstatementWindowClose": "2025-07-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Cancellation cannot be confirmed",
+            "status": 422,
+            "detail": "The cancellation notice window for this reason has not been met.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_policy",
+      "goal": "Reinstate a canceled policy within the reinstatement window, reopening the affected period. Only available for nonPayment cancellations within reinstatementWindowDays.",
+      "behavior": "Precondition: policy is in state canceled due to a confirmed nonPayment cancellation, and today is within reinstatementWindowDays of the cancellation effective_date. Reopens the affected period(s) (period_state back to bound). Returns the policy to state bound. Appends a reinstate PolicyTransaction. Refuses if not within the window, the reason was not nonPayment, or the policy is not canceled.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the canceled policy to reinstate.",
+          "default": null
+        },
+        {
+          "name": "policy_cancellation_locator",
+          "type": "string",
+          "description": "Locator of the confirmed cancellation being reversed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyLocator": "policy_501d6f1a-...",
+            "policyState": "bound",
+            "reopenedPeriodLocator": "period_3dce4f1a-...",
+            "periodState": "bound",
+            "policyStartDate": "2025-01-01",
+            "policyEndDate": "2026-01-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Policy cannot be reinstated",
+            "status": 422,
+            "detail": "The reinstatement window has closed or this cancellation is not reinstatable.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_policy",
+      "goal": "Terminally void a never-bound or erroneously created policy. Irreversible.",
+      "behavior": "Precondition: policy is in state quote or bound with no premium payments recorded. Sets policy_state=void. Sets all periods to period_state=void. Appends a void PolicyTransaction. Refuses if the policy already has premium payments or is already canceled/void.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy to void.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyLocator": "policy_501d6f1a-...",
+            "policyState": "void",
+            "policyPeriods": [
+              {
+                "periodLocator": "period_3dce4f1a-...",
+                "periodState": "void"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Policy cannot be voided",
+            "status": 422,
+            "detail": "Policy has recorded premium payments and cannot be voided.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payment_schedule",
+      "goal": "Read a bound period's installments with their paid/overdue status. Verification read for premium billing.",
+      "behavior": "Returns the PaymentSchedule of the current bound period of the policy. If no period_locator is provided, uses the most recent bound period. Refuses if the policy has no bound period.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        },
+        {
+          "name": "period_locator",
+          "type": "string",
+          "description": "Optional locator of a specific period; defaults to the current bound period.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "paymentSchedule": {
+              "frequency": "annual",
+              "installments": [
+                {
+                  "amount": 1435.0,
+                  "dueDate": "2025-01-01",
+                  "status": "paid",
+                  "paidDate": "2025-01-01",
+                  "paymentMethodType": "bankAccount"
+                },
+                {
+                  "amount": 358.75,
+                  "dueDate": "2025-04-01",
+                  "status": "payable",
+                  "paidDate": null,
+                  "paymentMethodType": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "No bound period",
+            "status": 422,
+            "detail": "Policy has no current bound period; payment schedule is unavailable.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_premium_payment",
+      "goal": "Post a premium payment against an installment by amount, payment_method_type, and method_reference. Marks the installment paid and writes a PaymentTransaction.",
+      "behavior": "Precondition: the policy has a current bound period and the installment is in status payable or overdue. Validates amount does not exceed the installment amount and is non-zero positive. Marks the installment status=paid, sets paidDate=today and paymentMethodType. Creates a PaymentTransaction with status=completed. Returns the updated PaymentSchedule. Refuses if the installment is already paid, the amount exceeds the installment amount, or the policy has no bound period.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        },
+        {
+          "name": "period_locator",
+          "type": "string",
+          "description": "Locator of the period owning the installment.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Payment amount in currency units; must not exceed the installment amount.",
+          "default": null
+        },
+        {
+          "name": "payment_method_type",
+          "type": "string",
+          "description": "bankAccount, creditCard, or debitCard.",
+          "default": null
+        },
+        {
+          "name": "method_reference",
+          "type": "string",
+          "description": "External method reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transactionLocator": "paymentTransaction_5e4d3c2b-...",
+            "status": "completed",
+            "paymentSchedule": {
+              "frequency": "semiAnnual",
+              "installments": [
+                {
+                  "amount": 717.5,
+                  "dueDate": "2025-01-01",
+                  "status": "paid",
+                  "paidDate": "2025-01-01",
+                  "paymentMethodType": "bankAccount"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Payment exceeds installment",
+            "status": 422,
+            "detail": "Payment amount exceeds the installment amount; the full installment must be paid.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_policy_document",
+      "goal": "Attach a binder, declarationsPage, or endorsement document to a policy. A binder upload starts the binder-issue duty clock.",
+      "behavior": "Validates the document_type against the reference table. Attaches the document to the policy. If document_type is binder and no binder has been uploaded for the current bound period, starts the binder-issue duty clock (binder_issue_days from policy_start_date). Returns the new document_ locator. Refuses on invalid document_type.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "binder, declarationsPage, endorsement, cancellationNotice, or renewalNotice.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Document display name.",
+          "default": null
+        },
+        {
+          "name": "content_reference",
+          "type": "string",
+          "description": "Reference to stored content.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documentLocator": "document_8a9b0c1d-...",
+            "documentType": "binder",
+            "name": "Homeowners Binder",
+            "contentReference": "s3://bucket/binder.pdf",
+            "createdDT": "2025-01-05T12:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/unprocessable-entity",
+            "title": "Invalid document type",
+            "status": 422,
+            "detail": "Document type invalid is not in the document_types table.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_policy_documents",
+      "goal": "List the documents attached to a policy, confirming the binder was issued before its deadline.",
+      "behavior": "Returns a paginated list of PolicyDocument records for the policy, optionally filtered by document_type. Always succeeds.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "Optional filter by document type.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 100).",
+          "default": 100
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset (default 0).",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documents": [
+              {
+                "documentLocator": "document_8a9b0c1d-...",
+                "documentType": "binder",
+                "name": "Homeowners Binder",
+                "contentReference": "s3://bucket/binder.pdf",
+                "createdDT": "2025-01-05T12:00:00Z"
+              }
+            ],
+            "totalResults": 1,
+            "limit": 100,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy_document",
+      "goal": "Read a single policy document's details.",
+      "behavior": "Returns the PolicyDocument record for the given locator. Refuses with 404 if not found or not attached to the policy.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        },
+        {
+          "name": "document_locator",
+          "type": "string",
+          "description": "Locator of the document to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documentLocator": "document_8a9b0c1d-...",
+            "documentType": "binder",
+            "name": "Homeowners Binder",
+            "contentReference": "s3://bucket/binder.pdf",
+            "createdDT": "2025-01-05T12:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/not-found",
+            "title": "Document not found",
+            "status": 404,
+            "detail": "No document with locator document_unknown attached to this policy.",
+            "instance": "policy_501d6f1a-..."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy_transactions",
+      "goal": "Return the append-only lifecycle ledger for one policy for audit and compliance verification.",
+      "behavior": "Returns all PolicyTransaction records for the policy, ordered by created_dt. Always succeeds; empty list if no transactions.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transactions": [
+              {
+                "transactionLocator": "txn_1a2b3c4d-...",
+                "policyLocator": "policy_501d6f1a-...",
+                "eventType": "bind",
+                "periodLocator": "period_3dce4f1a-...",
+                "createdDT": "2025-01-01T00:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Derive the obligation inventory (premium due, grace expiry, binder issue, cancellation notice, nonrenewal notice, reinstatement close) against today.",
+      "behavior": "Computes all derived deadlines for the policy against UnderwritingProfile.today and policy_windows. Abstract deadlines are never stored; each row is computed on demand. Returns rows with kind, subject_type, subject_id, basis_date, due_date, days_remaining, and status (due, overdue, upcoming, fulfilled, not_applicable). Refuses if the policy is not found.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadlineId": "premium_due-period_3dce4f1a-...-2025-01-01",
+                "kind": "premium_due",
+                "subjectType": "period",
+                "subjectId": "period_3dce4f1a-...",
+                "basisDate": "2025-01-01",
+                "dueDate": "2025-01-01",
+                "daysRemaining": -59,
+                "status": "overdue",
+                "consequence": "nonpayment_cancellation_eligible",
+                "statutoryBasis": "policy_windows.premium_grace_days"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "https://socotra.com/api/problems/not-found",
+            "title": "Policy not found",
+            "status": 404,
+            "detail": "No policy with locator policy_unknown.",
+            "instance": "policy_unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit gate: every open obligation is fulfilled or not yet due; the policy file carries its binder and declarations; canceled policies have confirmed cancellations.",
+      "behavior": "Cross-checks get_policy_transactions against recorded state so every advance is witnessed. Verifies: (1) each open obligation (premium due, binder issue, cancellation notice, nonrenewal notice) is fulfilled or not yet due; (2) a binder document exists for each bound period; (3) canceled policies have a confirmed cancellation. Returns a compliance report with status (compliant or noncompliant) and a list of findings. Always succeeds (a noncompliant result is a normal return).",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Locator of the policy.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyLocator": "policy_501d6f1a-...",
+            "status": "compliant",
+            "findings": [],
+            "verifiedTransactions": [
+              "bind",
+              "change"
+            ],
+            "checkedAt": "2025-03-01T00:00:00Z"
+          }
+        },
+        {
+          "label": "complianceFailure",
+          "return": {
+            "policyLocator": "policy_501d6f1a-...",
+            "status": "noncompliant",
+            "findings": [
+              {
+                "code": "MISSING_BINDER",
+                "severity": "critical",
+                "detail": "No binder document uploaded within binder_issue_days of policy_start_date.",
+                "subject": "period_3dce4f1a-..."
+              }
+            ],
+            "verifiedTransactions": [
+              "bind"
+            ],
+            "checkedAt": "2025-03-01T00:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

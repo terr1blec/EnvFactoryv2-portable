@@ -776,16 +776,68 @@ def test_clarify_cannot_change_a_return_annotation(fixture):
     assert not report["passed"] and "annotations" in report["reason"], report
 
 
-def test_request_records_a_new_member_without_an_edit(fixture, monkeypatch):
+@pytest.mark.parametrize("admit", [True, False])
+def test_request_runs_envgen_admission_without_editing_the_parent(fixture, monkeypatch, admit):
     fixture.config = replace(fixture.config, evolve_actions=["request"])
     fixture.decision = replace(fixture.decision, action="request", environment="CounterAuditDesk", regression=None)
     gen = _generator(fixture, monkeypatch)
     gen.revise = lambda **_: pytest.fail("request never edits")
+
+    class Builder:
+        def __init__(self, config):
+            assert config.expected_name == "CounterAuditDesk" and not config.evolve
+            assert fixture.decision.reason in config.user_guidance
+            self.tool_manager = SimpleNamespace(shutdown=lambda: None)
+
+        async def gen(self):
+            if not admit:
+                return None
+            path = fixture.config.tool_folder / "CounterAuditDesk.py"
+            path.write_text(FIXED)
+            registry = json.loads(fixture.registry.read_text())
+            registry["CounterAuditDesk"] = {"path": str(path), "code_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            fixture.registry.write_text(json.dumps(registry))
+            return "CounterAuditDesk"
+
+    monkeypatch.setattr("src.gen.env_gen.EnvGen", Builder)
     result = asyncio.run(gen.evolve(fixture.folder))
-    assert result.outcome == "requested" and result.reason.startswith("CounterAuditDesk: ")
+    assert result.outcome == ("published" if admit else "rejected") and result.action == "request"
+    assert ("CounterAuditDesk" in json.loads(fixture.registry.read_text())) is admit
+    assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["outcome"] == result.outcome
     assert fixture.source_path.read_text() == SOURCE
     with pytest.raises(ValueError):
         parse_decision({**fixture.decision.__dict__, "environment": "Counter"}, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
+
+
+@pytest.mark.parametrize("mode", ["dry_run", "critique_only"])
+def test_read_only_request_does_not_build(fixture, monkeypatch, mode):
+    fixture.config = replace(fixture.config, evolve_mode=mode, evolve_actions=["request"])
+    fixture.decision = replace(fixture.decision, action="request", environment="CounterAuditDesk", regression=None)
+    gen = _generator(fixture, monkeypatch)
+    monkeypatch.setattr("src.gen.env_gen.EnvGen", lambda *_: pytest.fail("Read-only request started EnvGen"))
+    assert asyncio.run(gen.evolve(fixture.folder)).outcome == "proposed"
+    assert "CounterAuditDesk" not in json.loads(fixture.registry.read_text())
+
+
+def test_request_reuses_a_previously_admitted_name(fixture, monkeypatch):
+    fixture.decision = replace(fixture.decision, action="request", environment="ExistingDesk", regression=None)
+    registry = json.loads(fixture.registry.read_text())
+    registry["ExistingDesk"] = {"path": str(fixture.source_path)}
+    fixture.registry.write_text(json.dumps(registry))
+    gen = _generator(fixture, monkeypatch)
+    monkeypatch.setattr("src.gen.env_gen.EnvGen", lambda *_: pytest.fail("Already registered system rebuilt"))
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "unchanged" and result.changed_environments == ["ExistingDesk"]
+
+
+def test_request_does_not_reuse_a_missing_registered_source(fixture, monkeypatch):
+    fixture.decision = replace(fixture.decision, action="request", environment="ExistingDesk", regression=None)
+    registry = json.loads(fixture.registry.read_text())
+    registry["ExistingDesk"] = {"path": str(fixture.tmp / "missing.py")}
+    fixture.registry.write_text(json.dumps(registry))
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "failed" and result.action == "request"
+    assert "no matching source" in result.reason
 
 
 def test_an_offline_audit_writes_only_its_own_log_folder(fixture, monkeypatch):

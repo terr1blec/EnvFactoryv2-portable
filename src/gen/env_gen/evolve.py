@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import difflib
 import json
 import logging
@@ -34,7 +34,7 @@ MODES = ("publish", "dry_run", "critique_only")
 DEFECT_ACTIONS = ("repair", "clarify", "extend", "request")
 COMPLEXITY_ACTIONS = ("decompose",)
 ACTIONS = DEFECT_ACTIONS + COMPLEXITY_ACTIONS
-PRODUCTION_ACTIONS = ("repair", "extend", "decompose")
+PRODUCTION_ACTIONS = ACTIONS
 MAX_DECOMPOSE_FAILURES = 2 # Per run and frozen source; repair evidence remains eligible
 # Actions whose candidate is validated by a fail-before/pass-after witness; decompose derives its own from references
 WITNESSED = ("repair", "extend")
@@ -361,6 +361,41 @@ class EnvEvolution:
             environments[env] = {"source": snapshot.read_text(), "sketch": json.loads(sketch_bytes)}
         return environments, entries, baseline
 
+    async def _build_requested(self, folder: Path, logs: Path, decision: EvolutionDecision) -> EvolutionResult:
+        """A request runs normal EnvGen admission; it never edits the triggering task."""
+        from src.gen.env_gen import EnvGen
+
+        env = decision.environment
+        registry = json.loads(self.config.environment_config_path.read_text())
+        if env in registry:
+            entry = registry[env]
+            source = Path(entry["path"])
+            if not source.is_file() or (entry.get("code_sha256") and
+                    sha256_bytes(source.read_bytes()) != entry["code_sha256"]):
+                raise ValueError(f"Registered environment {env} has no matching source; repair it before reuse")
+            return EvolutionResult("unchanged", f"{env} is already registered; reuse it.", "request", [env])
+        guidance = (f"Build ONLY the environment named {env}. A completed generation attempt needs this system.\n"
+                    f"Request: {json.dumps(asdict(decision), ensure_ascii=False)}\n"
+                    "Preserve the existing environments; implement this as a separate system.")
+        plan = folder / "plan.json"
+        if plan.is_file():
+            guidance += "\nTriggering lifecycle context:\n" + plan.read_text()[:16000]
+        config = replace(self.config, evolve=False, expected_name=env, user_guidance=guidance,
+                         log_folder=logs / "EnvGen")
+        builder = EnvGen(config)
+        try:
+            admitted = await builder.gen()
+        finally:
+            if builder.tool_manager is not None:
+                builder.tool_manager.shutdown()
+        if admitted != env:
+            return EvolutionResult("rejected", f"EnvGen did not admit requested environment {env}.", "request")
+        entry = json.loads(self.config.environment_config_path.read_text()).get(env)
+        if not entry or sha256_bytes(Path(entry["path"]).read_bytes()) != entry.get("code_sha256"):
+            raise ValueError(f"EnvGen returned {env} without a matching published source")
+        return EvolutionResult("published", decision.reason, "request", [env], {"admitted": True},
+                               {env: {"after": entry["code_sha256"]}})
+
     async def _revise_and_validate(self, folder: Path, logs: Path, decision: EvolutionDecision, environments: dict,
                                    entries: dict, baseline_metadata: dict) -> EvolutionResult:
         env = decision.environment
@@ -411,6 +446,7 @@ class EnvEvolution:
         logs.mkdir(parents=True, exist_ok=True)
         publish = self.config.evolve_mode == "publish"
         result = EvolutionResult("failed", "Environment evolution did not finish.")
+        decision = None
         try:
             if publish:
                 recover_pending_publication(self.config.environment_config_path, self.config.tool_folder)
@@ -477,8 +513,8 @@ class EnvEvolution:
                 elif decision.action == "unchanged":
                     result = EvolutionResult("unchanged", decision.reason)
                 elif decision.action == "request":
-                    result = EvolutionResult("requested", f"{decision.environment}: {decision.reason}", "request",
-                                             [decision.environment])
+                    result = (await self._build_requested(folder, logs, decision) if publish else
+                              EvolutionResult("proposed", decision.reason, "request", [decision.environment]))
                 elif self.config.evolve_mode == "critique_only":
                     result = EvolutionResult("proposed", f"{decision.environment}: {decision.reason}", decision.action)
                 else:
@@ -488,10 +524,11 @@ class EnvEvolution:
             result = EvolutionResult("failed", "Environment evolution interrupted; no unvalidated edit published.")
             raise
         except Exception as exc:
-            result = EvolutionResult("failed", f"{type(exc).__name__}: {exc}")
+            result = EvolutionResult("failed", f"{type(exc).__name__}: {exc}",
+                                     decision.action if decision is not None else None)
         finally:
             # A published result was saved transactionally; read-only modes write only their log folder.
-            if publish and result.outcome != "published":
+            if publish and (result.outcome != "published" or result.action == "request"):
                 try:
                     merge_run_metadata(folder, evolution=result.to_dict())
                 except OSError:

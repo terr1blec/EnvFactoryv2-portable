@@ -32,6 +32,13 @@ on maintained environments. It does **not** run EnvGen or create an ecosystem.
 Leaving `ECOSYSTEM_NAME` unset selects an existing ecosystem using scheduling
 counts. An unavailable or unknown requested ecosystem fails selection.
 
+The maintained library uses `configs/environment_config.json` and
+`configs/ecosystem_config.json`. Keep these as the canonical registries instead of
+creating versioned or per-run config copies. Saved task folders own their frozen
+environment bindings, so library updates do not change previous tasks. Historical
+registry snapshots belong in dated documentation archives. An ecosystem is a shared
+setting with independent operator roles; a lifecycle need not use every member.
+
 | Override | Purpose |
 |---|---|
 | `ECOSYSTEM_NAME` | Select an existing registry entry |
@@ -71,6 +78,12 @@ python scripts/gen/run_envgen.py --requests tasks   # build systems evolution re
 
 See [evolution](env_gen/EVOLVE.md) for actions (repair, clarify, extend, request, decompose),
 validation and publication.
+
+The five evolution actions are `repair`, `clarify`, `extend`, `request`, and `decompose`.
+In publish mode, `request` runs EnvGen to build and admit the missing system, then run_gen
+matches it to existing ecosystems. An admitted system without a suitable setting stays
+in the maintenance queue. This does not change existing task snapshots or run initial
+environment or ecosystem generation. Read-only evolution modes do not build requested systems.
 
 These are separate development and maintenance commands. Ecosystem membership
 can overlap; it does not imply shared mutable state or automatic API integration.

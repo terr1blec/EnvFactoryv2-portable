@@ -1,0 +1,2480 @@
+{
+  "name": "BankruptcyCourtDocketDesk",
+  "description": "A bankruptcy court clerk's docketing and administration desk reproducing the PACER/CM-ECF bk case model. It administers voluntary petition intake, §362 automatic stay, schedules, §341 meeting of creditors, claims register with bar dates, discharge and objection windows, Chapter 11/13 plan confirmation, relief-from-stay motions, trustee administration, and case closing, with all deadlines derived against a simulated court calendar.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "CourtProfile",
+      "role": "System identity and configuration. Defines the court calendar, statutory rule table, fee schedule, and rosters of judges and trustees used to seed every case.",
+      "visibility": "indirect",
+      "lifecycle": "Created by the environment on first access (get_court_profile); immutable thereafter. Provides the reference date (today) from which all deadlines are derived.",
+      "fields": [
+        {
+          "name": "court_id",
+          "type": "string",
+          "description": "Internal identifier for this court district."
+        },
+        {
+          "name": "court_name",
+          "type": "string",
+          "description": "Display name of the court, e.g., 'US Bankruptcy Court, District of Columbia'."
+        },
+        {
+          "name": "division",
+          "type": "string",
+          "description": "The district division used as the case number prefix (e.g., '1')."
+        },
+        {
+          "name": "clerk_name",
+          "type": "string",
+          "description": "Name of the clerk of court shown on filings."
+        },
+        {
+          "name": "federal_holidays",
+          "type": "list[string]",
+          "description": "List of federal holiday names (New Year, MLK, etc.) used in FRBP 9006(a) date counting."
+        },
+        {
+          "name": "chapters",
+          "type": "list[string]",
+          "description": "Chapter numbers this court handles (7, 11, 12, 13, 15)."
+        },
+        {
+          "name": "judges",
+          "type": "list[dict]",
+          "description": "List of judge records each with judge_id and name."
+        },
+        {
+          "name": "trustees",
+          "type": "list[dict]",
+          "description": "List of trustee records each with trustee_id, name, and chapter."
+        },
+        {
+          "name": "rule_table",
+          "type": "dict",
+          "description": "Map of deadline rule identifiers to their day counts and citations (e.g., schedules: 14 days, FRBP 1007(c))."
+        },
+        {
+          "name": "fee_schedule",
+          "type": "dict",
+          "description": "Map of filing event types to filing fees."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "The current simulated court date (ISO YYYY-MM-DD) used as the basis for all deadline calculations and docket entry timestamps."
+        }
+      ]
+    },
+    {
+      "name": "BankruptcyCase",
+      "role": "Root aggregate for a chapter 7, 11, 12, or 13 bankruptcy case. Holds the debtor(s), assigned judge and trustee, current status, and the statutory deadlines and anchors that govern the case lifecycle.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_case. Status transitions: active -> discharged -> closed -> reopened -> active; active -> pending_dismissal (on granted dismiss motion); active -> converted (on granted convert). Closed cases can be reopened. Consumed by close_case.",
+      "fields": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "CM/ECF-style case number in format {division}:{yy}-bk-{seq}."
+        },
+        {
+          "name": "chapter",
+          "type": "integer",
+          "description": "Bankruptcy chapter number (7, 11, 12, or 13)."
+        },
+        {
+          "name": "case_type",
+          "type": "string",
+          "description": "Always 'bk'."
+        },
+        {
+          "name": "petition_date",
+          "type": "string",
+          "description": "Date the voluntary petition was filed (ISO YYYY-MM-DD)."
+        },
+        {
+          "name": "debtor_id",
+          "type": "string",
+          "description": "Identifier of the principal Debtor record."
+        },
+        {
+          "name": "co_debtor_id",
+          "type": "string",
+          "description": "Identifier of the co-debtor Debtor record, if any."
+        },
+        {
+          "name": "judge_id",
+          "type": "string",
+          "description": "Identifier of the assigned judge from CourtProfile.judges."
+        },
+        {
+          "name": "trustee_id",
+          "type": "string",
+          "description": "Identifier of the assigned panel trustee from CourtProfile.trustees (for ch7, 12, 13; null for ch11)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current case status: active, pending_dismissal, converted, discharged, closed, reopened."
+        },
+        {
+          "name": "stay_status",
+          "type": "string",
+          "description": "Status of the automatic stay: in_effect, lifted, modified, terminated."
+        },
+        {
+          "name": "matrix_creditor_ids",
+          "type": "list[string]",
+          "description": "Identifiers of creditors listed in the creditors' matrix."
+        },
+        {
+          "name": "schedules_status",
+          "type": "string",
+          "description": "Reflects whether schedules are filed: pending, filed."
+        },
+        {
+          "name": "schedules_deadline",
+          "type": "string",
+          "description": "FRBP 1007(c) deadline for schedules (derived as 14 days after petition, extendable)."
+        },
+        {
+          "name": "claims_bar_date",
+          "type": "string",
+          "description": "Claims bar date for creditors under FRBP 3002(c)/3003."
+        },
+        {
+          "name": "plan",
+          "type": "dict",
+          "description": "Embedded summary of the filed ReorganizationPlan, if any."
+        },
+        {
+          "name": "discharge",
+          "type": "dict",
+          "description": "Embedded summary of discharge status, including whether entered or not and any objection window."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO timestamp when the case was closed."
+        },
+        {
+          "name": "reopened_at",
+          "type": "string",
+          "description": "ISO timestamp when the case was reopened."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp when the case was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO timestamp of the last mutation to this case."
+        }
+      ]
+    },
+    {
+      "name": "Debtor",
+      "role": "Principal or co-debtor of a bankruptcy case. Identifies the individual or entity under protection.",
+      "visibility": "indirect",
+      "lifecycle": "Created by open_case from petition data. Read via get_case. Not directly modifiable.",
+      "fields": [
+        {
+          "name": "debtor_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full legal name of the debtor."
+        },
+        {
+          "name": "is_individual",
+          "type": "boolean",
+          "description": "True if the debtor is an individual (not a corporation/partnership)."
+        },
+        {
+          "name": "ssn_ein_last_four",
+          "type": "string",
+          "description": "Masked last four digits of SSN or EIN."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Debtor's address from the petition."
+        },
+        {
+          "name": "attorney",
+          "type": "string",
+          "description": "Name of the debtor's attorney of record."
+        },
+        {
+          "name": "is_co_debtor",
+          "type": "boolean",
+          "description": "True if this record is the co-debtor, false if the principal debtor."
+        }
+      ]
+    },
+    {
+      "name": "Creditor",
+      "role": "A counterparty in the creditors' matrix that may file a proof of claim. Represents an entity to whom the debtor may owe money.",
+      "visibility": "indirect",
+      "lifecycle": "Created by open_case as part of the creditors' matrix. Read via list_creditors. Proofs of claim reference this record.",
+      "fields": [
+        {
+          "name": "creditor_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Creditor's legal name."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Creditor's mailing address."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Category of creditor, e.g., secured, unsecured, governmental, priority."
+        },
+        {
+          "name": "claim_count",
+          "type": "integer",
+          "description": "Number of ProofOfClaim records filed by this creditor."
+        },
+        {
+          "name": "bar_date_noticed",
+          "type": "boolean",
+          "description": "Whether the creditor has been noticed of the claims bar date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current status, e.g., active, closed."
+        }
+      ]
+    },
+    {
+      "name": "SchedulesRecord",
+      "role": "The schedules and statement of financial affairs (SOFA). Records the financial snapshot of the debtor and clears the FRBP 1007(c) deadline.",
+      "visibility": "indirect",
+      "lifecycle": "Created by file_schedules with a status of filed, which satisfies the schedules deadline. Read via get_case.schedules.",
+      "fields": [
+        {
+          "name": "schedules_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case this record belongs to."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO timestamp when schedules were filed."
+        },
+        {
+          "name": "deadline",
+          "type": "string",
+          "description": "Original FRBP 1007(c) deadline (ISO date)."
+        },
+        {
+          "name": "deadline_extended_to",
+          "type": "string",
+          "description": "Extended deadline if a motion to extend time was granted; null otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Status, e.g., filed, extended."
+        },
+        {
+          "name": "assets_total_usd",
+          "type": "float",
+          "description": "Total declared assets in USD."
+        },
+        {
+          "name": "liabilities_total_usd",
+          "type": "float",
+          "description": "Total declared liabilities in USD."
+        },
+        {
+          "name": "creditors_count",
+          "type": "integer",
+          "description": "Number of creditors listed in the schedules."
+        },
+        {
+          "name": "prior_bankruptcies_count",
+          "type": "integer",
+          "description": "Number of prior bankruptcy filings declared."
+        }
+      ]
+    },
+    {
+      "name": "MeetingOfCreditors",
+      "role": "The §341(a) meeting of creditors. Its first set date anchors the 60-day window for discharge/dischargeability objections and, for ch13, the confirmation hearing.",
+      "visibility": "indirect",
+      "lifecycle": "Created by schedule_341_meeting with status scheduled. Can be continued (status continued) via record_341_meeting_held with a next_date or marked held/completed. Read via list_341_meetings and get_case.",
+      "fields": [
+        {
+          "name": "meeting_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case this meeting belongs to."
+        },
+        {
+          "name": "first_set_date",
+          "type": "string",
+          "description": "Date of the first scheduled meeting; fixed and immutable once set."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: scheduled, held, continued, completed."
+        },
+        {
+          "name": "last_held_date",
+          "type": "string",
+          "description": "Most recent date the meeting was held or continued to."
+        },
+        {
+          "name": "next_date",
+          "type": "string",
+          "description": "Date of the next scheduled continuation, if any."
+        },
+        {
+          "name": "continuances",
+          "type": "integer",
+          "description": "Count of continuations of this meeting."
+        },
+        {
+          "name": "trustee_notes",
+          "type": "string",
+          "description": "Free-text notes from the trustee about the meeting."
+        }
+      ]
+    },
+    {
+      "name": "ProofOfClaim",
+      "role": "A creditor's claim filed with the court in the claims register against the bar date. Part of the claims adjudication workflow.",
+      "visibility": "direct",
+      "lifecycle": "Created by file_proof_of_claim with status filed. Can have a ClaimObjection filed against it. Read via list_claims and get_claim. Not directly modifiable.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Unique identifier in format clm-{n}."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case the claim belongs to."
+        },
+        {
+          "name": "creditor_id",
+          "type": "string",
+          "description": "Reference to the Creditor record."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO timestamp when the claim was filed."
+        },
+        {
+          "name": "amount_usd",
+          "type": "float",
+          "description": "Amount of the claim in USD."
+        },
+        {
+          "name": "claim_classification",
+          "type": "string",
+          "description": "One of: secured, priority_unsecured, unsecured_nonpriority, equity_security, other."
+        },
+        {
+          "name": "priority_class",
+          "type": "integer",
+          "description": "§507 priority class (1-10) if priority_unsecured, else null."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Basis of the claim, e.g., goods_sold, services_rendered, loan, tort."
+        },
+        {
+          "name": "reference_no",
+          "type": "string",
+          "description": "External reference number supplied by the creditor."
+        },
+        {
+          "name": "bar_date_compliant",
+          "type": "boolean",
+          "description": "True if filed on or before the claims bar date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current status of the claim, e.g., filed, objected, allowed, disallowed."
+        }
+      ]
+    },
+    {
+      "name": "ClaimObjection",
+      "role": "A request to deny or modify a proof of claim. Filed against a specific claim and ruled on by the judge.",
+      "visibility": "indirect",
+      "lifecycle": "Created by file_claim_objection with status pending. Ruled on via rule_on_claim_objection, changing status to allowed or disallowed. Read via get_claim.",
+      "fields": [
+        {
+          "name": "objection_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Reference to the ProofOfClaim being objected to."
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Name of the party filing the objection (e.g., 'Trustee')."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO timestamp of the filing."
+        },
+        {
+          "name": "ground",
+          "type": "string",
+          "description": "One of: duplicate, classified_wrong, amount_disputed, not_owing, priority_invalid."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: pending, sustained, overruled."
+        },
+        {
+          "name": "ruled_at",
+          "type": "string",
+          "description": "ISO timestamp of the ruling, if any."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes from the clerk or judge."
+        }
+      ]
+    },
+    {
+      "name": "Motion",
+      "role": "A request for court action in a case, including relief from stay, dismissal, conversion, extension of time, or discharge objection.",
+      "visibility": "direct",
+      "lifecycle": "Created by file_stay_relief_motion (for relief_from_stay) or by a generic motion filing for other types (represented as created by clerk on behalf of party). Ruled on via rule_on_motion, setting a disposition. Status transitions pending -> granted/denied/withdrawn/moot. A granted relief_from_stay lifts the stay.",
+      "fields": [
+        {
+          "name": "motion_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case the motion belongs to."
+        },
+        {
+          "name": "motion_type",
+          "type": "string",
+          "description": "One of: relief_from_stay, dismiss, convert, extend_time, object_discharge, object_dischargeability, other."
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Name of the filing party."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO timestamp of the filing."
+        },
+        {
+          "name": "relief_requested",
+          "type": "string",
+          "description": "Description of the relief being requested."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: pending, ruled."
+        },
+        {
+          "name": "hearing_date",
+          "type": "string",
+          "description": "Date of any scheduled hearing on the motion."
+        },
+        {
+          "name": "ruled_at",
+          "type": "string",
+          "description": "ISO timestamp of the ruling."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "One of: granted, denied, withdrawn, moot, partially_granted."
+        }
+      ]
+    },
+    {
+      "name": "ReorganizationPlan",
+      "role": "The proposed plan of reorganization filed by the debtor in chapter 11, 12, or 13 cases. Governs how debts will be treated and is subject to confirmation.",
+      "visibility": "direct",
+      "lifecycle": "Created by file_reorganization_plan with status filed. Confirmed via confirm_reorganization_plan, setting status confirmed and a confirmation_date. Read via get_case.plan.",
+      "fields": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case this plan belongs to."
+        },
+        {
+          "name": "chapter",
+          "type": "integer",
+          "description": "Chapter under which the plan is filed (11, 12, or 13)."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO timestamp when the plan was filed."
+        },
+        {
+          "name": "filing_deadline",
+          "type": "string",
+          "description": "Deadline for filing the plan (e.g., FRBP 3015(b) for ch13, §1121 exclusivity for ch11)."
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "One of: proposed, modified."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: filed, confirmed, denied."
+        },
+        {
+          "name": "confirmation_date",
+          "type": "string",
+          "description": "Date the plan was confirmed, if confirmed."
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Length of the plan in months (ch13: 36 or 60)."
+        },
+        {
+          "name": "cramdown",
+          "type": "boolean",
+          "description": "True if the plan is confirmed over the objection of a class (cramdown)."
+        },
+        {
+          "name": "modification_count",
+          "type": "integer",
+          "description": "Number of times the plan has been modified."
+        }
+      ]
+    },
+    {
+      "name": "DischargeOrder",
+      "role": "The order discharging the debtor from dischargeable debts. Gated by the 60-day objection window and, in ch7, by the trustee's report.",
+      "visibility": "direct",
+      "lifecycle": "Created by enter_discharge with a status of entered, after the objection window passes. Can be revoked (status revoked) via a revocation motion. Read via get_case.discharge.",
+      "fields": [
+        {
+          "name": "discharge_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case this discharge order belongs to."
+        },
+        {
+          "name": "chapter",
+          "type": "integer",
+          "description": "Chapter of the case."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Type of discharge, e.g., standard, hardship."
+        },
+        {
+          "name": "entry_date",
+          "type": "string",
+          "description": "ISO date the discharge was entered."
+        },
+        {
+          "name": "objection_window_end",
+          "type": "string",
+          "description": "End of the 60-day objection window from the first §341 set date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: entered, revoked."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "ISO timestamp if the discharge was revoked."
+        },
+        {
+          "name": "revocation_reason",
+          "type": "string",
+          "description": "Reason for revocation, if any."
+        }
+      ]
+    },
+    {
+      "name": "AdversaryProceeding",
+      "role": "A distinct linked 'ap' case filed within a bankruptcy case for actions such as avoidance (§546(a)). Has its own two-year statute of limitations.",
+      "visibility": "indirect",
+      "lifecycle": "Created by file_adversary_proceeding with status filed. Read via list_docket_entries (adversary_complaint event). Not directly modifiable.",
+      "fields": [
+        {
+          "name": "ap_number",
+          "type": "string",
+          "description": "Adversary proceeding number in format {division}:{yy}-ap-{seq}."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The related bankruptcy case number."
+        },
+        {
+          "name": "ap_type",
+          "type": "string",
+          "description": "Type of adversary proceeding, e.g., avoidance."
+        },
+        {
+          "name": "plaintiff",
+          "type": "string",
+          "description": "Name of the plaintiff."
+        },
+        {
+          "name": "defendant",
+          "type": "string",
+          "description": "Name of the defendant."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO timestamp when the complaint was filed."
+        },
+        {
+          "name": "limitation_end",
+          "type": "string",
+          "description": "Two-year §546(a) limitation period end date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: filed, pending, decided, closed."
+        }
+      ]
+    },
+    {
+      "name": "TrusteeReport",
+      "role": "The trustee's final report and accounting under FRBP 5009, required for discharge in chapter 7 asset/no-asset cases.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_trustee_report with status filed or no_distribution. Required before enter_discharge for ch7. Read via get_case and list_docket_entries.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case this report belongs to."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "One of: no_distribution, final_account."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO timestamp when the report was filed."
+        },
+        {
+          "name": "distribution_total_usd",
+          "type": "float",
+          "description": "Total distributions made to creditors (0 for no_distribution)."
+        },
+        {
+          "name": "expenses_usd",
+          "type": "float",
+          "description": "Total trustee expenses."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: filed, approved, rejected."
+        }
+      ]
+    },
+    {
+      "name": "DocketEntry",
+      "role": "The public docket record of a case. Each significant event produces a docket entry, forming the chronological case history.",
+      "visibility": "direct",
+      "lifecycle": "Created by every mutation tool (open_case, file_schedules, file_proof_of_claim, rule_on_motion, etc.) as a side effect, with an incrementing sequence number. Read via list_docket_entries. Not directly modifiable.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Unique internal identifier."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case this entry belongs to."
+        },
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Sequential entry number (1-based, ascending)."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of the docket event types (voluntary_petition, schedules_filed, proof_of_claim, etc.)."
+        },
+        {
+          "name": "date_filed",
+          "type": "string",
+          "description": "ISO date the entry was filed."
+        },
+        {
+          "name": "short_description",
+          "type": "string",
+          "description": "Concise description of the event."
+        },
+        {
+          "name": "docket_text",
+          "type": "string",
+          "description": "Free-text detail of the event."
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Name of the filing party."
+        },
+        {
+          "name": "restricted",
+          "type": "boolean",
+          "description": "Whether the entry is restricted from public view."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "A derived, never-persisted obligation computed on demand from CourtProfile.today and the case's statutory anchors. Represents a pending or overdue date-driven task with a consequence.",
+      "visibility": "direct",
+      "lifecycle": "Derived by list_deadlines. Sourced from the case's current status, petition date, first §341 set date, and motion grants. Never stored.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Derived deterministic identifier."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Type of deadline: schedules_deadline, claims_bar_date, discharge_objection, ch13_plan, ch13_confirm, ch11_exclusivity, stay_hearing, avoidance."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case this deadline belongs to."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "What the deadline applies to: case, plan, adversary, motion."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Identifier of the subject (e.g., case number, plan_id)."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "The statutory anchor date from which the deadline is computed."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "ISO date the deadline expires, computed per FRBP 9006(a)/(b)."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Number of days remaining until the deadline (negative if overdue)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: pending, overdue, satisfied."
+        },
+        {
+          "name": "rule",
+          "type": "string",
+          "description": "Governing rule citation, e.g., 'FRBP 1007(c)'."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens if the deadline is missed."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Controlled vocabularies and rule constants shipped with the desk to validate inputs and derive deadlines.",
+      "visibility": "indirect",
+      "lifecycle": "Static data retrieved via get_reference_data. Not mutated.",
+      "fields": [
+        {
+          "name": "chapters",
+          "type": "list[string]",
+          "description": "Supported chapters."
+        },
+        {
+          "name": "case_statuses",
+          "type": "list[string]",
+          "description": "Valid BankruptcyCase.status values."
+        },
+        {
+          "name": "claim_classifications",
+          "type": "list[string]",
+          "description": "Valid ProofOfClaim.claim_classification values."
+        },
+        {
+          "name": "priority_classes",
+          "type": "list[dict]",
+          "description": "Mapping of §507 priority class number to description."
+        },
+        {
+          "name": "motion_types",
+          "type": "list[string]",
+          "description": "Valid Motion.motion_type values."
+        },
+        {
+          "name": "disposition_codes",
+          "type": "list[string]",
+          "description": "Valid Motion.disposition values."
+        },
+        {
+          "name": "objection_grounds",
+          "type": "list[string]",
+          "description": "Valid ClaimObjection.ground values."
+        },
+        {
+          "name": "claim_bases",
+          "type": "list[string]",
+          "description": "Valid ProofOfClaim.basis values."
+        },
+        {
+          "name": "docket_event_types",
+          "type": "list[string]",
+          "description": "Valid DocketEntry.event_type values."
+        },
+        {
+          "name": "341_meeting_statuses",
+          "type": "list[string]",
+          "description": "Valid MeetingOfCreditors.status values."
+        },
+        {
+          "name": "deadline_rules",
+          "type": "list[dict]",
+          "description": "Mapping of deadline kind to day count, rule citation, and consequence."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_court_profile",
+      "goal": "Retrieve the court configuration including judges, trustees, rule table, fee schedule, and the current simulated date used to drive all deadline calculations.",
+      "behavior": "Returns the complete CourtProfile record. No mutation. On success, returns the profile object.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "courtId": "DCB-1",
+            "courtName": "US Bankruptcy Court, District of Columbia",
+            "division": "1",
+            "clerkName": "A. Clerk",
+            "federalHolidays": [
+              "New Year",
+              "MLK",
+              "Washington's Birthday",
+              "Memorial Day",
+              "Juneteenth",
+              "Independence",
+              "Labor",
+              "Columbus",
+              "Veterans",
+              "Thanksgiving",
+              "Christmas"
+            ],
+            "chapters": [
+              7,
+              11,
+              12,
+              13,
+              15
+            ],
+            "judges": [
+              {
+                "judgeId": "J-01",
+                "name": "Hon. A. Kim"
+              }
+            ],
+            "trustees": [
+              {
+                "trusteeId": "T-04",
+                "name": "V. Osei",
+                "chapter": 7
+              }
+            ],
+            "today": "2024-10-10"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Retrieve controlled vocabularies and rule constants (chapters, claim classifications, deadline rules, holidays) needed to validate inputs and interpret derived deadlines.",
+      "behavior": "Returns the specified reference table. No mutation. Valid tables: chapters, case_statuses, claim_classifications, priority_classes, motion_types, disposition_codes, objection_grounds, claim_bases, docket_event_types, 341_meeting_statuses, deadline_rules, federal_holidays.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the reference table to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "deadline_rules",
+            "entries": [
+              {
+                "kind": "schedules_deadline",
+                "days": 14,
+                "rule": "FRBP 1007(c)",
+                "consequence": "Debtor-default dismissal risk"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_table",
+              "status": 400,
+              "message": "Unknown reference table 'foo'.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "List bankruptcy cases with optional filtering by chapter, status, or debtor name, used to discover case numbers for subsequent operations.",
+      "behavior": "Returns a paginated list of BankruptcyCase summaries (case number, chapter, debtor name, status, petition date). Supports filtering by chapter, status, and debtor name substring. Ordered by petition date descending.",
+      "parameters": [
+        {
+          "name": "chapter",
+          "type": "integer",
+          "description": "Filter by chapter (7, 11, 12, 13). Null for all.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by case status. Null for all.",
+          "default": null
+        },
+        {
+          "name": "debtor_name",
+          "type": "string",
+          "description": "Substring filter on debtor name.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Number of results per page.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "total": 1,
+              "page": 1,
+              "pageSize": 25,
+              "offset": 0
+            },
+            "cases": [
+              {
+                "caseNumber": "1:24-bk-10567",
+                "chapter": 7,
+                "petitionDate": "2024-10-01",
+                "status": "active",
+                "debtorName": "Jane Doe"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case",
+      "goal": "Retrieve the full detail of a single bankruptcy case, including schedules, §341 meeting, claims summary, plan, and discharge status, plus derived deadlines.",
+      "behavior": "Returns the full BankruptcyCase object with nested sub-objects for judge, trustee, schedules, meeting341, claims summary, plan, discharge, and a list of currently pending or overdue derived deadlines. No mutation.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case number to retrieve, in format {division}:{yy}-bk-{seq}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "chapter": 7,
+            "caseType": "bk",
+            "petitionDate": "2024-10-01",
+            "status": "active",
+            "stayStatus": "in_effect",
+            "judge": {
+              "judgeId": "J-01",
+              "name": "Hon. A. Kim"
+            },
+            "trustee": {
+              "trusteeId": "T-04",
+              "name": "V. Osei",
+              "chapter": 7
+            },
+            "schedules": {
+              "status": "filed",
+              "deadline": "2024-10-15",
+              "assetsUsd": 182500.0,
+              "liabilitiesUsd": 411000.0
+            },
+            "meeting341": {
+              "firstSetDate": "2024-10-28",
+              "status": "held",
+              "dischargeObjectionWindowEnd": "2024-12-27"
+            },
+            "claimsBarDate": "2024-12-10",
+            "claims": {
+              "count": 43,
+              "totalUsd": 402310.55
+            },
+            "plan": null,
+            "discharge": {
+              "status": "not_entered",
+              "objectionWindowEnd": "2024-12-27"
+            },
+            "deadlines": [
+              {
+                "kind": "claims_bar_date",
+                "dueAt": "2024-12-10",
+                "daysRemaining": 38,
+                "status": "pending"
+              },
+              {
+                "kind": "discharge_objection",
+                "dueAt": "2024-12-27",
+                "daysRemaining": 55,
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "case_not_found",
+              "status": 404,
+              "message": "No case found with number '1:24-bk-99999'.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "File a voluntary petition to open a new bankruptcy case, assigning the case number, judge, and trustee, placing the debtor under the §362 automatic stay, and seeding the statutory clocks.",
+      "behavior": "Creates a new BankruptcyCase with a generated case number, a Debtor record (and co-debtor record), sets stay_status to in_effect, assigns a judge and panel trustee (per chapter), seeds the schedules deadline, claims bar date (ch7/12/13: 70 days; ch11: court-set later), ch13 plan deadline (if ch13), and ch11 exclusivity deadlines. Also creates a 'Voluntary Petition (Chapter X)' docket entry. Fails if the chapter is unsupported.",
+      "parameters": [
+        {
+          "name": "debtor_name",
+          "type": "string",
+          "description": "Full legal name of the principal debtor.",
+          "default": null
+        },
+        {
+          "name": "chapter",
+          "type": "integer",
+          "description": "Chapter under which to file (7, 11, 12, or 13).",
+          "default": null
+        },
+        {
+          "name": "is_individual",
+          "type": "boolean",
+          "description": "True if the debtor is an individual.",
+          "default": null
+        },
+        {
+          "name": "ssn_ein_last_four",
+          "type": "string",
+          "description": "Last four digits of SSN or EIN.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Debtor's address.",
+          "default": null
+        },
+        {
+          "name": "attorney",
+          "type": "string",
+          "description": "Debtor's attorney name.",
+          "default": null
+        },
+        {
+          "name": "co_debtor_name",
+          "type": "string",
+          "description": "Name of co-debtor, if joint petition.",
+          "default": null
+        },
+        {
+          "name": "judge_id",
+          "type": "string",
+          "description": "ID of the judge to assign. If null, selected from CourtProfile.judges.",
+          "default": null
+        },
+        {
+          "name": "trustee_id",
+          "type": "string",
+          "description": "ID of the trustee to assign. If null, selected from CourtProfile.trustees for the chapter (ch7/12/13).",
+          "default": null
+        },
+        {
+          "name": "creditors",
+          "type": "list[dict]",
+          "description": "List of creditors for the matrix, each with name, address, type.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10568",
+            "chapter": 7,
+            "caseType": "bk",
+            "petitionDate": "2024-10-10",
+            "status": "active",
+            "stayStatus": "in_effect",
+            "judge": {
+              "judgeId": "J-01",
+              "name": "Hon. A. Kim"
+            },
+            "trustee": {
+              "trusteeId": "T-02",
+              "name": "R. Patel",
+              "chapter": 7
+            },
+            "schedulesDeadline": "2024-10-24",
+            "claimsBarDate": "2024-12-19",
+            "createdAt": "2024-10-10T09:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsupported_chapter",
+              "status": 400,
+              "message": "Chapter 15 is not supported for new filings in this court.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_schedules",
+      "goal": "File the debtor's schedules and statement of financial affairs, satisfying the FRBP 1007(c) deadline and providing the financial snapshot.",
+      "behavior": "Creates a SchedulesRecord with status filed. Clears the schedules deadline (marks it satisfied). Posts a 'schedules_filed' docket entry. Fails if schedules for this case are already filed.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case number to file schedules for.",
+          "default": null
+        },
+        {
+          "name": "assets_total_usd",
+          "type": "float",
+          "description": "Total assets declared in USD.",
+          "default": null
+        },
+        {
+          "name": "liabilities_total_usd",
+          "type": "float",
+          "description": "Total liabilities declared in USD.",
+          "default": null
+        },
+        {
+          "name": "creditors_count",
+          "type": "integer",
+          "description": "Number of creditors listed in the schedules.",
+          "default": null
+        },
+        {
+          "name": "prior_bankruptcies_count",
+          "type": "integer",
+          "description": "Number of prior bankruptcies declared.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedulesId": "sch-1",
+            "caseNumber": "1:24-bk-10567",
+            "filedAt": "2024-10-10",
+            "deadline": "2024-10-15",
+            "status": "filed",
+            "assetsTotalUsd": 182500.0,
+            "liabilitiesTotalUsd": 411000.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "schedules_already_filed",
+              "status": 400,
+              "message": "Schedules have already been filed for this case.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_341_meeting",
+      "goal": "Schedule or reschedule the §341(a) meeting of creditors within the statutory window and set the first set date that anchors the 60-day objection clock.",
+      "behavior": "Creates the MeetingOfCreditors record. If this is the first scheduling, sets first_set_date to the chosen date (within 20-40 days for ch7/11, 20-50 for ch12/13, with at least 5 days notice) and anchors the discharge objection window at first_set_date + 60 days. If rescheduling an existing meeting, updates next_date and increments continuances. Posts 'meeting_of_creditors_341' docket entry. Fails if the date is outside the statutory window.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to schedule the meeting for.",
+          "default": null
+        },
+        {
+          "name": "meeting_date",
+          "type": "string",
+          "description": "The date of the meeting (ISO YYYY-MM-DD).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meetingId": "m-341-1",
+            "caseNumber": "1:24-bk-10567",
+            "firstSetDate": "2024-10-28",
+            "status": "scheduled",
+            "dischargeObjectionWindowEnd": "2024-12-27"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "meeting_outside_window",
+              "status": 400,
+              "message": "Meeting date must be within 20-40 days of the petition date (FRBP 2003).",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_341_meeting_held",
+      "goal": "Record that the §341 meeting was held or continued, updating its status without moving the 60-day objection anchor.",
+      "behavior": "Updates the MeetingOfCreditors record. If the meeting was held with no further continuations, sets status to 'held' (or 'completed' if previously continued). If continued, sets status to 'continued', increments continuances, and sets next_date. The first_set_date and discharge objection window end are unchanged. Posts docket entry.",
+      "parameters": [
+        {
+          "name": "meeting_id",
+          "type": "string",
+          "description": "ID of the meeting record to update.",
+          "default": null
+        },
+        {
+          "name": "held",
+          "type": "boolean",
+          "description": "True if the meeting was held and concluded; false if continued to a future date.",
+          "default": null
+        },
+        {
+          "name": "next_date",
+          "type": "string",
+          "description": "Date of the next continuation hearing, required if held is false.",
+          "default": null
+        },
+        {
+          "name": "trustee_notes",
+          "type": "string",
+          "description": "Notes from the trustee about the meeting.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meetingId": "m-341-1",
+            "firstSetDate": "2024-10-28",
+            "status": "continued",
+            "continuances": 1,
+            "nextDate": "2024-11-04",
+            "dischargeObjectionWindowEnd": "2024-12-27"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "meeting_not_found",
+              "status": 404,
+              "message": "No meeting found with ID 'm-341-9'.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_proof_of_claim",
+      "goal": "File a creditor's proof of claim (Form B410) into the claims register, checking compliance with the bar date and validating classification and priority.",
+      "behavior": "Creates a ProofOfClaim record with a new claim_id. Sets bar_date_compliant to true if filed on or before the case's bar date. Updates the Creditor's claim_count. Posts a 'proof_of_claim' docket entry. Fails with a 400 refusal if filed after the bar date. Validates that priority_class is only set for priority_unsecured claims.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to file the claim in.",
+          "default": null
+        },
+        {
+          "name": "creditor_id",
+          "type": "string",
+          "description": "The creditor filing the claim.",
+          "default": null
+        },
+        {
+          "name": "amount_usd",
+          "type": "float",
+          "description": "Amount of the claim in USD.",
+          "default": null
+        },
+        {
+          "name": "claim_classification",
+          "type": "string",
+          "description": "One of: secured, priority_unsecured, unsecured_nonpriority, equity_security, other.",
+          "default": null
+        },
+        {
+          "name": "priority_class",
+          "type": "integer",
+          "description": "§507 priority class (1-10), required if classification is priority_unsecured.",
+          "default": null
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Basis of claim (e.g., goods_sold, loan).",
+          "default": null
+        },
+        {
+          "name": "reference_no",
+          "type": "string",
+          "description": "External reference number from the creditor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claimId": "clm-44",
+            "caseNumber": "1:24-bk-10567",
+            "creditorId": "cr-12",
+            "creditorName": "First Bank",
+            "filedAt": "2024-10-09",
+            "amountUsd": 120000.0,
+            "claimClassification": "secured",
+            "priorityClass": null,
+            "basis": "loan",
+            "referenceNo": "LN-2019-4591",
+            "barDateCompliant": true,
+            "status": "filed",
+            "createdAt": "2024-10-09T14:03:22Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "bar_date_passed",
+              "status": 400,
+              "message": "Proof of claim filed after the claims bar date (2024-12-10) for this chapter 7 case.",
+              "requestId": "req-7f3c9a"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "List the claims register for a case, with the bar date and register total, to review filed claims and validate bar-date compliance.",
+      "behavior": "Returns a paginated list of ProofOfClaim records for the case. Includes aggregate claim count and register total USD. Ordered by filed_at ascending. Supports filtering by creditor_id and classification.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to list claims for.",
+          "default": null
+        },
+        {
+          "name": "creditor_id",
+          "type": "string",
+          "description": "Filter by creditor.",
+          "default": null
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "Filter by claim classification.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "meta": {
+              "total": 2,
+              "page": 1,
+              "pageSize": 25
+            },
+            "claimsBarDate": "2024-12-10",
+            "registerTotalUsd": 165500.0,
+            "claims": [
+              {
+                "claimId": "clm-1",
+                "creditorName": "First Bank",
+                "filedAt": "2024-10-09",
+                "amountUsd": 120000.0,
+                "classification": "secured",
+                "priorityClass": null,
+                "barDateCompliant": true,
+                "status": "filed"
+              },
+              {
+                "claimId": "clm-2",
+                "creditorName": "IRS",
+                "filedAt": "2024-11-02",
+                "amountUsd": 45500.0,
+                "classification": "priority_unsecured",
+                "priorityClass": 9,
+                "barDateCompliant": true,
+                "status": "filed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Retrieve the full detail of a single proof of claim, including any objections filed against it.",
+      "behavior": "Returns the ProofOfClaim record with an embedded list of ClaimObjections. No mutation.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "The claim_id to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claimId": "clm-1",
+            "caseNumber": "1:24-bk-10567",
+            "creditorId": "cr-3",
+            "creditorName": "First Bank",
+            "filedAt": "2024-10-09",
+            "amountUsd": 120000.0,
+            "claimClassification": "secured",
+            "basis": "loan",
+            "barDateCompliant": true,
+            "status": "filed",
+            "objections": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_claim_objection",
+      "goal": "File an objection to a proof of claim, disputing its validity, amount, or classification.",
+      "behavior": "Creates a ClaimObjection record with status pending. Sets the referenced ProofOfClaim status to 'objected'. Posts a 'claim_objection' docket entry.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "The claim to object to.",
+          "default": null
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Party filing the objection (e.g., 'Trustee J. Doe').",
+          "default": null
+        },
+        {
+          "name": "ground",
+          "type": "string",
+          "description": "Ground for objection: duplicate, classified_wrong, amount_disputed, not_owing, priority_invalid.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Notes explaining the objection.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "objectionId": "obj-1",
+            "claimId": "clm-1",
+            "filedBy": "Trustee J. Doe",
+            "filedAt": "2024-10-15",
+            "ground": "amount_disputed",
+            "status": "pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "claim_not_found",
+              "status": 404,
+              "message": "No claim found with ID 'clm-99'.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rule_on_claim_objection",
+      "goal": "Rule on a pending claim objection, sustaining or overruling it, which updates the underlying claim's status.",
+      "behavior": "Updates the ClaimObjection status to 'sustained' or 'overruled' and sets ruled_at. Updates the underlying ProofOfClaim status: to 'allowed' if overruled, 'disallowed' if sustained. Posts a docket entry. Fails if already ruled.",
+      "parameters": [
+        {
+          "name": "objection_id",
+          "type": "string",
+          "description": "The objection to rule on.",
+          "default": null
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "Either 'sustained' or 'overruled'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "objectionId": "obj-1",
+            "status": "sustained",
+            "ruledAt": "2024-10-20",
+            "claimStatus": "disallowed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_ruled",
+              "status": 400,
+              "message": "This objection has already been ruled upon.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_stay_relief_motion",
+      "goal": "Docket a motion for relief from the automatic stay under §362, opening the 30-day hearing clock under §362(e)(1).",
+      "behavior": "Creates a Motion record of type relief_from_stay with status pending. Seeds a stay_hearing deadline 30 days from the filing date. Posts a 'relief_from_stay' docket entry.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to file the motion in.",
+          "default": null
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Party seeking relief (e.g., 'Secured Creditor First Bank').",
+          "default": null
+        },
+        {
+          "name": "relief_requested",
+          "type": "string",
+          "description": "Description of the relief requested.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "motionId": "m-5",
+            "caseNumber": "1:24-bk-10567",
+            "motionType": "relief_from_stay",
+            "filedBy": "First Bank",
+            "filedAt": "2024-10-11",
+            "status": "pending",
+            "hearingDeadline": "2024-11-10"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rule_on_motion",
+      "goal": "Rule on a pending motion, setting its disposition and applying any substantive effect (lifting stay, converting chapter, extending a deadline, marking case for dismissal).",
+      "behavior": "Updates the Motion with a disposition (granted, denied, withdrawn, moot, partially_granted) and ruled_at. If granted: for relief_from_stay, sets stay_status to 'lifted'; for convert, changes chapter and re-seeds affected clocks; for extend_time, extends the specified deadline; for dismiss, sets case status to 'pending_dismissal'. Posts a docket entry reflecting the ruling. Fails if not pending.",
+      "parameters": [
+        {
+          "name": "motion_id",
+          "type": "string",
+          "description": "The motion to rule on.",
+          "default": null
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "One of: granted, denied, withdrawn, moot, partially_granted.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "motionId": "m-5",
+            "motionType": "relief_from_stay",
+            "disposition": "granted",
+            "ruledAt": "2024-10-15",
+            "stayStatus": "lifted",
+            "caseStatus": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "motion_not_pending",
+              "status": 400,
+              "message": "Motion is not in a pending state.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_reorganization_plan",
+      "goal": "File a proposed reorganization plan in a chapter 11, 12, or 13 case, checking it is within the filing deadline.",
+      "behavior": "Creates a ReorganizationPlan record. For ch13, validates the filing is within 14 days of petition (FRBP 3015(b)). For ch11, validates within the 120-day exclusivity period. For ch12, validates within the statutory deadline. Sets term_months (ch13: 36 or 60). Posts a 'plan_filed' docket entry. Fails if past the deadline.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to file the plan in.",
+          "default": null
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "Either 'proposed' or 'modified'.",
+          "default": "proposed"
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Plan term in months (ch13 only: 36 or 60).",
+          "default": null
+        },
+        {
+          "name": "cramdown",
+          "type": "boolean",
+          "description": "Whether the plan is intended as a cramdown over an objecting class.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "planId": "p-1",
+            "caseNumber": "1:24-bk-10567",
+            "chapter": 13,
+            "filedAt": "2024-10-10",
+            "filingDeadline": "2024-10-15",
+            "status": "filed",
+            "termMonths": 60
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "plan_past_deadline",
+              "status": 400,
+              "message": "Chapter 13 plan filed after the 14-day FRBP 3015(b) deadline.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_reorganization_plan",
+      "goal": "Confirm a filed reorganization plan, checking it meets chapter-specific timing requirements.",
+      "behavior": "For ch13, validates that the confirmation hearing is within 45 days of the first §341 set date (§1324(b)) and that the §341 meeting has been held. For ch11, validates that the disclosure statement has been approved and voting has occurred (modeled as requiring the plan to be at least 30 days old). Sets plan status to 'confirmed' and sets confirmation_date. Posts a 'confirmation_order' docket entry. Fails if the requirements are not met.",
+      "parameters": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "The plan to confirm.",
+          "default": null
+        },
+        {
+          "name": "confirmation_date",
+          "type": "string",
+          "description": "The date of the confirmation order.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "planId": "p-1",
+            "status": "confirmed",
+            "confirmationDate": "2024-11-20"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "confirmation_not_eligible",
+              "status": 400,
+              "message": "Ch13 plan cannot be confirmed more than 45 days after the first §341 set date.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_discharge_objection",
+      "goal": "File an objection to discharge or dischargeability within the 60-day window from the first §341 set date, blocking discharge if granted.",
+      "behavior": "Creates a Motion record of type object_discharge or object_dischargeability. Validates the filing is within 60 days of the first §341 set date (FRBP 4004(a)/4007(c)). If granted (via rule_on_motion), sets the case discharge status to 'blocked'. Posts docket entry. Fails if outside the window.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to object to discharge in.",
+          "default": null
+        },
+        {
+          "name": "objection_type",
+          "type": "string",
+          "description": "Either 'object_discharge' or 'object_dischargeability'.",
+          "default": null
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Party filing the objection.",
+          "default": null
+        },
+        {
+          "name": "grounds",
+          "type": "string",
+          "description": "Description of grounds for the objection.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "motionId": "m-6",
+            "motionType": "object_discharge",
+            "filedAt": "2024-12-20",
+            "status": "pending",
+            "objectionWindowEnd": "2024-12-27"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "objection_outside_window",
+              "status": 400,
+              "message": "Discharge objection filed outside the 60-day window (FRBP 4004(a)).",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "enter_discharge",
+      "goal": "Enter a discharge order after the objection window has passed and, for ch7, after the trustee's final report is filed.",
+      "behavior": "Creates a DischargeOrder record with status entered. Verifies the 60-day objection window has passed and no pending or granted discharge objection blocks discharge. For ch7, verifies a TrusteeReport has been filed. Sets the case discharge status to 'entered' and case status to 'discharged'. Posts a 'discharge_of_debtor' docket entry. Fails if preconditions are not met.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to enter discharge for.",
+          "default": null
+        },
+        {
+          "name": "entry_date",
+          "type": "string",
+          "description": "Date of the discharge order.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dischargeId": "d-1",
+            "caseNumber": "1:24-bk-10567",
+            "chapter": 7,
+            "entryDate": "2025-01-05",
+            "status": "entered",
+            "caseStatus": "discharged"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "objection_window_open",
+              "status": 400,
+              "message": "Cannot enter discharge while the 60-day objection window is open or a pending objection blocks it.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_trustee_report",
+      "goal": "Record the trustee's final report and accounting under FRBP 5009, which is a prerequisite for discharge in ch7 cases.",
+      "behavior": "Creates a TrusteeReport record of the specified type (no_distribution or final_account). Posts a 'trustees_report' docket entry. Fails if a report has already been filed for this case. The report is then available for enter_discharge.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to file the report for.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Either 'no_distribution' or 'final_account'.",
+          "default": null
+        },
+        {
+          "name": "distribution_total_usd",
+          "type": "float",
+          "description": "Total distributions, required if type is final_account.",
+          "default": 0
+        },
+        {
+          "name": "expenses_usd",
+          "type": "float",
+          "description": "Total expenses incurred.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reportId": "r-1",
+            "caseNumber": "1:24-bk-10567",
+            "type": "no_distribution",
+            "filedAt": "2024-12-30",
+            "distributionTotalUsd": 0,
+            "status": "filed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "convert_case",
+      "goal": "Convert a case to a different chapter, re-seeding the affected statutory clocks.",
+      "behavior": "Changes the case's chapter. Re-seeds the chapter-specific deadlines: claims bar date (if ch7/13), ch13 plan deadline (if ch13), and ch11 exclusivity (if ch11). Sets status to 'converted'. Creates a new TrusteeReport or reassigns trustee if needed. Posts a docket entry. Fails if conversion is not permitted for the target chapter.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to convert.",
+          "default": null
+        },
+        {
+          "name": "to_chapter",
+          "type": "integer",
+          "description": "Target chapter (7, 11, 12, or 13).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "chapter": 7,
+            "status": "converted",
+            "claimsBarDate": "2024-12-19",
+            "schedulesDeadline": "2024-10-24"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_conversion",
+              "status": 400,
+              "message": "Conversion from chapter 13 to chapter 12 is not permitted.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_case",
+      "goal": "Reopen a closed case to allow further administration, returning it to active status and updating the stay status.",
+      "behavior": "Sets the case status to 'reopened' (displayed as 'reopened'), sets reopened_at, resets the stay to in_effect, and re-seeds applicable deadlines. Posts a 'case_reopened' docket entry. Fails if the case is not closed.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to reopen.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "status": "reopened",
+            "reopenedAt": "2025-03-01",
+            "stayStatus": "in_effect"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "case_not_closed",
+              "status": 400,
+              "message": "Only closed cases can be reopened.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_case",
+      "goal": "Close a discharged case by filing the final decree and marking it closed.",
+      "behavior": "Requires the case to be in status 'discharged' (discharge entered). Sets status to 'closed', sets closed_at, posts a 'final_decree' docket entry and a 'case_closed' docket entry. Fails if discharge has not been entered.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to close.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "status": "closed",
+            "closedAt": "2025-02-15"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "discharge_not_entered",
+              "status": 400,
+              "message": "Cannot close a case without a discharge order.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_adversary_proceeding",
+      "goal": "File an adversary proceeding (linked 'ap' case) within the two-year §546(a) avoidance limitation period, posting an adversary complaint docket entry.",
+      "behavior": "Creates an AdversaryProceeding record with a generated ap number. Validates the filing is within 2 years of the petition date. Posts an 'adversary_complaint' docket entry. Fails if the limitation period has passed.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The bankruptcy case the adversary proceeding is linked to.",
+          "default": null
+        },
+        {
+          "name": "ap_type",
+          "type": "string",
+          "description": "Type of adversary proceeding, e.g., 'avoidance'.",
+          "default": null
+        },
+        {
+          "name": "plaintiff",
+          "type": "string",
+          "description": "Plaintiff name.",
+          "default": null
+        },
+        {
+          "name": "defendant",
+          "type": "string",
+          "description": "Defendant name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "apNumber": "1:24-ap-1001",
+            "caseNumber": "1:24-bk-10567",
+            "apType": "avoidance",
+            "filedAt": "2025-09-01",
+            "limitationEnd": "2026-10-01",
+            "status": "filed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "limitation_passed",
+              "status": 400,
+              "message": "Avoidance action filed after the 2-year §546(a) limitation period.",
+              "requestId": "req-abc123"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_docket_entries",
+      "goal": "List the public docket entries for a case, forming the chronological case history used to review actions and discover related record identifiers.",
+      "behavior": "Returns a paginated list of DocketEntry records for the case, ordered by seq descending. Supports filtering by event_type. Includes entry_id and seq for reference.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to list docket entries for.",
+          "default": null
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Filter entries by event type.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "meta": {
+              "total": 12,
+              "page": 1,
+              "pageSize": 25,
+              "offset": 0
+            },
+            "entries": [
+              {
+                "seq": 12,
+                "eventType": "proof_of_claim",
+                "dateFiled": "2024-10-09",
+                "shortDescription": "Proof of Claim filed",
+                "docketText": "Creditor First Bank; secured; $120,000.00",
+                "filedBy": "First Bank",
+                "restricted": false
+              },
+              {
+                "seq": 1,
+                "eventType": "voluntary_petition",
+                "dateFiled": "2024-10-01",
+                "shortDescription": "Voluntary Petition (Chapter 7)",
+                "docketText": "Petition filed; §362 stay in effect",
+                "filedBy": "Debtor",
+                "restricted": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_creditors",
+      "goal": "List the creditors in the creditors' matrix of a case, used to discover creditor_id for filing proofs of claim.",
+      "behavior": "Returns a paginated list of Creditor records for the case, including creditor_id, name, address, type, and claim_count.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to list creditors for.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "meta": {
+              "total": 2,
+              "page": 1,
+              "pageSize": 25
+            },
+            "creditors": [
+              {
+                "creditorId": "cr-12",
+                "name": "First Bank",
+                "address": "100 Main St",
+                "type": "secured",
+                "claimCount": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_341_meetings",
+      "goal": "List the §341 meetings for a case, used to discover meeting_id for recording the meeting as held or continued.",
+      "behavior": "Returns a list of MeetingOfCreditors records for the case, including meeting_id, first_set_date, status, and continuation info.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to list meetings for.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "meetings": [
+              {
+                "meetingId": "m-341-1",
+                "firstSetDate": "2024-10-28",
+                "status": "scheduled"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_motions",
+      "goal": "List the motions docketed in a case, used to discover motion_id for ruling on them.",
+      "behavior": "Returns a paginated list of Motion records for the case, including motion_id, motion_type, status, and disposition. Supports filtering by status and motion_type.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to list motions for.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status ('pending' or 'ruled').",
+          "default": null
+        },
+        {
+          "name": "motion_type",
+          "type": "string",
+          "description": "Filter by motion type.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "meta": {
+              "total": 1,
+              "page": 1,
+              "pageSize": 25
+            },
+            "motions": [
+              {
+                "motionId": "m-5",
+                "motionType": "relief_from_stay",
+                "status": "pending",
+                "disposition": null,
+                "filedAt": "2024-10-11"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "List the derived deadlines across cases or for a single case, showing due dates, days remaining, and consequences.",
+      "behavior": "Derives deadlines on demand from the case state and CourtProfile.today. Returns a list of Deadline records. Supports filtering by case_number and kind. No mutation.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Filter to a single case. Null for all cases.",
+          "default": null
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by deadline kind.",
+          "default": null
+        },
+        {
+          "name": "show_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asOf": "2024-10-10",
+            "total": 5,
+            "deadlines": [
+              {
+                "deadlineId": "dl-5081",
+                "kind": "schedules_deadline",
+                "caseNumber": "1:24-bk-10567",
+                "subjectType": "case",
+                "subjectId": "1:24-bk-10567",
+                "basisDate": "2024-10-01",
+                "dueAt": "2024-10-15",
+                "daysRemaining": 5,
+                "status": "pending",
+                "rule": "FRBP 1007(c)",
+                "consequence": "Debtor-default dismissal risk"
+              },
+              {
+                "deadlineId": "dl-5092",
+                "kind": "claims_bar_date",
+                "caseNumber": "1:24-bk-10567",
+                "subjectType": "case",
+                "subjectId": "1:24-bk-10567",
+                "basisDate": "2024-10-01",
+                "dueAt": "2024-12-10",
+                "daysRemaining": 61,
+                "status": "pending",
+                "rule": "FRBP 3002(c)",
+                "consequence": "Late claims barred"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Check the statutory compliance of a case, identifying any overdue deadlines, missing filings, or blocking conditions for next steps.",
+      "behavior": "Evaluates the case state against all applicable rules and returns a compliance summary listing satisfied and violated requirements, including any overdue deadlines. No mutation.",
+      "parameters": [
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "The case to check compliance for.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "caseNumber": "1:24-bk-10567",
+            "compliant": false,
+            "violations": [
+              {
+                "code": "schedules_overdue",
+                "rule": "FRBP 1007(c)",
+                "detail": "Schedules due 2024-10-15 are overdue by 5 days."
+              }
+            ],
+            "satisfied": [
+              "§362 stay in effect",
+              "Petition filed"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

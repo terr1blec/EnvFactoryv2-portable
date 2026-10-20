@@ -1082,8 +1082,13 @@ class EnvGen(EnvEvolution, Gen):
             if success:
                 entry = {"mode": self.config.mode.value, "version": "v3", "path": tool_path.as_posix(),
                          "code_sha256": code_sha256, "run_id": run, "admitted_at": finished_at}
-                await asyncio.to_thread(commit, self.config.tool_folder, self.config.environment_config_path, files,
-                                        lambda registry: {**registry, env_name: entry})
+                refusal = await asyncio.to_thread(
+                    commit, self.config.tool_folder, self.config.environment_config_path, files,
+                    lambda registry: {**registry, env_name: entry},
+                    guard=lambda registry: f"Requested environment {env_name} is already registered"
+                    if self.config.expected_name and env_name in registry else "")
+                if refusal:
+                    raise ValueError(refusal)
                 self.logger.logger.info("📒 Registered %s in %s", env_name, self.config.environment_config_path)
             else:
                 for path, value in files.items():

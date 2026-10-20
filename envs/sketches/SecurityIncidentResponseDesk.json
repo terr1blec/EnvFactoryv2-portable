@@ -1,0 +1,3397 @@
+{
+  "name": "SecurityIncidentResponseDesk",
+  "description": "A security operations center incident-response and privacy-breach notification desk. Monitoring integrations deposit alerts against services; alerts dedupe by alert_key and are promoted into incidents that flow triggered -> acknowledged -> resolved under on-call escalation policies. Parallel to the operational record run a customer-communication ledger (business service components + Statuspage incident updates) and a privacy ledger (breach assessments that compute statutory obligations from a regulatory clock catalog into privacy notifications to regulators, individuals, media, card networks and insurers), closed out by dated post-incident reviews and audited by a derived deadline inventory and compliance gate.",
+  "domain": "security",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Singleton desk configuration that every temporal clock and every legal-entity decision reads; it carries the organisation identity, the holiday calendar and the regulatory posture flags that gate obligation emission.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once and read by get_desk_profile; its regulatory posture flags are consumed by run_breach_assessment, its holiday calendar by list_deadlines and post-incident-review due-date maths, and its cyber_insurance window by obligation emission.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Desk identifier, e.g. \"NW-SOC-1\"."
+        },
+        {
+          "name": "organization_name",
+          "type": "string",
+          "description": "Legal entity name, e.g. \"Northwind Health Systems, Inc.\"."
+        },
+        {
+          "name": "soc_name",
+          "type": "string",
+          "description": "Operating name of the SOC."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone used for display and business-day maths, default \"America/New_York\"."
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "string",
+          "description": "Key into the shipped holiday table (e.g. \"US_FEDERAL_2026\") used for SEC 4-business-day and PIR 5-business-day clocks."
+        },
+        {
+          "name": "holidays",
+          "type": "list[dict]",
+          "description": "Expanded calendar of {date, name} entries; combined with weekends when rolling a business-day due date forward."
+        },
+        {
+          "name": "privacy_officer",
+          "type": "dict",
+          "description": "{responder_id, name, email, title} of the accountable DPO/CPO for regulator filings."
+        },
+        {
+          "name": "supervisory_authority",
+          "type": "dict",
+          "description": "{name, country, portal} of the GDPR Art. 4(21) lead supervisory authority used as the gdpr_art33 recipient."
+        },
+        {
+          "name": "sec_registrant",
+          "type": "boolean",
+          "description": "Gates the sec_8k_item105 obligation, default true."
+        },
+        {
+          "name": "hipaa_covered_entity",
+          "type": "boolean",
+          "description": "Gates the 45 CFR Part 164 Subpart D obligations, default true."
+        },
+        {
+          "name": "circia_covered_entity",
+          "type": "boolean",
+          "description": "Gates the CIRCIA 72h/24h obligations, default true."
+        },
+        {
+          "name": "pci_merchant_level",
+          "type": "string",
+          "description": "Merchant level driving the card-network notification path, default \"Level 1\"."
+        },
+        {
+          "name": "cyber_insurance",
+          "type": "dict",
+          "description": "{carrier, policy_number, notification_window_hours, hotline}; the window feeds the cyber_insurer obligation clock."
+        },
+        {
+          "name": "business_day_definitions",
+          "type": "dict",
+          "description": "{sec_materiality_disclosure: 4, post_incident_review: 5} business-day windows."
+        }
+      ]
+    },
+    {
+      "name": "responder",
+      "role": "A human on the SOC roster who can be assigned, page, acknowledge, escalate, note, execute response actions, own corrective actions and file notifications.",
+      "visibility": "direct",
+      "lifecycle": "Seeded roster read by list_responders; ids are consumed by trigger_incident, reassign_incident, acknowledge_incident, record_response_action, submit_privacy_notification and complete_post_incident_review.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "PagerDuty-style 7-char id, e.g. \"PXPGF42\"."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Constant \"user\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique work email address."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "admin|manager|responder|observer, default responder."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Desk job title, e.g. \"SOC Tier 2 Analyst\"; nullable."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone of the responder."
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "description": "Hex avatar colour; nullable."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text note about the responder; nullable."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the responder can currently receive pages, default true."
+        },
+        {
+          "name": "teams",
+          "type": "list[dict]",
+          "description": "Team references {id, type: \"team_reference\", summary} used by team filters."
+        },
+        {
+          "name": "contact_methods",
+          "type": "list[dict]",
+          "description": "Paging destinations {id, type, label, address, send_short_email}."
+        },
+        {
+          "name": "certifications",
+          "type": "list[string]",
+          "description": "Held certifications, e.g. [\"GIAC GCIH\",\"GCFA\"]."
+        }
+      ]
+    },
+    {
+      "name": "service",
+      "role": "A monitored system that originates alerts and carries the acknowledgement and auto-resolve timeouts that generate deadlines, plus the escalation policy that resolves who is paged.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and read by list_services; its escalation_policy drives trigger_incident/escalate_incident assignment, its acknowledgement_timeout and auto_resolve_timeout drive list_deadlines clock rows, and it is referenced by incidents and alerts.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "7-char service id, e.g. \"PIJ90N7\"."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Constant \"service\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Service name, e.g. \"Financial Reporting Platform\"."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the service does."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC creation timestamp."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active|warning|disabled, default active."
+        },
+        {
+          "name": "teams",
+          "type": "list[dict]",
+          "description": "Owning team references."
+        },
+        {
+          "name": "escalation_policy",
+          "type": "dict",
+          "description": "Escalation policy reference used to resolve level targets."
+        },
+        {
+          "name": "business_service_id",
+          "type": "string",
+          "description": "Customer-visible capability this service backs."
+        },
+        {
+          "name": "acknowledgement_timeout",
+          "type": "integer",
+          "description": "Seconds before an unacknowledged incident is overdue, default 1800; null disables the ack clock."
+        },
+        {
+          "name": "auto_resolve_timeout",
+          "type": "integer",
+          "description": "Seconds after the last triggered alert before auto-resolve is due, default 14400."
+        },
+        {
+          "name": "alert_creation",
+          "type": "string",
+          "description": "create_alerts_and_incidents|create_alerts_only, default create_alerts_and_incidents."
+        },
+        {
+          "name": "incident_urgency_rule",
+          "type": "dict",
+          "description": "{type: \"constant\"|\"use_support_hours\", urgency: \"high\"|\"low\"} default urgency for new incidents."
+        },
+        {
+          "name": "support_hours",
+          "type": "dict",
+          "description": "{type: \"fixed_time_per_day\", time_zone, start_time, end_time, days_of_week}."
+        },
+        {
+          "name": "integration_types",
+          "type": "list[dict]",
+          "description": "Detection integrations feeding the service, e.g. crowdstrike, okta, aws_guardduty."
+        },
+        {
+          "name": "last_incident_timestamp",
+          "type": "string",
+          "description": "Timestamp of the most recent incident on this service; nullable."
+        }
+      ]
+    },
+    {
+      "name": "business_service",
+      "role": "A customer-visible capability joining technical services and information assets to the published status page component whose status is moved by incident updates.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and read by list_business_services; its component status is mutated by create_incident_update, which also stamps status_updated_by_incident_id; read by check_compliance for the component_status_stale finding.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Business service id, e.g. \"BS-ERP-01\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Internal capability name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the capability provides."
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Owning team id."
+        },
+        {
+          "name": "point_of_contact_responder_id",
+          "type": "string",
+          "description": "Responder accountable for the capability."
+        },
+        {
+          "name": "criticality",
+          "type": "string",
+          "description": "tier_1|tier_2|tier_3, default tier_2."
+        },
+        {
+          "name": "component_name",
+          "type": "string",
+          "description": "Unique label published on the status page; used to resolve affected_components by name."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "operational|degraded_performance|partial_outage|major_outage|under_maintenance, default operational; changed only by create_incident_update."
+        },
+        {
+          "name": "status_updated_at",
+          "type": "string",
+          "description": "When the component status last changed; nullable."
+        },
+        {
+          "name": "status_updated_by_incident_id",
+          "type": "string",
+          "description": "Incident that caused the last component status change; nullable."
+        },
+        {
+          "name": "service_ids",
+          "type": "list[string]",
+          "description": "Technical services backing this capability."
+        },
+        {
+          "name": "asset_ids",
+          "type": "list[string]",
+          "description": "Information assets backing this capability."
+        },
+        {
+          "name": "customer_facing",
+          "type": "boolean",
+          "description": "Whether the capability may be published in customer updates, default true."
+        },
+        {
+          "name": "subscriber_count",
+          "type": "integer",
+          "description": "Subscribers notified by an update; drives notified_subscriber_count, default 0."
+        }
+      ]
+    },
+    {
+      "name": "information_asset",
+      "role": "The data-scope record that makes breach assessment computable: what data lives where, how much of it there is and how many data subjects per jurisdiction are affected.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and read by list_assets; its data_classifications, individual_count_by_jurisdiction and encryption fields are consumed by run_breach_assessment to select obligations and apply safe harbours; referenced by response_action and business_service.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Asset id, e.g. \"AST-1042\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Asset name."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "application|database|endpoint|cloud_account|saas_tenant|file_share|backup_media|network_device|email_tenant."
+        },
+        {
+          "name": "business_service_id",
+          "type": "string",
+          "description": "Capability the asset backs."
+        },
+        {
+          "name": "owner_responder_id",
+          "type": "string",
+          "description": "Responder accountable for the asset."
+        },
+        {
+          "name": "environment",
+          "type": "string",
+          "description": "production|staging|corporate."
+        },
+        {
+          "name": "data_classifications",
+          "type": "array",
+          "description": "Present data classes: public|internal|confidential|restricted|personal_data|special_category_personal_data|phi|cardholder_data|credentials_and_secrets|source_code|financial_records|customer_contract_data."
+        },
+        {
+          "name": "records_count",
+          "type": "integer",
+          "description": "Number of records held, default 0."
+        },
+        {
+          "name": "contains_personal_data",
+          "type": "boolean",
+          "description": "Whether personal data is present, derived from data_classifications."
+        },
+        {
+          "name": "contains_phi",
+          "type": "boolean",
+          "description": "Whether PHI is present, derived from data_classifications."
+        },
+        {
+          "name": "contains_cardholder_data",
+          "type": "boolean",
+          "description": "Whether cardholder data is present, derived from data_classifications."
+        },
+        {
+          "name": "individual_count_by_jurisdiction",
+          "type": "dict",
+          "description": "Jurisdiction code -> affected resident count, e.g. {\"EU\":240,\"US-CA\":1260}; the threshold input for state and federal clocks."
+        },
+        {
+          "name": "encryption_at_rest",
+          "type": "string",
+          "description": "none|aes_256|kms_managed, default none; with encryption_keys_compromised drives safe harbours."
+        },
+        {
+          "name": "encryption_keys_compromised",
+          "type": "boolean",
+          "description": "Whether the at-rest keys were compromised, default false."
+        },
+        {
+          "name": "last_assessed_at",
+          "type": "string",
+          "description": "When the asset was last consumed by a breach assessment; nullable."
+        }
+      ]
+    },
+    {
+      "name": "alert",
+      "role": "One inbound detection event from a monitoring integration; the raw material triaged into an incident.",
+      "visibility": "direct",
+      "lifecycle": "Created by the seeded detection stream and read by list_alerts; attached to an incident by trigger_incident via alert_ids and resolved when resolve_incident runs.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Alert id, e.g. \"P5IPN6U\"."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Constant \"alert\"."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC detection timestamp."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "When the alert was resolved; nullable until its incident resolves or auto-resolve fires."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "triggered|resolved, default triggered."
+        },
+        {
+          "name": "alert_key",
+          "type": "string",
+          "description": "Deduplication key, e.g. \"falcon:detect:7c1f9a2be4d8\"; alerts sharing a key group into one incident."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "critical|error|warning|info."
+        },
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Service that emitted the alert."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident this alert was grouped into; nullable while untriaged."
+        },
+        {
+          "name": "source_integration",
+          "type": "string",
+          "description": "Originating integration label."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-line alert title."
+        },
+        {
+          "name": "body",
+          "type": "dict",
+          "description": "{type: \"alert_body\", cef_details: {...}, details: {...}} PagerDuty alert body contract."
+        }
+      ]
+    },
+    {
+      "name": "incident",
+      "role": "The aggregate root and central state machine; every operational, communication and privacy action hangs off an incident.",
+      "visibility": "direct",
+      "lifecycle": "Created by trigger_incident in triggered at escalation_level 1; moved by acknowledge_incident/unacknowledge_incident, reassign_incident, escalate_incident and resolve_incident; terminal once resolved; read by get_incident/list_incidents and consumed by run_breach_assessment and create_post_incident_review.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "7-char incident id, e.g. \"Q02JTS7\"."
+        },
+        {
+          "name": "incident_number",
+          "type": "string",
+          "description": "Monotonic integer from seed floor 4400."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Constant \"incident\"."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short incident title."
+        },
+        {
+          "name": "body",
+          "type": "dict",
+          "description": "{type: \"incident_body\", details: string} set from body_details."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "triggered|acknowledged|resolved, default triggered; terminal at resolved."
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "high|low; defaults from the service's incident_urgency_rule."
+        },
+        {
+          "name": "priority",
+          "type": "dict",
+          "description": "{id, type: \"priority_reference\", summary} one of P1-P5."
+        },
+        {
+          "name": "incident_category",
+          "type": "string",
+          "description": "Category from the reference table, e.g. ransomware."
+        },
+        {
+          "name": "security_incident",
+          "type": "boolean",
+          "description": "Distinguishes security from availability incidents and gates run_breach_assessment, default true."
+        },
+        {
+          "name": "incident_key",
+          "type": "string",
+          "description": "Idempotency key for trigger_incident; nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC declaration timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last modification timestamp."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Resolution timestamp; nullable; starts the PIR clock."
+        },
+        {
+          "name": "last_status_change_at",
+          "type": "string",
+          "description": "When status or escalation level last changed; basis of the escalation clock."
+        },
+        {
+          "name": "last_status_change_by",
+          "type": "dict",
+          "description": "Actor (responder or integration) reference for the last change."
+        },
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Service carrying the incident; source of the escalation policy and ack timeout."
+        },
+        {
+          "name": "business_service_id",
+          "type": "string",
+          "description": "Customer-visible capability affected."
+        },
+        {
+          "name": "escalation_policy",
+          "type": "dict",
+          "description": "Escalation policy reference used to resolve assignment targets."
+        },
+        {
+          "name": "teams",
+          "type": "list[dict]",
+          "description": "Team references."
+        },
+        {
+          "name": "escalation_level",
+          "type": "integer",
+          "description": "Current escalation rule index, starts at 1; incremented by escalate_incident."
+        },
+        {
+          "name": "assignments",
+          "type": "list[dict]",
+          "description": "Assignment history [{at, assignee}]; the last entry is the current owner."
+        },
+        {
+          "name": "acknowledgements",
+          "type": "list[dict]",
+          "description": "Acknowledgement history [{at, acknowledger}]; cleared by unacknowledge_incident."
+        },
+        {
+          "name": "alert_counts",
+          "type": "dict",
+          "description": "{all, triggered, resolved} counts of attached alerts."
+        },
+        {
+          "name": "is_mergeable",
+          "type": "boolean",
+          "description": "Mergeability flag, default true."
+        },
+        {
+          "name": "resolution_code",
+          "type": "string",
+          "description": "Code from the resolution table; nullable until resolved."
+        },
+        {
+          "name": "resolution_notes",
+          "type": "string",
+          "description": "Free-text resolution notes; nullable."
+        },
+        {
+          "name": "detection_source",
+          "type": "string",
+          "description": "Named detection source, e.g. \"CrowdStrike Falcon\"."
+        }
+      ]
+    },
+    {
+      "name": "incident_log_entry",
+      "role": "Append-only timeline and the only evidence a lifecycle transition happened; the verification surface for every state change.",
+      "visibility": "direct",
+      "lifecycle": "Appended by every incident lifecycle tool and read by list_incident_log_entries (and get_incident with include=log_entries); never updated or deleted.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Log entry id."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "trigger_log_entry|acknowledge_log_entry|unacknowledge_log_entry|resolve_log_entry|assign_log_entry|reassign_log_entry|escalate_log_entry|notify_log_entry|annotate_log_entry."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC timestamp of the transition."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident the entry belongs to."
+        },
+        {
+          "name": "agent",
+          "type": "dict",
+          "description": "{id, type, summary} responder or integration that caused the transition."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "web|api|phone|email|sms|slack, default api."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free text, populated for annotate_log_entry and some escalate entries; nullable."
+        },
+        {
+          "name": "previous_status",
+          "type": "string",
+          "description": "Status before the transition; nullable for the trigger entry."
+        },
+        {
+          "name": "new_status",
+          "type": "string",
+          "description": "Status after the transition; nullable for assign entries."
+        },
+        {
+          "name": "escalation_level",
+          "type": "integer",
+          "description": "Escalation level recorded on escalate/assign entries; nullable."
+        },
+        {
+          "name": "assignee_id",
+          "type": "string",
+          "description": "New assignee recorded on assign/reassign/escalate entries; nullable."
+        }
+      ]
+    },
+    {
+      "name": "response_action",
+      "role": "The containment, eradication or recovery action executed against an asset or indicator, letting the desk record what was done to stop and clean the incident.",
+      "visibility": "indirect",
+      "lifecycle": "Created or transitioned by record_response_action (planned -> executed|failed, executed -> reverted); read back through get_incident with include=response_actions and audited by check_compliance for action_planned_not_executed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Action id, e.g. \"RA-2026-0088\"."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident the action belongs to."
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Information asset acted on; nullable for indicators."
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Hostname, IP, domain, account UPN or mailbox the action applies to."
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "Type from the reference table; each type carries a permitted phase."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "containment|eradication|recovery."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planned|executed|failed|reverted, default executed."
+        },
+        {
+          "name": "requested_by_responder_id",
+          "type": "string",
+          "description": "Responder who requested the action."
+        },
+        {
+          "name": "executed_by",
+          "type": "string",
+          "description": "Responder or automation that executed it; nullable."
+        },
+        {
+          "name": "executed_at",
+          "type": "string",
+          "description": "Execution timestamp; nullable."
+        },
+        {
+          "name": "reverted_at",
+          "type": "string",
+          "description": "Revert timestamp; nullable."
+        },
+        {
+          "name": "revert_reason",
+          "type": "string",
+          "description": "Why the action was reverted; nullable."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Operator notes; nullable."
+        },
+        {
+          "name": "automation_runbook",
+          "type": "string",
+          "description": "Runbook or SOAR ticket reference; nullable."
+        }
+      ]
+    },
+    {
+      "name": "incident_update",
+      "role": "The customer-facing status-page update that publishes investigation progress and moves the affected component statuses.",
+      "visibility": "indirect",
+      "lifecycle": "Created by create_incident_update with a monotonic status; its affected_components mutate business_service.status; read back via get_incident with include=updates and audited for component_status_stale.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Statuspage-style update id, e.g. \"dyq3z6l8v1kq\"."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident the update describes."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "investigating|identified|monitoring|verified|resolved; must be non-decreasing across updates for the incident."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Customer-facing narrative."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC creation timestamp."
+        },
+        {
+          "name": "display_at",
+          "type": "string",
+          "description": "Back/post-dated publication time; nullable, defaults to creation time."
+        },
+        {
+          "name": "deliver_notifications",
+          "type": "boolean",
+          "description": "Whether subscribers were notified, default true."
+        },
+        {
+          "name": "notified_subscriber_count",
+          "type": "integer",
+          "description": "Subscribers notified, taken from the affected business services' subscriber_count."
+        },
+        {
+          "name": "affected_components",
+          "type": "list[dict]",
+          "description": "[{component_name, old_status, new_status}] applied to business_service.status."
+        }
+      ]
+    },
+    {
+      "name": "breach_assessment",
+      "role": "The versioned privacy determination for one incident: it consumes the incident and its assets and computes the dated obligation set from the regulatory clock catalog.",
+      "visibility": "direct",
+      "lifecycle": "Created/versioned by run_breach_assessment (pending_notifications, or not_a_breach immediately), moved to complete once every obligation is notified as a side effect of submit_privacy_notification; read by get_breach_assessment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Assessment id, e.g. \"BA-2026-0007\"."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident assessed."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number, starts at 1 and increments on re-assessment."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC creation timestamp."
+        },
+        {
+          "name": "assessed_by_responder_id",
+          "type": "string",
+          "description": "Responder who ran the assessment."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending_notifications|complete|not_a_breach."
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "not_a_breach|reportable_dpa|reportable_individuals|reportable_both."
+        },
+        {
+          "name": "asset_ids",
+          "type": "list[string]",
+          "description": "In-scope information assets."
+        },
+        {
+          "name": "data_categories",
+          "type": "list[string]",
+          "description": "Data classes in scope; must be a subset of the assets' data_classifications."
+        },
+        {
+          "name": "affected_individual_count",
+          "type": "integer",
+          "description": "Total individuals affected; drives the HIPAA 500 threshold."
+        },
+        {
+          "name": "individual_count_by_jurisdiction",
+          "type": "dict",
+          "description": "Jurisdiction code -> affected resident count used for state thresholds."
+        },
+        {
+          "name": "risk_of_harm",
+          "type": "string",
+          "description": "none|low|medium|high (GDPR Art. 33 risk; HIPAA probability of compromise)."
+        },
+        {
+          "name": "unauthorized_access_confirmed",
+          "type": "boolean",
+          "description": "Gates the CIRCIA covered-incident obligation, default false."
+        },
+        {
+          "name": "encryption_at_rest_applied",
+          "type": "boolean",
+          "description": "Safe-harbour input, default false."
+        },
+        {
+          "name": "encryption_keys_compromised",
+          "type": "boolean",
+          "description": "Safe-harbour input; default false."
+        },
+        {
+          "name": "ransom_paid",
+          "type": "boolean",
+          "description": "Gates the CIRCIA 24-hour ransom-payment obligation, default false."
+        },
+        {
+          "name": "ransom_paid_at",
+          "type": "string",
+          "description": "Payment time that starts the 24-hour clock; nullable."
+        },
+        {
+          "name": "materiality_determined",
+          "type": "boolean",
+          "description": "Gates the SEC 8-K obligation, default false."
+        },
+        {
+          "name": "materiality_determined_at",
+          "type": "string",
+          "description": "Time that starts the 4-business-day SEC clock; nullable."
+        },
+        {
+          "name": "jurisdictions",
+          "type": "list[string]",
+          "description": "Union of the explicit input and the in-scope assets' jurisdiction keys."
+        },
+        {
+          "name": "obligations",
+          "type": "list[dict]",
+          "description": "Computed obligations {obligation_id, code, recipient_type, recipient_name, jurisdiction, legal_basis, clock_description, due_at, threshold_applied, status: pending|notified, notification_id}."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Assessor narrative."
+        }
+      ]
+    },
+    {
+      "name": "privacy_notification",
+      "role": "One filing obligation realisation: the counterparty ledger for regulators, individuals, media, card networks, CISA and insurers, carrying the statutory deadline and the late flag.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_privacy_notification as sent with late/late_by_seconds computed against due_at; the counterparty's acknowledgement or information request arrives as a status update on the record; read by list_privacy_notifications and list_deadlines.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Notification id, e.g. \"PN-2026-0031\"."
+        },
+        {
+          "name": "breach_assessment_id",
+          "type": "string",
+          "description": "Assessment that emitted the obligation."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident notified."
+        },
+        {
+          "name": "obligation_id",
+          "type": "string",
+          "description": "Obligation id on the assessment that this filing realises."
+        },
+        {
+          "name": "recipient_type",
+          "type": "string",
+          "description": "supervisory_authority|affected_individual|hhs_ocr|state_attorney_general|consumer_reporting_agency|media_outlet|card_network|securities_regulator|cisa_csirt|law_enforcement|cyber_insurer|business_partner|internal_executive_committee."
+        },
+        {
+          "name": "recipient_name",
+          "type": "string",
+          "description": "Named recipient."
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "Jurisdiction code; nullable for policy obligations."
+        },
+        {
+          "name": "legal_basis",
+          "type": "string",
+          "description": "Statutory citation for the obligation."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Statutory due time from the obligation's clock."
+        },
+        {
+          "name": "clock_description",
+          "type": "string",
+          "description": "Human description of the clock, e.g. \"72 hours from awareness of the breach\"."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|sent|acknowledged|information_requested, default pending."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Submission time; nullable until sent."
+        },
+        {
+          "name": "acknowledged_at",
+          "type": "string",
+          "description": "When the recipient acknowledged; nullable."
+        },
+        {
+          "name": "late",
+          "type": "boolean",
+          "description": "Whether the filing was submitted after due_at, computed on submission."
+        },
+        {
+          "name": "late_by_seconds",
+          "type": "integer",
+          "description": "Seconds past due_at at submission; 0 when on time."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "regulator_portal|email|written_letter|web_form|mass_mail|phone."
+        },
+        {
+          "name": "reference_number",
+          "type": "string",
+          "description": "Recipient's reference or claim id; nullable."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Notification narrative."
+        },
+        {
+          "name": "follow_up_due_at",
+          "type": "string",
+          "description": "Set to acknowledged_at + 30 days when the recipient returns an information request; nullable."
+        },
+        {
+          "name": "response_notes",
+          "type": "string",
+          "description": "Notes on the reply to a follow-up request; nullable."
+        }
+      ]
+    },
+    {
+      "name": "post_incident_review",
+      "role": "The post-incident activity record that closes the incident out with root cause, lessons learned and dated corrective actions.",
+      "visibility": "indirect",
+      "lifecycle": "Opened by create_post_incident_review on a resolved incident as draft and completed by complete_post_incident_review, which materialises corrective actions; read via get_incident with include=post_incident_review and audited for pir_missing/pir_overdue/corrective_action_overdue.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Review id, e.g. \"PIR-2026-0012\"."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Resolved incident under review."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft|completed, default draft."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC creation timestamp."
+        },
+        {
+          "name": "scheduled_for",
+          "type": "string",
+          "description": "Planned review meeting time; nullable."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Completion timestamp; nullable."
+        },
+        {
+          "name": "facilitator_responder_id",
+          "type": "string",
+          "description": "Responder facilitating the review."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Computed as incident.resolved_at + 5 business days, holiday-calendar aware."
+        },
+        {
+          "name": "root_cause",
+          "type": "string",
+          "description": "Root cause narrative; nullable until completed."
+        },
+        {
+          "name": "contributing_factors",
+          "type": "list[string]",
+          "description": "Contributing factors."
+        },
+        {
+          "name": "lessons_learned",
+          "type": "string",
+          "description": "Lessons learned narrative."
+        },
+        {
+          "name": "action_items",
+          "type": "list[dict]",
+          "description": "Corrective actions {id, description, owner_responder_id, due_date, status: open|in_progress|closed, closed_at}, materialised on completion."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Read the desk identity, the simulated clock, the shipped holiday calendar and the regulatory posture flags that gate every obligation decision in a later run_breach_assessment call.",
+      "behavior": "Returns the single DeskProfile with today and current_time computed from the environment clock; no input and no state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_profile": {
+              "desk_id": "NW-SOC-1",
+              "organization_name": "Northwind Health Systems, Inc.",
+              "soc_name": "Northwind Global Security Operations Center",
+              "time_zone": "America/New_York",
+              "today": "2026-03-02",
+              "current_time": "2026-03-02T14:00:00Z",
+              "holiday_calendar": "US_FEDERAL_2026",
+              "holidays": [
+                {
+                  "date": "2026-01-01",
+                  "name": "New Year's Day"
+                },
+                {
+                  "date": "2026-11-26",
+                  "name": "Thanksgiving Day"
+                }
+              ],
+              "privacy_officer": {
+                "responder_id": "P4RTY7K",
+                "name": "Dana Whitfield",
+                "email": "dana.whitfield@northwindhealth.example",
+                "title": "Chief Privacy Officer"
+              },
+              "supervisory_authority": {
+                "name": "Data Protection Commission (Ireland)",
+                "country": "IE",
+                "portal": "https://www.dataprotection.ie/report-a-breach"
+              },
+              "sec_registrant": true,
+              "hipaa_covered_entity": true,
+              "circia_covered_entity": true,
+              "pci_merchant_level": "Level 1",
+              "cyber_insurance": {
+                "carrier": "Ardent Specialty Insurance",
+                "policy_number": "CYB-2026-004188",
+                "notification_window_hours": 48,
+                "hotline": "+1-800-555-0142"
+              },
+              "business_day_definitions": {
+                "sec_materiality_disclosure": 4,
+                "post_incident_review": 5
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover every desk-owned vocabulary and legal rule table so callers can build valid parameters for the other tools (priorities, categories, resolution codes, data classifications, action types, recipient types, clock catalog, teams).",
+      "behavior": "Returns the requested category, or all categories when category is omitted; read-only. The regulatory_clock_catalog lists each obligation code with its recipient type, jurisdiction, legal basis, clock and due-at derivation; the error-code-to-condition map is documented here.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of incident_priorities, alert_severities, incident_statuses, incident_urgencies, incident_categories, resolution_codes, data_classifications, response_action_types, component_statuses, public_update_statuses, notification_recipient_types, regulatory_clock_catalog, teams, contact_method_types, escalation_target_types; omitted returns all.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference_data": {
+              "incident_categories": [
+                "ransomware",
+                "credential_stuffing",
+                "data_exfiltration"
+              ],
+              "resolution_codes": [
+                "false_positive",
+                "malware_eradicated",
+                "confirmed_breach_remediated"
+              ],
+              "regulatory_clock_catalog": [
+                {
+                  "code": "gdpr_art33",
+                  "recipient_type": "supervisory_authority",
+                  "jurisdiction": "EU/EEA",
+                  "legal_basis": "GDPR Art. 33(1)",
+                  "clock": "72 h calendar hours from awareness"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Unknown reference category 'incident_colours'."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_responders",
+      "goal": "Find a responder id to assign an incident to, page, name as action owner, or record as the filing responder.",
+      "behavior": "Returns responders matching every supplied filter, in the standard list envelope; on_call_only restricts to responders currently on call for the supplied escalation policy.",
+      "parameters": [
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Only responders in this team.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "admin|manager|responder|observer.",
+          "default": null
+        },
+        {
+          "name": "on_call_only",
+          "type": "boolean",
+          "description": "Restrict to responders currently on call.",
+          "default": false
+        },
+        {
+          "name": "escalation_policy_id",
+          "type": "string",
+          "description": "Scope on_call_only to this escalation policy.",
+          "default": null
+        },
+        {
+          "name": "name_contains",
+          "type": "string",
+          "description": "Case-insensitive substring of the responder name.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "responders": [
+              {
+                "id": "PXPGF42",
+                "type": "user",
+                "name": "Earline Greenholt",
+                "email": "earline.greenholt@northwindhealth.example",
+                "role": "responder",
+                "job_title": "SOC Tier 2 Analyst",
+                "time_zone": "America/New_York",
+                "active": true,
+                "teams": [
+                  {
+                    "id": "PQ9K7I8",
+                    "type": "team_reference",
+                    "summary": "Security Operations Center"
+                  }
+                ],
+                "contact_methods": [
+                  {
+                    "id": "P1A2B3C",
+                    "type": "email_contact_method",
+                    "label": "Work",
+                    "address": "earline.greenholt@northwindhealth.example",
+                    "send_short_email": false
+                  }
+                ],
+                "certifications": [
+                  "GIAC GCIH",
+                  "GCFA"
+                ]
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_services",
+      "goal": "Find the service that will carry an incident and read its escalation policy and acknowledgement/auto-resolve timeouts before declaring the incident.",
+      "behavior": "Returns services matching every supplied filter in the standard list envelope, each with escalation_policy reference, acknowledgement_timeout and auto_resolve_timeout.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active|warning|disabled.",
+          "default": null
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Only services owned by this team.",
+          "default": null
+        },
+        {
+          "name": "business_service_id",
+          "type": "string",
+          "description": "Only services backing this capability.",
+          "default": null
+        },
+        {
+          "name": "name_contains",
+          "type": "string",
+          "description": "Case-insensitive substring of the service name.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "services": [
+              {
+                "id": "PIJ90N7",
+                "type": "service",
+                "name": "Financial Reporting Platform",
+                "status": "active",
+                "acknowledgement_timeout": 1800,
+                "auto_resolve_timeout": 14400,
+                "alert_creation": "create_alerts_and_incidents",
+                "escalation_policy": {
+                  "id": "PQ9K7I8",
+                  "type": "escalation_policy_reference",
+                  "summary": "SOC Tier 1 -> Tier 2 -> Security Leadership"
+                },
+                "business_service_id": "BS-ERP-01",
+                "integration_types": [
+                  {
+                    "id": "P9RQ2X1",
+                    "type": "crowdstrike",
+                    "label": "CrowdStrike Falcon"
+                  }
+                ]
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_business_services",
+      "goal": "Identify the customer-visible component, its published component_name and its criticality before publishing a status update or scoping a breach assessment.",
+      "behavior": "Returns business services matching every supplied filter in the standard list envelope, each with component_name, current status and subscriber_count.",
+      "parameters": [
+        {
+          "name": "criticality",
+          "type": "string",
+          "description": "tier_1|tier_2|tier_3.",
+          "default": null
+        },
+        {
+          "name": "customer_facing",
+          "type": "boolean",
+          "description": "Only public-facing capabilities when true.",
+          "default": null
+        },
+        {
+          "name": "name_contains",
+          "type": "string",
+          "description": "Case-insensitive substring of the capability or component name.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "business_services": [
+              {
+                "id": "BS-ERP-01",
+                "name": "Financial Reporting (customer-facing)",
+                "criticality": "tier_1",
+                "component_name": "Financial Reporting",
+                "status": "operational",
+                "customer_facing": true,
+                "subscriber_count": 3184,
+                "service_ids": [
+                  "PIJ90N7"
+                ],
+                "asset_ids": [
+                  "AST-1042"
+                ],
+                "status_updated_at": null,
+                "status_updated_by_incident_id": null
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assets",
+      "goal": "Scope which systems and data are in play for a breach assessment, reading the classifications, record counts and per-jurisdiction individual counts that drive obligation selection.",
+      "behavior": "Returns information assets matching every supplied filter in the standard list envelope, each with data_classifications, individual_count_by_jurisdiction and encryption fields.",
+      "parameters": [
+        {
+          "name": "business_service_id",
+          "type": "string",
+          "description": "Only assets backing this capability.",
+          "default": null
+        },
+        {
+          "name": "data_classification",
+          "type": "string",
+          "description": "Only assets carrying this data class, e.g. phi.",
+          "default": null
+        },
+        {
+          "name": "environment",
+          "type": "string",
+          "description": "production|staging|corporate.",
+          "default": null
+        },
+        {
+          "name": "name_contains",
+          "type": "string",
+          "description": "Case-insensitive substring of the asset name.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assets": [
+              {
+                "id": "AST-1042",
+                "name": "FIN-DB-02 Reporting Database",
+                "type": "database",
+                "environment": "production",
+                "business_service_id": "BS-ERP-01",
+                "owner_responder_id": "P7K9L2M",
+                "data_classifications": [
+                  "personal_data",
+                  "phi",
+                  "financial_records"
+                ],
+                "records_count": 124000,
+                "contains_personal_data": true,
+                "contains_phi": true,
+                "contains_cardholder_data": false,
+                "individual_count_by_jurisdiction": {
+                  "EU": 240,
+                  "US-CA": 1260,
+                  "US-NY": 5400,
+                  "US-TX": 810,
+                  "US-FL": 640
+                },
+                "encryption_at_rest": "none",
+                "encryption_keys_compromised": false,
+                "last_assessed_at": null
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_escalation_policy",
+      "goal": "Read the ordered escalation rules, their delays and loop count so escalation timing and level targets are known before triggering or escalating an incident.",
+      "behavior": "Returns the escalation policy with ordered escalation_rules (escalation_delay_in_minutes, targets) and num_loops; refuses with escalation_policy_not_found when the id is unknown.",
+      "parameters": [
+        {
+          "name": "escalation_policy_id",
+          "type": "string",
+          "description": "Escalation policy id to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "escalation_policy": {
+              "id": "PQ9K7I8",
+              "type": "escalation_policy",
+              "name": "SOC Tier 1 -> Tier 2 -> Security Leadership",
+              "num_loops": 1,
+              "escalation_rules": [
+                {
+                  "id": "ER-1",
+                  "escalation_delay_in_minutes": 5,
+                  "targets": [
+                    {
+                      "id": "PSCH01",
+                      "type": "schedule_reference",
+                      "summary": "SOC Tier 1 24x7"
+                    }
+                  ]
+                },
+                {
+                  "id": "ER-2",
+                  "escalation_delay_in_minutes": 15,
+                  "targets": [
+                    {
+                      "id": "PSCH02",
+                      "type": "schedule_reference",
+                      "summary": "SOC Tier 2 24x7"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Not Found",
+              "code": 2100,
+              "errors": [
+                "No escalation policy with id PQ9KXXX exists."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_on_calls",
+      "goal": "Resolve the current on-call responder for a schedule or escalation policy so the desk can auto-assign a new incident or the next escalation level.",
+      "behavior": "Returns on-call rows {escalation_policy, escalation_level, schedule, user, start, end} matching every supplied filter; at defaults to the environment current time.",
+      "parameters": [
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Only oncalls for this schedule.",
+          "default": null
+        },
+        {
+          "name": "escalation_policy_id",
+          "type": "string",
+          "description": "Only oncalls for this escalation policy.",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Only oncalls held by this responder.",
+          "default": null
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "Point in time to evaluate; defaults to current_time.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "oncalls": [
+              {
+                "escalation_policy": {
+                  "id": "PQ9K7I8",
+                  "type": "escalation_policy_reference",
+                  "summary": "SOC Tier 1 -> Tier 2 -> Security Leadership"
+                },
+                "escalation_level": 1,
+                "schedule": {
+                  "id": "PSCH01",
+                  "type": "schedule_reference",
+                  "summary": "SOC Tier 1 24x7"
+                },
+                "user": {
+                  "id": "PXPGF42",
+                  "type": "user_reference",
+                  "summary": "Earline Greenholt"
+                },
+                "start": "2026-03-02T00:00:00Z",
+                "end": "2026-03-03T00:00:00Z"
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_alerts",
+      "goal": "Triage the inbound detection stream, find triggered alerts to group into an incident and read alert ids for the alert_ids parameter of trigger_incident.",
+      "behavior": "Returns alerts newest-first matching every supplied filter in the standard list envelope; since/until bound created_at.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "triggered|resolved.",
+          "default": null
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "critical|error|warning|info.",
+          "default": null
+        },
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Only alerts for this service.",
+          "default": null
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Only alerts attached to this incident.",
+          "default": null
+        },
+        {
+          "name": "alert_key",
+          "type": "string",
+          "description": "Exact deduplication key match.",
+          "default": null
+        },
+        {
+          "name": "since",
+          "type": "string",
+          "description": "Lower bound on created_at (RFC 3339).",
+          "default": null
+        },
+        {
+          "name": "until",
+          "type": "string",
+          "description": "Upper bound on created_at (RFC 3339).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "alerts": [
+              {
+                "id": "P5IPN6U",
+                "type": "alert",
+                "created_at": "2026-03-02T13:35:00Z",
+                "resolved_at": null,
+                "status": "triggered",
+                "alert_key": "falcon:detect:7c1f9a2be4d8",
+                "severity": "critical",
+                "service_id": "PIJ90N7",
+                "incident_id": null,
+                "source_integration": "CrowdStrike Falcon",
+                "summary": "Ransomware on-host encryption behaviour on FIN-DB-02",
+                "body": {
+                  "type": "alert_body",
+                  "cef_details": {
+                    "source_identity": "CrowdStrike Falcon",
+                    "device_event_class_id": "Ransomware",
+                    "event_class": "Detection",
+                    "name": "LockBit encryption",
+                    "severity": "critical"
+                  },
+                  "details": {
+                    "hostname": "FIN-DB-02"
+                  }
+                }
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "trigger_incident",
+      "goal": "Declare the incident that all later operational, communication and privacy work hangs off, optionally attaching the alerts it groups.",
+      "behavior": "Requires title and service_id; requires a matching service and at least one escalation target for the service's escalation_policy (or an explicit assignee_id). Creates the incident in triggered with escalation_level 1, allocates the next incident_number, attaches the named alert_ids (setting their incident_id), assigns the level-1 on-call target resolved through list_on_calls, writes a trigger_log_entry plus assign_log_entry and a notify_log_entry. If incident_key already exists, returns the existing incident and attaches the named alerts instead of creating a duplicate (no error).",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Incident title.",
+          "default": null
+        },
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Service carrying the incident; required.",
+          "default": null
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "high|low; defaults from the service's incident_urgency_rule.",
+          "default": null
+        },
+        {
+          "name": "priority_id",
+          "type": "string",
+          "description": "Priority id from incident_priorities, e.g. P1T1.",
+          "default": null
+        },
+        {
+          "name": "incident_category",
+          "type": "string",
+          "description": "Category from incident_categories.",
+          "default": null
+        },
+        {
+          "name": "security_incident",
+          "type": "boolean",
+          "description": "Whether this is a security rather than availability incident.",
+          "default": true
+        },
+        {
+          "name": "body_details",
+          "type": "string",
+          "description": "Narrative stored in body.details.",
+          "default": null
+        },
+        {
+          "name": "alert_ids",
+          "type": "list[string]",
+          "description": "Alert ids to group into the new incident.",
+          "default": null
+        },
+        {
+          "name": "incident_key",
+          "type": "string",
+          "description": "Idempotency key; a repeat call returns the same incident.",
+          "default": null
+        },
+        {
+          "name": "escalation_policy_id",
+          "type": "string",
+          "description": "Override the service's escalation policy.",
+          "default": null
+        },
+        {
+          "name": "assignee_id",
+          "type": "string",
+          "description": "Explicit owner instead of the level-1 on-call target.",
+          "default": null
+        },
+        {
+          "name": "detection_source",
+          "type": "string",
+          "description": "Named source that detected the incident.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident": {
+              "id": "Q02JTS7",
+              "incident_number": 4471,
+              "type": "incident",
+              "title": "Ransomware execution on FIN-DB-02 (financial reporting database)",
+              "status": "triggered",
+              "urgency": "high",
+              "priority": {
+                "id": "P1T1",
+                "type": "priority_reference",
+                "summary": "P1 - Critical"
+              },
+              "incident_category": "ransomware",
+              "security_incident": true,
+              "incident_key": "falcon:detect:7c1f9a2be4d8",
+              "detection_source": "CrowdStrike Falcon",
+              "created_at": "2026-03-02T13:35:00Z",
+              "updated_at": "2026-03-02T13:35:00Z",
+              "last_status_change_at": "2026-03-02T13:35:00Z",
+              "service": {
+                "id": "PIJ90N7",
+                "type": "service_reference",
+                "summary": "Financial Reporting Platform"
+              },
+              "escalation_policy": {
+                "id": "PQ9K7I8",
+                "type": "escalation_policy_reference",
+                "summary": "SOC Tier 1 -> Tier 2 -> Security Leadership"
+              },
+              "escalation_level": 1,
+              "assignments": [
+                {
+                  "at": "2026-03-02T13:35:00Z",
+                  "assignee": {
+                    "id": "PXPGF42",
+                    "type": "user_reference",
+                    "summary": "Earline Greenholt"
+                  }
+                }
+              ],
+              "acknowledgements": [],
+              "alert_counts": {
+                "all": 3,
+                "triggered": 3,
+                "resolved": 0
+              },
+              "body": {
+                "type": "incident_body",
+                "details": "Falcon detected on-host encryption behaviour consistent with ransomware on FIN-DB-02."
+              },
+              "is_mergeable": true,
+              "resolution_code": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Not Found",
+              "code": 2100,
+              "errors": [
+                "No service with id PIJ9XXX exists."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_incident",
+      "goal": "Read one incident record, optionally inlining the alerts, log entries, response actions, customer updates, breach assessment and post-incident review needed to verify cross-ledger state.",
+      "behavior": "Returns the incident with the requested include collections inlined; refuses with incident_not_found when the id is unknown.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident id to read.",
+          "default": null
+        },
+        {
+          "name": "include",
+          "type": "list[string]",
+          "description": "Subset of alerts|log_entries|response_actions|updates|breach_assessment|post_incident_review.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident": {
+              "id": "Q02JTS7",
+              "incident_number": 4471,
+              "status": "triggered",
+              "urgency": "high",
+              "priority": {
+                "id": "P1T1",
+                "type": "priority_reference",
+                "summary": "P1 - Critical"
+              },
+              "incident_category": "ransomware",
+              "security_incident": true,
+              "escalation_level": 2,
+              "assignments": [
+                {
+                  "at": "2026-03-02T13:40:00Z",
+                  "assignee": {
+                    "id": "P7K9L2M",
+                    "type": "user_reference",
+                    "summary": "Marcus Oyelaran"
+                  }
+                }
+              ],
+              "acknowledgements": [],
+              "alert_counts": {
+                "all": 3,
+                "triggered": 3,
+                "resolved": 0
+              },
+              "response_actions": [
+                {
+                  "id": "RA-2026-0088",
+                  "action_type": "isolate_endpoint",
+                  "phase": "containment",
+                  "status": "executed"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Not Found",
+              "code": 2100,
+              "errors": [
+                "No incident with id Q02JXXX exists."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_incidents",
+      "goal": "Find open work and the incident id required by every downstream lifecycle, communication and privacy call.",
+      "behavior": "Returns incidents matching every supplied filter in the standard list envelope; created_since/created_until bound created_at.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "triggered|acknowledged|resolved.",
+          "default": null
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "high|low.",
+          "default": null
+        },
+        {
+          "name": "priority_id",
+          "type": "string",
+          "description": "Priority reference id, e.g. P1T1.",
+          "default": null
+        },
+        {
+          "name": "incident_category",
+          "type": "string",
+          "description": "Category from incident_categories.",
+          "default": null
+        },
+        {
+          "name": "security_incident",
+          "type": "boolean",
+          "description": "Filter security vs availability incidents.",
+          "default": null
+        },
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Only incidents on this service.",
+          "default": null
+        },
+        {
+          "name": "business_service_id",
+          "type": "string",
+          "description": "Only incidents affecting this capability.",
+          "default": null
+        },
+        {
+          "name": "created_since",
+          "type": "string",
+          "description": "Lower bound on created_at (RFC 3339).",
+          "default": null
+        },
+        {
+          "name": "created_until",
+          "type": "string",
+          "description": "Upper bound on created_at (RFC 3339).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incidents": [
+              {
+                "id": "Q02JTS7",
+                "incident_number": 4471,
+                "type": "incident",
+                "title": "Ransomware execution on FIN-DB-02 (financial reporting database)",
+                "status": "triggered",
+                "urgency": "high",
+                "priority": {
+                  "id": "P1T1",
+                  "type": "priority_reference",
+                  "summary": "P1 - Critical"
+                },
+                "incident_category": "ransomware",
+                "security_incident": true,
+                "created_at": "2026-03-02T13:35:00Z",
+                "resolved_at": null,
+                "escalation_level": 2,
+                "alert_counts": {
+                  "all": 3,
+                  "triggered": 3,
+                  "resolved": 0
+                },
+                "resolution_code": null
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "acknowledge_incident",
+      "goal": "Stop the acknowledgement and escalation clocks and record who took ownership of the incident.",
+      "behavior": "Moves triggered -> acknowledged, appends an acknowledgements entry and an acknowledge_log_entry, updates last_status_change_at/by. acknowledger_id defaults to the current assignee. Refuses invalid_status_transition when the incident is already acknowledged or resolved.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident to acknowledge.",
+          "default": null
+        },
+        {
+          "name": "acknowledger_id",
+          "type": "string",
+          "description": "Responder acknowledging; defaults to the current assignee.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident": {
+              "id": "Q02JTR2",
+              "status": "acknowledged",
+              "acknowledgements": [
+                {
+                  "at": "2026-03-02T09:18:03Z",
+                  "acknowledger": {
+                    "id": "P3MN8Q4",
+                    "type": "user_reference",
+                    "summary": "Priya Raghunathan"
+                  }
+                }
+              ],
+              "last_status_change_at": "2026-03-02T09:18:03Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Incident Q02JTS7 cannot be acknowledged: its status is 'resolved'. The incident lifecycle is terminal once resolved."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unacknowledge_incident",
+      "goal": "Reverse an acknowledgement that was wrong or whose responder became unavailable, restarting the escalation clock.",
+      "behavior": "Moves acknowledged -> triggered, clears the acknowledgement entry, restarts the escalation clock from current_time and writes an unacknowledge_log_entry. Refuses invalid_status_transition when the incident is not acknowledged.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident to unacknowledge.",
+          "default": null
+        },
+        {
+          "name": "responder_id",
+          "type": "string",
+          "description": "Responder performing the reversal.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident": {
+              "id": "Q02JTR2",
+              "status": "triggered",
+              "acknowledgements": [],
+              "last_status_change_at": "2026-03-02T14:12:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Incident Q02JTS7 is not acknowledged; unacknowledge_incident requires status 'acknowledged'."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reassign_incident",
+      "goal": "Hand an open incident to a specific responder without changing its status or escalation level.",
+      "behavior": "Replaces the current assignment with assignee_id, appends a reassign_log_entry (plus assign_log_entry) and updates last_status_change_at/by. Refuses responder_not_found for an unknown assignee and incident_resolved for a resolved incident.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident to reassign.",
+          "default": null
+        },
+        {
+          "name": "assignee_id",
+          "type": "string",
+          "description": "New owning responder.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Free-text reason recorded on the log entry.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident": {
+              "id": "Q02JTS7",
+              "status": "triggered",
+              "escalation_level": 2,
+              "assignments": [
+                {
+                  "at": "2026-03-02T14:15:00Z",
+                  "assignee": {
+                    "id": "P7K9L2M",
+                    "type": "user_reference",
+                    "summary": "Marcus Oyelaran"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Responder PXXXXXX does not exist."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "escalate_incident",
+      "goal": "Recover an unresponsive incident by paging the next escalation level and reassigning to its on-call target.",
+      "behavior": "Increments escalation_level, resolves the next rule's targets through list_on_calls, assigns the on-call user (or the first target), writes an escalate_log_entry and resets last_status_change_at. Refuses escalation_exhausted once escalation_level has reached num_loops x len(escalation_rules), and incident_resolved on a resolved incident.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident to escalate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident": {
+              "id": "Q02JTS7",
+              "status": "triggered",
+              "escalation_level": 2,
+              "assignments": [
+                {
+                  "at": "2026-03-02T13:40:00Z",
+                  "assignee": {
+                    "id": "P7K9L2M",
+                    "type": "user_reference",
+                    "summary": "Marcus Oyelaran"
+                  }
+                }
+              ],
+              "last_status_change_at": "2026-03-02T13:40:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Escalation is exhausted at level 3 for escalation policy PQ9K7I8."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_incident_note",
+      "goal": "Build the investigation timeline and evidence narrative on an open or resolved incident.",
+      "behavior": "Appends an annotate_log_entry carrying the note and the acting responder and returns the created log entry; no status change. Refuses empty_note for a blank note and incident_not_found for an unknown incident.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident to annotate.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Note text; required and non-empty.",
+          "default": null
+        },
+        {
+          "name": "responder_id",
+          "type": "string",
+          "description": "Responder writing the note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "log_entry": {
+              "id": "R4TG3E9",
+              "type": "annotate_log_entry",
+              "created_at": "2026-03-02T13:52:11Z",
+              "incident_id": "Q02JTS7",
+              "agent": {
+                "id": "P7K9L2M",
+                "type": "user_reference",
+                "summary": "Marcus Oyelaran"
+              },
+              "channel": "web",
+              "note": "Confirmed LockBit-family notes; FIN-DB-02 contains 12,400 patient financial records."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "add_incident_note requires a non-empty note."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_incident",
+      "goal": "Close the operational lifecycle with a resolution code, resolving attached alerts and (optionally) publishing a customer resolved update.",
+      "behavior": "Requires a resolution_code from resolution_codes. Sets status=resolved and resolved_at=current_time, resolves every attached alert (resolved_at=current_time), writes a resolve_log_entry, optionally emits a resolved incident update, and makes the incident terminal. Refuses invalid_status_transition when already resolved and invalid_resolution_code otherwise.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident to resolve.",
+          "default": null
+        },
+        {
+          "name": "resolution_code",
+          "type": "string",
+          "description": "Code from resolution_codes; required.",
+          "default": null
+        },
+        {
+          "name": "resolution_notes",
+          "type": "string",
+          "description": "Free-text resolution notes.",
+          "default": null
+        },
+        {
+          "name": "responder_id",
+          "type": "string",
+          "description": "Responder resolving the incident.",
+          "default": null
+        },
+        {
+          "name": "publish_update",
+          "type": "boolean",
+          "description": "Also publish a resolved customer update.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident": {
+              "id": "Q02JTS7",
+              "status": "resolved",
+              "resolved_at": "2026-03-02T16:00:00Z",
+              "resolution_code": "confirmed_breach_remediated",
+              "resolution_notes": "Ransomware eradicated; FIN-DB-02 rebuilt from clean backup.",
+              "alert_counts": {
+                "all": 3,
+                "triggered": 0,
+                "resolved": 3
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "resolve_incident requires resolution_code to be one of: false_positive, benign_activity, duplicate, operational_fix_applied, workaround_applied, change_related, misconfiguration_remediated, malware_eradicated, contained_no_data_loss, confirmed_breach_remediated, vendor_patch_pending, legal_hold_open, inconclusive_no_further_action."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_incident_log_entries",
+      "goal": "Verify that every claimed state change actually happened by reading the append-only incident timeline.",
+      "behavior": "Returns the incident's log entries ascending by created_at, filtered by type and by since/until; read-only.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident whose timeline to read.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Log entry type filter, e.g. escalate_log_entry.",
+          "default": null
+        },
+        {
+          "name": "since",
+          "type": "string",
+          "description": "Lower bound on created_at (RFC 3339).",
+          "default": null
+        },
+        {
+          "name": "until",
+          "type": "string",
+          "description": "Upper bound on created_at (RFC 3339).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "log_entries": [
+              {
+                "id": "R4TG1Y8",
+                "type": "trigger_log_entry",
+                "created_at": "2026-03-02T13:35:00Z",
+                "incident_id": "Q02JTS7",
+                "agent": {
+                  "id": "P9RQ2X1",
+                  "type": "integration_reference",
+                  "summary": "CrowdStrike Falcon"
+                },
+                "channel": "api",
+                "previous_status": null,
+                "new_status": "triggered"
+              },
+              {
+                "id": "R4TG2C3",
+                "type": "escalate_log_entry",
+                "created_at": "2026-03-02T13:40:00Z",
+                "incident_id": "Q02JTS7",
+                "agent": {
+                  "id": "P4ADM1N",
+                  "type": "user_reference",
+                  "summary": "Sam Okonkwo"
+                },
+                "channel": "web",
+                "previous_status": "triggered",
+                "new_status": "triggered",
+                "escalation_level": 2,
+                "assignee_id": "P7K9L2M",
+                "note": "No acknowledgement after the 5-minute incident-commander beacon; escalated to Tier 2."
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_response_action",
+      "goal": "Plan, execute, fail or revert a containment, eradication or recovery action against an asset or indicator so the desk records what was done to stop and clean the incident.",
+      "behavior": "Create mode requires action_type, phase and target; the target action_type must permit the given phase. Update mode passes action_id and transitions planned -> executed|failed or executed -> reverted. A recovery-phase action requires at least one executed containment action on the same incident (recovery_not_permitted otherwise). Refuses incident_resolved for any new action on a resolved incident, action_not_found for an unknown id and invalid_action_transition for an illegal status change.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident the action belongs to.",
+          "default": null
+        },
+        {
+          "name": "action_id",
+          "type": "string",
+          "description": "Existing action id to transition; omit to create.",
+          "default": null
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "Type from response_action_types; required on create.",
+          "default": null
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "containment|eradication|recovery; required on create.",
+          "default": null
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Hostname, IP, domain, account UPN or mailbox; required on create.",
+          "default": null
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Information asset acted on.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planned|executed|failed|reverted.",
+          "default": "executed"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Operator notes.",
+          "default": null
+        },
+        {
+          "name": "responder_id",
+          "type": "string",
+          "description": "Responder requesting the action.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_action": {
+              "id": "RA-2026-0088",
+              "incident_id": "Q02JTS7",
+              "asset_id": "AST-1042",
+              "action_type": "isolate_endpoint",
+              "phase": "containment",
+              "target": "FIN-DB-02",
+              "status": "executed",
+              "requested_by_responder_id": "P7K9L2M",
+              "executed_by": "P7K9L2M",
+              "executed_at": "2026-03-02T13:44:19Z",
+              "reverted_at": null,
+              "revert_reason": null,
+              "notes": "Network isolation applied via CrowdStrike RTR; host left online for memory capture.",
+              "automation_runbook": "SOAR-88412"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "No executed containment action exists on incident Q02JTS7; recovery actions are not permitted yet."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_incident_update",
+      "goal": "Publish a customer-facing status-page update and move the affected component statuses so subscribers and the public see the current impact.",
+      "behavior": "Requires status and body. Enforces non-decreasing status across the incident's updates on the order investigating < identified < monitoring < verified < resolved (a repeat of the current status is allowed, a regression is refused). Applies each affected_components entry to business_service.status, recording old_status/new_status and stamping status_updated_by_incident_id, and increments notified_subscriber_count from the affected services unless deliver_notifications is false. A resolved update requires incident.status=resolved. Refuses incident_not_found, component_not_found, invalid_component_status and status_regression_not_allowed.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident the update describes.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "investigating|identified|monitoring|verified|resolved; required.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Customer-facing narrative; required.",
+          "default": null
+        },
+        {
+          "name": "affected_components",
+          "type": "list[dict]",
+          "description": "Entries {component_name, new_status} or {business_service_id, new_status}.",
+          "default": null
+        },
+        {
+          "name": "deliver_notifications",
+          "type": "boolean",
+          "description": "Whether subscribers are notified.",
+          "default": true
+        },
+        {
+          "name": "display_at",
+          "type": "string",
+          "description": "Back/post-dated publication time.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident_update": {
+              "id": "dyq3z6l8v1kq",
+              "incident_id": "Q02JTS7",
+              "status": "identified",
+              "body": "We are responding to a security incident affecting the Financial Reporting platform. Reporting is unavailable while we contain it. No action is required from customers at this time.",
+              "created_at": "2026-03-02T14:05:00Z",
+              "display_at": "2026-03-02T14:05:00Z",
+              "deliver_notifications": true,
+              "notified_subscriber_count": 3184,
+              "affected_components": [
+                {
+                  "component_name": "Financial Reporting",
+                  "old_status": "operational",
+                  "new_status": "major_outage"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Update status 'investigating' would regress incident Q02JTS7 below its current update status 'identified'."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_breach_assessment",
+      "goal": "Turn an incident plus its data scope into a versioned, dated obligation set drawn from the regulatory clock catalog.",
+      "behavior": "Requires incident_id, asset_ids, data_categories and risk_of_harm. Verifies the incident is a security incident, that all asset_ids are information_asset records and that data_categories is a subset of their data_classifications. Derives jurisdictions as the union of the explicit input and the in-scope assets' jurisdiction keys, then emits one obligation per applicable catalog rule (GDPR 72h, HIPAA 60d/500+/annual, SEC 4 business days, CIRCIA 72h/24h, PCI 24h, per-state thresholds, insurer 48h, law enforcement 24h) with due_at computed from the assessment time, and sets status pending_notifications or not_a_breach when nothing is reportable. A repeat call creates version+1, carrying forward previously notified obligations rather than re-issuing them. Refuses incident_not_found, not_a_security_incident, asset_not_found, data_category_not_present_on_assets and assessment_already_open (a prior version with pending obligations).",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Security incident assessed.",
+          "default": null
+        },
+        {
+          "name": "asset_ids",
+          "type": "list[string]",
+          "description": "In-scope information assets; required.",
+          "default": null
+        },
+        {
+          "name": "data_categories",
+          "type": "list[string]",
+          "description": "Data classes in scope; required, subset of the assets' classifications.",
+          "default": null
+        },
+        {
+          "name": "risk_of_harm",
+          "type": "string",
+          "description": "none|low|medium|high; required.",
+          "default": null
+        },
+        {
+          "name": "unauthorized_access_confirmed",
+          "type": "boolean",
+          "description": "Gates the CIRCIA covered-incident obligation.",
+          "default": false
+        },
+        {
+          "name": "affected_individual_count",
+          "type": "integer",
+          "description": "Total individuals affected; drives the HIPAA 500 threshold.",
+          "default": null
+        },
+        {
+          "name": "individual_count_by_jurisdiction",
+          "type": "dict",
+          "description": "Jurisdiction code -> resident count.",
+          "default": null
+        },
+        {
+          "name": "jurisdictions",
+          "type": "list[string]",
+          "description": "Explicit jurisdiction codes; unioned with the assets' keys.",
+          "default": null
+        },
+        {
+          "name": "encryption_at_rest_applied",
+          "type": "boolean",
+          "description": "Safe-harbour input.",
+          "default": false
+        },
+        {
+          "name": "encryption_keys_compromised",
+          "type": "boolean",
+          "description": "Safe-harbour input.",
+          "default": false
+        },
+        {
+          "name": "ransom_paid",
+          "type": "boolean",
+          "description": "Gates the CIRCIA 24-hour ransom-payment obligation.",
+          "default": false
+        },
+        {
+          "name": "ransom_paid_at",
+          "type": "string",
+          "description": "Payment time that starts the 24-hour clock.",
+          "default": null
+        },
+        {
+          "name": "materiality_determined",
+          "type": "boolean",
+          "description": "Gates the SEC 8-K obligation.",
+          "default": false
+        },
+        {
+          "name": "materiality_determined_at",
+          "type": "string",
+          "description": "Time that starts the 4-business-day SEC clock.",
+          "default": null
+        },
+        {
+          "name": "assessed_by_responder_id",
+          "type": "string",
+          "description": "Responder running the assessment.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Assessor narrative.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "breach_assessment": {
+              "id": "BA-2026-0007",
+              "incident_id": "Q02JTS7",
+              "version": 1,
+              "created_at": "2026-03-02T14:20:00Z",
+              "assessed_by_responder_id": "P4RTY7K",
+              "status": "pending_notifications",
+              "determination": "reportable_both",
+              "asset_ids": [
+                "AST-1042"
+              ],
+              "data_categories": [
+                "personal_data",
+                "phi",
+                "financial_records"
+              ],
+              "affected_individual_count": 12400,
+              "individual_count_by_jurisdiction": {
+                "EU": 240,
+                "US-CA": 1260,
+                "US-NY": 5400,
+                "US-TX": 810,
+                "US-FL": 640
+              },
+              "risk_of_harm": "high",
+              "unauthorized_access_confirmed": true,
+              "encryption_at_rest_applied": false,
+              "encryption_keys_compromised": false,
+              "ransom_paid": false,
+              "materiality_determined": false,
+              "jurisdictions": [
+                "EU",
+                "US-CA",
+                "US-NY",
+                "US-TX",
+                "US-FL"
+              ],
+              "obligations": [
+                {
+                  "obligation_id": "OB-1",
+                  "code": "gdpr_art33",
+                  "recipient_type": "supervisory_authority",
+                  "recipient_name": "Data Protection Commission (Ireland)",
+                  "jurisdiction": "EU",
+                  "legal_basis": "GDPR Art. 33(1)",
+                  "clock_description": "72 hours from awareness of the breach",
+                  "due_at": "2026-03-05T13:35:00Z",
+                  "threshold_applied": null,
+                  "status": "pending",
+                  "notification_id": null
+                },
+                {
+                  "obligation_id": "OB-11",
+                  "code": "cyber_insurer",
+                  "recipient_type": "cyber_insurer",
+                  "recipient_name": "Ardent Specialty Insurance (CYB-2026-004188)",
+                  "jurisdiction": null,
+                  "legal_basis": "policy notification condition",
+                  "clock_description": "48 hours",
+                  "due_at": "2026-03-04T13:35:00Z",
+                  "threshold_applied": null,
+                  "status": "pending",
+                  "notification_id": null
+                }
+              ],
+              "notes": "Ransomware with confirmed exfiltration of the FIN-DB-02 reporting tables."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Data category 'cardholder_data' is not present on any of the supplied assets."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_breach_assessment",
+      "goal": "Read the determination, the obligation ledger and each obligation's status and linked notification before filing.",
+      "behavior": "Resolves by breach_assessment_id, or by incident_id plus optional version (latest when omitted); returns the assessment with per-obligation status and notification_id. Refuses assessment_not_found.",
+      "parameters": [
+        {
+          "name": "breach_assessment_id",
+          "type": "string",
+          "description": "Assessment id to read.",
+          "default": null
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Read the assessment for this incident.",
+          "default": null
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Specific version when resolving by incident_id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "breach_assessment": {
+              "id": "BA-2026-0007",
+              "incident_id": "Q02JTS7",
+              "version": 1,
+              "status": "pending_notifications",
+              "determination": "reportable_both",
+              "obligations": [
+                {
+                  "obligation_id": "OB-1",
+                  "code": "gdpr_art33",
+                  "due_at": "2026-03-05T13:35:00Z",
+                  "status": "notified",
+                  "notification_id": "PN-2026-0031"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Not Found",
+              "code": 2100,
+              "errors": [
+                "No breach assessment with id BA-2026-9999 exists."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_privacy_notification",
+      "goal": "File one obligation with its regulator, individuals, media, card network or insurer and record whether it was on time.",
+      "behavior": "Requires an obligation_id that exists on the named assessment. When the obligation has no notification yet, creates the privacy_notification with status=sent, sent_at=current_time and late/late_by_seconds computed against due_at (a late filing still succeeds but is flagged), links it back to the obligation and marks the obligation notified; if that was the last pending obligation the assessment becomes complete. If the obligation already has a notification in status information_requested, the call instead records the reply (response_notes, reference_number from attach_reference) and returns that notification to sent. Refuses obligation_not_found, obligation_already_notified (any other existing status) and method_not_permitted_for_recipient.",
+      "parameters": [
+        {
+          "name": "breach_assessment_id",
+          "type": "string",
+          "description": "Assessment owning the obligation.",
+          "default": null
+        },
+        {
+          "name": "obligation_id",
+          "type": "string",
+          "description": "Obligation id to realise; required.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "regulator_portal|email|written_letter|web_form|mass_mail|phone; required.",
+          "default": null
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Notification narrative; required.",
+          "default": null
+        },
+        {
+          "name": "submitted_by_responder_id",
+          "type": "string",
+          "description": "Responder filing the notification.",
+          "default": null
+        },
+        {
+          "name": "attach_reference",
+          "type": "string",
+          "description": "Recipient reference or claim id to record.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "privacy_notification": {
+              "id": "PN-2026-0031",
+              "breach_assessment_id": "BA-2026-0007",
+              "incident_id": "Q02JTS7",
+              "obligation_id": "OB-1",
+              "recipient_type": "supervisory_authority",
+              "recipient_name": "Data Protection Commission (Ireland)",
+              "jurisdiction": "EU",
+              "legal_basis": "GDPR Art. 33(1)",
+              "due_at": "2026-03-05T13:35:00Z",
+              "status": "sent",
+              "sent_at": "2026-03-02T15:02:40Z",
+              "acknowledged_at": null,
+              "late": false,
+              "late_by_seconds": 0,
+              "method": "regulator_portal",
+              "reference_number": null,
+              "summary": "Notification of a personal data breach affecting 240 EU-resident data subjects: ransomware with confirmed unauthorised exfiltration from the financial reporting database FIN-DB-02 on 2026-03-02 at 13:35 UTC.",
+              "follow_up_due_at": null,
+              "response_notes": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Not Found",
+              "code": 2100,
+              "errors": [
+                "No obligation with id OB-99 exists on breach assessment BA-2026-0007."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_privacy_notifications",
+      "goal": "Track due, sent, acknowledged and information-requested filings across assessments and jurisdictions.",
+      "behavior": "Returns notifications sorted by due_at matching every supplied filter in the standard list envelope; due_before bounds due_at, and acknowledged/information-requested statuses reflect counterparty responses that arrived as record updates.",
+      "parameters": [
+        {
+          "name": "breach_assessment_id",
+          "type": "string",
+          "description": "Only notifications from this assessment.",
+          "default": null
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Only notifications for this incident.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|sent|acknowledged|information_requested.",
+          "default": null
+        },
+        {
+          "name": "recipient_type",
+          "type": "string",
+          "description": "Filter by recipient type, e.g. hhs_ocr.",
+          "default": null
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "Filter by jurisdiction code.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only notifications due at or before this time.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "privacy_notifications": [
+              {
+                "id": "PN-2026-0031",
+                "breach_assessment_id": "BA-2026-0007",
+                "incident_id": "Q02JTS7",
+                "obligation_id": "OB-1",
+                "recipient_type": "supervisory_authority",
+                "recipient_name": "Data Protection Commission (Ireland)",
+                "jurisdiction": "EU",
+                "legal_basis": "GDPR Art. 33(1)",
+                "due_at": "2026-03-05T13:35:00Z",
+                "status": "information_requested",
+                "sent_at": "2026-03-02T15:02:40Z",
+                "acknowledged_at": "2026-03-03T09:15:00Z",
+                "late": false,
+                "late_by_seconds": 0,
+                "method": "regulator_portal",
+                "reference_number": "DPC-2026-BR-004481",
+                "follow_up_due_at": "2026-04-02T09:15:00Z",
+                "response_notes": "DPC requested the full data-subject notification template and the forensic report by 2026-04-02."
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_post_incident_review",
+      "goal": "Open the mandatory review for a resolved incident so root cause and corrective actions can be captured.",
+      "behavior": "Requires the incident to be resolved, allocates a PIR id and computes due_at as incident.resolved_at plus 5 business days against the shipped holiday calendar. Refuses incident_not_resolved and pir_already_exists.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Resolved incident under review.",
+          "default": null
+        },
+        {
+          "name": "facilitator_responder_id",
+          "type": "string",
+          "description": "Responder facilitating the review.",
+          "default": null
+        },
+        {
+          "name": "scheduled_for",
+          "type": "string",
+          "description": "Planned review meeting time.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post_incident_review": {
+              "id": "PIR-2026-0012",
+              "incident_id": "Q02JTS7",
+              "status": "draft",
+              "created_at": "2026-03-02T16:30:00Z",
+              "scheduled_for": "2026-03-06T15:00:00Z",
+              "completed_at": null,
+              "facilitator_responder_id": "P7K9L2M",
+              "due_at": "2026-03-09T16:00:00Z",
+              "root_cause": null,
+              "contributing_factors": [],
+              "lessons_learned": null,
+              "action_items": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Incident Q02JTR2 is not resolved; a post-incident review requires a resolved incident."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_post_incident_review",
+      "goal": "Record root cause, lessons learned and dated corrective actions, closing the review and creating the corrective-action deadlines.",
+      "behavior": "Sets status=completed and completed_at, records root_cause, contributing_factors and lessons_learned, and materialises each supplied action_item with an id, owner and due_date that becomes a corrective_action deadline. Refuses pir_not_found, already_completed and invalid_owner.",
+      "parameters": [
+        {
+          "name": "post_incident_review_id",
+          "type": "string",
+          "description": "Review to complete.",
+          "default": null
+        },
+        {
+          "name": "root_cause",
+          "type": "string",
+          "description": "Root cause narrative; required.",
+          "default": null
+        },
+        {
+          "name": "contributing_factors",
+          "type": "list[string]",
+          "description": "Contributing factors.",
+          "default": null
+        },
+        {
+          "name": "lessons_learned",
+          "type": "string",
+          "description": "Lessons learned narrative.",
+          "default": null
+        },
+        {
+          "name": "action_items",
+          "type": "list[dict]",
+          "description": "Corrective actions [{description, owner_responder_id, due_date}].",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post_incident_review": {
+              "id": "PIR-2026-0012",
+              "incident_id": "Q02JTS7",
+              "status": "completed",
+              "completed_at": "2026-03-06T17:10:00Z",
+              "root_cause": "Unpatched internet-facing VPN appliance allowed initial access; lateral movement reached FIN-DB-02.",
+              "contributing_factors": [
+                "delayed patching",
+                "flat database network"
+              ],
+              "lessons_learned": "Segment the reporting database tier and add ransomware canary files.",
+              "action_items": [
+                {
+                  "id": "CA-2026-0041",
+                  "description": "Segment FIN-DB-02 from the general server VLAN",
+                  "owner_responder_id": "P7K9L2M",
+                  "due_date": "2026-03-20",
+                  "status": "open",
+                  "closed_at": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid Input Provided",
+              "code": 2001,
+              "errors": [
+                "Post-incident review PIR-2026-0012 is already completed."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The single derived inventory of every dated obligation (ack, auto-resolve, escalation, assessment, regulatory notification, post-incident review, corrective action) measured from the environment clock.",
+      "behavior": "Computes deadline rows on demand from incidents, services, assessments, notifications, reviews and action items, evaluating each against current_time; business-day clocks roll forward past weekends and the shipped holiday calendar while calendar-day clocks ignore weekends. Returns today, current_time and the filtered rows with deadline_id, kind, related_type, related_id, title, due_at, basis (rule citation), status, overdue_by_seconds and recommended_action.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "incident_acknowledgement|incident_auto_resolve|incident_escalation|breach_assessment|regulatory_notification|post_incident_review|corrective_action.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming|due_today|overdue|met|not_started.",
+          "default": null
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Only deadlines related to this incident.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only deadlines due at or before this time.",
+          "default": null
+        },
+        {
+          "name": "window_days",
+          "type": "integer",
+          "description": "Only deadlines due within this many days of current_time.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 100.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Paging offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "today": "2026-03-02",
+            "current_time": "2026-03-02T14:00:00Z",
+            "deadlines": [
+              {
+                "deadline_id": "DL-INC-4471-ACK",
+                "kind": "incident_acknowledgement",
+                "related_type": "incident",
+                "related_id": "Q02JTS7",
+                "title": "Acknowledge incident #4471 (P1 - Ransomware execution)",
+                "due_at": "2026-03-02T13:35:15Z",
+                "basis": "service.acknowledgement_timeout = 15s for P1 priority override",
+                "status": "overdue",
+                "overdue_by_seconds": 2685,
+                "recommended_action": "acknowledge_incident or escalate_incident"
+              },
+              {
+                "deadline_id": "DL-PN-0031",
+                "kind": "regulatory_notification",
+                "related_type": "privacy_notification",
+                "related_id": "PN-2026-0031",
+                "title": "GDPR Art. 33(1) notification to Data Protection Commission (Ireland)",
+                "due_at": "2026-03-05T13:35:00Z",
+                "basis": "regulatory_clock_catalog[gdpr_art33]: 72 hours from awareness",
+                "status": "upcoming",
+                "overdue_by_seconds": 0,
+                "recommended_action": "submit_privacy_notification"
+              }
+            ],
+            "limit": 25,
+            "offset": 0,
+            "more": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "The audit gate that proves no clock or duty was missed and reports the severity-ranked findings that set summary.compliant.",
+      "behavior": "Evaluates the whole desk, or just one incident when incident_id is given, against the current clock and returns findings and a summary. Categories include acknowledgement_overdue, auto_resolve_breached, escalation_due, assessment_not_run, regulatory_notification_overdue, information_request_overdue, pir_missing, pir_overdue, corrective_action_overdue, action_planned_not_executed and component_status_stale; an overdue regulatory notification is critical, an overdue corrective action is medium, and any critical finding sets summary.compliant=false.",
+      "parameters": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Restrict the audit to one incident.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "checked_at": "2026-03-02T14:00:00Z",
+            "findings": [
+              {
+                "finding_id": "F-0001",
+                "category": "acknowledgement_overdue",
+                "severity": "critical",
+                "related_type": "incident",
+                "related_id": "Q02JTS7",
+                "incident_number": 4471,
+                "due_at": "2026-03-02T13:35:15Z",
+                "overdue_by_seconds": 2685,
+                "description": "Incident Q02JTS7 (priority P1 - Critical, service PIJ90N7) was triggered at 2026-03-02T13:35:00Z and has not been acknowledged within the 15-second P1 acknowledgement target; it is now at escalation level 2.",
+                "recommended_action": "acknowledge_incident"
+              },
+              {
+                "finding_id": "F-0004",
+                "category": "component_status_stale",
+                "severity": "medium",
+                "related_type": "business_service",
+                "related_id": "BS-ERP-01",
+                "incident_number": 4471,
+                "due_at": "2026-03-02T14:50:00Z",
+                "overdue_by_seconds": 0,
+                "description": "Business service BS-ERP-01 is 'major_outage' because of open incident Q02JTS7 but has had no customer-facing update in the last 60 minutes.",
+                "recommended_action": "create_incident_update"
+              }
+            ],
+            "summary": {
+              "total": 2,
+              "critical": 1,
+              "high": 0,
+              "medium": 1,
+              "compliant": false
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2248 @@
+{
+  "name": "TelecomNumberPortabilityDesk",
+  "description": "A single licensed telecommunications service provider's Local Number Portability (LNP) and number-assignment operations desk, reproducing the FCC number-portability framework (47 CFR Part 52, Subpart C) and NPAC service-provider-interface porting processes. The operator acts as both gaining carrier (processing port-ins) and losing carrier (processing, completing, or declining port-outs), adjudicates erroneous-port disputes and restorations, and files the semi-annual FCC number-utilization report. All counterparties (other carriers, FCC, state PUCs) are in-state records; every deadline is derived against ProviderProfile.today's business-day calendar.",
+  "domain": "telecom",
+  "entities": [
+    {
+      "name": "ProviderProfile",
+      "role": "Singleton identity and the only clock; every derived deadline, window, and status is computed against its today and business-day calendar.",
+      "visibility": "direct",
+      "lifecycle": "Read-only; created at environment init; read via get_provider_profile; consumed by all deadline/window computations.",
+      "fields": [
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Provider's own identifier (e.g., PROV-SELF)."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Legal name of the provider."
+        },
+        {
+          "name": "spid",
+          "type": "string",
+          "description": "4-digit Service Provider ID recorded in the LERG."
+        },
+        {
+          "name": "ocn",
+          "type": "string",
+          "description": "4-5 digit Operating Company Number."
+        },
+        {
+          "name": "carrier_type",
+          "type": "string",
+          "description": "One of ilec, clec, wireless, voip, cable."
+        },
+        {
+          "name": "home_lata",
+          "type": "string",
+          "description": "LATA of principal operations."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Policy windows: simple_port_business_days=1, complex_port_business_days=4, losing_carrier_response_business_days=1, verification_required=true, dispute_filing_days=30, number_utilization_filing_months=[9,3]."
+        },
+        {
+          "name": "business_day_calendar",
+          "type": "list[string]",
+          "description": "Holiday calendar (list of date strings) for business-day arithmetic."
+        },
+        {
+          "name": "assigned_number_blocks",
+          "type": "list[string]",
+          "description": "NPA-NXX blocks this provider holds (block_ids)."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date; base for all deadline computations."
+        }
+      ]
+    },
+    {
+      "name": "Carrier",
+      "role": "A distinct service provider the desk transacts with; losing or gaining carrier on a port.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at environment init; read via list_carriers; consumed by create_port_in_request and receive_port_out_request.",
+      "fields": [
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "Primary key, e.g., CAR-0110."
+        },
+        {
+          "name": "carrier_name",
+          "type": "string",
+          "description": "Legal name."
+        },
+        {
+          "name": "spid",
+          "type": "string",
+          "description": "4-digit Service Provider ID."
+        },
+        {
+          "name": "ocn",
+          "type": "string",
+          "description": "4-5 digit Operating Company Number."
+        },
+        {
+          "name": "carrier_type",
+          "type": "string",
+          "description": "ilec, clec, wireless, voip, or cable."
+        },
+        {
+          "name": "npa_nxx_served",
+          "type": "list[string]",
+          "description": "Blocks the carrier serves."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, suspended, or discontinued."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "NumberBlock",
+      "role": "One assigned NPA-NXX central-office block the provider holds in the NANP; the unit of number-utilization reporting.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at environment init; read via list_number_blocks; consumed by submit_number_utilization_filing for utilization computation.",
+      "fields": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Primary key, e.g., BLK-2125550."
+        },
+        {
+          "name": "npa_nxx",
+          "type": "string",
+          "description": "Block identifier, format NNN-NNN-N, e.g., 2125550."
+        },
+        {
+          "name": "lata",
+          "type": "string",
+          "description": "LATA of the block."
+        },
+        {
+          "name": "ocn",
+          "type": "string",
+          "description": "Operating Company Number."
+        },
+        {
+          "name": "block_status",
+          "type": "string",
+          "description": "assigned, reserved, or aging."
+        },
+        {
+          "name": "number_count",
+          "type": "integer",
+          "description": "Denominator for number-utilization."
+        },
+        {
+          "name": "assigned_count",
+          "type": "integer",
+          "description": "Numerator for number-utilization; incremented as numbers become active."
+        },
+        {
+          "name": "portable",
+          "type": "boolean",
+          "description": "Whether the block has LRN-based LNP; only portable blocks port out."
+        }
+      ]
+    },
+    {
+      "name": "TelephoneNumber",
+      "role": "One line record the provider serves; the atomic subject of porting and dispute resolution.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment init; read via list_numbers/get_number; status changed by activate_ported_number, complete_port_out, restore_number; appended history trails are immutable.",
+      "fields": [
+        {
+          "name": "number_id",
+          "type": "string",
+          "description": "Primary key, e.g., NUM-2125550147."
+        },
+        {
+          "name": "telephone_number",
+          "type": "string",
+          "description": "Format NNN-NNN-NNNN, unique, e.g., 2125550147."
+        },
+        {
+          "name": "number_block_id",
+          "type": "string",
+          "description": "Owning block FK."
+        },
+        {
+          "name": "npa_nxx",
+          "type": "string",
+          "description": "Derived prefix of the number (first 7 digits)."
+        },
+        {
+          "name": "subscriber_account_id",
+          "type": "string",
+          "description": "Owning account FK; null when unassigned."
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "wireless, wireline, voip, voip_var, or resale."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "available, reserved, active, port_pending_out, ported_out, pending_port_in, disconnected, or terminal_invalid."
+        },
+        {
+          "name": "lrn",
+          "type": "string",
+          "description": "10-digit Location Routing Number; null if not assigned."
+        },
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "In-flight port FK, if any; cleared on terminal port states."
+        },
+        {
+          "name": "port_in_history",
+          "type": "list[dict]",
+          "description": "Immutable trail of port-in records (each a snapshot of port_request_id, date, gaining carrier)."
+        },
+        {
+          "name": "port_out_history",
+          "type": "list[dict]",
+          "description": "Immutable trail of port-out records (each a snapshot of port_request_id, date, gaining carrier)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "SubscriberAccount",
+      "role": "The end-user whose numbers transact; the subject of porting authorization.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at environment init; read via list_subscriber_accounts/get_subscriber_account; referenced by create_port_in_request, receive_port_out_request, restore_number.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Primary key, e.g., ACC-2210."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "Customer name."
+        },
+        {
+          "name": "customer_type",
+          "type": "string",
+          "description": "residential, business_small, or business_enterprise."
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "Same enum as TelephoneNumber.service_type."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, suspended, or closed."
+        },
+        {
+          "name": "billing_address",
+          "type": "dict",
+          "description": "Street/city/state/ZIP address object."
+        },
+        {
+          "name": "numbers",
+          "type": "list[string]",
+          "description": "Line record FKs owned by this account."
+        },
+        {
+          "name": "port_auth_on_file",
+          "type": "boolean",
+          "description": "Whether authorization was verified for this account; required for port-out acknowledgment."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "PortRequest",
+      "role": "The central aggregate and state machine; carries the full LSR/FOC-shaped transaction for a single port.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_port_in_request/receive_port_out_request/restore_number; advanced through status machine by verify_authorization, receive_losing_carrier_response, activate_ported_number, cancel_port_request, validate_and_acknowledge_port_out, complete_port_out, decline_port_out; read via get_port_request/list_port_requests.",
+      "fields": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "Primary key, e.g., PORT-000874."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "port_in (this provider is gaining) or port_out (this provider is losing)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Port-in: submitted, awaiting_verification, in_progress, activated, declined, cancelled. Port-out: received, acknowledged, completed, declined."
+        },
+        {
+          "name": "telephone_number",
+          "type": "string",
+          "description": "The number being ported."
+        },
+        {
+          "name": "number_id",
+          "type": "string",
+          "description": "Line record FK."
+        },
+        {
+          "name": "number_block_id",
+          "type": "string",
+          "description": "Owning block FK."
+        },
+        {
+          "name": "subscriber_account_id",
+          "type": "string",
+          "description": "Account the number belongs to (port-out) or moves to (port-in)."
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "Service class."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "simple or complex; determines activation window."
+        },
+        {
+          "name": "gaining_carrier_id",
+          "type": "string",
+          "description": "The carrier taking the number; set for port-outs."
+        },
+        {
+          "name": "losing_carrier_id",
+          "type": "string",
+          "description": "The carrier giving up the number; set for port-ins."
+        },
+        {
+          "name": "request_reason",
+          "type": "string",
+          "description": "From port_reasons vocabulary."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Derived: requested_at + business-day window by scope."
+        },
+        {
+          "name": "verification",
+          "type": "dict",
+          "description": "Embedded VerificationRecord; null until verify_authorization."
+        },
+        {
+          "name": "lsr_reference",
+          "type": "string",
+          "description": "LSR reference, e.g., LSR-202410871; minted for port-ins, carrier-provided for port-outs."
+        },
+        {
+          "name": "foc",
+          "type": "dict",
+          "description": "Embedded FirmOrderConfirmation; null until carrier (port-in) or self (port-out) responds with FOC."
+        },
+        {
+          "name": "declination",
+          "type": "dict",
+          "description": "Embedded Declination; null unless declined."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Terminal timestamp for activated/completed/declined."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Timestamp if cancelled."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "VerificationRecord",
+      "role": "Proof the subscriber/losing carrier authorized the port (FCC verification duty); precondition for port-in activation.",
+      "visibility": "indirect",
+      "lifecycle": "Created as an embedded object within PortRequest by verify_authorization; read within get_port_request.",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Primary key, e.g., VER-011."
+        },
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "Owning port FK."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "third_party, electronic, or written."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "verified, failed, or not_required."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "Timestamp when verification succeeded; null otherwise."
+        },
+        {
+          "name": "verification_source",
+          "type": "string",
+          "description": "Third-party verifier or channel; null if not provided."
+        },
+        {
+          "name": "engaged_number_called",
+          "type": "string",
+          "description": "Engaged-user check performed; masked in output."
+        }
+      ]
+    },
+    {
+      "name": "FirmOrderConfirmation",
+      "role": "The counterparty's confirmation of record; issued by the desk for port-outs, recorded from a losing carrier for port-ins.",
+      "visibility": "indirect",
+      "lifecycle": "Created as an embedded object within PortRequest by receive_losing_carrier_response (port-in) or complete_port_out (port-out); read within get_port_request.",
+      "fields": [
+        {
+          "name": "foc_id",
+          "type": "string",
+          "description": "Primary key, e.g., FOC-22."
+        },
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "Owning port FK."
+        },
+        {
+          "name": "foc_number",
+          "type": "string",
+          "description": "FOC reference, e.g., FOC-88213."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timestamps when FOC was issued."
+        },
+        {
+          "name": "by_carrier_id",
+          "type": "string",
+          "description": "Issuing carrier (CAR-SELF or a counterparty)."
+        },
+        {
+          "name": "completion_window",
+          "type": "string",
+          "description": "Deadline carried in the FOC."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "port_in or port_out."
+        }
+      ]
+    },
+    {
+      "name": "Declination",
+      "role": "A refusal of a port request with an FCC-permitted reason.",
+      "visibility": "indirect",
+      "lifecycle": "Created as an embedded object within PortRequest by receive_losing_carrier_response (port-in) or decline_port_out (port-out); read within get_port_request.",
+      "fields": [
+        {
+          "name": "declination_id",
+          "type": "string",
+          "description": "Primary key, e.g., DEC-014."
+        },
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "Owning port FK."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "From declination_reasons vocabulary (FCC-permitted)."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text; null if not provided."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timestamp when declined."
+        },
+        {
+          "name": "by_carrier_id",
+          "type": "string",
+          "description": "Carrier that declined."
+        }
+      ]
+    },
+    {
+      "name": "PortDispute",
+      "role": "An erroneous-port complaint and its resolution; unlocks restore_number for erroneous ports.",
+      "visibility": "direct",
+      "lifecycle": "Created by file_port_dispute; status advanced by resolve_port_dispute; consumed by restore_number for port_restored resolutions.",
+      "fields": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "Primary key, e.g., DSP-001."
+        },
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "Owning port FK."
+        },
+        {
+          "name": "telephone_number",
+          "type": "string",
+          "description": "The number subject to the dispute."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "From dispute_reasons vocabulary."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filed, under_review, or resolved."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Timestamp when filed."
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "port_restored, upheld, or no_findings; null until resolved."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Timestamp when resolved; null until resolved."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text; null if not provided."
+        }
+      ]
+    },
+    {
+      "name": "RegulatoryFiling",
+      "role": "One of the provider's own filing obligations; tracks submission of the semi-annual number-utilization report.",
+      "visibility": "direct",
+      "lifecycle": "Created and submitted by submit_number_utilization_filing; read via list_regulatory_filings.",
+      "fields": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Primary key, e.g., FIL-001."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "number_utilization, fcc_477, or e911_certification."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Reporting period, e.g., 2024H2."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, filed, accepted, or rejected."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Derived semi-annual due date."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timestamp when submitted; null until filed."
+        },
+        {
+          "name": "confirmation_ref",
+          "type": "string",
+          "description": "FCC/NPAC confirmation; null until filed."
+        },
+        {
+          "name": "filed_blocks",
+          "type": "list[string]",
+          "description": "Block FKs reported in the filing."
+        },
+        {
+          "name": "utilization_pct",
+          "type": "float",
+          "description": "Computed utilization 0-100."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived obligation row produced by list_deadlines and check_compliance; surfaces every dated regulatory obligation.",
+      "visibility": "direct",
+      "lifecycle": "Derived, never stored; computed on read from current port, dispute, and filing state.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Synthetic ID, e.g., DL-3301."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "port_due_simple, port_due_complex, losing_carrier_response, verification, utilization_filing, e911_certification, or dispute_window."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Owning record type."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Owning record ID."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Basis for due date computation."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Computed due date."
+        },
+        {
+          "name": "business_days_remaining",
+          "type": "integer",
+          "description": "Business days remaining vs. today; negative when overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, due_soon, overdue, or met."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens if missed."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only audit ledger consumed by check_compliance for violation detection.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool; read by check_compliance.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "port_created, foc_issued, port_activated, etc."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Owning record type."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Owning record ID."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp."
+        },
+        {
+          "name": "payload",
+          "type": "dict",
+          "description": "Snapshot of the mutation."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_provider_profile",
+      "goal": "Read provider identity, spid/ocn, policy_windows, business-day calendar, and today; the precondition for every deadline and window computation.",
+      "behavior": "Returns the singleton ProviderProfile. No parameters; no failure conditions.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "provider_id": "PROV-SELF",
+            "provider_name": "Example Telecom",
+            "spid": "1234",
+            "ocn": "5678",
+            "carrier_type": "voip",
+            "home_lata": "224",
+            "policy_windows": {
+              "simple_port_business_days": 1,
+              "complex_port_business_days": 4,
+              "losing_carrier_response_business_days": 1,
+              "verification_required": true,
+              "dispute_filing_days": 30,
+              "number_utilization_filing_months": [
+                9,
+                3
+              ]
+            },
+            "business_day_calendar": [
+              "2024-11-05"
+            ],
+            "assigned_number_blocks": [
+              "BLK-2125550"
+            ],
+            "today": "2024-11-04"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve a controlled vocabulary (ports, reasons, statuses) before a write.",
+      "behavior": "Returns items from the requested reference table. Returns unknown_table error when the table name is not in the catalogue.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the reference table, e.g., declination_reasons, port_reasons, service_types, number_statuses, port_scope, dispute_reasons, verification_methods, filing_kinds, block_statuses.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text filter against item values.",
+          "default": ""
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "declination_reasons",
+            "total_results": 10,
+            "items": [
+              "customer_not_subscriber",
+              "subscriber_record_mismatch"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_table",
+              "message": "Table 'foo' is not in the reference catalogue.",
+              "fields": [
+                "table"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_carriers",
+      "goal": "Discover a losing/gaining Carrier counterparty for a port.",
+      "behavior": "Lists carriers matching optional carrier_type and status filters, with cursor pagination.",
+      "parameters": [
+        {
+          "name": "carrier_type",
+          "type": "string",
+          "description": "Filter by carrier type: ilec, clec, wireless, voip, cable.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status: active, suspended, discontinued.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "carriers": [
+              {
+                "carrier_id": "CAR-0110",
+                "carrier_name": "Acme Regional LEC",
+                "spid": "0110",
+                "ocn": "9213",
+                "carrier_type": "ilec",
+                "npa_nxx_served": [
+                  "2125550"
+                ],
+                "status": "active"
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_number_blocks",
+      "goal": "Discover the provider's assigned blocks for utilization or number lookup.",
+      "behavior": "Lists blocks matching optional block_status and portable filters, with cursor pagination.",
+      "parameters": [
+        {
+          "name": "block_status",
+          "type": "string",
+          "description": "Filter by block status: assigned, reserved, aging.",
+          "default": null
+        },
+        {
+          "name": "portable",
+          "type": "boolean",
+          "description": "Filter by portability.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "number_blocks": [
+              {
+                "block_id": "BLK-2125550",
+                "npa_nxx": "2125550",
+                "lata": "224",
+                "ocn": "9213",
+                "block_status": "assigned",
+                "number_count": 1000,
+                "assigned_count": 12,
+                "portable": true
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_numbers",
+      "goal": "Find a line by number, block, status, or subscriber before porting.",
+      "behavior": "Lists numbers matching optional filters, with cursor pagination.",
+      "parameters": [
+        {
+          "name": "telephone_number",
+          "type": "string",
+          "description": "Exact telephone number filter.",
+          "default": null
+        },
+        {
+          "name": "number_block_id",
+          "type": "string",
+          "description": "Filter by owning block.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by number status.",
+          "default": null
+        },
+        {
+          "name": "subscriber_account_id",
+          "type": "string",
+          "description": "Filter by owning account.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "numbers": [
+              {
+                "number_id": "NUM-2125550147",
+                "telephone_number": "2125550147",
+                "number_block_id": "BLK-2125550",
+                "npa_nxx": "2125550",
+                "subscriber_account_id": "ACC-2210",
+                "service_type": "wireless",
+                "status": "active",
+                "lrn": "2125550001",
+                "port_request_id": null
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_number",
+      "goal": "Full read of one TelephoneNumber with port history.",
+      "behavior": "Returns a full TelephoneNumber body including port_in_history and port_out_history. Returns not_found error if number_id does not exist.",
+      "parameters": [
+        {
+          "name": "number_id",
+          "type": "string",
+          "description": "The number record ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "number_id": "NUM-2125550147",
+            "telephone_number": "2125550147",
+            "number_block_id": "BLK-2125550",
+            "npa_nxx": "2125550",
+            "subscriber_account_id": "ACC-2210",
+            "service_type": "wireless",
+            "status": "active",
+            "lrn": "2125550001",
+            "port_request_id": null,
+            "port_in_history": [],
+            "port_out_history": [],
+            "created_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-11-04T15:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Number NUM-999 does not exist.",
+              "fields": [
+                "number_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_subscriber_accounts",
+      "goal": "Find accounts before porting.",
+      "behavior": "Lists accounts matching optional q, status, and service_type filters, with cursor pagination.",
+      "parameters": [
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Free-text search on account name.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by account status.",
+          "default": null
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "Filter by service type.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscriber_accounts": [
+              {
+                "account_id": "ACC-2210",
+                "account_name": "Jane Doe",
+                "customer_type": "residential",
+                "service_type": "wireless",
+                "status": "active",
+                "billing_address": {
+                  "street": "1 Main St",
+                  "city": "New York",
+                  "state": "NY",
+                  "zip": "10001"
+                },
+                "numbers": [
+                  "NUM-2125550147"
+                ],
+                "port_auth_on_file": true
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_subscriber_account",
+      "goal": "Read one account with its numbers and port_auth_on_file.",
+      "behavior": "Returns a full SubscriberAccount body. Returns not_found error if account_id does not exist.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "The account record ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_id": "ACC-2210",
+            "account_name": "Jane Doe",
+            "customer_type": "residential",
+            "service_type": "wireless",
+            "status": "active",
+            "billing_address": {
+              "street": "1 Main St",
+              "city": "New York",
+              "state": "NY",
+              "zip": "10001"
+            },
+            "numbers": [
+              "NUM-2125550147"
+            ],
+            "port_auth_on_file": true,
+            "created_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-11-01T00:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Account ACC-999 does not exist.",
+              "fields": [
+                "account_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_port_in_request",
+      "goal": "Create a port-in against a losing carrier for a subscriber's number; the core entry of the port-in workflow.",
+      "behavior": "Validates the target account is active, the number is not already in an in-flight port, and the losing carrier is active. Sets scope=complex when complex_flag is true, otherwise marks simple. Mints lsr_reference, computes due_at from requested_at + policy_windows business days. Status becomes submitted, writes a DeskEvent. Refusals: port_invalid_state (already in flight), carrier_inactive, number_not_assignable, subscriber_inactive.",
+      "parameters": [
+        {
+          "name": "telephone_number",
+          "type": "string",
+          "description": "The number being ported in.",
+          "default": null
+        },
+        {
+          "name": "subscriber_account_id",
+          "type": "string",
+          "description": "The target account ID.",
+          "default": null
+        },
+        {
+          "name": "losing_carrier_id",
+          "type": "string",
+          "description": "The losing carrier offering up the number.",
+          "default": null
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "Service class.",
+          "default": null
+        },
+        {
+          "name": "request_reason",
+          "type": "string",
+          "description": "From port_reasons vocabulary.",
+          "default": null
+        },
+        {
+          "name": "complex_flag",
+          "type": "boolean",
+          "description": "When true, marks the port as complex (4 business days).",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_request_id": "PORT-000874",
+            "direction": "port_in",
+            "status": "submitted",
+            "telephone_number": "2125550147",
+            "number_id": "NUM-2125550147",
+            "number_block_id": "BLK-2125550",
+            "npa_nxx": "2125550",
+            "subscriber_account_id": "ACC-2210",
+            "service_type": "wireless",
+            "scope": "simple",
+            "losing_carrier_id": "CAR-0110",
+            "request_reason": "switch_carrier",
+            "requested_at": "2024-11-04T09:12:00Z",
+            "due_at": "2024-11-05T09:12:00Z",
+            "lsr_reference": "LSR-202410871"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "port_invalid_state",
+              "message": "Number 2125550147 already has an in-flight port.",
+              "fields": [
+                "telephone_number"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_authorization",
+      "goal": "Record the customer-authorization VerificationRecord via a sanctioned method; a precondition to activate.",
+      "behavior": "Sets the port's verification embed. Port moves from submitted to awaiting_verification if not already. If the method check fails (invalid verification_source), status becomes declined with verification_failed. Returns the VerificationRecord body. Refusals: port_invalid_state (not in a verifiable state), verification_failed.",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The port request ID.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "third_party, electronic, or written.",
+          "default": null
+        },
+        {
+          "name": "verification_source",
+          "type": "string",
+          "description": "Third-party verifier or validation channel; required for third_party method.",
+          "default": null
+        },
+        {
+          "name": "engaged_number",
+          "type": "string",
+          "description": "Engaged-user check number, if performed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "VER-011",
+            "port_request_id": "PORT-000874",
+            "method": "third_party",
+            "status": "verified",
+            "verified_at": "2024-11-04T09:20:00Z",
+            "verification_source": "VerifyPort LLC",
+            "engaged_number_called": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "port_invalid_state",
+              "message": "Port PORT-000999 is not in a verifiable state.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_losing_carrier_response",
+      "goal": "Record the losing carrier's FOC or declination as it arrives; branch point of the port-in.",
+      "behavior": "For response_type=foc, attaches a FirmOrderConfirmation and sets status to in_progress. For response_type=decline, attaches a Declination (reason validated against the FCC list) and sets status to declined. Validates response is timely against the losing-carrier response window. Refusals: port_invalid_state (already terminal), invalid_declination_reason, response_late.",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The port request ID.",
+          "default": null
+        },
+        {
+          "name": "response_type",
+          "type": "string",
+          "description": "foc or decline.",
+          "default": null
+        },
+        {
+          "name": "foc_number",
+          "type": "string",
+          "description": "FOC reference, required when response_type=foc.",
+          "default": null
+        },
+        {
+          "name": "declination_reason",
+          "type": "string",
+          "description": "FCC-permitted reason, required when response_type=decline.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text for the declination.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_request_id": "PORT-000874",
+            "direction": "port_in",
+            "status": "in_progress",
+            "telephone_number": "2125550147",
+            "number_id": "NUM-2125550147",
+            "number_block_id": "BLK-2125550",
+            "npa_nxx": "2125550",
+            "subscriber_account_id": "ACC-2210",
+            "service_type": "wireless",
+            "scope": "simple",
+            "losing_carrier_id": "CAR-0110",
+            "request_reason": "switch_carrier",
+            "requested_at": "2024-11-04T09:12:00Z",
+            "due_at": "2024-11-05T09:12:00Z",
+            "verification": {
+              "verification_id": "VER-011",
+              "method": "third_party",
+              "status": "verified",
+              "verified_at": "2024-11-04T09:20:00Z",
+              "verification_source": "VerifyPort LLC"
+            },
+            "lsr_reference": "LSR-202410871",
+            "foc": {
+              "foc_id": "FOC-22",
+              "foc_number": "FOC-88213",
+              "issued_at": "2024-11-04T15:00:00Z",
+              "by_carrier_id": "CAR-0110",
+              "completion_window": "2024-11-05T09:12:00Z",
+              "direction": "port_in"
+            },
+            "declination": null,
+            "completed_at": null,
+            "cancelled_at": null,
+            "created_at": "2024-11-04T09:12:00Z",
+            "updated_at": "2024-11-04T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "response_late",
+              "message": "The losing carrier response arrived after the 1-business-day window.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "activate_ported_number",
+      "goal": "Complete the port-in on a received FOC within due_at; moves the number to active under the subscriber.",
+      "behavior": "Requires foc present and verification.status=verified, and today <= due_at. Sets TelephoneNumber to active under the target account, clears port_request_id, appends port-in history, sets completed_at, status becomes activated. Returns updated TelephoneNumber. Refusals: port_invalid_state (no FOC / unverified), port_overdue.",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The port request ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "number_id": "NUM-2125550147",
+            "telephone_number": "2125550147",
+            "number_block_id": "BLK-2125550",
+            "npa_nxx": "2125550",
+            "subscriber_account_id": "ACC-2210",
+            "service_type": "wireless",
+            "status": "active",
+            "lrn": "2125550001",
+            "port_request_id": null,
+            "port_in_history": [
+              {
+                "port_request_id": "PORT-000874",
+                "ported_on": "2024-11-04T15:05:00Z",
+                "gaining_carrier_id": "CAR-SELF"
+              }
+            ],
+            "port_out_history": [],
+            "created_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-11-04T15:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "port_invalid_state",
+              "message": "activate_ported_number requires the losing carrier to have issued a Firm Order Confirmation and the authorization to be verified.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_port_request",
+      "goal": "Withdraw a pre-completion port-in; recovery path.",
+      "behavior": "Allowed before the port is activated. Sets cancelled_at, status becomes cancelled, frees the number's in-flight port_request_id. Refusal: port_invalid_state (already terminal).",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The port request ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Cancellation reason, free text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_request_id": "PORT-000874",
+            "direction": "port_in",
+            "status": "cancelled",
+            "telephone_number": "2125550147",
+            "number_id": "NUM-2125550147",
+            "number_block_id": "BLK-2125550",
+            "npa_nxx": "2125550",
+            "subscriber_account_id": "ACC-2210",
+            "service_type": "wireless",
+            "scope": "simple",
+            "losing_carrier_id": "CAR-0110",
+            "request_reason": "switch_carrier",
+            "requested_at": "2024-11-04T09:12:00Z",
+            "due_at": "2024-11-05T09:12:00Z",
+            "cancelled_at": "2024-11-04T10:00:00Z",
+            "created_at": "2024-11-04T09:12:00Z",
+            "updated_at": "2024-11-04T10:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "port_invalid_state",
+              "message": "Port PORT-000874 is already activated and cannot be cancelled.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_port_out_request",
+      "goal": "Accept an inbound request from a gaining carrier for one of our active portable numbers; core entry of the port-out workflow.",
+      "behavior": "Rejects if the number is not active and portable, if it has an in-flight port, or if the subscriber account does not match the provided subscriber_account_id. Otherwise creates the request with direction=port_out, scope from the arrangement, status becomes received. Refusals: number_not_portable, subscriber_record_mismatch, port_invalid_state, carrier_inactive.",
+      "parameters": [
+        {
+          "name": "gaining_carrier_id",
+          "type": "string",
+          "description": "The gaining carrier requesting the number.",
+          "default": null
+        },
+        {
+          "name": "telephone_number",
+          "type": "string",
+          "description": "The number being ported out.",
+          "default": null
+        },
+        {
+          "name": "subscriber_account_id",
+          "type": "string",
+          "description": "The account that currently owns the number.",
+          "default": null
+        },
+        {
+          "name": "request_reason",
+          "type": "string",
+          "description": "From port_reasons vocabulary.",
+          "default": null
+        },
+        {
+          "name": "lsr_reference",
+          "type": "string",
+          "description": "LSR reference from the gaining carrier; optional.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_request_id": "PORT-000880",
+            "direction": "port_out",
+            "status": "received",
+            "telephone_number": "2125550219",
+            "number_id": "NUM-2125550219",
+            "number_block_id": "BLK-2125550",
+            "npa_nxx": "2125550",
+            "subscriber_account_id": "ACC-2210",
+            "service_type": "wireless",
+            "scope": "simple",
+            "gaining_carrier_id": "CAR-0110",
+            "request_reason": "switch_carrier",
+            "requested_at": "2024-11-04T11:00:00Z",
+            "due_at": "2024-11-05T11:00:00Z",
+            "lsr_reference": "LSR-202410872"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "number_not_portable",
+              "message": "Number 2125550147 is not portable (LRN-based LNP not provisioned).",
+              "fields": [
+                "telephone_number"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate_and_acknowledge_port_out",
+      "goal": "Validate the number and subscriber again and issue the acknowledgment.",
+      "behavior": "Confirms the number is still active/portable and port_auth_on_file is satisfied. On success sets status to acknowledged and mints the acknowledgment. On failure sets status to declined with non_responsive_request. Refusals: port_invalid_state, subscriber_record_mismatch.",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The port request ID.",
+          "default": null
+        },
+        {
+          "name": "acknowledgement_ref",
+          "type": "string",
+          "description": "Acknowledgment reference string.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_request_id": "PORT-000880",
+            "direction": "port_out",
+            "status": "acknowledged",
+            "telephone_number": "2125550219",
+            "number_id": "NUM-2125550219",
+            "number_block_id": "BLK-2125550",
+            "npa_nxx": "2125550",
+            "subscriber_account_id": "ACC-2210",
+            "service_type": "wireless",
+            "scope": "simple",
+            "gaining_carrier_id": "CAR-0110",
+            "request_reason": "switch_carrier",
+            "requested_at": "2024-11-04T11:00:00Z",
+            "due_at": "2024-11-05T11:00:00Z",
+            "lsr_reference": "LSR-202410872",
+            "acknowledgement": {
+              "ref": "ACK-001",
+              "issued_at": "2024-11-04T11:10:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "subscriber_record_mismatch",
+              "message": "The subscriber record no longer matches the port request details.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_port_out",
+      "goal": "Issue our FOC and release the number; the terminal port-out advance.",
+      "behavior": "Requires status=acknowledged and today within the response window. Attaches the FirmOrderConfirmation (by_carrier_id=CAR-SELF), sets TelephoneNumber.status to ported_out, appends port_out_history, sets completed_at, status becomes completed. Returns updated TelephoneNumber and PortRequest. Refusals: port_invalid_state, port_overdue.",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The port request ID.",
+          "default": null
+        },
+        {
+          "name": "foc_number",
+          "type": "string",
+          "description": "FOC reference to issue.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_request": {
+              "port_request_id": "PORT-000880",
+              "direction": "port_out",
+              "status": "completed",
+              "telephone_number": "2125550219",
+              "number_id": "NUM-2125550219",
+              "number_block_id": "BLK-2125550",
+              "npa_nxx": "2125550",
+              "subscriber_account_id": "ACC-2210",
+              "service_type": "wireless",
+              "scope": "simple",
+              "gaining_carrier_id": "CAR-0110",
+              "request_reason": "switch_carrier",
+              "requested_at": "2024-11-04T11:00:00Z",
+              "due_at": "2024-11-05T11:00:00Z",
+              "foc": {
+                "foc_id": "FOC-23",
+                "foc_number": "FOC-88214",
+                "issued_at": "2024-11-04T11:20:00Z",
+                "by_carrier_id": "CAR-SELF",
+                "completion_window": "2024-11-05T11:00:00Z",
+                "direction": "port_out"
+              },
+              "completed_at": "2024-11-04T11:20:00Z",
+              "created_at": "2024-11-04T11:00:00Z",
+              "updated_at": "2024-11-04T11:20:00Z"
+            },
+            "telephone_number": {
+              "number_id": "NUM-2125550219",
+              "telephone_number": "2125550219",
+              "number_block_id": "BLK-2125550",
+              "npa_nxx": "2125550",
+              "subscriber_account_id": "ACC-2210",
+              "service_type": "wireless",
+              "status": "ported_out",
+              "lrn": "2125550002",
+              "port_request_id": null,
+              "port_out_history": [
+                {
+                  "port_request_id": "PORT-000880",
+                  "ported_on": "2024-11-04T11:20:00Z",
+                  "gaining_carrier_id": "CAR-0110"
+                }
+              ],
+              "port_in_history": [],
+              "created_at": "2024-01-01T00:00:00Z",
+              "updated_at": "2024-11-04T11:20:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "port_overdue",
+              "message": "The port-out response window (1 business day) has elapsed.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_port_out",
+      "goal": "Decline a port-out on an FCC-permitted ground; the terminal rejection for a losing carrier.",
+      "behavior": "Validates reason against the declination_reasons reference table. Sets the Declination embed, sets status to declined, keeps the number status unchanged (still active). Refusals: invalid_declination_reason, port_invalid_state.",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The port request ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "FCC-permitted declination reason.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_request_id": "PORT-000880",
+            "status": "declined",
+            "declination": {
+              "declination_id": "DEC-014",
+              "reason": "subscriber_record_mismatch",
+              "notes": "Account name recorded differs from the requesting subscriber of record.",
+              "issued_at": "2024-11-04T11:22:00Z",
+              "by_carrier_id": "CAR-SELF"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_declination_reason",
+              "message": "Reason 'carrier_policy' is not an FCC-permitted declination ground.",
+              "fields": [
+                "reason"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_port_request",
+      "goal": "Full read of one PortRequest with embedded verification, FOC, and declination.",
+      "behavior": "Returns the full PortRequest body including embedded verification, foc, and declination objects. Returns not_found if port_request_id does not exist.",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The port request ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_request_id": "PORT-000874",
+            "direction": "port_in",
+            "status": "activated",
+            "telephone_number": "2125550147",
+            "number_id": "NUM-2125550147",
+            "number_block_id": "BLK-2125550",
+            "npa_nxx": "2125550",
+            "subscriber_account_id": "ACC-2210",
+            "service_type": "wireless",
+            "scope": "simple",
+            "losing_carrier": {
+              "carrier_id": "CAR-0110",
+              "spid": "0110",
+              "ocn": "9213",
+              "carrier_name": "Acme Regional LEC"
+            },
+            "request_reason": "switch_carrier",
+            "requested_at": "2024-11-04T09:12:00Z",
+            "due_at": "2024-11-05T09:12:00Z",
+            "verification": {
+              "verification_id": "VER-011",
+              "method": "third_party",
+              "status": "verified",
+              "verified_at": "2024-11-04T09:20:00Z",
+              "verification_source": "VerifyPort LLC"
+            },
+            "lsr_reference": "LSR-202410871",
+            "foc": {
+              "foc_id": "FOC-22",
+              "foc_number": "FOC-88213",
+              "issued_at": "2024-11-04T15:00:00Z",
+              "by_carrier_id": "CAR-0110",
+              "completion_window": "2024-11-05T09:12:00Z",
+              "direction": "port_in"
+            },
+            "declination": null,
+            "completed_at": "2024-11-04T15:05:00Z",
+            "created_at": "2024-11-04T09:12:00Z",
+            "updated_at": "2024-11-04T15:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Port PORT-999 does not exist.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_port_requests",
+      "goal": "The working queue of ports by direction, status, scope, and due window.",
+      "behavior": "Lists port request summaries matching optional filters, with cursor pagination.",
+      "parameters": [
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "Filter by direction: port_in, port_out.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "Filter by scope: simple, complex.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Filter by due_at before this datetime.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "port_requests": [
+              {
+                "port_request_id": "PORT-000874",
+                "telephone_number": "2125550147",
+                "direction": "port_in",
+                "status": "activated",
+                "scope": "simple",
+                "due_at": "2024-11-05T09:12:00Z",
+                "business_days_remaining": -2
+              },
+              {
+                "port_request_id": "PORT-000881",
+                "telephone_number": "2125550219",
+                "direction": "port_out",
+                "status": "acknowledged",
+                "scope": "simple",
+                "due_at": "2024-11-05T11:00:00Z",
+                "business_days_remaining": 1
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_port_dispute",
+      "goal": "Open an erroneous-port dispute on a completed port.",
+      "behavior": "Requires the port be terminal (activated/completed/declined/cancelled). Opens a PortDispute with status=filed. Sets TelephoneNumber.status per resolution later; no number change now. Returns the PortDispute body. Refusal: port_invalid_state (not terminal).",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The completed port request ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "From dispute_reasons vocabulary.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispute_id": "DSP-001",
+            "port_request_id": "PORT-000874",
+            "telephone_number": "2125550147",
+            "reason": "erroneous_port",
+            "status": "filed",
+            "filed_at": "2024-11-04T16:00:00Z",
+            "resolution": null,
+            "resolved_at": null,
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "port_invalid_state",
+              "message": "Port PORT-000999 is not terminal and cannot be disputed.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_port_dispute",
+      "goal": "Adjudicate the dispute.",
+      "behavior": "On resolution=port_restored, flags the linked port for restore_number (the number is returned to its rightful subscriber). On upheld or no_findings, the number stays where it is. Status moves filed/under_review to resolved. Refusal: dispute_invalid_state.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "The dispute ID.",
+          "default": null
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "port_restored, upheld, or no_findings.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispute_id": "DSP-001",
+            "port_request_id": "PORT-000874",
+            "telephone_number": "2125550147",
+            "reason": "erroneous_port",
+            "status": "resolved",
+            "filed_at": "2024-11-04T16:00:00Z",
+            "resolution": "port_restored",
+            "resolved_at": "2024-11-04T17:00:00Z",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "dispute_invalid_state",
+              "message": "Dispute DSP-001 is already resolved and cannot be re-adjudicated.",
+              "fields": [
+                "dispute_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_number",
+      "goal": "Reverse a port found erroneous: return the TelephoneNumber to its rightful subscriber and open a compensating port-in.",
+      "behavior": "Requires a resolved dispute with resolution=port_restored. Moves the TelephoneNumber to active under target_account_id, sets status to active, closes the dispute, and opens a compensating PortRequest(direction=port_in). Returns updated TelephoneNumber and new PortRequest. Refusals: dispute_not_resolved, port_invalid_state.",
+      "parameters": [
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "The disputed port request ID.",
+          "default": null
+        },
+        {
+          "name": "target_account_id",
+          "type": "string",
+          "description": "The rightful subscriber account to restore the number to.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "telephone_number": {
+              "number_id": "NUM-2125550147",
+              "telephone_number": "2125550147",
+              "number_block_id": "BLK-2125550",
+              "npa_nxx": "2125550",
+              "subscriber_account_id": "ACC-2210",
+              "service_type": "wireless",
+              "status": "active",
+              "lrn": "2125550001",
+              "port_request_id": "PORT-000875",
+              "port_in_history": [],
+              "port_out_history": []
+            },
+            "port_request": {
+              "port_request_id": "PORT-000875",
+              "direction": "port_in",
+              "status": "submitted",
+              "telephone_number": "2125550147",
+              "number_id": "NUM-2125550147",
+              "number_block_id": "BLK-2125550",
+              "npa_nxx": "2125550",
+              "subscriber_account_id": "ACC-2210",
+              "service_type": "wireless",
+              "scope": "simple",
+              "losing_carrier_id": "CAR-0110",
+              "request_reason": "number_retention",
+              "requested_at": "2024-11-04T17:05:00Z",
+              "due_at": "2024-11-05T17:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "dispute_not_resolved",
+              "message": "Dispute for port PORT-000874 must be resolved with resolution=port_restored before restore.",
+              "fields": [
+                "port_request_id"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_number_utilization_filing",
+      "goal": "File the semi-annual number-utilization report for the provider's blocks.",
+      "behavior": "Validates the filing window for the period. Computes assigned_count/number_count per NumberBlock (utilization_pct), sets status=filed, due_date, submitted_at, confirmation_ref, and filed_blocks. Refusals: filing_outside_window, filing_incomplete.",
+      "parameters": [
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Reporting period, e.g., 2024H2.",
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "As-of date for computation; defaults to today.",
+          "default": "today"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "FIL-001",
+            "kind": "number_utilization",
+            "period": "2024H2",
+            "status": "filed",
+            "due_date": "2024-09-30",
+            "submitted_at": "2024-09-15T10:00:00Z",
+            "confirmation_ref": "NPR-884210",
+            "filed_blocks": [
+              "BLK-2125550"
+            ],
+            "utilization_pct": 42.5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "filing_outside_window",
+              "message": "The 2024H1 filing window closed; filings are accepted only in September and March.",
+              "fields": [
+                "period"
+              ],
+              "regulatory_basis": "47 CFR Part 52, Subpart C"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_regulatory_filings",
+      "goal": "Queue of filings by kind, status, and period.",
+      "behavior": "Lists filings matching optional filters, with cursor pagination.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by kind: number_utilization, fcc_477, e911_certification.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status: draft, filed, accepted, rejected.",
+          "default": null
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Filter by period.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filings": [
+              {
+                "filing_id": "FIL-001",
+                "kind": "number_utilization",
+                "period": "2024H2",
+                "status": "filed",
+                "due_date": "2024-09-30",
+                "submitted_at": "2024-09-15T10:00:00Z",
+                "confirmation_ref": "NPR-884210",
+                "filed_blocks": [
+                  "BLK-2125550"
+                ],
+                "utilization_pct": 42.5
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The derived dated-obligation inventory across ports, disputes, and filings.",
+      "behavior": "Computes and returns derived Deadline rows across all live obligations, filtered by kind and subject_id, scoped by horizon_days. Includes include_overdue flag.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by deadline kind.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by owning record ID.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Include deadlines within this many days from today.",
+          "default": 30
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue items.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadline_id": "DL-3301",
+                "kind": "port_due_complex",
+                "subject_type": "PortRequest",
+                "subject_id": "PORT-000902",
+                "basis_date": "2024-11-02T10:00:00Z",
+                "due_date": "2024-11-08T10:00:00Z",
+                "business_days_remaining": 3,
+                "status": "open",
+                "consequence": "Failure to complete the complex port within 4 business days triggers an FCC noncompliance flag and escalates to the NPAC."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit sweep recomputing every clock and flagging violations with regulatory consequence.",
+      "behavior": "Recomputes all deadline obligations from current state, flags overdue or due-soon items as violations/warnings. Returns open obligation count. Optional port_request_id scopes to one port.",
+      "parameters": [
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Include obligations within this many days from today.",
+          "default": 30
+        },
+        {
+          "name": "port_request_id",
+          "type": "string",
+          "description": "Scope check to a single port.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "violations": [],
+            "warnings": [
+              {
+                "deadline_id": "DL-3301",
+                "kind": "port_due_complex",
+                "subject_id": "PORT-000902",
+                "due_date": "2024-11-08T10:00:00Z",
+                "business_days_remaining": 3,
+                "consequence": "Failure to complete the complex port within 4 business days triggers an FCC noncompliance flag and escalates to the NPAC."
+              }
+            ],
+            "open_obligations": 3
+          }
+        }
+      ]
+    }
+  ]
+}

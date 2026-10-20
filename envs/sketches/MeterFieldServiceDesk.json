@@ -1,0 +1,4342 @@
+{
+  "name": "MeterFieldServiceDesk",
+  "description": "Field-services system of record for Cedar Ridge Water Works (~58k metered services): the meter-as-asset inventory per service address, bimonthly route read cycles and their validate/export gate, consumption alerts inbound from the AMI head-end, and the dispatch lifecycle of field service orders (re-read, leak, meter swap, accuracy test, connect/disconnect/restore) with crews, appointments and completion records. All deadlines are derived on demand from the desk clock and policy_windows.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Singleton identity, clock and policy digest that seeds every workflow and supplies the constants all derived deadlines read.",
+      "visibility": "direct",
+      "lifecycle": "Read-only; created with the environment and returned by get_field_service_profile.",
+      "fields": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "description": "Desk identity, fixed FSD-001"
+        },
+        {
+          "name": "utility_name",
+          "type": "string",
+          "description": "Utility of record, Cedar Ridge Water Works"
+        },
+        {
+          "name": "pwsid",
+          "type": "string",
+          "description": "Public water system id NY3310742, cross-reference only"
+        },
+        {
+          "name": "service_area_name",
+          "type": "string",
+          "description": "Territory name"
+        },
+        {
+          "name": "account_count",
+          "type": "integer",
+          "description": "Total service accounts in the shared projection"
+        },
+        {
+          "name": "metered_service_count",
+          "type": "integer",
+          "description": "Active metered services"
+        },
+        {
+          "name": "base_currency",
+          "type": "string",
+          "description": "USD"
+        },
+        {
+          "name": "reading_units",
+          "type": "string",
+          "description": "Meter register unit (gallons)"
+        },
+        {
+          "name": "billing_units",
+          "type": "string",
+          "description": "Converted unit for export (ccf)"
+        },
+        {
+          "name": "gallons_per_ccf",
+          "type": "float",
+          "description": "Conversion constant 748.05"
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York — offset for all timestamps"
+        },
+        {
+          "name": "billing_frequency_months",
+          "type": "integer",
+          "description": "Bimonthly cycle: ~half the routes read each month"
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "All SLA/window constants: read_window_days, read_export_deadline_days, order_response_hours, restoration_hours, shutoff_notice_days, shutoff_blackout_weekdays, no_access_attempts_max, returned_order_review_hours, appointment_reminder_hours, leak_investigation_hours, leak_recheck_days, high_consumption_multiplier, continuous_flow_hours, meter_accuracy_tolerance_percent, meter_test_interval_years, endpoint_offline_days, due_soon_days"
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "list",
+          "description": "Utility holidays {date, name, observed}; blackout days derive from it"
+        }
+      ]
+    },
+    {
+      "name": "ServiceAddress",
+      "role": "The physical premise the crew drives to; carries the shared billing projection and the access facts that gate completion.",
+      "visibility": "direct",
+      "lifecycle": "Read via list_service_addresses/get_service_address; service_status flips to off_* on a completed turn_off/restricted_flow and back to in_service on a completed turn_on; meter_id is re-pointed by a swap.",
+      "fields": [
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Premise id SA-\\d{9}"
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Billing account projection AC-\\d{7}, read-only here"
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Account holder of record (projection)"
+        },
+        {
+          "name": "account_status",
+          "type": "string",
+          "description": "active, final, collections, closed; collections drives disconnect orders"
+        },
+        {
+          "name": "premise_type",
+          "type": "string",
+          "description": "residential, commercial, industrial, municipal, multi_family, fire_service"
+        },
+        {
+          "name": "street_number",
+          "type": "string",
+          "description": "Address line"
+        },
+        {
+          "name": "street_name",
+          "type": "string",
+          "description": "Address line"
+        },
+        {
+          "name": "street_suffix",
+          "type": "string",
+          "description": "Address line"
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit, nullable"
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State"
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Postal code"
+        },
+        {
+          "name": "subdivision",
+          "type": "string",
+          "description": "Plat reference"
+        },
+        {
+          "name": "lot_number",
+          "type": "string",
+          "description": "Plat reference"
+        },
+        {
+          "name": "parcel_id",
+          "type": "string",
+          "description": "Plat reference"
+        },
+        {
+          "name": "latitude",
+          "type": "float",
+          "description": "Geocode for routing"
+        },
+        {
+          "name": "longitude",
+          "type": "float",
+          "description": "Geocode for routing"
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "FK MeterRoute.route_code; the read route"
+        },
+        {
+          "name": "route_sequence",
+          "type": "integer",
+          "description": "Walking order within route"
+        },
+        {
+          "name": "address_status",
+          "type": "string",
+          "description": "active, active_unoccupied, under_construction, vacant_lot, demolished"
+        },
+        {
+          "name": "occupancy",
+          "type": "string",
+          "description": "occupied, vacant, seasonal; drives zero-use tolerance and disconnect contact exemption"
+        },
+        {
+          "name": "service_status",
+          "type": "string",
+          "description": "in_service, off_for_nonpayment, off_customer_request, off_vacant, restricted_flow, pending_connection"
+        },
+        {
+          "name": "service_line_size_inches",
+          "type": "float",
+          "description": "Service line size (AWWA M22)"
+        },
+        {
+          "name": "service_line_material",
+          "type": "string",
+          "description": "copper, galvanized_steel, lead, brass, HDPE, PVC, PEX, unknown"
+        },
+        {
+          "name": "curb_stop_status",
+          "type": "string",
+          "description": "operable, stiff, inoperable, buried_unknown"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Current in-service meter FK, nullable when unmetered"
+        },
+        {
+          "name": "access_notes",
+          "type": "string",
+          "description": "Gate code, meter location, dog"
+        },
+        {
+          "name": "access_restrictions",
+          "type": "list",
+          "description": "locked_gate, dog_on_premises, indoors_access_required, pit_cover_bolted, key_required — explains no-access"
+        },
+        {
+          "name": "last_read_date",
+          "type": "string",
+          "description": "Date of the last accepted read (denormalised for the route worklist)"
+        },
+        {
+          "name": "last_read_value",
+          "type": "float",
+          "description": "Register value of the last accepted read"
+        },
+        {
+          "name": "open_order_count",
+          "type": "integer",
+          "description": "Workload view, derived from open ServiceOrders"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Meter",
+      "role": "The metering asset that is read, tested, swapped and retired; its next_test_due_date is a statutory obligation and an installation gate.",
+      "visibility": "direct",
+      "lifecycle": "add_meter_to_inventory creates in_stock_new; complete_service_order installs (in_service) or removes (removed_to_shop); record_meter_test moves it to in_test_bench and back; statuses damaged/condemned_scrapped/lost_or_stolen are terminal side states.",
+      "fields": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Asset id MTR-\\d{7}, shared with billing"
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Manufacturer serial, unique"
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "e.g. Badger Meter"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "e.g. Recordall M35"
+        },
+        {
+          "name": "meter_type",
+          "type": "string",
+          "description": "positive_displacement, multijet, turbine, compound, propeller, ultrasonic, fire_service"
+        },
+        {
+          "name": "meter_size_inches",
+          "type": "float",
+          "description": "Meter size in inches"
+        },
+        {
+          "name": "register_units",
+          "type": "string",
+          "description": "gallons, cubic_feet, cubic_meters"
+        },
+        {
+          "name": "register_digits",
+          "type": "integer",
+          "description": "Rollover capacity 10^digits"
+        },
+        {
+          "name": "multiplier",
+          "type": "float",
+          "description": "Register-to-unit multiplier, >0"
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Install location FK, nullable when in stock"
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Inherited read route"
+        },
+        {
+          "name": "route_sequence",
+          "type": "integer",
+          "description": "Inherited route position"
+        },
+        {
+          "name": "install_date",
+          "type": "string",
+          "description": "Current installation date"
+        },
+        {
+          "name": "install_reading",
+          "type": "string",
+          "description": "Reading at installation; baseline for the first read"
+        },
+        {
+          "name": "last_reading_date",
+          "type": "string",
+          "description": "Date of last accepted read"
+        },
+        {
+          "name": "last_reading_value",
+          "type": "float",
+          "description": "Value of last accepted read"
+        },
+        {
+          "name": "last_read_type",
+          "type": "string",
+          "description": "Nature of last accepted read"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "in_stock_new, in_service, removed_to_shop, in_test_bench, damaged, condemned_scrapped, lost_or_stolen"
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "new, serviceable, marginal, unserviceable"
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Tamper seal"
+        },
+        {
+          "name": "seal_installed_date",
+          "type": "string",
+          "description": "Seal install date"
+        },
+        {
+          "name": "endpoint_id",
+          "type": "string",
+          "description": "FK EndpointDevice, nullable"
+        },
+        {
+          "name": "endpoint_type",
+          "type": "string",
+          "description": "amr_radio, ami_mesh, ami_cellular, ami_remote_disconnect, manual_only"
+        },
+        {
+          "name": "remote_shutoff_capable",
+          "type": "boolean",
+          "description": "Derived from endpoint_type; AMI valve present"
+        },
+        {
+          "name": "last_test_date",
+          "type": "string",
+          "description": "Date of last accuracy test"
+        },
+        {
+          "name": "next_test_due_date",
+          "type": "string",
+          "description": "last_test_date + test interval for size; installation gate"
+        },
+        {
+          "name": "test_interval_years",
+          "type": "float",
+          "description": "Program interval by size"
+        },
+        {
+          "name": "purchase_date",
+          "type": "string",
+          "description": "Capital record"
+        },
+        {
+          "name": "purchase_cost_usd",
+          "type": "float",
+          "description": "Capital record"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp"
+        }
+      ]
+    },
+    {
+      "name": "EndpointDevice",
+      "role": "AMI/AMR radio that is the read and alert source; its health failures raise endpoint_offline / low_battery alerts and endpoint_swap orders.",
+      "visibility": "indirect",
+      "lifecycle": "Observed inside get_meter/get_service_address; replaced via complete_service_order's endpoint fields; health derived against the clock.",
+      "fields": [
+        {
+          "name": "endpoint_id",
+          "type": "string",
+          "description": "Device id EP-\\d{8}"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Bound meter FK"
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "e.g. Itron, Badger, Sensus"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Device model"
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Device serial"
+        },
+        {
+          "name": "endpoint_type",
+          "type": "string",
+          "description": "amr_radio, ami_mesh, ami_cellular, ami_remote_disconnect"
+        },
+        {
+          "name": "install_date",
+          "type": "string",
+          "description": "Install date"
+        },
+        {
+          "name": "firmware_version",
+          "type": "string",
+          "description": "Firmware"
+        },
+        {
+          "name": "transmit_interval_minutes",
+          "type": "integer",
+          "description": "60/240/1440 by type"
+        },
+        {
+          "name": "last_transmission_at",
+          "type": "string",
+          "description": "Last contact; older than endpoint_offline_days ⇒ endpoint_offline"
+        },
+        {
+          "name": "signal_strength_dbm",
+          "type": "integer",
+          "description": "−50..−120"
+        },
+        {
+          "name": "battery_level_percent",
+          "type": "integer",
+          "description": "0–100; <20 ⇒ low_battery"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, offline, low_battery, failed, removed, replaced"
+        },
+        {
+          "name": "last_alarm_code",
+          "type": "string",
+          "description": "e.g. CONTINUOUS_FLOW"
+        }
+      ]
+    },
+    {
+      "name": "MeterRoute",
+      "role": "The route/book/cycle definition that scheduled read cycles hang from and whose cursor advances at export.",
+      "visibility": "direct",
+      "lifecycle": "Read via list_meter_routes; next_scheduled_read_date advances by frequency_months inside export_read_cycle; status suspended blocks schedule_read_cycle.",
+      "fields": [
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "RTE-\\d{2}"
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "e.g. R14"
+        },
+        {
+          "name": "book_number",
+          "type": "string",
+          "description": "e.g. B07"
+        },
+        {
+          "name": "cycle_code",
+          "type": "string",
+          "description": "Billing-cycle code e.g. C03"
+        },
+        {
+          "name": "frequency_months",
+          "type": "integer",
+          "description": "1, 2 or 3"
+        },
+        {
+          "name": "reads_per_year",
+          "type": "integer",
+          "description": "Derived 12/frequency_months"
+        },
+        {
+          "name": "sequence_from",
+          "type": "integer",
+          "description": "Meter position range start"
+        },
+        {
+          "name": "sequence_to",
+          "type": "integer",
+          "description": "Meter position range end"
+        },
+        {
+          "name": "meter_count",
+          "type": "integer",
+          "description": "Route size"
+        },
+        {
+          "name": "active_meter_count",
+          "type": "integer",
+          "description": "In-service meters on the route"
+        },
+        {
+          "name": "read_window_start_day",
+          "type": "integer",
+          "description": "Day of month the route is read"
+        },
+        {
+          "name": "read_window_end_day",
+          "type": "integer",
+          "description": "Day of month the route read closes"
+        },
+        {
+          "name": "assigned_crew_id",
+          "type": "string",
+          "description": "Default crew"
+        },
+        {
+          "name": "last_read_date",
+          "type": "string",
+          "description": "Cycle cursor"
+        },
+        {
+          "name": "next_scheduled_read_date",
+          "type": "string",
+          "description": "Next read date; +frequency_months on export"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, suspended, retired"
+        },
+        {
+          "name": "service_area_section",
+          "type": "string",
+          "description": "e.g. North Hollow West"
+        }
+      ]
+    },
+    {
+      "name": "ReadCycle",
+      "role": "One route × one period read run, carrying the export gate that hands the batch to billing.",
+      "visibility": "direct",
+      "lifecycle": "schedule_read_cycle creates scheduled; record_meter_read advances to in_progress then reads_complete; resolving the last exception with all reads present sets validated; export_read_cycle is the only path to exported (terminal).",
+      "fields": [
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "description": "RC-YYYY-MM-R14"
+        },
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Route FK"
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Route code"
+        },
+        {
+          "name": "cycle_code",
+          "type": "string",
+          "description": "Billing-cycle code"
+        },
+        {
+          "name": "period_label",
+          "type": "string",
+          "description": "e.g. 2026-05/06"
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Service period start"
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Service period end"
+        },
+        {
+          "name": "scheduled_read_date",
+          "type": "string",
+          "description": "Planned read day"
+        },
+        {
+          "name": "read_window_start",
+          "type": "string",
+          "description": "scheduled_read_date"
+        },
+        {
+          "name": "read_window_end",
+          "type": "string",
+          "description": "scheduled_read_date + read_window_days"
+        },
+        {
+          "name": "export_due_date",
+          "type": "string",
+          "description": "read_window_end + read_export_deadline_days, next business day"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled, in_progress, reads_complete, validated, exported"
+        },
+        {
+          "name": "reads_expected",
+          "type": "integer",
+          "description": "Snapshot of in-service meters on the route"
+        },
+        {
+          "name": "reads_received",
+          "type": "integer",
+          "description": "Reads recorded"
+        },
+        {
+          "name": "reads_estimated",
+          "type": "integer",
+          "description": "Reads converted to estimated"
+        },
+        {
+          "name": "exception_count",
+          "type": "integer",
+          "description": "Reads with exception codes"
+        },
+        {
+          "name": "unresolved_exception_count",
+          "type": "integer",
+          "description": "Export blocker"
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Timestamp set at export"
+        },
+        {
+          "name": "billing_batch_reference",
+          "type": "string",
+          "description": "e.g. BR-2026-05-C03-R14, set at export"
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Set at export"
+        }
+      ]
+    },
+    {
+      "name": "MeterRead",
+      "role": "The reading record — the unit of value the desk produces, exception-screens and exports.",
+      "visibility": "direct",
+      "lifecycle": "record_meter_read creates pending/exception; resolve_read_exception converts to validated or estimated; amend_meter_read supersedes and re-records; export_read_cycle freezes reads as exported (no mutation after).",
+      "fields": [
+        {
+          "name": "read_id",
+          "type": "string",
+          "description": "RD-YYYY-MM-\\d{7}"
+        },
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "description": "ReadCycle FK"
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Route"
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Premise"
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Billing projection"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter read"
+        },
+        {
+          "name": "read_date",
+          "type": "string",
+          "description": "Date read; outside the window ⇒ read_outside_window exception"
+        },
+        {
+          "name": "read_source",
+          "type": "string",
+          "description": "ami_network, amr_drive_by, handheld_route, manual_field_entry, customer_supplied, estimated"
+        },
+        {
+          "name": "read_type",
+          "type": "string",
+          "description": "actual, estimated, reread, final, initial, no_read, zero_use, meter_change"
+        },
+        {
+          "name": "register_reading",
+          "type": "float",
+          "description": "Odometer value ≥0"
+        },
+        {
+          "name": "prior_register_reading",
+          "type": "float",
+          "description": "Baseline used"
+        },
+        {
+          "name": "prior_read_date",
+          "type": "string",
+          "description": "Baseline date"
+        },
+        {
+          "name": "multiplier",
+          "type": "string",
+          "description": "Copied from meter"
+        },
+        {
+          "name": "consumption_units",
+          "type": "float",
+          "description": "Gallons = (reading − prior) × multiplier"
+        },
+        {
+          "name": "consumption_billing_units",
+          "type": "float",
+          "description": "ccf = round(gallons / 748.05)"
+        },
+        {
+          "name": "reading_days",
+          "type": "integer",
+          "description": "Days between prior and this read"
+        },
+        {
+          "name": "average_daily_use_gallons",
+          "type": "float",
+          "description": "Consumption rate"
+        },
+        {
+          "name": "expected_consumption",
+          "type": "float",
+          "description": "Trailing-average expectation"
+        },
+        {
+          "name": "variance_percent",
+          "type": "float",
+          "description": "Deviation from expectation"
+        },
+        {
+          "name": "exception_codes",
+          "type": "list",
+          "description": "high_consumption, low_consumption, zero_consumption, prior_read_higher, possible_rollover, continuous_flow, reverse_flow, meter_stopped, out_of_range_increment, missing_read, unreadable_register, read_outside_window"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, exception, validated, exported, superseded, rejected"
+        },
+        {
+          "name": "superseded_by_read_id",
+          "type": "string",
+          "description": "Amendment chain set by amend_meter_read"
+        },
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Set for special reads (reread/final/initial/meter_change)"
+        },
+        {
+          "name": "reader_crew_id",
+          "type": "string",
+          "description": "Attribution"
+        },
+        {
+          "name": "entered_by",
+          "type": "string",
+          "description": "Attribution"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp"
+        }
+      ]
+    },
+    {
+      "name": "ConsumptionAlert",
+      "role": "Inbound AMI/analysis signal (continuous flow, stopped meter, tamper, endpoint health) that becomes field work.",
+      "visibility": "direct",
+      "lifecycle": "Born open; resolve_consumption_alert moves it to order_created (with a linked order), resolved (resolve_at_meter) or dismissed.",
+      "fields": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "AL-YYYY-MM-\\d{6}"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Subject meter"
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Subject premise"
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Billing projection"
+        },
+        {
+          "name": "alert_type",
+          "type": "string",
+          "description": "continuous_flow, high_consumption, reverse_flow, zero_consumption, meter_stopped, endpoint_offline, low_battery, tamper_detected"
+        },
+        {
+          "name": "detected_at",
+          "type": "string",
+          "description": "When raised"
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "ami_network, billing_analysis, customer_report, field_discovery"
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "info, warning, critical"
+        },
+        {
+          "name": "observed_value",
+          "type": "float",
+          "description": "Evidence value"
+        },
+        {
+          "name": "threshold",
+          "type": "float",
+          "description": "Trigger threshold"
+        },
+        {
+          "name": "window_hours",
+          "type": "float",
+          "description": "Evidence window"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, under_review, order_created, resolved, dismissed"
+        },
+        {
+          "name": "resolution_code",
+          "type": "string",
+          "description": "From alert_resolution_codes"
+        },
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Linked order when converted"
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Timestamp"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text"
+        }
+      ]
+    },
+    {
+      "name": "ServiceOrder",
+      "role": "The dispatch unit and the desk's core lifecycle object, run through crew assignment, appointments, progress and a completion record.",
+      "visibility": "direct",
+      "lifecycle": "create_service_order opens; assign_service_order → assigned; record_service_order_progress → dispatched/on_site/attempts; complete_service_order → completed or unable_to_complete; cancel_service_order → cancelled from open/assigned/dispatched. completed/unable_to_complete/cancelled are terminal.",
+      "fields": [
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "SO-\\d{6}"
+        },
+        {
+          "name": "order_number",
+          "type": "string",
+          "description": "Numeric order number"
+        },
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "16 values from order_types ref (reread, leak_investigation, meter_swap, turn_off, turn_on, restricted_flow, endpoint_swap, final_read, ...)"
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "emergency, urgent, routine, program; drives SLA"
+        },
+        {
+          "name": "service_order_source",
+          "type": "string",
+          "description": "customer_contact_center, billing_system, collections, ami_alert, field_discovery, compliance_program, preventive_program, municipal_311"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, assigned, dispatched, on_site, completed, unable_to_complete, cancelled"
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Subject premise"
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Billing projection"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Subject meter, defaults to the address's current meter"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free text"
+        },
+        {
+          "name": "customer_reported_issue",
+          "type": "string",
+          "description": "Free text"
+        },
+        {
+          "name": "requested_date",
+          "type": "string",
+          "description": "Earliest acceptable date"
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Derived created_at + SLA on business hours (emergency uses calendar hours)"
+        },
+        {
+          "name": "scheduled_date",
+          "type": "string",
+          "description": "Dispatch date, set by assign_service_order"
+        },
+        {
+          "name": "appointment_window_start",
+          "type": "string",
+          "description": "Timestamp commitment"
+        },
+        {
+          "name": "appointment_window_end",
+          "type": "string",
+          "description": "Timestamp commitment"
+        },
+        {
+          "name": "appointment_type",
+          "type": "string",
+          "description": "am, pm, exact, all_day, no_appointment"
+        },
+        {
+          "name": "assigned_crew_id",
+          "type": "string",
+          "description": "Dispatch crew"
+        },
+        {
+          "name": "assigned_technician_id",
+          "type": "string",
+          "description": "Dispatch technician"
+        },
+        {
+          "name": "required_capabilities",
+          "type": "list",
+          "description": "Derived from order_type capability table"
+        },
+        {
+          "name": "attempts_count",
+          "type": "integer",
+          "description": "No-access attempts used"
+        },
+        {
+          "name": "first_dispatch_at",
+          "type": "string",
+          "description": "Milestone"
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "description": "Milestone (on_site)"
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Milestone"
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Milestone"
+        },
+        {
+          "name": "completion_code",
+          "type": "string",
+          "description": "24 values from completion_codes ref"
+        },
+        {
+          "name": "work_performed",
+          "type": "string",
+          "description": "Narrative of record"
+        },
+        {
+          "name": "findings",
+          "type": "string",
+          "description": "Narrative of record"
+        },
+        {
+          "name": "labor_hours",
+          "type": "float",
+          "description": "Labor"
+        },
+        {
+          "name": "parts_used",
+          "type": "list",
+          "description": "[{part_code, description, quantity, unit_cost_usd}]"
+        },
+        {
+          "name": "meter_read_id",
+          "type": "string",
+          "description": "Special read produced by the order"
+        },
+        {
+          "name": "removed_meter_id",
+          "type": "string",
+          "description": "Swap/removal side"
+        },
+        {
+          "name": "removed_meter_final_reading",
+          "type": "float",
+          "description": "Swap/removal side"
+        },
+        {
+          "name": "installed_meter_id",
+          "type": "string",
+          "description": "Swap/installation side"
+        },
+        {
+          "name": "installed_meter_initial_reading",
+          "type": "float",
+          "description": "Swap/installation side"
+        },
+        {
+          "name": "new_seal_number",
+          "type": "string",
+          "description": "Swap/installation side"
+        },
+        {
+          "name": "new_endpoint_id",
+          "type": "string",
+          "description": "Swap/installation side"
+        },
+        {
+          "name": "leak_location_code",
+          "type": "string",
+          "description": "Leak finding"
+        },
+        {
+          "name": "leak_side",
+          "type": "string",
+          "description": "utility, customer, unknown"
+        },
+        {
+          "name": "leak_flow_gallons_per_day",
+          "type": "float",
+          "description": "Leak finding"
+        },
+        {
+          "name": "escalate_to_distribution_supervisor",
+          "type": "boolean",
+          "description": "Set by an unanswered customer-side leak recheck above threshold"
+        },
+        {
+          "name": "authorization_reference",
+          "type": "string",
+          "description": "Required for turn_off/restricted_flow/turn_on"
+        },
+        {
+          "name": "notice_served_date",
+          "type": "string",
+          "description": "Start of the disconnect notice clock"
+        },
+        {
+          "name": "premise_contact_name",
+          "type": "string",
+          "description": "Who met the crew (disconnect evidence)"
+        },
+        {
+          "name": "follow_up_required",
+          "type": "boolean",
+          "description": "Follow-up chain flag"
+        },
+        {
+          "name": "follow_up_order_type",
+          "type": "string",
+          "description": "Follow-up chain"
+        },
+        {
+          "name": "follow_up_order_id",
+          "type": "string",
+          "description": "Follow-up chain"
+        },
+        {
+          "name": "follow_up_due_date",
+          "type": "string",
+          "description": "Follow-up chain deadline"
+        },
+        {
+          "name": "related_order_id",
+          "type": "string",
+          "description": "Re-read ↔ original, recheck ↔ leak"
+        },
+        {
+          "name": "photo_refs",
+          "type": "list",
+          "description": "Field evidence"
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Attribution"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp"
+        },
+        {
+          "name": "unable_to_complete_reason",
+          "type": "string",
+          "description": "Free text when status is unable_to_complete"
+        }
+      ]
+    },
+    {
+      "name": "Appointment",
+      "role": "The customer-facing time commitment with its own reschedule/miss lifecycle and reminder clock.",
+      "visibility": "direct",
+      "lifecycle": "assign_service_order creates scheduled; reschedule_service_order supersedes it as rescheduled and mints a successor; record_service_order_progress marks met (on_site) or missed; cancel_service_order cancels it.",
+      "fields": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "AP-YYYY-MM-\\d{5}"
+        },
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order FK"
+        },
+        {
+          "name": "appointment_date",
+          "type": "string",
+          "description": "Business day only"
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Timestamp from appointment_windows ref"
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Timestamp from appointment_windows ref"
+        },
+        {
+          "name": "window_type",
+          "type": "string",
+          "description": "am, pm, exact, all_day"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled, confirmed, rescheduled, met, missed, cancelled"
+        },
+        {
+          "name": "customer_notified",
+          "type": "boolean",
+          "description": "Reminder state"
+        },
+        {
+          "name": "notification_channel",
+          "type": "string",
+          "description": "phone, email, sms, door_hanger"
+        },
+        {
+          "name": "notified_at",
+          "type": "string",
+          "description": "Reminder timestamp"
+        },
+        {
+          "name": "reminder_due_at",
+          "type": "string",
+          "description": "window_start − appointment_reminder_hours"
+        },
+        {
+          "name": "rescheduled_from_appointment_id",
+          "type": "string",
+          "description": "Reschedule chain"
+        },
+        {
+          "name": "reschedule_count",
+          "type": "integer",
+          "description": "Reschedule chain; a third is refused without supervisor_override"
+        },
+        {
+          "name": "missed_reason",
+          "type": "string",
+          "description": "Required when missed"
+        }
+      ]
+    },
+    {
+      "name": "Crew",
+      "role": "The dispatchable resource whose availability, capabilities and capacity gate assignment.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference; its scheduled_today_count/open_order_count move as orders are assigned and completed.",
+      "fields": [
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "CRW-\\d{2}"
+        },
+        {
+          "name": "crew_code",
+          "type": "string",
+          "description": "Short code"
+        },
+        {
+          "name": "crew_name",
+          "type": "string",
+          "description": "Display name"
+        },
+        {
+          "name": "crew_type",
+          "type": "string",
+          "description": "meter_services, field_service_leak, distribution_maintenance, valve_crew, contractor_meter, standby_emergency"
+        },
+        {
+          "name": "supervisor_name",
+          "type": "string",
+          "description": "Supervisor"
+        },
+        {
+          "name": "home_yard",
+          "type": "string",
+          "description": "Depot"
+        },
+        {
+          "name": "work_days",
+          "type": "list",
+          "description": "e.g. [Mon..Fri]"
+        },
+        {
+          "name": "shift_start",
+          "type": "string",
+          "description": "e.g. 07:00"
+        },
+        {
+          "name": "shift_end",
+          "type": "string",
+          "description": "e.g. 15:30"
+        },
+        {
+          "name": "capability_tags",
+          "type": "list",
+          "description": "16 tags (meter_reading, meter_swap, remote_disconnect, leak_detection, excavation, ...)"
+        },
+        {
+          "name": "certifications",
+          "type": "list",
+          "description": "[{name, expires_date}]"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "on_duty, off_duty, on_leave, standby"
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Vehicle"
+        },
+        {
+          "name": "vehicle_type",
+          "type": "string",
+          "description": "pickup, service_truck, vac_truck, valve_truck"
+        },
+        {
+          "name": "assigned_route_codes",
+          "type": "list",
+          "description": "Read routes owned"
+        },
+        {
+          "name": "max_daily_orders",
+          "type": "integer",
+          "description": "Capacity rule"
+        },
+        {
+          "name": "open_order_count",
+          "type": "integer",
+          "description": "Current open load"
+        },
+        {
+          "name": "scheduled_today_count",
+          "type": "integer",
+          "description": "Capacity rule input"
+        }
+      ]
+    },
+    {
+      "name": "MeterInstallationRecord",
+      "role": "Meter-at-address history; the audit trail for every install/removal/swap and the boundary readings that keep consumption continuous.",
+      "visibility": "indirect",
+      "lifecycle": "Written two rows at a time (swap_out + swap_in) or one row (install/remove) by complete_service_order; read inside get_meter/get_service_address.",
+      "fields": [
+        {
+          "name": "installation_id",
+          "type": "string",
+          "description": "MI-\\d{7}"
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Subject premise"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Subject meter"
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "install, swap_in, swap_out, remove"
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Effective date"
+        },
+        {
+          "name": "initial_reading",
+          "type": "float",
+          "description": "Boundary reading (0 or meter value)"
+        },
+        {
+          "name": "final_reading",
+          "type": "float",
+          "description": "Boundary reading"
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "As-installed seal"
+        },
+        {
+          "name": "endpoint_id",
+          "type": "string",
+          "description": "As-installed endpoint"
+        },
+        {
+          "name": "performed_by_order_id",
+          "type": "string",
+          "description": "Attribution"
+        },
+        {
+          "name": "performed_by_crew_id",
+          "type": "string",
+          "description": "Attribution"
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "new_service, meter_swap, accuracy_failure, stopped_meter, vacancy_removal, damage, program_replacement, final_read_removal"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp"
+        }
+      ]
+    },
+    {
+      "name": "MeterTest",
+      "role": "Accuracy test under the periodic program or a customer request; source of the test-due obligation and the replacement trigger.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_meter_test; on failure it mints a meter_swap order and links replacement_order_id; read inside get_meter.",
+      "fields": [
+        {
+          "name": "test_id",
+          "type": "string",
+          "description": "MT-YYYY-\\d{6}"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter under test"
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Premise"
+        },
+        {
+          "name": "test_date",
+          "type": "string",
+          "description": "Test date"
+        },
+        {
+          "name": "test_type",
+          "type": "string",
+          "description": "bench, field_test_kit, removed_meter, in_service_verification"
+        },
+        {
+          "name": "test_reason",
+          "type": "string",
+          "description": "periodic_program, customer_complaint_high_bill, customer_request, stopped_meter_report, leak_survey_finding, damage_investigation, post_repair_verification, new_meter_acceptance"
+        },
+        {
+          "name": "test_bench_id",
+          "type": "string",
+          "description": "Where tested"
+        },
+        {
+          "name": "tested_by_crew_id",
+          "type": "string",
+          "description": "Who tested"
+        },
+        {
+          "name": "tested_by",
+          "type": "string",
+          "description": "Who tested"
+        },
+        {
+          "name": "flow_rates_tested_gpm",
+          "type": "list",
+          "description": "Low/normal/high flow points"
+        },
+        {
+          "name": "low_flow_accuracy_percent",
+          "type": "float",
+          "description": "Signed error %"
+        },
+        {
+          "name": "normal_flow_accuracy_percent",
+          "type": "float",
+          "description": "Signed error %"
+        },
+        {
+          "name": "high_flow_accuracy_percent",
+          "type": "float",
+          "description": "Signed error %"
+        },
+        {
+          "name": "tolerance_percent",
+          "type": "float",
+          "description": "Default meter_accuracy_tolerance_percent"
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "passed, failed_low_flow, failed_normal_flow, failed_high_flow, unable_to_test"
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "returned_to_service, adjusted_and_reinstalled, replaced, condemned_scrapped, pending_replacement"
+        },
+        {
+          "name": "customer_requested",
+          "type": "boolean",
+          "description": "Customer-request test flag"
+        },
+        {
+          "name": "test_fee_usd",
+          "type": "float",
+          "description": "Fee"
+        },
+        {
+          "name": "fee_credited_to_customer",
+          "type": "boolean",
+          "description": "True when a customer-requested test lands outside tolerance"
+        },
+        {
+          "name": "replacement_order_id",
+          "type": "string",
+          "description": "Order minted on failure"
+        },
+        {
+          "name": "certificate_number",
+          "type": "string",
+          "description": "Certificate"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text"
+        }
+      ]
+    },
+    {
+      "name": "FieldServiceEvent",
+      "role": "Append-only proof of every state advance; the compliance sweep cross-checks it.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool; read inside get_service_order / compliance.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "FS-\\w{10}"
+        },
+        {
+          "name": "entity_type",
+          "type": "string",
+          "description": "service_order, appointment, meter_read, read_cycle, consumption_alert, meter, endpoint"
+        },
+        {
+          "name": "entity_id",
+          "type": "string",
+          "description": "Subject id"
+        },
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order context"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter context"
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "order_created, assigned, rescheduled, dispatched, en_route, on_site, no_access_attempt, order_completed, order_cancelled, read_recorded, read_amended, read_exception_resolved, cycle_scheduled, cycle_exported, meter_installed, meter_removed, endpoint_replaced, alert_resolved, test_recorded"
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "When it happened"
+        },
+        {
+          "name": "actor_id",
+          "type": "string",
+          "description": "Crew or operator"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text"
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "When recorded"
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated-obligation view over every clock the desk runs; never stored.",
+      "visibility": "direct",
+      "lifecycle": "Computed on demand by list_deadlines and check_field_service_compliance from the clock, policy_windows, holiday_calendar and record fields; no tool writes it.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Synthetic id"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "read_window_close, read_export_due, unresolved_read_exception, service_order_sla, appointment_reminder, appointment_missed_followup, restoration_sla, no_access_followup, returned_order_review, meter_test_due, endpoint_health, consumption_alert_open, leak_followup_due, cycle_not_scheduled"
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "read_cycle, service_order, meter, endpoint, appointment, consumption_alert"
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject id"
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human obligation text"
+        },
+        {
+          "name": "basis_field",
+          "type": "string",
+          "description": "Field the deadline reads"
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Basis value/date"
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Computed due date or timestamp"
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Whole days to due_at"
+        },
+        {
+          "name": "hours_remaining",
+          "type": "integer",
+          "description": "Hours to due_at"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "on_track, due_soon, overdue, met, missed"
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens if missed"
+        },
+        {
+          "name": "citation",
+          "type": "string",
+          "description": "Policy citation"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_field_service_profile",
+      "goal": "Seed every workflow with the desk identity, the single clock and every policy window/blackout constant that derived deadlines read.",
+      "behavior": "No inputs. Returns the singleton profile, including policy_windows and holiday_calendar, and a today value computed from the environment's current_time. Never errors.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile_id": "FSD-001",
+            "utility_name": "Cedar Ridge Water Works",
+            "pwsid": "NY3310742",
+            "service_area_name": "Cedar Ridge / North Hollow Service Area",
+            "account_count": 58412,
+            "metered_service_count": 57188,
+            "base_currency": "USD",
+            "reading_units": "gallons",
+            "billing_units": "ccf",
+            "gallons_per_ccf": 748.05,
+            "time_zone": "America/New_York",
+            "billing_frequency_months": 2,
+            "today": "2026-05-14",
+            "policy_windows": {
+              "read_window_days": 5,
+              "read_export_deadline_days": 3,
+              "order_response_hours": {
+                "emergency": 4,
+                "urgent": 24,
+                "routine": 72,
+                "program": 168
+              },
+              "restoration_hours": 24,
+              "shutoff_notice_days": 10,
+              "shutoff_blackout_weekdays": [
+                "Friday"
+              ],
+              "no_access_attempts_max": 3,
+              "returned_order_review_hours": 48,
+              "appointment_reminder_hours": 24,
+              "leak_investigation_hours": 24,
+              "active_leak_emergency_hours": 4,
+              "leak_recheck_days": 14,
+              "high_consumption_multiplier": 2.5,
+              "continuous_flow_hours": 24,
+              "meter_accuracy_tolerance_percent": 1.5,
+              "meter_test_interval_years": {
+                "0.625": 10,
+                "0.75": 10,
+                "1": 10,
+                "1.5": 8,
+                "2": 8,
+                "3": 6,
+                "4": 6,
+                "6": 4,
+                "8": 4
+              },
+              "endpoint_offline_days": 3,
+              "due_soon_days": 7
+            },
+            "holiday_calendar": [
+              {
+                "date": "2026-05-25",
+                "name": "Memorial Day",
+                "observed": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover every closed vocabulary (order_types, completion_codes, read_exception_codes, capability_tags, cancellation_reasons, appointment_windows, ...) used to validate inputs and interpret results.",
+      "behavior": "Looks up the named table, optionally filters items by a fuzzy query, and caps the returned items at limit. Returns {table, query, total_results, items[]}. Refuses with REFERENCE_TABLE_NOT_FOUND when table is not a known vocabulary.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name, e.g. order_types",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Fuzzy filter over codes/labels",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max items returned",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "order_types",
+            "query": null,
+            "total_results": 18,
+            "items": [
+              {
+                "code": "turn_off",
+                "label": "Disconnect for non-payment or waste",
+                "default_priority": "urgent",
+                "sla_hours": 72,
+                "required_capabilities": [
+                  "remote_disconnect",
+                  "meter_setting"
+                ],
+                "authorization_required": true,
+                "produces_read": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFERENCE_TABLE_NOT_FOUND",
+              "message": "Unknown reference table.",
+              "http_status": 404,
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_addresses",
+      "goal": "Find the premise to work or dispatch to, and read its meter/route workload, before opening orders or reading cycles.",
+      "behavior": "Filters by fuzzy query (address/customer/account), route_code, address_status, service_status, account_status and access_restrictions; returns a page of address summaries including meter_id, last_read_date and open_order_count. Empty result is a valid empty page.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Fuzzy address/customer/account search",
+          "default": null
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Filter by read route",
+          "default": null
+        },
+        {
+          "name": "address_status",
+          "type": "string",
+          "description": "Filter by address_status",
+          "default": null
+        },
+        {
+          "name": "service_status",
+          "type": "string",
+          "description": "Filter by service_status",
+          "default": null
+        },
+        {
+          "name": "account_status",
+          "type": "string",
+          "description": "Filter by account_status",
+          "default": null
+        },
+        {
+          "name": "access_restrictions",
+          "type": "string",
+          "description": "Filter to premises carrying this access restriction",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 58412,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "service_address_id": "SA-000012345",
+                "account_id": "AC-1023948",
+                "customer_name": "D. Alvarez",
+                "service_status": "in_service",
+                "address_status": "active",
+                "route_code": "R14",
+                "route_sequence": 62,
+                "meter_id": "MTR-4471982",
+                "last_read_date": "2026-03-12",
+                "open_order_count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_service_address",
+      "goal": "Full premise read-back before dispatch, swap or disconnect: the current meter, endpoint, recent reads, open orders, next appointment and the premises' derived deadlines.",
+      "behavior": "Looks up the address by id and returns it with its current meter, endpoint, last 6 reads, open orders, next appointment and derived deadlines. Refuses with SERVICE_ADDRESS_NOT_FOUND when the id does not exist.",
+      "parameters": [
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Premise id, from an address list",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_address_id": "SA-000012345",
+            "account_id": "AC-1023948",
+            "customer_name": "D. Alvarez",
+            "account_status": "active",
+            "premise_type": "residential",
+            "address": {
+              "street_number": "418",
+              "street_name": "Fernwood",
+              "street_suffix": "Ln",
+              "unit": null,
+              "city": "Cedar Ridge",
+              "state": "NY",
+              "postal_code": "12418"
+            },
+            "route_code": "R14",
+            "route_sequence": 62,
+            "address_status": "active",
+            "occupancy": "occupied",
+            "service_status": "in_service",
+            "service_line_size_inches": 0.75,
+            "service_line_material": "copper",
+            "curb_stop_status": "operable",
+            "access_notes": "Meter in basement, side entry; dog in yard.",
+            "access_restrictions": [
+              "dog_on_premises"
+            ],
+            "meter": {
+              "meter_id": "MTR-4471982",
+              "serial_number": "BM35-8840127",
+              "manufacturer": "Badger Meter",
+              "model": "Recordall M35",
+              "meter_type": "positive_displacement",
+              "meter_size_inches": 0.75,
+              "register_units": "gallons",
+              "multiplier": 1,
+              "install_date": "2019-08-06",
+              "install_reading": 118340,
+              "last_reading_date": "2026-03-12",
+              "last_reading_value": 402118,
+              "status": "in_service",
+              "endpoint_type": "amr_drive_by",
+              "next_test_due_date": "2029-08-06"
+            },
+            "recent_reads": [
+              {
+                "read_id": "RD-2026-03-0031188",
+                "read_date": "2026-03-12",
+                "register_reading": 402118,
+                "read_type": "actual",
+                "consumption_units": 14280,
+                "consumption_billing_units": 19,
+                "status": "exported"
+              }
+            ],
+            "open_orders": [
+              {
+                "service_order_id": "SO-114906",
+                "order_type": "reread",
+                "status": "assigned",
+                "scheduled_date": "2026-05-15",
+                "due_at": "2026-05-16T15:30:00-04:00"
+              }
+            ],
+            "next_appointment": {
+              "appointment_id": "AP-2026-05-00312",
+              "appointment_date": "2026-05-15",
+              "window_start": "2026-05-15T08:00:00-04:00",
+              "window_end": "2026-05-15T12:00:00-04:00",
+              "status": "scheduled"
+            },
+            "deadlines": [
+              {
+                "category": "unresolved_read_exception",
+                "subject_type": "meter_read",
+                "subject_id": "RD-2026-05-0091877",
+                "obligation": "Resolve high-consumption exception before billing export",
+                "due_at": "2026-05-15",
+                "days_remaining": 1,
+                "status": "on_track"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SERVICE_ADDRESS_NOT_FOUND",
+              "message": "No service address with that id.",
+              "http_status": 404,
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_meters",
+      "goal": "Asset worklist and periodic-test-program queue: which meters are in a status, on a route, or approaching a test-due date before they may be reinstalled.",
+      "behavior": "Filters by route_code, status, meter_type, meter_size_inches, endpoint_type and the date bounds test_due_before/installed_before; returns a page of meter summaries. Empty result is a valid empty page.",
+      "parameters": [
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Filter by read route",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by meter status",
+          "default": null
+        },
+        {
+          "name": "meter_type",
+          "type": "string",
+          "description": "Filter by meter_type",
+          "default": null
+        },
+        {
+          "name": "meter_size_inches",
+          "type": "float",
+          "description": "Filter by size",
+          "default": null
+        },
+        {
+          "name": "endpoint_type",
+          "type": "string",
+          "description": "Filter by endpoint technology",
+          "default": null
+        },
+        {
+          "name": "test_due_before",
+          "type": "string",
+          "description": "Only meters whose next_test_due_date is on or before this date",
+          "default": null
+        },
+        {
+          "name": "installed_before",
+          "type": "string",
+          "description": "Only meters installed on or before this date",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 57188,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "meter_id": "MTR-4499001",
+                "serial_number": "BM35-9004118",
+                "meter_type": "positive_displacement",
+                "meter_size_inches": 0.75,
+                "status": "in_stock_new",
+                "service_address_id": null,
+                "next_test_due_date": "2036-02-09"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_meter",
+      "goal": "Single-meter aggregate used to decide a swap/install (is it in stock, serviceable, not test-overdue) and to review read/test history.",
+      "behavior": "Looks up the meter by id and returns it with its endpoint, current meter-at-address record, installation history, last 12 reads, test history and the derived test-due deadline. Refuses with METER_NOT_FOUND when the id does not exist.",
+      "parameters": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter id, from an address/meter list",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meter_id": "MTR-4471982",
+            "serial_number": "BM35-8840127",
+            "status": "in_service",
+            "condition": "serviceable",
+            "service_address_id": "SA-000012345",
+            "route_code": "R14",
+            "route_sequence": 62,
+            "install_date": "2019-08-06",
+            "install_reading": 118340,
+            "last_test_date": "2019-08-06",
+            "next_test_due_date": "2029-08-06",
+            "endpoint": {
+              "endpoint_id": "EP-88213045",
+              "endpoint_type": "amr_drive_by",
+              "battery_level_percent": 78,
+              "last_transmission_at": "2026-05-13T22:00:00-04:00",
+              "status": "active"
+            },
+            "current_installation": {
+              "installation_id": "MI-0091180",
+              "action": "install",
+              "effective_date": "2019-08-06",
+              "initial_reading": 118340
+            },
+            "installation_history": [],
+            "recent_reads": [],
+            "tests": [],
+            "deadlines": [
+              {
+                "category": "meter_test_due",
+                "subject_type": "meter",
+                "subject_id": "MTR-4471982",
+                "due_at": "2029-08-06",
+                "status": "on_track"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "METER_NOT_FOUND",
+              "message": "No meter with that id.",
+              "http_status": 404,
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_meter_to_inventory",
+      "goal": "Receive a new meter into the shop so it can later be installed by a meter_swap or meter_installation order.",
+      "behavior": "Creates a Meter with status in_stock_new and condition new, derives test_interval_years and next_test_due_date from meter_size_inches and the test certificate date, and seeds install_reading/initial reading. Refuses with DUPLICATE_SERIAL_NUMBER when the serial is already present and VALIDATION_ERROR for a bad size/type/digits combination.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Manufacturer serial, must be unique",
+          "default": null
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "Manufacturer from meter_models",
+          "default": null
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Model from meter_models",
+          "default": null
+        },
+        {
+          "name": "meter_type",
+          "type": "string",
+          "description": "Meter type code",
+          "default": null
+        },
+        {
+          "name": "meter_size_inches",
+          "type": "float",
+          "description": "Meter size",
+          "default": null
+        },
+        {
+          "name": "register_units",
+          "type": "string",
+          "description": "Register unit",
+          "default": "gallons"
+        },
+        {
+          "name": "register_digits",
+          "type": "integer",
+          "description": "Rollover digits",
+          "default": 6
+        },
+        {
+          "name": "multiplier",
+          "type": "float",
+          "description": "Register multiplier",
+          "default": 1
+        },
+        {
+          "name": "purchase_date",
+          "type": "string",
+          "description": "Capital purchase date",
+          "default": null
+        },
+        {
+          "name": "purchase_cost_usd",
+          "type": "float",
+          "description": "Capital cost",
+          "default": null
+        },
+        {
+          "name": "initial_reading",
+          "type": "float",
+          "description": "Starting register value",
+          "default": 0
+        },
+        {
+          "name": "test_certificate_number",
+          "type": "string",
+          "description": "New-meter acceptance certificate that seeds test dates",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meter_id": "MTR-4499001",
+            "serial_number": "BM35-9004118",
+            "manufacturer": "Badger Meter",
+            "model": "Recordall M35",
+            "meter_type": "positive_displacement",
+            "meter_size_inches": 0.75,
+            "register_units": "gallons",
+            "register_digits": 6,
+            "multiplier": 1,
+            "status": "in_stock_new",
+            "condition": "new",
+            "service_address_id": null,
+            "install_reading": 0,
+            "last_test_date": "2026-02-09",
+            "test_interval_years": 10,
+            "next_test_due_date": "2036-02-09"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_SERIAL_NUMBER",
+              "message": "A meter with that serial number already exists.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "serial_number",
+                  "issue": "BM35-9004118 is bound to MTR-4471982."
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_meter_routes",
+      "goal": "Route discovery and next-read view, so an operator can choose a route and its reads_per_year before opening a read cycle.",
+      "behavior": "Filters by cycle_code, frequency_months, status, crew_id and next_read_before; returns a page of route rows with derived reads_per_year. Empty result is a valid empty page.",
+      "parameters": [
+        {
+          "name": "cycle_code",
+          "type": "string",
+          "description": "Filter by billing cycle",
+          "default": null
+        },
+        {
+          "name": "frequency_months",
+          "type": "integer",
+          "description": "Filter by frequency",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by route status",
+          "default": null
+        },
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Filter by assigned crew",
+          "default": null
+        },
+        {
+          "name": "next_read_before",
+          "type": "string",
+          "description": "Only routes due on or before this date",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 96,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "route_id": "RTE-14",
+                "route_code": "R14",
+                "book_number": "B07",
+                "cycle_code": "C03",
+                "frequency_months": 2,
+                "reads_per_year": 6,
+                "active_meter_count": 1452,
+                "read_window_start_day": 11,
+                "read_window_end_day": 15,
+                "assigned_crew_id": "CRW-14",
+                "last_read_date": "2026-03-11",
+                "next_scheduled_read_date": "2026-05-11",
+                "status": "active"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_read_cycle",
+      "goal": "Open the route×period read cycle so its read-window and export clocks start and reads can be recorded against it.",
+      "behavior": "Creates a ReadCycle in scheduled for the route, snapshotting reads_expected from the route's in-service meters and computing read_window_start/end and export_due_date from read_window_days and read_export_deadline_days. scheduled_read_date defaults to the route's next_scheduled_read_date, period_start is derived from it, and assigned_crew_id defaults to the route's crew. Refuses with ROUTE_SUSPENDED, CYCLE_OVERLAP_EXISTS, NOT_A_BUSINESS_DAY or NO_ACTIVE_METERS_ON_ROUTE.",
+      "parameters": [
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Route to read",
+          "default": null
+        },
+        {
+          "name": "scheduled_read_date",
+          "type": "string",
+          "description": "Planned read day",
+          "default": null
+        },
+        {
+          "name": "read_window_days",
+          "type": "integer",
+          "description": "Days the read window stays open",
+          "default": 5
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Service period start",
+          "default": null
+        },
+        {
+          "name": "assigned_crew_id",
+          "type": "string",
+          "description": "Crew for the cycle",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cycle_id": "RC-2026-05-R14",
+            "route_code": "R14",
+            "cycle_code": "C03",
+            "period_label": "2026-05/06",
+            "period_start": "2026-05-11",
+            "period_end": "2026-07-10",
+            "scheduled_read_date": "2026-05-11",
+            "read_window_start": "2026-05-11",
+            "read_window_end": "2026-05-15",
+            "export_due_date": "2026-05-18",
+            "status": "scheduled",
+            "reads_expected": 1452,
+            "assigned_crew_id": "CRW-14",
+            "created_at": "2026-05-14T08:00:11-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CYCLE_OVERLAP_EXISTS",
+              "message": "An open cycle already exists for this route.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "route_code",
+                  "issue": "RC-2026-05-R14 is not yet exported.",
+                  "rule": "R5 cycle lifecycle"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_read_cycle",
+      "goal": "Progress and export-readiness of a read cycle, so the operator knows what blocks export before calling export_read_cycle.",
+      "behavior": "Returns the cycle with reads_expected/received/estimated, exception_count, unresolved_exception_count, an exception summary by code, and exportable plus blocking reasons. Refuses with READ_CYCLE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "description": "Cycle id",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cycle_id": "RC-2026-05-R14",
+            "status": "in_progress",
+            "reads_expected": 1452,
+            "reads_received": 1418,
+            "reads_estimated": 0,
+            "exception_count": 9,
+            "unresolved_exception_count": 7,
+            "exception_summary": [
+              {
+                "code": "high_consumption",
+                "count": 4
+              },
+              {
+                "code": "missing_read",
+                "count": 13
+              }
+            ],
+            "exportable": false,
+            "blocking_reasons": [
+              "7 unresolved exceptions",
+              "13 meters have neither a read nor an accepted estimate"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READ_CYCLE_NOT_FOUND",
+              "message": "No read cycle with that id.",
+              "http_status": 404,
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_meter_reads",
+      "goal": "Read worklist and audit: find the pending/exception reads of a cycle, route, address or meter before resolving or exporting.",
+      "behavior": "Filters by cycle_id, route_code, service_address_id, meter_id, read_type, status, exception_code and a read_date range; returns a page envelope. Empty result is a valid empty page.",
+      "parameters": [
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "description": "Filter by cycle",
+          "default": null
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Filter by route",
+          "default": null
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Filter by premise",
+          "default": null
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Filter by meter",
+          "default": null
+        },
+        {
+          "name": "read_type",
+          "type": "string",
+          "description": "Filter by read_type",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by read status",
+          "default": null
+        },
+        {
+          "name": "exception_code",
+          "type": "string",
+          "description": "Filter by exception code",
+          "default": null
+        },
+        {
+          "name": "read_date_from",
+          "type": "string",
+          "description": "Range start",
+          "default": null
+        },
+        {
+          "name": "read_date_to",
+          "type": "string",
+          "description": "Range end",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1452,
+            "limit": 25,
+            "offset": 0,
+            "cycle_id": "RC-2026-05-R14",
+            "items": [
+              {
+                "read_id": "RD-2026-05-0091872",
+                "service_address_id": "SA-000012401",
+                "meter_id": "MTR-4472015",
+                "read_date": "2026-05-13",
+                "read_source": "ami_network",
+                "read_type": "actual",
+                "register_reading": 22140,
+                "consumption_units": 1260,
+                "consumption_billing_units": 2,
+                "exception_codes": [
+                  "zero_consumption"
+                ],
+                "status": "exception"
+              },
+              {
+                "read_id": "RD-2026-05-0091871",
+                "service_address_id": "SA-000012399",
+                "meter_id": "MTR-4471960",
+                "read_date": "2026-05-13",
+                "read_source": "ami_network",
+                "read_type": "actual",
+                "register_reading": 98177,
+                "consumption_units": 13940,
+                "consumption_billing_units": 19,
+                "exception_codes": [],
+                "status": "validated"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_meter_read",
+      "goal": "The core data-capture tool that turns a register value into a screened consumption record for the cycle (single read or AMI head-end batch).",
+      "behavior": "For a single read takes cycle_id or meter_id, a read_date, register_reading, read_source (default ami_network), read_type (default actual), optional service_order_id for special reads and notes; for a head-end batch takes cycle_id plus a readings array of {meter_id, register_reading, read_date, read_source, read_type}. Resolves the baseline as the meter's last non-superseded read (or its install_reading after a meter change), computes gallons and ccf, computes variance_percent against the trailing average, sets exception_codes and status pending/exception, advances the cycle in_progress → reads_complete and rolls a read_recorded FieldServiceEvent. Refuses with READ_CYCLE_CLOSED, READ_CYCLE_EXPORTED, METER_NOT_FOUND, METER_NOT_IN_SERVICE, DUPLICATE_READ or READ_BELOW_PRIOR when the register goes backwards without an explainable rollover.",
+      "parameters": [
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "description": "Cycle the read belongs to",
+          "default": null
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter read (single-read form)",
+          "default": null
+        },
+        {
+          "name": "read_date",
+          "type": "string",
+          "description": "Date of the reading",
+          "default": null
+        },
+        {
+          "name": "register_reading",
+          "type": "float",
+          "description": "Odometer value",
+          "default": null
+        },
+        {
+          "name": "read_source",
+          "type": "string",
+          "description": "Acquisition channel",
+          "default": "ami_network"
+        },
+        {
+          "name": "read_type",
+          "type": "string",
+          "description": "Nature of the read",
+          "default": "actual"
+        },
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order for a special read",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text",
+          "default": null
+        },
+        {
+          "name": "readings",
+          "type": "list",
+          "description": "Batch of {meter_id, register_reading, read_date, read_source, read_type} for head-end import",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_id": "RD-2026-05-0091877",
+            "cycle_id": "RC-2026-05-R14",
+            "route_code": "R14",
+            "service_address_id": "SA-000012345",
+            "account_id": "AC-1023948",
+            "meter_id": "MTR-4471982",
+            "read_date": "2026-05-14",
+            "read_source": "amr_drive_by",
+            "read_type": "actual",
+            "register_reading": 432980,
+            "prior_register_reading": 402118,
+            "prior_read_date": "2026-03-12",
+            "multiplier": 1,
+            "consumption_units": 30862,
+            "consumption_billing_units": 41,
+            "reading_days": 63,
+            "average_daily_use_gallons": 489.9,
+            "expected_consumption": 14100,
+            "variance_percent": 118.9,
+            "exception_codes": [
+              "high_consumption",
+              "continuous_flow"
+            ],
+            "status": "exception",
+            "service_order_id": null,
+            "created_at": "2026-05-14T13:22:07-04:00",
+            "cycle": {
+              "reads_received": 1418,
+              "reads_expected": 1452,
+              "unresolved_exception_count": 7
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READ_BELOW_PRIOR",
+              "message": "Register reading is lower than the prior reading and is not an explainable full-register rollover.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "register_reading",
+                  "issue": "8214 is below prior reading 402118 on a 6-digit register (rollover capacity 1,000,000).",
+                  "rule": "R3 rollover"
+                }
+              ],
+              "suggested_action": "create a reread service order or resolve_read_exception with resolution=create_reread_order",
+              "request_id": "req_01J9F2R5DD9K2B"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "amend_meter_read",
+      "goal": "Correct a reading before export by superseding it and re-recording, so the cycle can pass the export gate.",
+      "behavior": "Marks the prior read superseded with superseded_by_read_id, records the corrected register_reading/read_date/read_type, recomputes consumption and exceptions and re-runs the export gate. Refuses with READ_CYCLE_EXPORTED once the cycle is frozen (a post-export correction must be a re-read order in the next cycle), READ_NOT_FOUND, or VALIDATION_ERROR.",
+      "parameters": [
+        {
+          "name": "read_id",
+          "type": "string",
+          "description": "Read to correct",
+          "default": null
+        },
+        {
+          "name": "register_reading",
+          "type": "float",
+          "description": "Corrected odometer value",
+          "default": null
+        },
+        {
+          "name": "read_date",
+          "type": "string",
+          "description": "Corrected read date",
+          "default": null
+        },
+        {
+          "name": "read_type",
+          "type": "string",
+          "description": "Corrected read_type",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why the read is superseded",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_id": "RD-2026-05-0091878",
+            "superseded_by_read_id": null,
+            "supersedes_read_id": "RD-2026-05-0091877",
+            "register_reading": 402980,
+            "consumption_units": 862,
+            "consumption_billing_units": 1,
+            "exception_codes": [],
+            "status": "pending",
+            "cycle": {
+              "status": "reads_complete",
+              "unresolved_exception_count": 6
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READ_CYCLE_EXPORTED",
+              "message": "Reads are immutable after the cycle is exported.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "cycle_id",
+                  "issue": "RC-2026-05-R14 already exported at 2026-05-18T11:41:52-04:00.",
+                  "rule": "R5 export freeze"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_read_exception",
+      "goal": "The required resolution step for each flagged read before export: accept it, convert it to an estimate, or create a re-read order.",
+      "behavior": "resolution=accept marks the read valid despite the flag and records who accepted and why; resolution=estimate converts it to read_type=estimated and counts toward reads_estimated; resolution=create_reread_order mints a reread ServiceOrder (priority urgent, capability meter_reading) at the address linked via related_order_id. Refuses with READ_NOT_FOUND, READ_CYCLE_EXPORTED or ALREADY_RESOLVED.",
+      "parameters": [
+        {
+          "name": "read_id",
+          "type": "string",
+          "description": "Read to resolve",
+          "default": null
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "accept, estimate or create_reread_order",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Justification",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_id": "RD-2026-05-0091877",
+            "status": "validated",
+            "read_type": "actual",
+            "resolved_by": "operator.jnaidoo",
+            "resolution_notes": "Customer confirmed pool fill.",
+            "service_order": null,
+            "cycle": {
+              "status": "reads_complete",
+              "unresolved_exception_count": 6
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_RESOLVED",
+              "message": "This read exception has already been resolved.",
+              "http_status": 409,
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_read_cycle",
+      "goal": "The state advance that validates the batch, locks every read, hands it to billing and rolls the route cursor forward.",
+      "behavior": "Refuses (READ_CYCLE_NOT_EXPORTABLE) while unresolved_exception_count > 0, while any expected meter has neither a read nor an accepted estimate, or while a manual_only meter on the route has no in-window read; refuses with ALREADY_EXPORTED when terminal and READ_CYCLE_NOT_FOUND otherwise. On success sets status=exported, billing_batch_reference, exported_at, closes the cycle, marks every read exported and advances the route's next_scheduled_read_date by frequency_months.",
+      "parameters": [
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "description": "Cycle to export",
+          "default": null
+        },
+        {
+          "name": "export_date",
+          "type": "string",
+          "description": "Export date",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cycle_id": "RC-2026-05-R14",
+            "route_code": "R14",
+            "status": "exported",
+            "reads_expected": 1452,
+            "reads_received": 1452,
+            "reads_estimated": 4,
+            "exception_count": 9,
+            "unresolved_exception_count": 0,
+            "exported_at": "2026-05-18T11:41:52-04:00",
+            "billing_batch_reference": "BR-2026-05-C03-R14",
+            "route_next_scheduled_read_date": "2026-07-13",
+            "next_cycle_id": "RC-2026-07-R14"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READ_CYCLE_NOT_EXPORTABLE",
+              "message": "The read cycle cannot be exported while reads are unresolved or missing.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "unresolved_exception_count",
+                  "issue": "7 reads still carry unresolved exceptions.",
+                  "rule": "R5 export gate"
+                },
+                {
+                  "field": "reads_received",
+                  "issue": "1439 of 1452 expected reads received; 13 meters have neither a read nor an accepted estimate.",
+                  "rule": "R5 export gate"
+                }
+              ],
+              "blocking_subjects": {
+                "read_ids": [
+                  "RD-2026-05-0091877"
+                ],
+                "missing_meter_ids": [
+                  "MTR-4471880"
+                ]
+              },
+              "request_id": "req_01J9F2P8CC1V5T"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_consumption_alerts",
+      "goal": "The inbound AMI/analysis alert queue from which field work (leak investigations, endpoint swaps) is opened.",
+      "behavior": "Filters by alert_type, status, severity, meter_id, service_address_id and a detected_at range; returns a page envelope. Empty result is a valid empty page.",
+      "parameters": [
+        {
+          "name": "alert_type",
+          "type": "string",
+          "description": "Filter by alert type",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by alert status",
+          "default": null
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Filter by severity",
+          "default": null
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Filter by meter",
+          "default": null
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Filter by premise",
+          "default": null
+        },
+        {
+          "name": "detected_from",
+          "type": "string",
+          "description": "Range start",
+          "default": null
+        },
+        {
+          "name": "detected_to",
+          "type": "string",
+          "description": "Range end",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 62,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "alert_id": "AL-2026-05-004418",
+                "meter_id": "MTR-4471982",
+                "service_address_id": "SA-000012345",
+                "alert_type": "continuous_flow",
+                "severity": "critical",
+                "detected_at": "2026-05-13T02:00:00-04:00",
+                "status": "open",
+                "source": "ami_network"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_consumption_alert",
+      "goal": "Act on an inbound signal: mint and link the field order it requires, close it at the meter, or dismiss it.",
+      "behavior": "resolution=create_service_order mints a ServiceOrder of the given order_type/priority, links it on the alert's service_order_id and sets status order_created; resolution=resolve_at_meter or dismiss closes the alert with a resolution_code. Refuses with ALERT_NOT_FOUND, ALERT_ALREADY_RESOLVED, or ALERT_NOT_ACTIONABLE when the alert type cannot be closed without the right order (an endpoint_offline/low_battery alert must become an endpoint_swap order or be dismissed).",
+      "parameters": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "Alert to act on",
+          "default": null
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "create_service_order, dismiss or resolve_at_meter",
+          "default": null
+        },
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "Order type to mint when creating an order",
+          "default": "leak_investigation"
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Priority for the minted order",
+          "default": null
+        },
+        {
+          "name": "resolution_code",
+          "type": "string",
+          "description": "From alert_resolution_codes",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "alert_id": "AL-2026-05-004418",
+            "status": "order_created",
+            "resolution_code": "leak_found_utility_side",
+            "service_order_id": "SO-114931",
+            "resolved_at": "2026-05-14T09:20:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALERT_NOT_ACTIONABLE",
+              "message": "This alert type cannot be closed at the meter.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "resolution",
+                  "issue": "endpoint_offline must become an endpoint_swap order or be dismissed.",
+                  "rule": "R15 endpoint health"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_crews",
+      "goal": "Dispatch discovery: which crews are available, hold the required capability and have capacity on a given work date.",
+      "behavior": "Filters by crew_type, status, capability and work_date; returns crews with capabilities, capacity and current load. Empty result is a valid empty page.",
+      "parameters": [
+        {
+          "name": "crew_type",
+          "type": "string",
+          "description": "Filter by crew class",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by availability",
+          "default": null
+        },
+        {
+          "name": "capability",
+          "type": "string",
+          "description": "Only crews holding this capability tag",
+          "default": null
+        },
+        {
+          "name": "work_date",
+          "type": "string",
+          "description": "Only crews scheduled to work on this date",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 22,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "crew_id": "CRW-06",
+                "crew_code": "LEAK-06",
+                "crew_name": "Leak Crew 06",
+                "crew_type": "field_service_leak",
+                "status": "on_duty",
+                "work_days": [
+                  "Mon",
+                  "Tue",
+                  "Wed",
+                  "Thu",
+                  "Fri"
+                ],
+                "shift_start": "07:00",
+                "shift_end": "15:30",
+                "capability_tags": [
+                  "leak_detection",
+                  "excavation",
+                  "traffic_control"
+                ],
+                "max_daily_orders": 6,
+                "open_order_count": 3,
+                "scheduled_today_count": 3
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_service_order",
+      "goal": "Open a field order and start its SLA clock, capturing the subject, priority, source and any authorization the type requires.",
+      "behavior": "Resolves the address and its current meter (meter_id defaults to it), derives required_capabilities from the order_type reference and due_at from created_at + SLA (calendar hours for emergency, business hours otherwise), and sets status open. Refuses with SERVICE_ADDRESS_NOT_FOUND, UNMETERED_ADDRESS for meter-dependent types, AUTHORIZATION_REQUIRED for turn_off/restricted_flow/turn_on created without authorization_reference, or VALIDATION_ERROR for an unknown order_type/priority.",
+      "parameters": [
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "One of the 16 order_types",
+          "default": null
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Subject premise",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Priority; defaults from the order_type table",
+          "default": null
+        },
+        {
+          "name": "service_order_source",
+          "type": "string",
+          "description": "Origin of the request",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free text",
+          "default": null
+        },
+        {
+          "name": "requested_date",
+          "type": "string",
+          "description": "Earliest acceptable date",
+          "default": null
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter; defaults to the address's current meter",
+          "default": null
+        },
+        {
+          "name": "customer_contact_name",
+          "type": "string",
+          "description": "Contact who reported it",
+          "default": null
+        },
+        {
+          "name": "customer_contact_phone",
+          "type": "string",
+          "description": "Contact phone",
+          "default": null
+        },
+        {
+          "name": "appointment_type",
+          "type": "string",
+          "description": "am, pm, exact, all_day, no_appointment",
+          "default": null
+        },
+        {
+          "name": "authorization_reference",
+          "type": "string",
+          "description": "Required for turn_off/restricted_flow/turn_on",
+          "default": null
+        },
+        {
+          "name": "notice_served_date",
+          "type": "string",
+          "description": "Start of the disconnect notice clock",
+          "default": null
+        },
+        {
+          "name": "related_order_id",
+          "type": "string",
+          "description": "Link to a related order (re-read ↔ original)",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-114921",
+            "order_number": "114921",
+            "order_type": "turn_off",
+            "priority": "urgent",
+            "service_order_source": "collections",
+            "status": "open",
+            "service_address_id": "SA-000012777",
+            "account_id": "AC-1044112",
+            "meter_id": "MTR-4473110",
+            "description": "Disconnect for non-payment per billing authorization.",
+            "authorization_reference": "AUTH-DAT-2026-00441",
+            "notice_served_date": "2026-04-30",
+            "required_capabilities": [
+              "remote_disconnect",
+              "meter_setting"
+            ],
+            "due_at": "2026-05-17T15:30:00-04:00",
+            "created_by": "operator.jnaidoo",
+            "created_at": "2026-05-14T09:12:44-04:00",
+            "deadline": {
+              "category": "service_order_sla",
+              "due_at": "2026-05-17T15:30:00-04:00",
+              "hours_remaining": 78,
+              "status": "on_track"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AUTHORIZATION_REQUIRED",
+              "message": "This order type requires an authorization reference.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "authorization_reference",
+                  "issue": "turn_off requires AUTH-DAT/AUTH-PMT reference.",
+                  "rule": "order_types.authorization"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_orders",
+      "goal": "Work queue and crew day sheet, sorted by priority then due_at so overdue and unassigned work is visible.",
+      "behavior": "Filters by status, order_type, priority, crew_id, service_address_id, scheduled_date, overdue_only, unassigned_only and a created date range; sorts by priority then due_at; returns a page envelope. Empty result is a valid empty page.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by order status",
+          "default": null
+        },
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "Filter by order type",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Filter by priority",
+          "default": null
+        },
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Filter by crew",
+          "default": null
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Filter by premise",
+          "default": null
+        },
+        {
+          "name": "scheduled_date",
+          "type": "string",
+          "description": "Filter by dispatch date",
+          "default": null
+        },
+        {
+          "name": "overdue_only",
+          "type": "boolean",
+          "description": "Only orders past due_at",
+          "default": null
+        },
+        {
+          "name": "unassigned_only",
+          "type": "boolean",
+          "description": "Only orders with no crew",
+          "default": null
+        },
+        {
+          "name": "created_from",
+          "type": "string",
+          "description": "Range start",
+          "default": null
+        },
+        {
+          "name": "created_to",
+          "type": "string",
+          "description": "Range end",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 214,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "service_order_id": "SO-114931",
+                "order_type": "leak_investigation",
+                "priority": "emergency",
+                "status": "assigned",
+                "service_address_id": "SA-000014402",
+                "account_id": "AC-1077810",
+                "scheduled_date": "2026-05-14",
+                "appointment_window_start": "2026-05-14T12:00:00-04:00",
+                "appointment_window_end": "2026-05-14T16:00:00-04:00",
+                "assigned_crew_id": "CRW-06",
+                "due_at": "2026-05-14T18:00:00-04:00",
+                "attempts_count": 0
+              },
+              {
+                "service_order_id": "SO-114921",
+                "order_type": "turn_off",
+                "priority": "urgent",
+                "status": "assigned",
+                "service_address_id": "SA-000012777",
+                "account_id": "AC-1044112",
+                "scheduled_date": "2026-05-15",
+                "appointment_window_start": "2026-05-15T08:00:00-04:00",
+                "appointment_window_end": "2026-05-15T12:00:00-04:00",
+                "assigned_crew_id": "CRW-03",
+                "due_at": "2026-05-17T15:30:00-04:00",
+                "attempts_count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_service_order",
+      "goal": "Full order aggregate so a dispatcher or completer can see the appointment, event history, read/swap detail, follow-up chain and derived deadline.",
+      "behavior": "Returns the order with its appointment(s), event history, read/swap detail, follow-up chain and derived deadline. Refuses with SERVICE_ORDER_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order id",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-114872",
+            "order_type": "meter_swap",
+            "priority": "routine",
+            "status": "completed",
+            "service_address_id": "SA-000012345",
+            "account_id": "AC-1023948",
+            "meter_id": "MTR-4499001",
+            "completion_code": "meter_replaced",
+            "completed_at": "2026-05-14T10:47:31-04:00",
+            "meter_read_id": "RD-2026-05-0091904",
+            "removed_meter_id": "MTR-4471982",
+            "installed_meter_id": "MTR-4499001",
+            "follow_up_required": false,
+            "appointments": [
+              {
+                "appointment_id": "AP-2026-05-00310",
+                "status": "met",
+                "window_start": "2026-05-14T08:00:00-04:00",
+                "window_end": "2026-05-14T12:00:00-04:00"
+              }
+            ],
+            "events": [
+              {
+                "event_id": "FS-3f91c2ab70",
+                "event_type": "order_created",
+                "occurred_at": "2026-05-12T15:03:00-04:00"
+              }
+            ],
+            "deadline": {
+              "category": "service_order_sla",
+              "due_at": "2026-05-17T15:30:00-04:00",
+              "status": "met"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SERVICE_ORDER_NOT_FOUND",
+              "message": "No service order with that id.",
+              "http_status": 404,
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_service_order",
+      "goal": "Dispatch an open order to a capable, available crew and create its customer appointment.",
+      "behavior": "Validates the order is non-terminal, resolves the crew, checks the crew is on_duty and scheduled to work that weekday, holds every required_capabilities tag, stays under max_daily_orders and has no overlapping appointment window; checks the date is a working day (a holiday/weekend only for an emergency on the standby_emergency crew). Sets status assigned, creates the Appointment (scheduled), computes reminder_due_at, sets scheduled_date/windows/technician and rolls an assigned event. Refuses with SERVICE_ORDER_TERMINAL, ORDER_INVALID_TRANSITION, CREW_NOT_AVAILABLE, CREW_CAPABILITY_MISSING, CREW_CAPACITY_EXCEEDED, APPOINTMENT_CONFLICT or APPOINTMENT_ON_HOLIDAY.",
+      "parameters": [
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order to dispatch",
+          "default": null
+        },
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Target crew",
+          "default": null
+        },
+        {
+          "name": "scheduled_date",
+          "type": "string",
+          "description": "Dispatch date",
+          "default": null
+        },
+        {
+          "name": "window_type",
+          "type": "string",
+          "description": "am, pm, exact or all_day",
+          "default": null
+        },
+        {
+          "name": "appointment_window_start",
+          "type": "string",
+          "description": "Explicit window start",
+          "default": null
+        },
+        {
+          "name": "appointment_window_end",
+          "type": "string",
+          "description": "Explicit window end",
+          "default": null
+        },
+        {
+          "name": "technician_id",
+          "type": "string",
+          "description": "Named technician",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-114921",
+            "status": "assigned",
+            "assigned_crew_id": "CRW-03",
+            "assigned_technician_id": "TECH-118",
+            "scheduled_date": "2026-05-15",
+            "appointment": {
+              "appointment_id": "AP-2026-05-00312",
+              "appointment_date": "2026-05-15",
+              "window_start": "2026-05-15T08:00:00-04:00",
+              "window_end": "2026-05-15T12:00:00-04:00",
+              "window_type": "am",
+              "status": "scheduled",
+              "reminder_due_at": "2026-05-14T08:00:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CREW_CAPABILITY_MISSING",
+              "message": "The selected crew does not hold every required capability.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "crew_id",
+                  "issue": "CRW-01 lacks remote_disconnect.",
+                  "rule": "R12 crew assignment"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_service_order",
+      "goal": "Amend the customer-facing time commitment, superseding the prior appointment and recomputing its reminder.",
+      "behavior": "Supersedes the prior Appointment (status rescheduled), mints a successor with rescheduled_from_appointment_id and an incremented reschedule_count, recomputes reminder_due_at, and refuses a third reschedule without supervisor_override=true. Refuses a terminal order, an appointment conflict or a holiday date.",
+      "parameters": [
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order to reschedule",
+          "default": null
+        },
+        {
+          "name": "new_scheduled_date",
+          "type": "string",
+          "description": "New dispatch date",
+          "default": null
+        },
+        {
+          "name": "window_type",
+          "type": "string",
+          "description": "New window type",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for the reschedule",
+          "default": null
+        },
+        {
+          "name": "supervisor_override",
+          "type": "boolean",
+          "description": "Permits a third reschedule",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-114921",
+            "status": "assigned",
+            "appointment": {
+              "appointment_id": "AP-2026-05-00313",
+              "appointment_date": "2026-05-18",
+              "window_start": "2026-05-18T08:00:00-04:00",
+              "window_end": "2026-05-18T12:00:00-04:00",
+              "status": "scheduled",
+              "rescheduled_from_appointment_id": "AP-2026-05-00312",
+              "reschedule_count": 1,
+              "reminder_due_at": "2026-05-17T08:00:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TOO_MANY_RESCHEDULES",
+              "message": "A third reschedule requires supervisor override.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "reschedule_count",
+                  "issue": "2 prior reschedules.",
+                  "rule": "R11 appointments"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_service_order_progress",
+      "goal": "The field progress and no-access attempt ledger between dispatch and completion.",
+      "behavior": "Appends the progress event (dispatched, en_route, on_site, no_access_attempt, pending_parts, hold), enforcing sequence (on_site before completion, one dispatched per dispatch day); a no_access_attempt requires door_hanger_left and a distinct day and increments attempts_count; on_site marks the Appointment met, a missed window marks it missed. Refuses with ORDER_INVALID_TRANSITION, NO_ACCESS_ATTEMPTS_EXHAUSTED after no_access_attempts_max attempts or SERVICE_ORDER_TERMINAL.",
+      "parameters": [
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order to advance",
+          "default": null
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "dispatched, en_route, on_site, no_access_attempt, pending_parts or hold",
+          "default": null
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "When it happened",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text",
+          "default": null
+        },
+        {
+          "name": "door_hanger_left",
+          "type": "boolean",
+          "description": "Whether a door hanger was left (required for no_access_attempt)",
+          "default": null
+        },
+        {
+          "name": "premise_contact_name",
+          "type": "string",
+          "description": "Who was met",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-114921",
+            "status": "dispatched",
+            "event": {
+              "event_id": "FS-7c22ab91d0",
+              "event_type": "dispatched",
+              "occurred_at": "2026-05-15T08:16:00-04:00"
+            },
+            "attempts_count": 1,
+            "appointment_status": "scheduled"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_ACCESS_ATTEMPTS_EXHAUSTED",
+              "message": "No further no-access attempts are permitted.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "attempts_count",
+                  "issue": "3 of 3 attempts used.",
+                  "rule": "policy_windows.no_access_attempts_max"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_service_order",
+      "goal": "The completion record that closes an order and carries the business rules: special reads, meter swaps/installations/removals, disconnects, restorations and leak findings.",
+      "behavior": "Moves the order to completed (or unable_to_complete) with the given completion_code. By order type it: creates the special MeterRead (reread/final/initial/meter_change) attached to the open cycle; performs a meter swap/installation/removal (two MeterInstallationRecord rows, status flips, seeded baseline, inherited route/sequence, address re-point); commits a turn_off (sets service_status, records the final read, requires premise_contact_name unless the premise is vacant or the endpoint is remote-disconnect); commits a turn_on (in_service, initial read, remote valve-cycle check); on a utility-side leak auto-creates the leak_repair follow-up; on a customer-side leak requires leak_flow_gallons_per_day. Refuses with SERVICE_ORDER_TERMINAL, ORDER_INVALID_TRANSITION, ORDER_MISSING_AUTHORIZATION, SHUTOFF_NOTICE_NOT_ELAPSED, SHUTOFF_BLACKOUT_DAY, NO_ACCESS_ATTEMPTS_EXHAUSTED, INSTALLED_METER_NOT_IN_STOCK, INSTALLED_METER_TEST_OVERDUE, METER_ALREADY_INSTALLED, FINAL_READ_REQUIRED, FOLLOW_UP_REQUIRED or VALIDATION_ERROR.",
+      "parameters": [
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order to complete",
+          "default": null
+        },
+        {
+          "name": "completion_code",
+          "type": "string",
+          "description": "From completion_codes",
+          "default": null
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Completion timestamp",
+          "default": null
+        },
+        {
+          "name": "work_performed",
+          "type": "string",
+          "description": "Narrative",
+          "default": null
+        },
+        {
+          "name": "findings",
+          "type": "string",
+          "description": "Narrative",
+          "default": null
+        },
+        {
+          "name": "labor_hours",
+          "type": "float",
+          "description": "Labor",
+          "default": null
+        },
+        {
+          "name": "parts_used",
+          "type": "list",
+          "description": "[{part_code, description, quantity, unit_cost_usd}]",
+          "default": null
+        },
+        {
+          "name": "premise_contact_name",
+          "type": "string",
+          "description": "Who met the crew",
+          "default": null
+        },
+        {
+          "name": "meter_read",
+          "type": "dict",
+          "description": "{register_reading, read_date} for the special read",
+          "default": null
+        },
+        {
+          "name": "removed_meter_final_reading",
+          "type": "float",
+          "description": "Final reading of the removed meter",
+          "default": null
+        },
+        {
+          "name": "installed_meter_id",
+          "type": "string",
+          "description": "Meter being installed (swap/installation)",
+          "default": null
+        },
+        {
+          "name": "installed_meter_initial_reading",
+          "type": "float",
+          "description": "Initial reading of the installed meter",
+          "default": null
+        },
+        {
+          "name": "new_seal_number",
+          "type": "string",
+          "description": "Seal as installed",
+          "default": null
+        },
+        {
+          "name": "new_endpoint_id",
+          "type": "string",
+          "description": "Endpoint as installed",
+          "default": null
+        },
+        {
+          "name": "leak_location_code",
+          "type": "string",
+          "description": "Leak finding",
+          "default": null
+        },
+        {
+          "name": "leak_side",
+          "type": "string",
+          "description": "utility, customer or unknown",
+          "default": null
+        },
+        {
+          "name": "leak_flow_gallons_per_day",
+          "type": "float",
+          "description": "Measured leak flow",
+          "default": null
+        },
+        {
+          "name": "follow_up_order_type",
+          "type": "string",
+          "description": "Follow-up order to create",
+          "default": null
+        },
+        {
+          "name": "unable_to_complete_reason",
+          "type": "string",
+          "description": "Required when returning unable_to_complete",
+          "default": null
+        },
+        {
+          "name": "photo_refs",
+          "type": "list",
+          "description": "Field evidence",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-114872",
+            "status": "completed",
+            "order_type": "meter_swap",
+            "completion_code": "meter_replaced",
+            "completed_at": "2026-05-14T10:47:31-04:00",
+            "labor_hours": 0.75,
+            "work_performed": "Removed stopped 5/8 in. meter, installed new meter, replaced seal, verified endpoint binding and flow on two fixtures.",
+            "findings": "Old meter register frozen at 118,340; no leakage observed at setting.",
+            "premise_contact_name": "D. Alvarez",
+            "meter_read": {
+              "read_id": "RD-2026-05-0091904",
+              "read_type": "meter_change",
+              "register_reading": 118340,
+              "consumption_units": 0,
+              "consumption_billing_units": 0,
+              "status": "pending"
+            },
+            "removed_meter": {
+              "meter_id": "MTR-4471982",
+              "final_reading": 118340,
+              "status": "removed_to_shop"
+            },
+            "installed_meter": {
+              "meter_id": "MTR-4499001",
+              "initial_reading": 0,
+              "next_test_due_date": "2036-02-09",
+              "status": "in_service"
+            },
+            "new_seal_number": "SN-704122",
+            "installation_records": [
+              "MI-0091204",
+              "MI-0091205"
+            ],
+            "service_address": {
+              "service_address_id": "SA-000012345",
+              "service_status": "in_service",
+              "meter_id": "MTR-4499001"
+            },
+            "events": [
+              {
+                "event_id": "FS-3f91c2ab72",
+                "event_type": "meter_installed",
+                "occurred_at": "2026-05-14T10:47:31-04:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHUTOFF_NOTICE_NOT_ELAPSED",
+              "message": "Physical disconnection requires at least 10 calendar days of elapsed notice.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "notice_served_date",
+                  "issue": "notice served 2026-05-08 gives 6 days at 2026-05-14; 10 required.",
+                  "rule": "policy_windows.shutoff_notice_days"
+                }
+              ],
+              "subject": {
+                "service_order_id": "SO-114930"
+              },
+              "request_id": "req_01J9F2M1AB7YQX"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_service_order",
+      "goal": "The void path for an order that should not be worked, cancelling its appointment and recording the reason.",
+      "behavior": "Allowed from open/assigned/dispatched; sets status cancelled and cancelled_at, cancels the open Appointment and rolls an order_cancelled event. Refuses with CANCELLATION_REASON_REQUIRED when reason_code is missing, SERVICE_ORDER_TERMINAL after completed/unable_to_complete/cancelled, and SERVICE_ORDER_NOT_FOUND otherwise.",
+      "parameters": [
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Order to cancel",
+          "default": null
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "From cancellation_reasons",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text",
+          "default": null
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Cancellation timestamp",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-114921",
+            "status": "cancelled",
+            "cancelled_at": "2026-05-14T11:02:00-04:00",
+            "reason_code": "account_paid_prior_to_dispatch",
+            "appointment": {
+              "appointment_id": "AP-2026-05-00312",
+              "status": "cancelled"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SERVICE_ORDER_TERMINAL",
+              "message": "A completed order cannot be cancelled.",
+              "http_status": 409,
+              "details": [
+                {
+                  "field": "status",
+                  "issue": "completed is terminal.",
+                  "rule": "ServiceOrder lifecycle"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_meter_test",
+      "goal": "Record an accuracy test result, update the meter's statutory test dates, apply the customer-request fee rule and start a replacement when it fails.",
+      "behavior": "Writes the MeterTest, updates the meter's last_test_date and next_test_due_date, sets fee_credited_to_customer when a customer-requested test lands outside tolerance, and when result starts with failed creates a meter_swap order at the address (unless create_replacement_order=false) and links it as replacement_order_id. Refuses with METER_NOT_FOUND, METER_TEST_DATE_IN_FUTURE, TOLERANCE_MISSING when tolerance_percent is absent, or VALIDATION_ERROR.",
+      "parameters": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter under test",
+          "default": null
+        },
+        {
+          "name": "test_date",
+          "type": "string",
+          "description": "Test date",
+          "default": null
+        },
+        {
+          "name": "test_type",
+          "type": "string",
+          "description": "bench, field_test_kit, removed_meter, in_service_verification",
+          "default": null
+        },
+        {
+          "name": "test_reason",
+          "type": "string",
+          "description": "Trigger for the test",
+          "default": null
+        },
+        {
+          "name": "flow_rates_tested_gpm",
+          "type": "list",
+          "description": "Flow points tested",
+          "default": null
+        },
+        {
+          "name": "low_flow_accuracy_percent",
+          "type": "float",
+          "description": "Signed low-flow error %",
+          "default": null
+        },
+        {
+          "name": "normal_flow_accuracy_percent",
+          "type": "float",
+          "description": "Signed normal-flow error %",
+          "default": null
+        },
+        {
+          "name": "high_flow_accuracy_percent",
+          "type": "float",
+          "description": "Signed high-flow error %",
+          "default": null
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "passed, failed_low_flow, failed_normal_flow, failed_high_flow, unable_to_test",
+          "default": null
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "returned_to_service, adjusted_and_reinstalled, replaced, condemned_scrapped, pending_replacement",
+          "default": null
+        },
+        {
+          "name": "test_bench_id",
+          "type": "string",
+          "description": "Where tested",
+          "default": null
+        },
+        {
+          "name": "tested_by",
+          "type": "string",
+          "description": "Who tested",
+          "default": null
+        },
+        {
+          "name": "certificate_number",
+          "type": "string",
+          "description": "Certificate",
+          "default": null
+        },
+        {
+          "name": "customer_requested",
+          "type": "boolean",
+          "description": "Whether the customer requested the test",
+          "default": false
+        },
+        {
+          "name": "test_fee_usd",
+          "type": "float",
+          "description": "Test fee",
+          "default": null
+        },
+        {
+          "name": "create_replacement_order",
+          "type": "boolean",
+          "description": "Create a meter_swap order on failure",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "test_id": "MT-2026-000742",
+            "meter_id": "MTR-4471982",
+            "test_date": "2026-05-14",
+            "result": "failed_low_flow",
+            "disposition": "replaced",
+            "tolerance_percent": 1.5,
+            "customer_requested": true,
+            "fee_credited_to_customer": true,
+            "meter": {
+              "last_test_date": "2026-05-14",
+              "next_test_due_date": "2036-05-14",
+              "status": "in_test_bench"
+            },
+            "replacement_order_id": "SO-114940"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "METER_TEST_DATE_IN_FUTURE",
+              "message": "A test date may not be in the future.",
+              "http_status": 422,
+              "details": [
+                {
+                  "field": "test_date",
+                  "issue": "2026-06-01 is after the desk date.",
+                  "rule": "R14 meter testing"
+                }
+              ],
+              "request_id": "req_01J9F2S0EE4M8H"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The dated-obligation inventory across every clock the desk runs, so the operator works to the nearest deadlines.",
+      "behavior": "Recomputes each obligation from the clock and policy_windows and filters by category, subject_type, subject_id, route_code, crew_id, horizon_days and include_overdue; returns rows carrying citation and consequence. Empty result is a valid empty list.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by deadline category",
+          "default": null
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Filter by subject type",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by subject id",
+          "default": null
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Filter by route",
+          "default": null
+        },
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Filter by crew",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Forward horizon",
+          "default": 14
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue rows",
+          "default": true
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "generated_at": "2026-05-14T08:00:00-04:00",
+            "as_of_date": "2026-05-14",
+            "horizon_days": 14,
+            "total": 4,
+            "deadlines": [
+              {
+                "deadline_id": "DL-0001",
+                "category": "read_window_close",
+                "subject_type": "read_cycle",
+                "subject_id": "RC-2026-05-R14",
+                "obligation": "Complete R14 reads for period 2026-05/06",
+                "basis_field": "read_window_end",
+                "basis_at": "2026-05-15",
+                "due_at": "2026-05-15",
+                "days_remaining": 1,
+                "status": "on_track",
+                "consequence": "Missed reads push the route to the next cycle and delay billing",
+                "citation": "policy_windows.read_window_days"
+              },
+              {
+                "deadline_id": "DL-0004",
+                "category": "meter_test_due",
+                "subject_type": "meter",
+                "subject_id": "MTR-4471982",
+                "obligation": "Periodic accuracy test (0.625 in., 10-year interval)",
+                "basis_field": "next_test_due_date",
+                "basis_at": "2029-08-06",
+                "due_at": "2029-08-06",
+                "days_remaining": 1179,
+                "status": "on_track",
+                "consequence": "Meter may not be reinstalled in service past its test due date",
+                "citation": "policy_windows.meter_test_interval_years"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_field_service_compliance",
+      "goal": "Audit gate that recomputes every clock and cross-checks the desk's records for violations and warnings.",
+      "behavior": "Recomputes every clock for the scope and returns violations[], warnings[] and passed. Checks reads outside the window, cycles past export due, unresolved exceptions, orders past SLA or unassigned, appointments with unsent reminders or missed without reschedule, no-access attempts without a door hanger or follow-up, disconnects completed on blackout days or without elapsed notice, meters past test due in service, in-service addresses without a meter or with two, endpoints offline/low battery, leak orders with missing follow-ups, and unreviewed unable_to_complete orders beyond returned_order_review_hours. Each row carries citation and remedy.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Audit date",
+          "default": null
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Scope to a route",
+          "default": null
+        },
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Scope to a crew",
+          "default": null
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Scope to a premise",
+          "default": null
+        },
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Scope to an order",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Forward horizon for warnings",
+          "default": 14
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of_date": "2026-05-14",
+            "scope": {
+              "route_code": "R14",
+              "crew_id": null
+            },
+            "passed": false,
+            "violations": [
+              {
+                "code": "UNRESOLVED_READ_EXCEPTION",
+                "subject_type": "read_cycle",
+                "subject_id": "RC-2026-05-R14",
+                "detail": "7 reads carry unresolved high_consumption/continuous_flow exceptions; the cycle cannot be exported.",
+                "citation": "policy_windows.read_export_deadline_days",
+                "remedy": "resolve_read_exception per read, or create a reread order before 2026-05-18."
+              },
+              {
+                "code": "ORDER_PAST_SLA",
+                "subject_type": "service_order",
+                "subject_id": "SO-114842",
+                "detail": "routine meter_swap due 2026-05-13T15:30:00-04:00, still open.",
+                "citation": "policy_windows.order_response_hours.routine",
+                "remedy": "assign and dispatch, or cancel with a reason code."
+              }
+            ],
+            "warnings": [
+              {
+                "code": "ENDPOINT_OFFLINE",
+                "subject_type": "endpoint",
+                "subject_id": "EP-88213045",
+                "detail": "No transmission since 2026-05-09 (5 days).",
+                "citation": "policy_windows.endpoint_offline_days"
+              },
+              {
+                "code": "REMINDER_NOT_SENT",
+                "subject_type": "appointment",
+                "subject_id": "AP-2026-05-00312",
+                "detail": "window starts 2026-05-15T08:00-04:00; reminder due 24h prior.",
+                "citation": "policy_windows.appointment_reminder_hours"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

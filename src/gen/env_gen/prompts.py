@@ -687,7 +687,8 @@ Actions:
   performs a step the real system supports (e.g. replacing an expiring bond). Add read or write tools
   over the existing state fields; never a new state field or a changed existing tool.
 - request: tasks need an institution or system this ecosystem lacks entirely. Name the new
-  environment (CamelCase) and its responsibilities; it is recorded for EnvGen, not built here.
+  environment (CamelCase) and its responsibilities. In publish mode this starts EnvGen's full
+  build and admission pipeline. Request only a genuinely missing system, not a renamed duplicate.
 - decompose (complexity mode): read tools embed a related record (or values copied from it) that the
   reference used, e.g. an order embedding its shipment's status. The edited tools return the related
   record's id instead, and a resolver read tool returns the record for that id (added if none

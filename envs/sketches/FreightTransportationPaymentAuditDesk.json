@@ -1,0 +1,2569 @@
+{
+  "name": "FreightTransportationPaymentAuditDesk",
+  "description": "An inbound settlement counterparty environment where the desk receives EDI-210 motor-carrier freight bills, audits them against shipper rate contracts (rate/weight/class/accessorial/duplicate/no-contract checks), routes overcharges into claims back to the carrier, batches and pays approved bills, and re-bills shipper clients on periodic statements.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Desk identity and the single simulated clock; every dated obligation, deadline, window, and cutoff is derived against `today`.",
+      "visibility": "direct",
+      "lifecycle": "Created once at environment seed and read by `get_desk_profile`, `list_deadlines`, and `check_compliance`; no write tool.",
+      "fields": [
+        {
+          "name": "bureau_id",
+          "type": "string",
+          "description": "Desk identifier, e.g. BUR-88210. Immutable."
+        },
+        {
+          "name": "bureau_name",
+          "type": "string",
+          "description": "Desk display name, e.g. Meridian Freight Payment Bureau. Immutable."
+        },
+        {
+          "name": "base_currency",
+          "type": "string",
+          "description": "Currency for all money fields, default USD. Immutable."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "net_days (default 30), days_before_due, claim_response_days (default 45), batch_day_of_week, statement_day_of_month, duplicate_lookback_days (default 180), late_interest_rate. Immutable."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date (ISO-8601). Advanced by the environment clock; read-only to tools."
+        }
+      ]
+    },
+    {
+      "name": "ClientShipper",
+      "role": "The billed party whose negotiated contracts are audited and who receives periodic statements.",
+      "visibility": "direct",
+      "lifecycle": "Created by `create_client`; listed by `list_clients`; read by `get_client`; its `liability_limit_usd` is consumed by `audit_freight_bill`'s liability-cap flag.",
+      "fields": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "PK, `cli_` prefix. Assigned at creation."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal shipper name."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Billing address."
+        },
+        {
+          "name": "contact",
+          "type": "string",
+          "description": "Contact person/email."
+        },
+        {
+          "name": "liability_limit_usd",
+          "type": "float",
+          "description": "Per-shipment declared-value liability cap filter, default 100000.00; exceeding this flags LIABILITY_WARN (not a charged fee)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active|inactive."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation time."
+        }
+      ]
+    },
+    {
+      "name": "Carrier",
+      "role": "A motor carrier whose freight bills the desk audits and pays via settlement batches.",
+      "visibility": "direct",
+      "lifecycle": "Seeded in reference data; listed by `list_carriers`; read by `get_carrier`; its `payment_method`/`remit_to` are consumed by `record_carrier_payment`.",
+      "fields": [
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "PK, `car_` prefix. Assigned at creation."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Carrier legal name."
+        },
+        {
+          "name": "mc_number",
+          "type": "string",
+          "description": "USDOT MC docket number."
+        },
+        {
+          "name": "scac_code",
+          "type": "string",
+          "description": "Standard carrier alpha code."
+        },
+        {
+          "name": "edi_partner_id",
+          "type": "string",
+          "description": "EDI interchange partner reference."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "EFT|check."
+        },
+        {
+          "name": "remit_to",
+          "type": "string",
+          "description": "Bank account reference for EFT."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active|inactive."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation time."
+        }
+      ]
+    },
+    {
+      "name": "RateContract",
+      "role": "Negotiated pricing agreement between a client and a carrier, valid over a date range; the audit engine's authority for linehaul/FSC/accessorials.",
+      "visibility": "direct",
+      "lifecycle": "Created by `create_rate_contract`; listed/read by `list_rate_contracts`/`get_rate_contract`; entries added via `add_rate_entry`; consumed as the rate authority by `search_rates` (no_contract decision if none effective).",
+      "fields": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "PK, `rc_` prefix. Assigned at creation."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK to ClientShipper."
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK to Carrier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Contract display name."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "LTL|TL|both."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO-8601 date when the contract becomes effective; audit requires effective_date <= ship_datetime."
+        },
+        {
+          "name": "expires_date",
+          "type": "string",
+          "description": "ISO-8601 date when the contract expires; audit requires ship_datetime < expires_date."
+        },
+        {
+          "name": "fsc_method",
+          "type": "string",
+          "description": "indexed|flat_percent|contract_table."
+        },
+        {
+          "name": "fsc_base_rate",
+          "type": "float",
+          "description": "Fuel price index base per gallon, default 4.00."
+        },
+        {
+          "name": "fsc_percent",
+          "type": "float",
+          "description": "Percent of linehaul applied above base for flat_percent method."
+        },
+        {
+          "name": "bill_types_allowed",
+          "type": "list",
+          "description": "Array of prepaid|collect|third_party; audit validates bill_type in this set."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active|inactive."
+        }
+      ]
+    },
+    {
+      "name": "RateEntry",
+      "role": "One pricing row of a contract — a lane×weight-break×class key producing a rate; powers the audit recomputation.",
+      "visibility": "indirect",
+      "lifecycle": "Created by `add_rate_entry`; read as part of `get_rate_contract` and consumed by `search_rates`.",
+      "fields": [
+        {
+          "name": "rate_entry_id",
+          "type": "string",
+          "description": "PK, `re_` prefix. Assigned at creation."
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "FK to RateContract."
+        },
+        {
+          "name": "origin_zone",
+          "type": "string",
+          "description": "3-digit origin zip prefix or zone group, e.g. '410'."
+        },
+        {
+          "name": "dest_zone",
+          "type": "string",
+          "description": "3-digit destination zip prefix or zone group."
+        },
+        {
+          "name": "freight_class",
+          "type": "float",
+          "description": "NMFC class number (50, 55, 60, ... 500)."
+        },
+        {
+          "name": "min_weight_lbs",
+          "type": "integer",
+          "description": "Weight-break lower bound in pounds, inclusive."
+        },
+        {
+          "name": "max_weight_lbs",
+          "type": "integer",
+          "description": "Weight-break upper bound in pounds, inclusive."
+        },
+        {
+          "name": "rate",
+          "type": "float",
+          "description": "USD rate in `rate_unit` units."
+        },
+        {
+          "name": "rate_unit",
+          "type": "string",
+          "description": "cwt|per_mile|flat."
+        },
+        {
+          "name": "min_charge",
+          "type": "float",
+          "description": "LTL minimum charge, null when N/A."
+        },
+        {
+          "name": "accessorials_included",
+          "type": "list",
+          "description": "Array of accessorial codes already included in the rate."
+        }
+      ]
+    },
+    {
+      "name": "Shipment",
+      "role": "The audited shipment projection reconstructed from the EDI-210 header; the object being priced by the rate engine.",
+      "visibility": "indirect",
+      "lifecycle": "Created implicitly by `receive_freight_bill`; linked 1:1 to FreightBill; read via `get_freight_bill`; consumed by `audit_freight_bill` and `search_rates`.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "PK, `shp_` prefix. Assigned at intake."
+        },
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "FK back to FreightBill."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK to ClientShipper."
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK to Carrier."
+        },
+        {
+          "name": "pro_number",
+          "type": "string",
+          "description": "Carrier PRO/booking number."
+        },
+        {
+          "name": "bill_type",
+          "type": "string",
+          "description": "prepaid|collect|third_party."
+        },
+        {
+          "name": "bill_date",
+          "type": "string",
+          "description": "ISO-8601 bill date."
+        },
+        {
+          "name": "ship_datetime",
+          "type": "string",
+          "description": "ISO-8601 shipment datetime; used for effective-contract lookup."
+        },
+        {
+          "name": "origin_zip",
+          "type": "string",
+          "description": "Origin zip code."
+        },
+        {
+          "name": "destination_zip",
+          "type": "string",
+          "description": "Destination zip code."
+        },
+        {
+          "name": "stops",
+          "type": "integer",
+          "description": "Number of stops, default 1."
+        },
+        {
+          "name": "pieces",
+          "type": "integer",
+          "description": "Piece count."
+        },
+        {
+          "name": "handling_unit",
+          "type": "string",
+          "description": "Handling unit type, e.g. PALLET."
+        },
+        {
+          "name": "gross_weight_lbs",
+          "type": "integer",
+          "description": "Gross weight in pounds."
+        },
+        {
+          "name": "freight_class",
+          "type": "float",
+          "description": "NMFC class number."
+        },
+        {
+          "name": "declared_value",
+          "type": "float",
+          "description": "Declared shipment value; compared against liability_limit_usd in audit."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation time."
+        }
+      ]
+    },
+    {
+      "name": "FreightBill",
+      "role": "The central state machine — the carrier's invoice under audit, moving received → audited → approved → paid with in_dispute/rejected branches.",
+      "visibility": "direct",
+      "lifecycle": "Created by `receive_freight_bill`; read/list via `get_freight_bill`/`list_freight_bills`; advanced by `audit_freight_bill` (→ in_dispute|audited|rejected) and `approve_freight_bill` (→ approved); paid via `record_carrier_payment`; re-opened for payment after its overcharge claim is credited/closed and re-approved.",
+      "fields": [
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "PK, `fb_` prefix. Assigned at intake."
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK to Carrier."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK to ClientShipper."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "FK to Shipment."
+        },
+        {
+          "name": "pro_number",
+          "type": "string",
+          "description": "Carrier PRO number; (carrier_id, pro_number) unique within duplicate window."
+        },
+        {
+          "name": "invoice_number",
+          "type": "string",
+          "description": "Carrier invoice number."
+        },
+        {
+          "name": "edi_210_control",
+          "type": "string",
+          "description": "EDI interchange control number, e.g. 02680412."
+        },
+        {
+          "name": "bill_date",
+          "type": "string",
+          "description": "ISO-8601 bill date."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Derived = bill_date + net_days. Recalculated on read vs DeskProfile.today."
+        },
+        {
+          "name": "freight_charges",
+          "type": "float",
+          "description": "Billed linehaul, USD."
+        },
+        {
+          "name": "fuel_surcharge",
+          "type": "float",
+          "description": "Billed FSC, USD."
+        },
+        {
+          "name": "accessorial_charges",
+          "type": "float",
+          "description": "Billed accessorials, USD."
+        },
+        {
+          "name": "total_billed",
+          "type": "float",
+          "description": "Derived = freight_charges + fuel_surcharge + accessorial_charges."
+        },
+        {
+          "name": "total_audited",
+          "type": "float",
+          "description": "Recomputed vs contract; null until audited."
+        },
+        {
+          "name": "variance",
+          "type": "float",
+          "description": "Derived = total_billed - total_audited; null until audited."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received|audited|in_dispute|approved|paid|rejected."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "null or approved|rejected|rate_difference|duplicate|unrecognized_accessorial|no_contract|weight_difference|class_difference."
+        },
+        {
+          "name": "audit_result_id",
+          "type": "string",
+          "description": "FK to AuditResult; null until audited."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when approved; null until approved."
+        },
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "FK to CarrierSettlement; null until placed in a settlement."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation time."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last-update time."
+        }
+      ]
+    },
+    {
+      "name": "AuditResult",
+      "role": "Per-line audit findings produced by `audit_freight_bill`; the evidence base for overcharge-claim basis.",
+      "visibility": "indirect",
+      "lifecycle": "Created by `audit_freight_bill`; read via `get_freight_bill`; its findings feed `create_overcharge_claim`.",
+      "fields": [
+        {
+          "name": "audit_result_id",
+          "type": "string",
+          "description": "PK, `ar_` prefix. Assigned at audit."
+        },
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "FK to FreightBill."
+        },
+        {
+          "name": "overall",
+          "type": "string",
+          "description": "pass|hold|reject."
+        },
+        {
+          "name": "findings",
+          "type": "list",
+          "description": "Array of {code, severity, line_ref, billed, audited, difference}."
+        },
+        {
+          "name": "rate_matched",
+          "type": "boolean",
+          "description": "True when rated linehaul/FSC/accessorials equal billed values."
+        },
+        {
+          "name": "duplicate_of",
+          "type": "string",
+          "description": "FB id of the prior bill in the duplicate window, else null."
+        },
+        {
+          "name": "rated_linehaul",
+          "type": "float",
+          "description": "Recomputed linehaul per contract, USD."
+        },
+        {
+          "name": "rated_fsc",
+          "type": "float",
+          "description": "Recomputed FSC per contract, USD."
+        },
+        {
+          "name": "rated_accessorials",
+          "type": "float",
+          "description": "Recomputed accessorials per contract, USD."
+        },
+        {
+          "name": "audited_total",
+          "type": "float",
+          "description": "Sum of rated linehaul + rated FSC + rated accessorials, USD."
+        },
+        {
+          "name": "processed_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp of audit processing."
+        }
+      ]
+    },
+    {
+      "name": "OverchargeClaim",
+      "role": "A dispute submitted back to a carrier for a rate/weight/class/accessorial overcharge found in audit; holds the bill from settlement until resolved.",
+      "visibility": "direct",
+      "lifecycle": "Created as draft by `create_overcharge_claim`; submitted by `submit_overcharge_claim`; carrier response recorded by `record_carrier_adjustment` (→ credited); listed by `list_overcharge_claims`; the claim's resolution un-holds its FreightBill for approval.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "PK, `ocl_` prefix. Assigned at creation."
+        },
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "FK to FreightBill (must be in_dispute)."
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK to Carrier."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK to ClientShipper."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Recovery sought, USD (the variance)."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "rate_difference|weight_difference|class_difference|duplicate_charge|unrecognized_accessorial."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Reference to the AuditResult finding code/line."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft|opened|submitted|adjustment_pending|credited|rejected|closed."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when submitted to carrier."
+        },
+        {
+          "name": "acknowledged_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when carrier acknowledged; null until recorded."
+        },
+        {
+          "name": "carrier_respond_due_at",
+          "type": "string",
+          "description": "Derived = submitted_at + claim_response_days; deadline for carrier response."
+        },
+        {
+          "name": "adjusted_amount",
+          "type": "float",
+          "description": "Credit/recovery amount posted by carrier; null until credited."
+        },
+        {
+          "name": "credit_reference",
+          "type": "string",
+          "description": "Carrier credit memo/reference."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when resolved (credited/rejected); null until terminal."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation time."
+        }
+      ]
+    },
+    {
+      "name": "CarrierSettlement",
+      "role": "A payment batch of approved freight bills paid to one carrier; only approved-bill groups may be funded.",
+      "visibility": "direct",
+      "lifecycle": "Created by `create_settlement_batch`; bills added via `add_freight_bill_to_settlement`; locked by `approve_settlement_batch`; funded/paid by `record_carrier_payment` (sets each bill paid).",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "PK, `stl_` prefix. Assigned at creation."
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK to Carrier."
+        },
+        {
+          "name": "batch_number",
+          "type": "string",
+          "description": "Sequential batch id, e.g. STL-2026-147."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "drafting|approved|funded|paid."
+        },
+        {
+          "name": "bill_count",
+          "type": "integer",
+          "description": "Number of bills in the batch."
+        },
+        {
+          "name": "total_amount",
+          "type": "float",
+          "description": "Sum of line amounts, USD."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when batch approved."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when funded/paid."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "EFT trace number or check reference; set on payment."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation time."
+        }
+      ]
+    },
+    {
+      "name": "SettlementLine",
+      "role": "A line item linking a FreightBill to its CarrierSettlement batch with its paid amount.",
+      "visibility": "internal",
+      "lifecycle": "Created by `create_settlement_batch`/`add_freight_bill_to_settlement`; read as part of settlement view; consumed by `record_carrier_payment`.",
+      "fields": [
+        {
+          "name": "settlement_line_id",
+          "type": "string",
+          "description": "PK, `stll_` prefix. Assigned at creation."
+        },
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "FK to CarrierSettlement."
+        },
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "FK to FreightBill."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Paid amount, USD (the audited total)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open|paid."
+        }
+      ]
+    },
+    {
+      "name": "ShipperStatement",
+      "role": "The periodic invoice/cost-accrual re-billed to the shipper client for approved-and-paid freight, net of overcharge credits.",
+      "visibility": "direct",
+      "lifecycle": "Generated by `generate_shipper_statement`; read via statement list; its calculation consumes paid FreightBills and credited OverchargeClaims for the period.",
+      "fields": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "PK, `stm_` prefix. Assigned at generation."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK to ClientShipper."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "ISO-8601 period start date."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "ISO-8601 period end date."
+        },
+        {
+          "name": "total_freight",
+          "type": "float",
+          "description": "Sum of paid freight linehaul, USD."
+        },
+        {
+          "name": "total_fsc",
+          "type": "float",
+          "description": "Sum of paid fuel surcharge, USD."
+        },
+        {
+          "name": "total_accessorials",
+          "type": "float",
+          "description": "Sum of paid accessorials, USD."
+        },
+        {
+          "name": "total_overcharge_recovery",
+          "type": "float",
+          "description": "Sum of credited overcharge claims in period, USD (credit)."
+        },
+        {
+          "name": "net_due",
+          "type": "float",
+          "description": "Derived = total_freight + total_fsc + total_accessorials - total_overcharge_recovery."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft|issued|paid."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when issued; null until issued."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when paid by client; null until paid."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation time."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated-obligation inventory (never stored) used for compliance monitoring.",
+      "visibility": "direct",
+      "lifecycle": "Computed on demand by `list_deadlines`/`check_compliance` from DeskProfile.today and entity due dates; no write tool.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Derived id, e.g. dl_pay_fb_102483."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "payment|audit|dispute|settlement|statement."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Entity type, e.g. freight_bill, overcharge_claim, settlement."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Entity id the obligation applies to."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human-readable description of the obligation."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "ISO-8601 date the obligation is measured from."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "ISO-8601 datetime the obligation is due."
+        },
+        {
+          "name": "hours_remaining",
+          "type": "integer",
+          "description": "Hours remaining vs DeskProfile.today; negative if overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|due|overdue|met."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Consequence if missed, e.g. late fee/interest."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only audit ledger mirroring every mutation; the evidence trail for compliance.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool; read internally by `check_compliance`; no direct read tool.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "PK, `evt_` prefix. Auto-increment."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "Entity id the event touches."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "created|updated|status_changed|approved|paid|credited|... ."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Tool name that produced the event."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 event timestamp."
+        },
+        {
+          "name": "payload_ref",
+          "type": "string",
+          "description": "Snapshot or diff of the change."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Provides the desk identity, policy windows (net_days, duplicate_lookback, claim_response, batch day, statement day), and the simulated `today`; every dated obligation in the environment is derived against this value.",
+      "behavior": "Returns the DeskProfile singleton including `today` and all `policy_windows`. No side effects. Edge: always succeeds.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bureau_id": "BUR-88210",
+            "bureau_name": "Meridian Freight Payment Bureau",
+            "base_currency": "USD",
+            "policy_windows": {
+              "net_days": 30,
+              "days_before_due": 5,
+              "claim_response_days": 45,
+              "batch_day_of_week": "WED",
+              "statement_day_of_month": 1,
+              "duplicate_lookback_days": 180,
+              "late_interest_rate": 0.015
+            },
+            "today": "2026-04-03"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Provides the seeded reference data (NMFC classes, accessorial codes, FSC methods, statuses, audit result codes, bill types, rate units/terms) needed to interpret freight bills and audit findings.",
+      "behavior": "Returns the requested reference table filtered by `query` with limit. No side effects. Refusal: unknown `table` returns a refused error envelope.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name: nmfc_classes|accessorial_codes|fsc_methods|freight_bill_statuses|audit_result_codes|overcharge_claim_statuses|settlement_statuses|bill_types|rate_modes|rate_units|terms.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text filter, e.g. 'LFT' or 'rate_difference'.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows to return, default 50.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "accessorial_codes",
+            "items": [
+              {
+                "code": "LFT",
+                "description": "Liftgate",
+                "unit": "each"
+              },
+              {
+                "code": "RES",
+                "description": "Residential delivery",
+                "unit": "each"
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_reference_table",
+              "message": "No reference table named 'x'.",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_clients",
+      "goal": "Discovers shipper clients by status/name to obtain `client_id` for contract creation and statement generation.",
+      "behavior": "Returns a paginated list of ClientShipper summaries matching the optional `status` filter and `query` on name; ordered by created_at desc. No side effects.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by active|inactive.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text search on name.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 50, max 200.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "items": [
+              {
+                "client_id": "cli_3302",
+                "name": "Acme Manufacturing",
+                "address": "100 Industrial Way, Louisville KY 40202",
+                "contact": "ap@acme.com",
+                "liability_limit_usd": "100000.00",
+                "status": "active"
+              }
+            ],
+            "next_page": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_client",
+      "goal": "Reads full ClientShipper detail (including liability_limit_usd) needed before contract setup or audit interpretation.",
+      "behavior": "Returns the ClientShipper by `client_id`. Refusal: unknown id returns error envelope.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "PK from list_clients.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_id": "cli_3302",
+            "name": "Acme Manufacturing",
+            "address": "100 Industrial Way, Louisville KY 40202",
+            "contact": "ap@acme.com",
+            "liability_limit_usd": "100000.00",
+            "status": "active",
+            "created_at": "2026-01-10T08:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "client_not_found",
+              "message": "No client cli_x.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_client",
+      "goal": "Onboards a new shipper client so it can receive rate contracts and statements.",
+      "behavior": "Creates a ClientShipper with generated `client_id` and status active; appends a DeskEvent. Refusal: missing required field or non-positive liability_limit_usd.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal shipper name.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Billing address.",
+          "default": null
+        },
+        {
+          "name": "contact",
+          "type": "string",
+          "description": "Contact email/person.",
+          "default": null
+        },
+        {
+          "name": "liability_limit_usd",
+          "type": "float",
+          "description": "Per-shipment liability cap, default 100000.00.",
+          "default": 100000.0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_id": "cli_3302",
+            "name": "Acme Manufacturing",
+            "address": "100 Industrial Way, Louisville KY 40202",
+            "contact": "ap@acme.com",
+            "liability_limit_usd": "100000.00",
+            "status": "active",
+            "created_at": "2026-04-03T09:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "name is required.",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_carriers",
+      "goal": "Discovers carriers by mode/status to obtain `carrier_id` for freight-bill intake and settlement.",
+      "behavior": "Returns a paginated list of Carrier summaries matching `mode` (LTL|TL) and `status` filters; ordered by name. No side effects.",
+      "parameters": [
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "Filter by LTL|TL.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by active|inactive.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 50, max 200.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "items": [
+              {
+                "carrier_id": "car_7651",
+                "name": "Heartland Freight Lines",
+                "mc_number": "MC-44180",
+                "scac_code": "HFLT",
+                "edi_partner_id": "EDIP-991",
+                "payment_method": "EFT",
+                "remit_to": "acct_88712",
+                "status": "active"
+              }
+            ],
+            "next_page": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_carrier",
+      "goal": "Reads full Carrier detail (payment method, remit_to) needed to confirm payment routing before settling.",
+      "behavior": "Returns the Carrier by `carrier_id`. Refusal: unknown id returns error envelope.",
+      "parameters": [
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "PK from list_carriers.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "carrier_id": "car_7651",
+            "name": "Heartland Freight Lines",
+            "mc_number": "MC-44180",
+            "scac_code": "HFLT",
+            "edi_partner_id": "EDIP-991",
+            "payment_method": "EFT",
+            "remit_to": "acct_88712",
+            "status": "active",
+            "created_at": "2026-01-15T09:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "carrier_not_found",
+              "message": "No carrier car_x.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_rate_contracts",
+      "goal": "Finds rate contracts by client/carrier/status so the operator can inspect or add pricing entries.",
+      "behavior": "Returns a paginated list of RateContract summaries filtered by client_id, carrier_id, and status; ordered by effective_date desc. No side effects.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Filter by client.",
+          "default": null
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "Filter by carrier.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by active|inactive.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 50, max 200.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "items": [
+              {
+                "contract_id": "rc_5581",
+                "client_id": "cli_3302",
+                "carrier_id": "car_7651",
+                "name": "Acme-HFL 2026 LTL",
+                "mode": "LTL",
+                "effective_date": "2026-01-01",
+                "expires_date": "2026-12-31",
+                "fsc_method": "indexed",
+                "fsc_base_rate": "4.00",
+                "fsc_percent": "0.00",
+                "bill_types_allowed": [
+                  "prepaid",
+                  "collect",
+                  "third_party"
+                ],
+                "status": "active"
+              }
+            ],
+            "next_page": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_rate_contract",
+      "goal": "Reads a full RateContract with its RateEntry rows, needed to review pricing or confirm rate rules before audit.",
+      "behavior": "Returns the RateContract and all its RateEntry rows. Refusal: unknown contract_id.",
+      "parameters": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "PK from list_rate_contracts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contract_id": "rc_5581",
+            "client_id": "cli_3302",
+            "carrier_id": "car_7651",
+            "name": "Acme-HFL 2026 LTL",
+            "mode": "LTL",
+            "effective_date": "2026-01-01",
+            "expires_date": "2026-12-31",
+            "fsc_method": "indexed",
+            "fsc_base_rate": "4.00",
+            "fsc_percent": "0.00",
+            "bill_types_allowed": [
+              "prepaid",
+              "collect",
+              "third_party"
+            ],
+            "status": "active",
+            "rate_entries": [
+              {
+                "rate_entry_id": "re_9901",
+                "contract_id": "rc_5581",
+                "origin_zone": "410",
+                "dest_zone": "752",
+                "freight_class": 70,
+                "min_weight_lbs": 0,
+                "max_weight_lbs": 4999,
+                "rate": "12.50",
+                "rate_unit": "cwt",
+                "min_charge": "100.00",
+                "accessorials_included": []
+              },
+              {
+                "rate_entry_id": "re_9902",
+                "origin_zone": "410",
+                "dest_zone": "752",
+                "freight_class": 70,
+                "min_weight_lbs": 5000,
+                "max_weight_lbs": 19999,
+                "rate": "10.75",
+                "rate_unit": "cwt",
+                "min_charge": "150.00",
+                "accessorials_included": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "contract_not_found",
+              "message": "No contract rc_x.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_rate_contract",
+      "goal": "Onboards a negotiated rate sheet between a client and a carrier so freight bills can be audited against it.",
+      "behavior": "Creates a RateContract with status active; requires existing client_id and carrier_id and a valid date range (effective_date < expires_date). Appends DeskEvent. Refusal: unknown client/carrier, invalid dates, or invalid fsc_method.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK from list_clients.",
+          "default": null
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK from list_carriers.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Contract display name.",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "LTL|TL|both.",
+          "default": "LTL"
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO-8601 start date.",
+          "default": null
+        },
+        {
+          "name": "expires_date",
+          "type": "string",
+          "description": "ISO-8601 end date.",
+          "default": null
+        },
+        {
+          "name": "fsc_method",
+          "type": "string",
+          "description": "indexed|flat_percent|contract_table.",
+          "default": "indexed"
+        },
+        {
+          "name": "fsc_base_rate",
+          "type": "float",
+          "description": "Fuel price index base per gallon, default 4.00.",
+          "default": 4.0
+        },
+        {
+          "name": "fsc_percent",
+          "type": "float",
+          "description": "Percent of linehaul for flat_percent method, default 0.",
+          "default": 0.0
+        },
+        {
+          "name": "bill_types_allowed",
+          "type": "list",
+          "description": "Array of prepaid|collect|third_party.",
+          "default": [
+            "prepaid",
+            "collect",
+            "third_party"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contract_id": "rc_5581",
+            "client_id": "cli_3302",
+            "carrier_id": "car_7651",
+            "name": "Acme-HFL 2026 LTL",
+            "mode": "LTL",
+            "effective_date": "2026-01-01",
+            "expires_date": "2026-12-31",
+            "fsc_method": "indexed",
+            "fsc_base_rate": "4.00",
+            "fsc_percent": "0.00",
+            "bill_types_allowed": [
+              "prepaid",
+              "collect",
+              "third_party"
+            ],
+            "status": "active",
+            "rate_entries": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "client_id not found.",
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_rate_entry",
+      "goal": "Adds a pricing row to a contract so `search_rates`/`audit_freight_bill` can find a rate for a lane×weight×class.",
+      "behavior": "Adds a RateEntry to the contract; requires existing contract_id and non-overlapping weight-break for the same origin/dest/class. Appends DeskEvent. Refusal: unknown contract, overlapping weight break, or invalid rate_unit.",
+      "parameters": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "FK from list_rate_contracts.",
+          "default": null
+        },
+        {
+          "name": "origin_zone",
+          "type": "string",
+          "description": "3-digit origin zip prefix or zone group.",
+          "default": null
+        },
+        {
+          "name": "dest_zone",
+          "type": "string",
+          "description": "3-digit destination zip prefix or zone group.",
+          "default": null
+        },
+        {
+          "name": "freight_class",
+          "type": "float",
+          "description": "NMFC class number.",
+          "default": null
+        },
+        {
+          "name": "min_weight_lbs",
+          "type": "integer",
+          "description": "Weight-break lower bound, inclusive.",
+          "default": null
+        },
+        {
+          "name": "max_weight_lbs",
+          "type": "integer",
+          "description": "Weight-break upper bound, inclusive.",
+          "default": null
+        },
+        {
+          "name": "rate",
+          "type": "float",
+          "description": "USD rate in `rate_unit`.",
+          "default": null
+        },
+        {
+          "name": "rate_unit",
+          "type": "string",
+          "description": "cwt|per_mile|flat.",
+          "default": "cwt"
+        },
+        {
+          "name": "min_charge",
+          "type": "float",
+          "description": "LTL minimum charge.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_entry_id": "re_9902",
+            "contract_id": "rc_5581",
+            "origin_zone": "410",
+            "dest_zone": "752",
+            "freight_class": 70,
+            "min_weight_lbs": 5000,
+            "max_weight_lbs": 19999,
+            "rate": "10.75",
+            "rate_unit": "cwt",
+            "min_charge": "150.00",
+            "accessorials_included": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "overlapping_rate_entry",
+              "message": "Weight break overlaps existing entry for 410->752 class 70.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_rates",
+      "goal": "Looks up the applicable RateEntry and quoted linehaul/FSC/min-charge for a lane×weight×class at a ship datetime; powers both audit and pre-shipment quote.",
+      "behavior": "Finds the single effective RateContract for (client_id, carrier_id) where effective_date <= ship_datetime < expires_date and the shipment's bill_type is allowed; then locates the RateEntry matching origin/dest zone + freight_class + weight break; computes linehaul (rate × weight / 100 for cwt, rate × miles for per_mile, or flat), FSC per fsc_method, and min-charge floor. Returns the entry and computed amounts, or a no_contract indicator. No side effects. Refusal: unknown client/carrier.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK from list_clients.",
+          "default": null
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK from list_carriers.",
+          "default": null
+        },
+        {
+          "name": "origin_zip",
+          "type": "string",
+          "description": "Full or 3-digit origin zip.",
+          "default": null
+        },
+        {
+          "name": "dest_zip",
+          "type": "string",
+          "description": "Full or 3-digit destination zip.",
+          "default": null
+        },
+        {
+          "name": "freight_class",
+          "type": "float",
+          "description": "NMFC class number.",
+          "default": null
+        },
+        {
+          "name": "weight_lbs",
+          "type": "integer",
+          "description": "Gross weight in pounds.",
+          "default": null
+        },
+        {
+          "name": "ship_datetime",
+          "type": "string",
+          "description": "ISO-8601 ship datetime used for effective-contract lookup.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contract_id": "rc_5581",
+            "rate_entry_id": "re_9902",
+            "origin_zone": "410",
+            "dest_zone": "752",
+            "freight_class": 70,
+            "rate_unit": "cwt",
+            "quoted_rate": "10.75",
+            "min_charge": "150.00",
+            "quoted_linehaul": "860.00",
+            "quoted_fsc": "64.50",
+            "quoted_total": "924.50",
+            "found": true,
+            "no_contract": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "client_not_found",
+              "message": "No client cli_x.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_freight_bill",
+      "goal": "Intakes an EDI-210 freight bill from a carrier, reconstructs a Shipment, and rejects duplicates on (carrier_id, pro_number) within the duplicate window.",
+      "behavior": "Creates a Shipment and a FreightBill (status received, decision null) after validating the carrier/client exist and (carrier_id, pro_number) is not a duplicate within duplicate_lookback_days of the bill_date. Computes total_billed and due_date (bill_date + net_days). Appends DeskEvent. Refusal: duplicate (returned with duplicate_of), unknown carrier/client, invalid bill_type, or non-positive weight.",
+      "parameters": [
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK from list_carriers.",
+          "default": null
+        },
+        {
+          "name": "pro_number",
+          "type": "string",
+          "description": "Carrier PRO number; uniqueness within duplicate window.",
+          "default": null
+        },
+        {
+          "name": "invoice_number",
+          "type": "string",
+          "description": "Carrier invoice number.",
+          "default": null
+        },
+        {
+          "name": "edi_210_control",
+          "type": "string",
+          "description": "EDI interchange control number.",
+          "default": null
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK from list_clients.",
+          "default": null
+        },
+        {
+          "name": "bill_type",
+          "type": "string",
+          "description": "prepaid|collect|third_party.",
+          "default": null
+        },
+        {
+          "name": "bill_date",
+          "type": "string",
+          "description": "ISO-8601 bill date.",
+          "default": null
+        },
+        {
+          "name": "origin_zip",
+          "type": "string",
+          "description": "Origin zip.",
+          "default": null
+        },
+        {
+          "name": "dest_zip",
+          "type": "string",
+          "description": "Destination zip.",
+          "default": null
+        },
+        {
+          "name": "pieces",
+          "type": "integer",
+          "description": "Piece count, positive.",
+          "default": null
+        },
+        {
+          "name": "gross_weight_lbs",
+          "type": "integer",
+          "description": "Gross weight in pounds, positive.",
+          "default": null
+        },
+        {
+          "name": "freight_class",
+          "type": "float",
+          "description": "NMFC class.",
+          "default": null
+        },
+        {
+          "name": "freight_charges",
+          "type": "float",
+          "description": "Billed linehaul, USD.",
+          "default": null
+        },
+        {
+          "name": "fuel_surcharge",
+          "type": "float",
+          "description": "Billed FSC, USD.",
+          "default": null
+        },
+        {
+          "name": "accessorial_charges",
+          "type": "float",
+          "description": "Billed accessorials, USD.",
+          "default": null
+        },
+        {
+          "name": "shipment_reference",
+          "type": "string",
+          "description": "Optional shipper shipment reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "freight_bill_id": "fb_102483",
+            "carrier_id": "car_7651",
+            "client_id": "cli_3302",
+            "pro_number": "PRO-881204",
+            "invoice_number": "INV-22091",
+            "edi_210_control": "02680412",
+            "bill_type": "prepaid",
+            "bill_date": "2026-04-02",
+            "due_date": "2026-05-02",
+            "freight_charges": "1440.50",
+            "fuel_surcharge": "108.25",
+            "accessorial_charges": "120.00",
+            "total_billed": "1668.75",
+            "status": "received",
+            "decision": null,
+            "created_at": "2026-04-03T09:14:22Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_freight_bill",
+              "message": "Freight bill PRO-881204 from car_7651 was already received as fb_102483 within the 180-day duplicate window.",
+              "duplicate_of": "fb_102483",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_freight_bill",
+      "goal": "Reads a full FreightBill with its AuditResult, Decision, and linked Shipment; the primary read for the work queue and audit follow-up.",
+      "behavior": "Returns the FreightBill, its Shipment, its AuditResult (if any), and its SettlementLine (if any). Refusal: unknown freight_bill_id.",
+      "parameters": [
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "PK from list_freight_bills.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "freight_bill_id": "fb_102483",
+            "carrier_id": "car_7651",
+            "client_id": "cli_3302",
+            "pro_number": "PRO-881204",
+            "invoice_number": "INV-22091",
+            "edi_210_control": "02680412",
+            "bill_type": "prepaid",
+            "bill_date": "2026-04-02",
+            "due_date": "2026-05-02",
+            "freight_charges": "1440.50",
+            "fuel_surcharge": "108.25",
+            "accessorial_charges": "120.00",
+            "total_billed": "1668.75",
+            "total_audited": "1539.00",
+            "variance": "129.75",
+            "status": "in_dispute",
+            "decision": "rate_difference",
+            "audit_result": {
+              "audit_result_id": "ar_73210",
+              "overall": "hold",
+              "rate_matched": false,
+              "rated_linehaul": "1320.00",
+              "rated_fsc": "99.00",
+              "rated_accessorials": "120.00",
+              "audited_total": "1539.00",
+              "variance": "129.75",
+              "findings": [
+                {
+                  "code": "RATE_DIFF",
+                  "severity": "error",
+                  "line_ref": "7001*PAC",
+                  "billed": "1440.50",
+                  "audited": "1320.00",
+                  "difference": "120.50"
+                }
+              ],
+              "processed_at": "2026-04-03T09:15:01Z"
+            },
+            "shipment": {
+              "shipment_id": "shp_501",
+              "origin_zip": "40202",
+              "destination_zip": "75201",
+              "gross_weight_lbs": 8000,
+              "freight_class": 70
+            },
+            "settlement_id": null,
+            "created_at": "2026-04-03T09:14:22Z",
+            "updated_at": "2026-04-03T09:15:01Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "freight_bill_not_found",
+              "message": "No freight bill fb_x.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_freight_bills",
+      "goal": "Provides the work queue of freight bills filtered by carrier/status/client/date range; the discovery route for all subsequent operations.",
+      "behavior": "Returns a paginated list of FreightBill summaries (id, carrier, client, pro_number, bill_date, due_date, total_billed, total_audited, status, decision) matching filters; ordered by bill_date desc. No side effects.",
+      "parameters": [
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "Filter by carrier.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by received|audited|in_dispute|approved|paid|rejected.",
+          "default": null
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Filter by client.",
+          "default": null
+        },
+        {
+          "name": "bill_date_after",
+          "type": "string",
+          "description": "ISO-8601 inclusive lower bound.",
+          "default": null
+        },
+        {
+          "name": "bill_date_before",
+          "type": "string",
+          "description": "ISO-8601 inclusive upper bound.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 50, max 200.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 218,
+            "items": [
+              {
+                "freight_bill_id": "fb_102483",
+                "carrier_id": "car_7651",
+                "client_id": "cli_3302",
+                "pro_number": "PRO-881204",
+                "bill_date": "2026-04-02",
+                "due_date": "2026-05-02",
+                "total_billed": "1668.75",
+                "total_audited": "1539.00",
+                "status": "in_dispute",
+                "decision": "rate_difference"
+              }
+            ],
+            "next_page": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "audit_freight_bill",
+      "goal": "The core advance: matches the contract rate, recomputes linehaul/FSC/accessorials, detects duplicate PRO/weight/class discrepancies and unrecognized accessorials, and routes the bill to audited/in_dispute/rejected with an AuditResult.",
+      "behavior": "Preconditions: bill status == received. Runs the audit rules: (1) effective contract lookup for (client_id, carrier_id, ship_datetime); none → decision no_contract, status rejected, overall reject. (2) duplicate check on (carrier_id, pro_number) within duplicate_lookback_days excluding self → decision duplicate, status rejected, overall reject, duplicate_of set. (3) re-rate via search_rates on audited weight/class; if billed linehaul/FSC/accessorials differ from rated (billed > rated) or values exceed rating, record RATE_DIFF/FSC_DIFF/accessorial findings; unrecognized accessorial codes from the bill's accessorial list create UNRECOGNIZED_ACCESSORIAL findings and are excluded from payable; weight/class mismatches vs contract weight-break create WEIGHT_DIFF/CLASS_DIFF; declared_value > liability_limit_usd adds LIABILITY_WARN (info only). Sets total_audited = rated_total, variance = total_billed - total_audited. If any error-severity finding: status in_dispute, decision from dominant finding, and auto-creates an OverchargeClaim (draft). Else: status audited, decision approved. Appends DeskEvent. Refusal: status != received or unknown id. The success result also returns the overcharge_claim_id when routed to dispute.",
+      "parameters": [
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "PK from list_freight_bills (must be status received).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "freight_bill_id": "fb_102483",
+            "status": "in_dispute",
+            "decision": "rate_difference",
+            "audit_result": {
+              "audit_result_id": "ar_73210",
+              "overall": "hold",
+              "rate_matched": false,
+              "rated_linehaul": "1320.00",
+              "rated_fsc": "99.00",
+              "rated_accessorials": "120.00",
+              "audited_total": "1539.00",
+              "variance": "129.75",
+              "findings": [
+                {
+                  "code": "RATE_DIFF",
+                  "severity": "error",
+                  "line_ref": "7001*PAC",
+                  "billed": "1440.50",
+                  "audited": "1320.00",
+                  "difference": "120.50"
+                },
+                {
+                  "code": "FSC_DIFF",
+                  "severity": "warning",
+                  "line_ref": "FSC",
+                  "billed": "108.25",
+                  "audited": "99.00",
+                  "difference": "9.25"
+                },
+                {
+                  "code": "OK",
+                  "severity": "info",
+                  "line_ref": "accessorial LFT",
+                  "billed": "120.00",
+                  "audited": "120.00",
+                  "difference": "0.00"
+                }
+              ],
+              "processed_at": "2026-04-03T09:15:01Z"
+            },
+            "overcharge_claim_id": "ocl_2201"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_freight_bill_status",
+              "message": "Freight bill fb_1 must be in status received to audit; current status audited.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_freight_bill",
+      "goal": "Confirms an audited clean bill (or a disputed bill whose overcharge claim is resolved) for settlement; the gate before batch inclusion.",
+      "behavior": "Preconditions: bill status is audited, or in_dispute with its OverchargeClaim in credited or closed status. Sets status approved, decision approved (or preserves the resolved decision), approved_at = now. Appends DeskEvent. Refusal: status is received (must audit first), rejected, or in_dispute with unresolved claim; or bill already approved/paid.",
+      "parameters": [
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "PK from list_freight_bills.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "freight_bill_id": "fb_102483",
+            "status": "approved",
+            "decision": "approved",
+            "approved_at": "2026-04-03T10:00:00Z",
+            "total_audited": "1539.00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_freight_bill_status",
+              "message": "Cannot approve: bill is in_dispute with active overcharge claim ocl_2201.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_overcharge_claim",
+      "goal": "Opens a draft dispute against a carrier for a rate/weight/class/accessorial overcharge found in audit; the bill is held from settlement.",
+      "behavior": "Preconditions: freight bill status is in_dispute (set by audit_freight_bill). Creates an OverchargeClaim with status draft, amount = the bill's variance (unless overridden lower), and reason matching the decision. Refusal: unknown bill, bill not in_dispute, or an existing draft for that bill.",
+      "parameters": [
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "PK from list_freight_bills.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "rate_difference|weight_difference|class_difference|duplicate_charge|unrecognized_accessorial.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Recovery sought, USD; defaults to the bill variance.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "ocl_2201",
+            "freight_bill_id": "fb_102483",
+            "carrier_id": "car_7651",
+            "client_id": "cli_3302",
+            "amount": "129.75",
+            "reason": "rate_difference",
+            "basis": "RATE_DIFF",
+            "status": "draft",
+            "created_at": "2026-04-03T09:15:01Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_freight_bill_status",
+              "message": "Freight bill fb_102483 is not in_dispute.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_overcharge_claim",
+      "goal": "Sends a draft dispute to the carrier and starts the claim-response window (claim_response_days from submission).",
+      "behavior": "Preconditions: claim status == draft. Sets status submitted, submitted_at = now, carrier_respond_due_at = submitted_at + claim_response_days; requires the underlying FreightBill be in_dispute. Appends DeskEvent. Refusal: wrong status or bill not in_dispute.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "PK from list_overcharge_claims.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "ocl_2201",
+            "freight_bill_id": "fb_102483",
+            "status": "submitted",
+            "submitted_at": "2026-04-03T10:05:00Z",
+            "carrier_respond_due_at": "2026-05-18T10:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_claim_status",
+              "message": "Claim ocl_2201 must be draft to submit; current status submitted.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_carrier_adjustment",
+      "goal": "Records the carrier's acceptance of the overcharge claim, posting the credit to the bill and shipper and resolving the claim.",
+      "behavior": "Preconditions: claim status is submitted or adjustment_pending. Sets status credited, adjusted_amount, credit_reference, resolved_at = now; the underlying FreightBill is now eligible for approve (its in_dispute hold is released). Appends DeskEvent. Refusal: wrong status or unknown claim.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "PK from list_overcharge_claims.",
+          "default": null
+        },
+        {
+          "name": "adjusted_amount",
+          "type": "float",
+          "description": "Credit posted by carrier, USD (may be less than claimed).",
+          "default": null
+        },
+        {
+          "name": "credit_reference",
+          "type": "string",
+          "description": "Carrier credit memo/reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "ocl_2201",
+            "freight_bill_id": "fb_102483",
+            "status": "credited",
+            "adjusted_amount": "129.75",
+            "credit_reference": "CM-88210",
+            "resolved_at": "2026-04-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_claim_status",
+              "message": "Claim ocl_2201 must be submitted or adjustment_pending.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_overcharge_claim",
+      "goal": "Reads a single OverchargeClaim with its response clock and status; the read for dispute follow-up.",
+      "behavior": "Returns the OverchargeClaim by claim_id. Refusal: unknown claim_id.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "PK from list_overcharge_claims.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "ocl_2201",
+            "freight_bill_id": "fb_102483",
+            "carrier_id": "car_7651",
+            "client_id": "cli_3302",
+            "amount": "129.75",
+            "reason": "rate_difference",
+            "basis": "RATE_DIFF",
+            "status": "submitted",
+            "submitted_at": "2026-04-03T10:05:00Z",
+            "acknowledged_at": null,
+            "carrier_respond_due_at": "2026-05-18T10:05:00Z",
+            "adjusted_amount": null,
+            "credit_reference": null,
+            "resolved_at": null,
+            "created_at": "2026-04-03T09:15:01Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "claim_not_found",
+              "message": "No claim ocl_x.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_overcharge_claims",
+      "goal": "Provides the dispute queue filtered by status/carrier/response window so the desk can chase overdue carrier responses.",
+      "behavior": "Returns a paginated list of OverchargeClaim summaries matching status, carrier_id, and optional window (upcoming|overdue) filter; ordered by carrier_respond_due_at asc. No side effects.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by draft|submitted|adjustment_pending|credited|rejected|closed.",
+          "default": null
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "Filter by carrier.",
+          "default": null
+        },
+        {
+          "name": "window",
+          "type": "string",
+          "description": "upcoming|overdue filter on carrier_respond_due_at vs today.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 50, max 200.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "items": [
+              {
+                "claim_id": "ocl_2201",
+                "freight_bill_id": "fb_102483",
+                "carrier_id": "car_7651",
+                "client_id": "cli_3302",
+                "amount": "129.75",
+                "reason": "rate_difference",
+                "status": "submitted",
+                "submitted_at": "2026-04-03T10:05:00Z",
+                "carrier_respond_due_at": "2026-05-18T10:05:00Z"
+              }
+            ],
+            "next_page": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_settlement_batch",
+      "goal": "Groups approved freight bills into a draft payment batch for a single carrier.",
+      "behavior": "Preconditions: every freight_bill_id exists with status approved and belongs to carrier_id. Creates a CarrierSettlement (status drafting) and SettlementLines for each bill; sets each bill's settlement_id. Refusal: unknown carrier, empty list, or any bill not approved or from a different carrier (no partial acceptance; refusal leaves state unchanged).",
+      "parameters": [
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "FK from list_carriers.",
+          "default": null
+        },
+        {
+          "name": "freight_bill_ids",
+          "type": "list",
+          "description": "Array of approved freight_bill_ids from list_freight_bills.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "stl_4042",
+            "carrier_id": "car_7651",
+            "batch_number": "STL-2026-147",
+            "status": "drafting",
+            "bill_count": 2,
+            "total_amount": "2929.50",
+            "lines": [
+              {
+                "settlement_line_id": "stll_1",
+                "freight_bill_id": "fb_102483",
+                "amount": "1539.00",
+                "status": "open"
+              },
+              {
+                "settlement_line_id": "stll_2",
+                "freight_bill_id": "fb_102484",
+                "amount": "1390.50",
+                "status": "open"
+              }
+            ],
+            "created_at": "2026-04-03T11:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "freight_bill_not_approved",
+              "message": "Freight bill fb_102483 is not approved (status in_dispute).",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_freight_bill_to_settlement",
+      "goal": "Attaches an additional approved bill to a draft settlement batch before it is locked.",
+      "behavior": "Preconditions: settlement status == drafting, bill status == approved, bill.carrier_id == settlement.carrier_id, bill not already in another settlement. Adds a SettlementLine and updates bill_count/total_amount and the bill's settlement_id. Refusal: settlement not drafting, bill not approved, carrier mismatch, or bill already settled.",
+      "parameters": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "PK from create_settlement_batch.",
+          "default": null
+        },
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "Approved bill from list_freight_bills.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "stl_4042",
+            "status": "drafting",
+            "bill_count": 3,
+            "total_amount": "4319.50",
+            "added_freight_bill_id": "fb_102485"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "settlement_not_drafting",
+              "message": "Settlement stl_4042 is not in drafting status.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_settlement_batch",
+      "goal": "Locks a draft batch for funding and payment; validates every bill is approved and not in dispute.",
+      "behavior": "Preconditions: settlement status == drafting and every line's FreightBill status == approved. Sets status approved, submitted_at = now. If any bill is not approved or is in dispute, the batch is refused and remains drafting with state unchanged. Appends DeskEvent. Refusal: wrong status or invalid bill states.",
+      "parameters": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "PK from create_settlement_batch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "stl_4042",
+            "status": "approved",
+            "submitted_at": "2026-04-03T11:30:00Z",
+            "bill_count": 3,
+            "total_amount": "4319.50"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "freight_bill_not_approved",
+              "message": "Freight bill fb_102486 in settlement is not approved.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_carrier_payment",
+      "goal": "Funds/pays an approved settlement batch, marking every bill in it as paid; the terminal step of the settlement lifecycle.",
+      "behavior": "Preconditions: settlement status == approved. Sets status paid, paid_at = now, payment_reference; sets each SettlementLine status paid and each FreightBill status paid. Appends DeskEvent per bill and settlement. Refusal: settlement not approved or unknown id; if already paid, no state change.",
+      "parameters": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "PK from create_settlement_batch.",
+          "default": null
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "EFT trace number or check reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "stl_4042",
+            "status": "paid",
+            "paid_at": "2026-04-03T12:00:00Z",
+            "payment_reference": "EFT-44180-01",
+            "bill_count": 3,
+            "total_amount": "4319.50",
+            "paid_bill_ids": [
+              "fb_102483",
+              "fb_102484",
+              "fb_102485"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_settlement_status",
+              "message": "Settlement stl_4042 must be approved to pay; current status drafting.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_shipper_statement",
+      "goal": "Rolls up paid freight bills and overcharge credits for a client-period into an invoice/cost-accrual statement re-billed to the shipper.",
+      "behavior": "Creates a ShipperStatement for the given client and period (period_start/period_end). Aggregates all FreightBills (client_id, status paid, bill_date within period) into total_freight/total_fsc/total_accessorials; aggregates all credited OverchargeClaims (client_id, resolved_at within period) into total_overcharge_recovery; computes net_due = freight + fsc + accessorials - recovery. Status draft. Appends DeskEvent. Refusal: unknown client, invalid period (start > end), or period already has a statement.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "FK from list_clients.",
+          "default": null
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "ISO-8601 period start date, inclusive.",
+          "default": null
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "ISO-8601 period end date, inclusive.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "statement_id": "stm_9001",
+            "client_id": "cli_3302",
+            "period_start": "2026-04-01",
+            "period_end": "2026-04-30",
+            "total_freight": "22000.00",
+            "total_fsc": "1650.00",
+            "total_accessorials": "480.00",
+            "total_overcharge_recovery": "129.75",
+            "net_due": "24000.25",
+            "status": "draft",
+            "issued_at": null,
+            "paid_at": null,
+            "created_at": "2026-05-01T08:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "statement_exists",
+              "message": "Statement for cli_3302 period 2026-04-01 to 2026-04-30 already exists.",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Provides the derived dated-obligation inventory so the desk can see payment, audit, dispute, settlement, and statement deadlines vs today.",
+      "behavior": "Computes deadlines on demand from DeskProfile.today and entity due dates (payments: due_date - days_before_due; disputes: carrier_respond_due_at; etc.), filtered by category/subject_id, horizon_hours, and include_overdue. Returns computed Deadline rows. No side effects.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by payment|audit|dispute|settlement|statement.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by entity id.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Only return deadlines within this many hours of today.",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines, default true.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "items": [
+              {
+                "deadline_id": "dl_pay_fb_102483",
+                "category": "payment",
+                "subject_type": "freight_bill",
+                "subject_id": "fb_102483",
+                "obligation": "Settle bill before due date to avoid late fee",
+                "basis_at": "2026-04-02",
+                "due_at": "2026-05-02T00:00:00Z",
+                "hours_remaining": 696,
+                "status": "pending",
+                "consequence": "Late fee/interest at 1.5%/month"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audits the full gate for a freight bill or settlement: recomputes every clock, cross-checks bill→contract, duplicate status, approval-before-cutoff, claim-response window, and settlement funding.",
+      "behavior": "Accepts either freight_bill_id or settlement_id. Recomputes: due_date vs today, claim carrier_respond_due_at vs today, batch approval vs batch_day_of_week cutoffs, and cross-checks that the bill's contract was effective for ship_datetime, the duplicate status is correct, and any linked settlement is properly funded. Returns a compliance report with per-check pass/fail, deadlines, and consequence flags. No side effects. Refusal: neither id provided, or target not found.",
+      "parameters": [
+        {
+          "name": "freight_bill_id",
+          "type": "string",
+          "description": "Subject bill (mutually exclusive with settlement_id).",
+          "default": null
+        },
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Subject settlement (mutually exclusive with freight_bill_id).",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Look-ahead window for upcoming deadlines.",
+          "default": 72
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject_type": "freight_bill",
+            "subject_id": "fb_102483",
+            "checks": [
+              {
+                "check": "contract_effectiveness",
+                "status": "pass",
+                "detail": "Contract rc_5581 effective 2026-01-01 for ship datetime 2026-04-02"
+              },
+              {
+                "check": "duplicate_status",
+                "status": "pass",
+                "detail": "No prior PRO within 180 days"
+              },
+              {
+                "check": "payment_deadline",
+                "status": "warn",
+                "detail": "Due 2026-05-02, 696h remaining, approval cut-off on 2026-04-22"
+              },
+              {
+                "check": "claim_response_window",
+                "status": "pass",
+                "detail": "Claim ocl_2201 due 2026-05-18"
+              }
+            ],
+            "overall": "warn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "subject_required",
+              "message": "Provide either freight_bill_id or settlement_id.",
+              "status": 400
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

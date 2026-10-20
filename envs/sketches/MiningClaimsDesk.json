@@ -1,0 +1,1449 @@
+{
+  "name": "MiningClaimsDesk",
+  "description": "A mineral-title administration desk for a single locatable (hardrock) mining claim claimant on US federal public lands, reproducing the BLM LR2000 / 43 CFR Part 3830 claim ledger: two-tier recording (county then BLM), annual assessment-year maintenance (fee or small-miner waiver path), assessment work proof-of-labor, transfers to counterparty claimants, relinquishment, and a dated obligation inventory and compliance audit.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "Claimant",
+      "role": "Identity of a party that can own or hold claims on the ledger; the desk's own operating entity is one special claimant, and counterparties are discovered here for transfers.",
+      "visibility": "indirect",
+      "lifecycle": "Created and read via list_claimants and get_claimant; referenced by locate_claim's claimant_id; updated by record_transfer (new holder); the desk operator is designated via get_desk_profile.",
+      "fields": [
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "Desk/party identifier."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Controlling/record owner name."
+        },
+        {
+          "name": "holder_type",
+          "type": "string",
+          "description": "Recorded owner class: individual, partnership, corporation, unincorporated_association."
+        },
+        {
+          "name": "mailing_address",
+          "type": "string",
+          "description": "Mailing address of the claimant."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State of the claimant's address."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Contact phone number."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email address."
+        },
+        {
+          "name": "is_desk_operator",
+          "type": "boolean",
+          "description": "True only for the singleton owning the desk."
+        },
+        {
+          "name": "claims_held_count",
+          "type": "integer",
+          "description": "Derived: count of unpatented claims held in a state; used for small-miner (<=10) eligibility checks."
+        },
+        {
+          "name": "liability_status",
+          "type": "string",
+          "description": "active, abandoned, or relinquished; reflects claimant-level status."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "role": "The root aggregate of the ledger: one unpatented mining claim keyed by BLM serial number, tracking location, recording, maintenance, transfers, and termination.",
+      "visibility": "direct",
+      "lifecycle": "Created by locate_claim; advanced to recorded_county by record_location_county; assigned serial and advanced to active by file_location_with_blm; transferred by record_transfer; terminated to closed by relinquish_claim or automatic abandonment by non-satisfied maintenance; observed by get_claim and list_claims.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Desk key for the claim."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "BLM serial number, format e.g. NMC133123; null until file_location_with_blm."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "lode, placer, mill_site, or tunnel_site."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Mineral claimed (lode/placer) or 'n/a' for mill site."
+        },
+        {
+          "name": "location_name",
+          "type": "string",
+          "description": "Claim name shown on the notice/boundary."
+        },
+        {
+          "name": "location_date",
+          "type": "string",
+          "description": "Priority date = date of location."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State where the claim is located."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "County where located."
+        },
+        {
+          "name": "mining_district",
+          "type": "string",
+          "description": "Mining district name."
+        },
+        {
+          "name": "legal_description",
+          "type": "string",
+          "description": "Metes & bounds / township-range-section description."
+        },
+        {
+          "name": "survey_acres",
+          "type": "float",
+          "description": "Acreage must respect per-type caps: lode <= 20.66, placer <= 20 per locator up to 160, mill_site <= 5."
+        },
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "Current holder."
+        },
+        {
+          "name": "location_notice_filed_county",
+          "type": "boolean",
+          "description": "True once record_location_county succeeds."
+        },
+        {
+          "name": "county_recording_date",
+          "type": "string",
+          "description": "Date set by record_location_county."
+        },
+        {
+          "name": "location_filed_blm",
+          "type": "boolean",
+          "description": "True once file_location_with_blm succeeds."
+        },
+        {
+          "name": "blm_filing_date",
+          "type": "string",
+          "description": "Date set by file_location_with_blm."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "located, recorded_county, recorded_blm, active, or closed; lifecycle advances in order."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Holds title; false on abandonment or relinquishment."
+        },
+        {
+          "name": "assessment_year_current",
+          "type": "integer",
+          "description": "The assessment year the desk is currently servicing."
+        },
+        {
+          "name": "reason_marked_abandoned",
+          "type": "string",
+          "description": "Nullable; e.g. 'unpaid maintenance'."
+        }
+      ]
+    },
+    {
+      "name": "LocationInstrument",
+      "role": "The notice of location or mill-site location notice that starts a claim.",
+      "visibility": "internal",
+      "lifecycle": "Created by locate_claim; its county/BLM status flags are advanced by record_location_county and file_location_with_blm; observed folded into get_claim.",
+      "fields": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Instrument key."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Owning claim."
+        },
+        {
+          "name": "instrument_type",
+          "type": "string",
+          "description": "notice_of_location, location_certificate, or mill_site_location_notice."
+        },
+        {
+          "name": "prepared_date",
+          "type": "string",
+          "description": "Date the instrument was prepared."
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "Signing party."
+        },
+        {
+          "name": "notary",
+          "type": "string",
+          "description": "Notary/witness name."
+        },
+        {
+          "name": "recorded_county",
+          "type": "boolean",
+          "description": "True after record_location_county."
+        },
+        {
+          "name": "recorded_county_date",
+          "type": "string",
+          "description": "Date of county recording."
+        },
+        {
+          "name": "filed_blm",
+          "type": "boolean",
+          "description": "True after file_location_with_blm."
+        },
+        {
+          "name": "filed_blm_date",
+          "type": "string",
+          "description": "Date of BLM filing."
+        }
+      ]
+    },
+    {
+      "name": "TransferRecord",
+      "role": "Proof that ownership of a claim passed to a new claimant; the only legitimate way a claimant changes.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_transfer; observed folded into get_claim.",
+      "fields": [
+        {
+          "name": "transfer_id",
+          "type": "string",
+          "description": "Transfer key."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim transferred."
+        },
+        {
+          "name": "from_claimant_id",
+          "type": "string",
+          "description": "Previous holder."
+        },
+        {
+          "name": "to_claimant_id",
+          "type": "string",
+          "description": "New holder."
+        },
+        {
+          "name": "instrument_type",
+          "type": "string",
+          "description": "deed, quitclaim, certificate_of_location_transfer, or notice_of_intent."
+        },
+        {
+          "name": "date_of_transfer",
+          "type": "string",
+          "description": "Date of transfer."
+        },
+        {
+          "name": "recorded_county",
+          "type": "boolean",
+          "description": "True after county recording step."
+        },
+        {
+          "name": "county_recording_date",
+          "type": "string",
+          "description": "Date of county recording."
+        },
+        {
+          "name": "filed_blm",
+          "type": "boolean",
+          "description": "True after BLM filing step."
+        },
+        {
+          "name": "filed_blm_date",
+          "type": "string",
+          "description": "Date of BLM filing."
+        },
+        {
+          "name": "transfer_fee_paid",
+          "type": "boolean",
+          "description": "True after transfer fee is charged/paid."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Open or completed."
+        }
+      ]
+    },
+    {
+      "name": "MaintenanceObligation",
+      "role": "The per-claim, per-assessment-year duty to hold title: either the maintenance fee or the small-miner waiver path.",
+      "visibility": "direct",
+      "lifecycle": "Created/refreshed by compute_maintenance_obligation; satisfied via pay_annual_maintenance_fee or file_small_miner_waiver + record_assessment_work; its failure to be satisfied by due date drives abandonment; observed folded into get_claim and via list_deadlines.",
+      "fields": [
+        {
+          "name": "obligation_id",
+          "type": "string",
+          "description": "Obligation key."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Owning claim."
+        },
+        {
+          "name": "assessment_year",
+          "type": "integer",
+          "description": "Assessment year this obligation covers."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Sept 1 of the assessment year."
+        },
+        {
+          "name": "holder_claims_in_state",
+          "type": "integer",
+          "description": "Snapshot of claim count in state at obligation creation; determines method."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "maintenance_fee or small_miner_waiver; chosen when obligation is created."
+        },
+        {
+          "name": "fee_due",
+          "type": "float",
+          "description": "fee_per_claim x claim_count for the fee path."
+        },
+        {
+          "name": "fee_paid",
+          "type": "boolean",
+          "description": "True after pay_annual_maintenance_fee."
+        },
+        {
+          "name": "fee_paid_date",
+          "type": "string",
+          "description": "Date of fee payment."
+        },
+        {
+          "name": "receipt_number",
+          "type": "string",
+          "description": "Receipt of payment."
+        },
+        {
+          "name": "waiver_filed",
+          "type": "boolean",
+          "description": "True after file_small_miner_waiver."
+        },
+        {
+          "name": "waiver_filed_date",
+          "type": "string",
+          "description": "Date of waiver filing."
+        },
+        {
+          "name": "assessment_work_value",
+          "type": "float",
+          "description": "Reported work value; must meet $100 per claim minimum."
+        },
+        {
+          "name": "assessment_complete",
+          "type": "boolean",
+          "description": "True when required work value is met."
+        },
+        {
+          "name": "assessment_complete_date",
+          "type": "string",
+          "description": "Date work completed."
+        },
+        {
+          "name": "satisfied",
+          "type": "boolean",
+          "description": "Derived: fee paid, OR waiver + work complete by due date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, satisfied, late, breached, or cured."
+        }
+      ]
+    },
+    {
+      "name": "AssessmentWorkRecord",
+      "role": "Proof-of-labor / assessment work performed on a claim for a given assessment year.",
+      "visibility": "internal",
+      "lifecycle": "Created by record_assessment_work; observed folded into get_claim and used in check_compliance.",
+      "fields": [
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Work record key."
+        },
+        {
+          "name": "obligation_id",
+          "type": "string",
+          "description": "Owning obligation."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Owning claim."
+        },
+        {
+          "name": "assessment_year",
+          "type": "integer",
+          "description": "Year the work is claimed for."
+        },
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "labor, improvements, or monetary_equivalent."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of work."
+        },
+        {
+          "name": "work_value",
+          "type": "float",
+          "description": "Dollar value of work; must fall within assessment year."
+        },
+        {
+          "name": "performed_date",
+          "type": "string",
+          "description": "Date work performed."
+        },
+        {
+          "name": "filed_with_blm",
+          "type": "boolean",
+          "description": "True once filed with BLM."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Date filed with BLM."
+        },
+        {
+          "name": "verified",
+          "type": "boolean",
+          "description": "True when verified."
+        }
+      ]
+    },
+    {
+      "name": "Relinquishment",
+      "role": "The FLPMA notice by which a holder voluntarily gives up a claim.",
+      "visibility": "indirect",
+      "lifecycle": "Created by relinquish_claim; observed folded into get_claim and list_deadlines.",
+      "fields": [
+        {
+          "name": "relinquishment_id",
+          "type": "string",
+          "description": "Relinquishment key."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim relinquished."
+        },
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "Holder relinquishing."
+        },
+        {
+          "name": "noticed_date",
+          "type": "string",
+          "description": "Date noticed."
+        },
+        {
+          "name": "recorded_county",
+          "type": "boolean",
+          "description": "True if recorded at county."
+        },
+        {
+          "name": "filed_blm",
+          "type": "boolean",
+          "description": "True if filed with BLM."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Date filed with BLM."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Derived: filed_date + 90 days."
+        },
+        {
+          "name": "next_fee_still_due",
+          "type": "boolean",
+          "description": "True if relinquishment won't be effective by Sept 1."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Controlled vocabularies and statutory constants every mutation validates against.",
+      "visibility": "internal",
+      "lifecycle": "Read via get_reference_data; used for validation and fee/work constants.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name (claim_types, commodities, states, counties, work_types, fee_schedule, acreage_limits, statuses, deadline_rules)."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Code/value in the table."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description."
+        },
+        {
+          "name": "attributes",
+          "type": "dict",
+          "description": "JSON attributes, e.g. acreage cap, fee amount, serial prefix."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "description": "True for terminal values."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "A derived (never stored) dated-obligation inventory row turning every statutory clock into an inspectable, prioritized item.",
+      "visibility": "indirect",
+      "lifecycle": "Produced by list_deadlines; consumed by check_compliance and the desk operator.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Deadline row key."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category e.g. maintenance_fee, location_filing, transfer_fee, relinquishment."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "Referenced claim (or other entity) id."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Obligation description."
+        },
+        {
+          "name": "regulation",
+          "type": "string",
+          "description": "Regulatory citation."
+        },
+        {
+          "name": "basis_field",
+          "type": "string",
+          "description": "The field that set the clock."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Date that set the clock."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Due date of the obligation."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Days until due; computed against DeskProfile.today."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, due, late, satisfied, or closed."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Consequence if not met."
+        }
+      ]
+    },
+    {
+      "name": "ClaimEvent",
+      "role": "Append-only internal ledger proving each state advance landed (audit).",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool; observed folded into get_claim.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event key."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Owning claim."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Event type from the mutating tool."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp of event."
+        },
+        {
+          "name": "payload_ref",
+          "type": "dict",
+          "description": "Reference to the payload/result of the event."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Provides the singleton desk operator identity, serial-state prefix, policy windows, and the simulated current 'today' for all temporal computations.",
+      "behavior": "Returns the desk operator claimant and DeskProfile with simulated today, default policy windows, and fee/work constants. No state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile": {
+              "claimant_id": "cst_self",
+              "legal_name": "Desk Operator",
+              "is_desk_operator": true,
+              "holder_type": "individual"
+            },
+            "today": "2025-09-01",
+            "state": "NV",
+            "serial_prefix": "NMC",
+            "policy_windows": {
+              "location_blm_filing_days": 90,
+              "new_claim_fee_months": 3,
+              "relinquishment_effective_days": 90
+            },
+            "fee_schedule": {
+              "maintenance_fee": 165,
+              "assessment_work_min": 100,
+              "location_fee": 45,
+              "processing_fee": 55,
+              "transfer_fee": 35
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Provides valid codes for claim types, commodities, states, counties, work types, fee schedule, acreage limits, statuses, and deadline rules.",
+      "behavior": "Returns controlled vocabularies and statutory constants keyed by table name. No state change.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Optional filter: claim_types, commodities, states, counties, work_types, fee_schedule, acreage_limits, statuses, deadline_rules; if null, all tables.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tables": {
+              "claim_types": [
+                {
+                  "code": "lode",
+                  "description": "Lode claim",
+                  "attributes": {
+                    "acreage_cap": 20.66
+                  }
+                }
+              ],
+              "commodities": [
+                {
+                  "code": "gold",
+                  "description": "Gold"
+                }
+              ],
+              "fee_schedule": {
+                "maintenance_fee": 165,
+                "assessment_work_min": 100,
+                "location_fee": 45,
+                "processing_fee": 55,
+                "transfer_fee": 35
+              },
+              "states": [
+                {
+                  "code": "NV",
+                  "description": "Nevada",
+                  "attributes": {
+                    "serial_prefix": "NMC",
+                    "fee_per_claim": 165,
+                    "work_min": 100
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "Discovers claim_id and serial values with per-claim status, claim type, state, active flag, and obligation rollup; supports filtering by status and time-to-due.",
+      "behavior": "Returns a filtered list of claims with status, claim_type, state, active, and obligation count/due flag. Supports filters: status (located/recorded_county/recorded_blm/active/closed), state, active, due_before (date), overdue_only (bool). No state change.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by claim status.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Filter by state.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Filter by active flag.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only claims with an obligation due before this date.",
+          "default": null
+        },
+        {
+          "name": "overdue_only",
+          "type": "boolean",
+          "description": "Only claims with past-due obligations.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claims": [
+              {
+                "claim_id": "clm_0001",
+                "serial_number": "NMC133123",
+                "status": "active",
+                "claim_type": "lode",
+                "state": "NV",
+                "active": true,
+                "obligations": [
+                  {
+                    "assessment_year": 2025,
+                    "due_date": "2025-09-01",
+                    "satisfied": false,
+                    "status": "open"
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "page": 1,
+            "limit": 20
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Reads one claim aggregate with location, transfers, obligations, work, and events folded in.",
+      "behavior": "Returns the full claim aggregate including nested location, transfer_records, obligations, work records, and events. No state change.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim key to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "clm_0001",
+            "serial_number": "NMC133123",
+            "claim_type": "lode",
+            "commodity": "gold",
+            "location_name": "Bullfrog No. 1",
+            "location_date": "2025-04-10",
+            "state": "NV",
+            "county": "Nye",
+            "mining_district": "Bullfrog",
+            "survey_acres": 20.66,
+            "claimant_id": "cst_self",
+            "status": "active",
+            "active": true,
+            "assessment_year_current": 2025,
+            "location": {
+              "recorded_county": true,
+              "county_recording_date": "2025-04-12",
+              "filed_blm": true,
+              "serial_assigned": true,
+              "filed_blm_date": "2025-04-28"
+            },
+            "transfer_records": [],
+            "obligations": [
+              {
+                "obligation_id": "obg_0001",
+                "assessment_year": 2025,
+                "due_date": "2025-09-01",
+                "method": "maintenance_fee",
+                "fee_due": 165.0,
+                "fee_paid": false,
+                "waiver_filed": false,
+                "assessment_complete": false,
+                "satisfied": false,
+                "status": "open"
+              }
+            ],
+            "work_records": [],
+            "events": [
+              {
+                "event_id": "evt_0001",
+                "type": "claim_located",
+                "created_at": "2025-04-10T00:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claimants",
+      "goal": "Discovers counterparty holders for transfers, including holder type and desk operator flag.",
+      "behavior": "Returns a list of claimants with holder_type, is_desk_operator, claims_held_count, and liability_status. Supports filters: holder_type, is_desk_operator, limit. No state change.",
+      "parameters": [
+        {
+          "name": "holder_type",
+          "type": "string",
+          "description": "Filter by holder type.",
+          "default": null
+        },
+        {
+          "name": "is_desk_operator",
+          "type": "boolean",
+          "description": "Filter by desk operator flag.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claimants": [
+              {
+                "claimant_id": "cst_self",
+                "legal_name": "Desk Operator",
+                "holder_type": "individual",
+                "is_desk_operator": true,
+                "claims_held_count": 1,
+                "liability_status": "active"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claimant",
+      "goal": "Reads one claimant with their held claims, used for transfer counterparty diligence.",
+      "behavior": "Returns a claimant aggregate including claims_held_count and list of held claim ids. No state change.",
+      "parameters": [
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "Claimant key to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claimant_id": "cst_self",
+            "legal_name": "Desk Operator",
+            "holder_type": "individual",
+            "is_desk_operator": true,
+            "claims_held_count": 1,
+            "liability_status": "active",
+            "held_claims": [
+              {
+                "claim_id": "clm_0001",
+                "serial_number": "NMC133123",
+                "state": "NV",
+                "status": "active"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "locate_claim",
+      "goal": "Creates the location notice and puts a new claim in 'located' state, starting the location lifecycle.",
+      "behavior": "Validates claim_type, commodity (n/a for mill_site), state, county, mining_district, legal_description, survey_acres against acreage caps, and claimant_id exists. Creates Claim in status 'located' with location_notice_filed_county=false, location_filed_blm=false, serial_number=null, assessment_year_current = year of location_date. Returns the created claim.",
+      "parameters": [
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "lode, placer, mill_site, or tunnel_site.",
+          "default": null
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Mineral claimed; 'n/a' for mill_site.",
+          "default": null
+        },
+        {
+          "name": "location_name",
+          "type": "string",
+          "description": "Claim name.",
+          "default": null
+        },
+        {
+          "name": "location_date",
+          "type": "string",
+          "description": "Priority date / location date.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State code.",
+          "default": null
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "County name.",
+          "default": null
+        },
+        {
+          "name": "mining_district",
+          "type": "string",
+          "description": "Mining district.",
+          "default": null
+        },
+        {
+          "name": "legal_description",
+          "type": "string",
+          "description": "Metes & bounds description.",
+          "default": null
+        },
+        {
+          "name": "survey_acres",
+          "type": "float",
+          "description": "Acreage; must respect caps.",
+          "default": null
+        },
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "Holder; must exist.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "clm_0001",
+            "serial_number": null,
+            "claim_type": "lode",
+            "commodity": "gold",
+            "location_name": "Bullfrog No. 1",
+            "location_date": "2025-04-10",
+            "state": "NV",
+            "county": "Nye",
+            "mining_district": "Bullfrog",
+            "survey_acres": 20.66,
+            "claimant_id": "cst_self",
+            "status": "located",
+            "active": false,
+            "assessment_year_current": 2025,
+            "location_notice_filed_county": false,
+            "county_recording_date": null,
+            "location_filed_blm": false,
+            "blm_filing_date": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "survey_acres exceeds cap for claim_type lode: 20.66"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_location_county",
+      "goal": "Records the location notice with the county recorder, a precondition for BLM filing.",
+      "behavior": "Precondition: claim exists and status is 'located'. Sets location_notice_filed_county=true, county_recording_date=today, advances status to 'recorded_county'. Returns the updated claim.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to record.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "clm_0001",
+            "status": "recorded_county",
+            "location_notice_filed_county": true,
+            "county_recording_date": "2025-04-12"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "claim not in 'located' state"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_location_with_blm",
+      "goal": "Files the location certificate with BLM, assigns the serial number, and advances the claim to 'active'.",
+      "behavior": "Precondition: claim is 'recorded_county' and within 90 days of county_recording_date per DeskProfile.today. Sets location_filed_blm=true, blm_filing_date=today, serial_number assigned, status='active', active=true. Charges location_fee + processing_fee from fee_schedule. If over the 90-day window, the claim is marked abandoned (status='closed', active=false, reason_marked_abandoned='not filed with BLM within 90 days'), and the tool returns the claim with the closed status.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to file.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "clm_0001",
+            "serial_number": "NMC133123",
+            "status": "active",
+            "active": true,
+            "location_filed_blm": true,
+            "blm_filing_date": "2025-04-28",
+            "fees_charged": {
+              "location_fee": 45,
+              "processing_fee": 55
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "claim not in 'recorded_county' state"
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_maintenance_obligation",
+      "goal": "Creates or refreshes the per-claim obligation for an assessment year, choosing fee vs waiver path based on claim count in state.",
+      "behavior": "For an active claim, computes holder_claims_in_state snapshot; if ≤10, method=small_miner_waiver with assessment_work_min=$100 per claim; else method=maintenance_fee with fee_due=$165 per claim. Creates a MaintenanceObligation for the given assessment_year with due_date=Sept 1 of that year. If an obligation for that claim/year already exists, refreshes it. Returns the obligation with method, fee_due, due_date, and required work amount.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to compute obligation for.",
+          "default": null
+        },
+        {
+          "name": "assessment_year",
+          "type": "integer",
+          "description": "Assessment year (e.g. 2025).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "obligation_id": "obg_0001",
+            "claim_id": "clm_0001",
+            "assessment_year": 2025,
+            "due_date": "2025-09-01",
+            "method": "maintenance_fee",
+            "fee_due": 165.0,
+            "work_required": 0.0,
+            "status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "claim is not active"
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_annual_maintenance_fee",
+      "goal": "Pays the maintenance fee for an obligation, satisfying it for the assessment year.",
+      "behavior": "Precondition: an open obligation exists for the claim and assessment_year, and its method is 'maintenance_fee'. Sets fee_paid=true, fee_paid_date=today, receipt_number generated, satisfied=true, status='satisfied' (or 'cured' if previously late). Returns the updated obligation.",
+      "parameters": [
+        {
+          "name": "obligation_id",
+          "type": "string",
+          "description": "Obligation to pay.",
+          "default": null
+        },
+        {
+          "name": "payment_amount",
+          "type": "float",
+          "description": "Amount paid; must equal fee_due.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "obligation_id": "obg_0001",
+            "fee_paid": true,
+            "fee_paid_date": "2025-08-15",
+            "receipt_number": "RCP-2025-0001",
+            "satisfied": true,
+            "status": "satisfied"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "obligation method is small_miner_waiver; cannot pay fee"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_small_miner_waiver",
+      "goal": "Elects the small-miner assessment-work path for an obligation, recording the minimum work requirement.",
+      "behavior": "Precondition: an open obligation exists, its method is 'small_miner_waiver' (i.e. holder had ≤10 claims in state at snapshot). Sets waiver_filed=true, waiver_filed_date=today, records assessment_work_min as required. Returns the updated obligation with required work amount.",
+      "parameters": [
+        {
+          "name": "obligation_id",
+          "type": "string",
+          "description": "Obligation to file waiver for.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "obligation_id": "obg_0001",
+            "waiver_filed": true,
+            "waiver_filed_date": "2025-08-01",
+            "method": "small_miner_waiver",
+            "work_required": 100.0,
+            "status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "obligation method is maintenance_fee; waiver not applicable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_assessment_work",
+      "goal": "Records proof-of-labor meeting the minimum value within the assessment year; on completion, satisfies the obligation.",
+      "behavior": "Precondition: obligation exists with method='small_miner_waiver' and waiver_filed=true. Validates work_type, description, work_value ≥ required minimum, performed_date within assessment year (Sept 1 to Aug 31). Creates AssessmentWorkRecord; adds work_value to obligations assessment_work_value. If total meets or exceeds required minimum, sets assessment_complete=true, assessment_complete_date=today, satisfied=true, status='satisfied'. Returns the work record and updated obligation.",
+      "parameters": [
+        {
+          "name": "obligation_id",
+          "type": "string",
+          "description": "Obligation to record work against.",
+          "default": null
+        },
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "labor, improvements, or monetary_equivalent.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of work.",
+          "default": null
+        },
+        {
+          "name": "work_value",
+          "type": "float",
+          "description": "Dollar value of work.",
+          "default": null
+        },
+        {
+          "name": "performed_date",
+          "type": "string",
+          "description": "Date work performed; must be within assessment year.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "wrk_0001",
+            "obligation_id": "obg_0001",
+            "work_type": "labor",
+            "work_value": 100.0,
+            "performed_date": "2025-07-01",
+            "verified": true,
+            "obligation": {
+              "assessment_work_value": 100.0,
+              "assessment_complete": true,
+              "satisfied": true,
+              "status": "satisfied"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "waiver not filed for this obligation"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_transfer",
+      "goal": "Records a deed/quitclaim with county and files with BLM, moving ownership to a new claimant and charging the transfer fee.",
+      "behavior": "Precondition: claim is active; from_claimant_id matches current holder; to_claimant_id exists; instrument_type is valid. Records county recording (recorded_county=true, county_recording_date=today), files with BLM (filed_blm=true, filed_blm_date=today), charges transfer_fee from fee_schedule. Updates claim.claimant_id to to_claimant_id. Returns the created TransferRecord. The new holder's claims_held_count increments; the old holder's decrements.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to transfer.",
+          "default": null
+        },
+        {
+          "name": "from_claimant_id",
+          "type": "string",
+          "description": "Current holder; must match claim.claimant_id.",
+          "default": null
+        },
+        {
+          "name": "to_claimant_id",
+          "type": "string",
+          "description": "New holder; must exist.",
+          "default": null
+        },
+        {
+          "name": "instrument_type",
+          "type": "string",
+          "description": "deed, quitclaim, certificate_of_location_transfer, or notice_of_intent.",
+          "default": null
+        },
+        {
+          "name": "date_of_transfer",
+          "type": "string",
+          "description": "Date of transfer.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transfer_id": "trn_0001",
+            "claim_id": "clm_0001",
+            "from_claimant_id": "cst_self",
+            "to_claimant_id": "cst_other",
+            "instrument_type": "deed",
+            "date_of_transfer": "2025-06-01",
+            "recorded_county": true,
+            "county_recording_date": "2025-06-05",
+            "filed_blm": true,
+            "filed_blm_date": "2025-06-05",
+            "transfer_fee_paid": true,
+            "status": "completed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "from_claimant_id does not match current holder"
+          }
+        }
+      ]
+    },
+    {
+      "name": "relinquish_claim",
+      "goal": "Files an FLPMA relinquishment, computing effective date and whether next year's fee is still due.",
+      "behavior": "Precondition: claim is active. Sets noticed_date=today, recorded_county=true, filed_blm=true, filed_date=today. Computes effective_date = filed_date + 90 days. If effective_date is after the next Sept 1, sets next_fee_still_due=true. Sets claim.status='closed', claim.active=false. Returns the Relinquishment record and updated claim.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to relinquish.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "relinquishment_id": "rel_0001",
+            "claim_id": "clm_0001",
+            "claimant_id": "cst_self",
+            "noticed_date": "2025-06-01",
+            "recorded_county": true,
+            "filed_blm": true,
+            "filed_date": "2025-06-01",
+            "effective_date": "2025-08-30",
+            "next_fee_still_due": false,
+            "claim": {
+              "claim_id": "clm_0001",
+              "status": "closed",
+              "active": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "claim is not active"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Produces the dated obligation inventory over all statutory clocks, prioritized and computed against today.",
+      "behavior": "Derives on demand against DeskProfile.today: location-filing 90-day window from county_recording_date; annual Sept 1 maintenance obligation due dates; new-claim fee within 3 months of location; transfer fee; relinquishment effective dates. Returns rows with category, entity_ref, obligation, regulation, basis_date, due_date, days_remaining, status, consequence. Filters by category and status.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by deadline category.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by deadline status (open, due, late, satisfied, closed).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadline_id": "dl_001",
+                "category": "maintenance_fee",
+                "entity_ref": "clm_0002",
+                "obligation": "Annual maintenance fee $165 (or small-miner waiver + $100 work) due",
+                "regulation": "43 CFR 3834.11 / 3835.4",
+                "basis_date": "2025-09-01",
+                "due_date": "2025-09-01",
+                "days_remaining": 34,
+                "status": "open",
+                "consequence": "Claim deemed abandoned and void on nonpayment"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audits one claim or the whole ledger for missed fees, unrecorded locations, non-filed transfers, abandoned-by-nonpayment, and over-cap claims.",
+      "behavior": "For each claim (or one claim if specified), evaluates: location_filed_blm_within_90_days, new_claim_fee_within_3_months, maintenance_obligation_satisfied_by_due_date, transfer_recorded_county_and_filed_blm, survey_acres within caps, assessment_work_value meets minimum. Returns violations (hard breaches) and warnings (approaching deadlines). Aggregates open_obligations count and verdict: 'compliant', 'warnings', or 'violations'. No state change.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Optional: audit a single claim; if null, audit all.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "clm_0003",
+            "violations": [
+              {
+                "rule": "location_filed_blm_within_90_days",
+                "state": "breached",
+                "detail": "not filed with BLM within 90 days of county recording"
+              }
+            ],
+            "warnings": [
+              {
+                "rule": "new_claim_fee_within_3_months",
+                "detail": "first maintenance fee due 2025-07-10"
+              }
+            ],
+            "open_obligations": 2,
+            "verdict": "violations"
+          }
+        }
+      ]
+    }
+  ]
+}

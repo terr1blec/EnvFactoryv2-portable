@@ -1,0 +1,1724 @@
+{
+  "name": "UCCLienPerfectionDesk",
+  "description": "Operations desk for a single secured lender (First Lending Corp) that perfects and manages its security-interest portfolio on personal property under Revised Article 9 of the UCC: files UCC-1/UCC-3 financing statements, runs UCC-11 priority searches, and governs every dated obligation by the 5-year lapse, 6-month continuation-window, 4-month name-change, and termination-response statutes.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Singleton identity and clock; supplies the simulated current date and all statutory windows consumed by deadline arithmetic.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment initialization; returned by get_desk_profile; read-only thereafter.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Lender identifier."
+        },
+        {
+          "name": "lender_name",
+          "type": "string",
+          "description": "The secured party name, default 'First Lending Corp'."
+        },
+        {
+          "name": "jurisdiction_code",
+          "type": "string",
+          "description": "Filing-office state, default 'DE'."
+        },
+        {
+          "name": "filing_office",
+          "type": "string",
+          "description": "Filing-office display name."
+        },
+        {
+          "name": "fee_schedule",
+          "type": "dict",
+          "description": "Per-filing fees in USD cents (ucc1_filing, ucc3_filing, ucc11_search_uncertified, ucc11_search_certified, image_copy, additional_secured_party_fee)."
+        },
+        {
+          "name": "lapse_period_months",
+          "type": "integer",
+          "description": "Initial effectiveness period, 60 months per UCC § 9-515(a)."
+        },
+        {
+          "name": "continuation_window_months",
+          "type": "integer",
+          "description": "Window before lapse during which a continuation may be filed, 6 months per § 9-515(d)."
+        },
+        {
+          "name": "name_change_grace_months",
+          "type": "integer",
+          "description": "Grace period for filing a name change amendment, 4 months per §§ 9-507(c)/9-508(b)."
+        },
+        {
+          "name": "termination_months",
+          "type": "integer",
+          "description": "Months to file a termination after obligation satisfaction, 1 per § 9-513(c)."
+        },
+        {
+          "name": "termination_demand_days",
+          "type": "integer",
+          "description": "Days to file a termination after a demand, 20 per § 9-513(d)(2)."
+        },
+        {
+          "name": "search_logic_version",
+          "type": "string",
+          "description": "IACA MAR § 5.0 standard search logic version, 'MAR_2020_standard'."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "The simulated current date (ISO-8601); all derived obligations are computed against it."
+        }
+      ]
+    },
+    {
+      "name": "Debtor",
+      "role": "An organization or individual obligor on whose name the office indexes filings; the naming unit for UCC-11 search.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_debtor; read via get_debtor/list_debtors; linked to FinancingStatements by file_initial_financing_statement and file_debtor_amendment; referenced by run_ucc_search.",
+      "fields": [
+        {
+          "name": "debtor_id",
+          "type": "string",
+          "description": "Unique identifier, e.g. 'dbr_88102'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal name of the debtor."
+        },
+        {
+          "name": "org_type",
+          "type": "string",
+          "description": "One of individual, corporation, limited-liability-company, general-partnership, limited-partnership, limited-liability-partnership, business-trust, estate, trust, other."
+        },
+        {
+          "name": "is_registered_organization",
+          "type": "boolean",
+          "description": "Whether the debtor is a registered organization requiring a jurisdiction ID."
+        },
+        {
+          "name": "state_of_org",
+          "type": "string",
+          "description": "State of organization, null for individuals."
+        },
+        {
+          "name": "org_jurisdiction_id",
+          "type": "string",
+          "description": "SOS number or EIN for registered organizations; null for individuals."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Debtor address."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or inactive; filing tools refuse inactive debtors."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "FinancingStatement",
+      "role": "The central aggregate; a filed UCC-1 and the unit of perfection with a state machine active → lapsed|terminated.",
+      "visibility": "direct",
+      "lifecycle": "Created active by file_initial_financing_statement; amended by file_collateral_amendment, file_debtor_amendment, file_debtor_name_amendment, file_assignment; renewed by file_continuation_statement; transitioned to terminated by file_termination_statement or to lapsed by the lapse clock (derived via deadlines/check_compliance).",
+      "fields": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Office-assigned file number, e.g. '2024-0471834'."
+        },
+        {
+          "name": "file_type",
+          "type": "string",
+          "description": "initial or transmitting_utility (the latter never lapses)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, lapsed, or terminated."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Recorded timestamp anchoring lapse arithmetic."
+        },
+        {
+          "name": "lapse_date",
+          "type": "string",
+          "description": "filed_at + 5 years; extended 5 years per each accepted continuation; null for transmitting_utility."
+        },
+        {
+          "name": "continuation_window_open",
+          "type": "string",
+          "description": "lapse_date − 6 months."
+        },
+        {
+          "name": "continuation_window_close",
+          "type": "string",
+          "description": "lapse_date."
+        },
+        {
+          "name": "original_debtor_name",
+          "type": "string",
+          "description": "Debtor name at initial filing."
+        },
+        {
+          "name": "current_debtor_name",
+          "type": "string",
+          "description": "Updated by a name-change amendment."
+        },
+        {
+          "name": "last_name_change_at",
+          "type": "string",
+          "description": "Date of most recent name change, null if none."
+        },
+        {
+          "name": "name_change_checkpoint_at",
+          "type": "string",
+          "description": "last_name_change_at + 4 months; anchors the § 9-508(b) grace."
+        },
+        {
+          "name": "debtors",
+          "type": "list",
+          "description": "Array of debtor references with name and role 'debtor'."
+        },
+        {
+          "name": "additional_debtors",
+          "type": "list",
+          "description": "Additional debtors added via UCC-1 or add_debtor amendment, empty if none."
+        },
+        {
+          "name": "secured_party",
+          "type": "string",
+          "description": "The desk lender at filing."
+        },
+        {
+          "name": "assignee_secured_party",
+          "type": "string",
+          "description": "Assignee who becomes secured party of record after an assignment, null otherwise."
+        },
+        {
+          "name": "collateral_category",
+          "type": "string",
+          "description": "Valid UCC-1 collateral category code."
+        },
+        {
+          "name": "collateral_description",
+          "type": "string",
+          "description": "Collateral description."
+        },
+        {
+          "name": "obligation_satisfied_at",
+          "type": "string",
+          "description": "Date the obligation was satisfied, null if not; starts the 1-month termination clock."
+        },
+        {
+          "name": "termination_demand_at",
+          "type": "string",
+          "description": "Date a termination demand was received, null if none; starts the 20-day clock."
+        },
+        {
+          "name": "termination_due_at",
+          "type": "string",
+          "description": "Derived: earlier of satisfaction+1 month or demand+20 days."
+        },
+        {
+          "name": "authorized_termination",
+          "type": "boolean",
+          "description": "Whether termination is authorized per § 9-509(d)(2), default true for the desk's own filings."
+        },
+        {
+          "name": "terminated_at",
+          "type": "string",
+          "description": "Date the filing was terminated, null if active/lapsed."
+        },
+        {
+          "name": "amendment_ids",
+          "type": "list",
+          "description": "IDs of UccAmendment rows linked to this statement."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "UccAmendment",
+      "role": "One UCC-3 event against a FinancingStatement, recording the type, statutory effectiveness, and effect of each change.",
+      "visibility": "indirect",
+      "lifecycle": "Created by file_initial_financing_statement and all amendment tools; read back via get_financing_statement (nested) and list_amendments.",
+      "fields": [
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Unique amendment identifier, e.g. 'am_6671'."
+        },
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Parent financing statement file number."
+        },
+        {
+          "name": "amendment_type",
+          "type": "string",
+          "description": "continuation, termination, add_collateral, delete_collateral, add_debtor, delete_debtor, name_change, or assignment."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Recorded timestamp."
+        },
+        {
+          "name": "effective",
+          "type": "boolean",
+          "description": "Whether the amendment is within its statutory window; always true for accepted amendments."
+        },
+        {
+          "name": "effect",
+          "type": "string",
+          "description": "Description of what changed."
+        },
+        {
+          "name": "fee_paid",
+          "type": "boolean",
+          "description": "Whether the filing fee was paid."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "SearchRecord",
+      "role": "A UCC-11 search executed against the office index; the due-diligence/priority primitive.",
+      "visibility": "direct",
+      "lifecycle": "Created by run_ucc_search; read via get_search_result and list_searches.",
+      "fields": [
+        {
+          "name": "search_id",
+          "type": "string",
+          "description": "Unique search identifier, e.g. 'SR-4410'."
+        },
+        {
+          "name": "search_logic",
+          "type": "string",
+          "description": "MAR_2020_standard."
+        },
+        {
+          "name": "debtor_name_query",
+          "type": "string",
+          "description": "The debtor name as queried."
+        },
+        {
+          "name": "normalized_query",
+          "type": "string",
+          "description": "The name after IACA MAR § 5.0 normalization (uppercase, stripped articles, suffixes, punctuation, spaces)."
+        },
+        {
+          "name": "search_type",
+          "type": "string",
+          "description": "uncertified or certified."
+        },
+        {
+          "name": "searched_at",
+          "type": "string",
+          "description": "Timestamp of the search."
+        },
+        {
+          "name": "result_count",
+          "type": "integer",
+          "description": "Number of disclosed financing statements."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "completed or no_matches."
+        },
+        {
+          "name": "certification_fee_paid",
+          "type": "boolean",
+          "description": "True for certified searches, false otherwise."
+        }
+      ]
+    },
+    {
+      "name": "SearchLine",
+      "role": "One disclosed financing statement in a UCC-11 report.",
+      "visibility": "indirect",
+      "lifecycle": "Created by run_ucc_search; read back via get_search_result.",
+      "fields": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Unique line identifier."
+        },
+        {
+          "name": "search_id",
+          "type": "string",
+          "description": "Parent search identifier."
+        },
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Disclosed filing's file number."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "active, lapsed, or terminated."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Filing date."
+        },
+        {
+          "name": "lapse_date",
+          "type": "string",
+          "description": "Lapse date of the disclosed filing."
+        },
+        {
+          "name": "secured_party",
+          "type": "string",
+          "description": "Secured party of record."
+        },
+        {
+          "name": "collateral_category",
+          "type": "string",
+          "description": "Collateral category code."
+        },
+        {
+          "name": "matching_name",
+          "type": "string",
+          "description": "Normalized indexed debtor name that matched the query."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived, never-stored obligation computed on demand against DeskProfile.today and surfaced to drive the operations queue.",
+      "visibility": "direct",
+      "lifecycle": "Computed on demand by list_deadlines and list_financing_statements; consumed by check_compliance; not persisted.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Synthetic identifier for the deadline instance."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "lapse, continuation_window_opens, continuation_window_closes, name_change_checkpoint, or termination_due."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "financing_statement."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "File number of the subject filing."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "The date from which the deadline was derived."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "The due date of the obligation."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Days from today to due_at, negative if past."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, due_now, overdue, or window_closed."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Statutory consequence of missing the deadline."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Controlled vocabularies and rule constants that ship with the environment so every workflow completes self-contained.",
+      "visibility": "internal",
+      "lifecycle": "Seeded at initialization; read-only via get_reference_data before any write.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "collateral_categories, org_types, amendment_types, filing_statuses, search_logic, fee_schedule, deadline_kinds, compliance_consequences."
+        },
+        {
+          "name": "rows",
+          "type": "list",
+          "description": "Rows of the reference table."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Provides the simulated current date ('today') and all statutory windows/fee schedules needed to compute derived obligations; consumed by every deadline arithmetic tool.",
+      "behavior": "Returns the DeskProfile including today, all windows, fee schedule, and search-logic version. Never errors.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "dl_001",
+            "lender_name": "First Lending Corp",
+            "jurisdiction_code": "DE",
+            "filing_office": "Delaware Secretary of State, UCC Division",
+            "fee_schedule": {
+              "ucc1_filing": 4000,
+              "ucc3_filing": 4000,
+              "ucc11_search_uncertified": 1500,
+              "ucc11_search_certified": 3000,
+              "image_copy": 500,
+              "additional_secured_party_fee": 1200
+            },
+            "lapse_period_months": 60,
+            "continuation_window_months": 6,
+            "name_change_grace_months": 4,
+            "termination_months": 1,
+            "termination_demand_days": 20,
+            "search_logic_version": "MAR_2020_standard",
+            "today": "2025-02-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discovers valid enum values (collateral categories, org types, amendment types, search logic, fee schedule) before any write or search.",
+      "behavior": "Returns rows from the named reference table, optionally filtered by query and limited. Refuses with UNKNOWN_TABLE if the table is not seeded.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name, e.g. collateral_categories, org_types, search_logic.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional filter text.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows to return.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "collateral_categories",
+            "rows": [
+              {
+                "code": "equipment",
+                "label": "Equipment"
+              },
+              {
+                "code": "inventory",
+                "label": "Inventory"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_TABLE",
+              "message": "Unknown reference table.",
+              "subject_id": "bad_table",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_debtors",
+      "goal": "Discovers debtor_id values for use in filing tools.",
+      "behavior": "Returns a paginated list of Debtors, filterable by name substring, org type, and status. Never errors.",
+      "parameters": [
+        {
+          "name": "name_contains",
+          "type": "string",
+          "description": "Substring filter on debtor name.",
+          "default": null
+        },
+        {
+          "name": "org_type",
+          "type": "string",
+          "description": "Filter by organization type.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by active or inactive.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows to return.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "debtor_id": "dbr_88102",
+                "name": "Acme Manufacturing LLC",
+                "org_type": "limited-liability-company",
+                "is_registered_organization": true,
+                "state_of_org": "DE",
+                "org_jurisdiction_id": "EIN-45-8871204",
+                "address": "100 Industrial Way",
+                "status": "active",
+                "created_at": "2024-01-10T00:00:00Z"
+              }
+            ],
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_debtor",
+      "goal": "Reads one full Debtor record by debtor_id.",
+      "behavior": "Returns the full Debtor. Refuses with NOT_FOUND if the debtor does not exist.",
+      "parameters": [
+        {
+          "name": "debtor_id",
+          "type": "string",
+          "description": "Identifier of the debtor to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "debtor_id": "dbr_88102",
+            "name": "Acme Manufacturing LLC",
+            "org_type": "limited-liability-company",
+            "is_registered_organization": true,
+            "state_of_org": "DE",
+            "org_jurisdiction_id": "EIN-45-8871204",
+            "address": "100 Industrial Way",
+            "status": "active",
+            "created_at": "2024-01-10T00:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Debtor not found.",
+              "subject_id": "dbr_missing",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_debtor",
+      "goal": "Onboards a borrower/obligor, producing a debtor_id referenced by filing tools.",
+      "behavior": "Creates a Debtor record in active status. Requires org_jurisdiction_id when the org type is a registered organization; otherwise refuses with VALIDATION_ERROR.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal name of the debtor.",
+          "default": null
+        },
+        {
+          "name": "org_type",
+          "type": "string",
+          "description": "Valid org type from reference data.",
+          "default": null
+        },
+        {
+          "name": "state_of_org",
+          "type": "string",
+          "description": "State of organization, null for individuals.",
+          "default": null
+        },
+        {
+          "name": "org_jurisdiction_id",
+          "type": "string",
+          "description": "SOS number or EIN; required for registered organizations.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Debtor address.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "debtor_id": "dbr_88102",
+            "name": "Acme Manufacturing LLC",
+            "org_type": "limited-liability-company",
+            "is_registered_organization": true,
+            "state_of_org": "DE",
+            "org_jurisdiction_id": "EIN-45-8871204",
+            "address": "100 Industrial Way",
+            "status": "active",
+            "created_at": "2025-02-01T00:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Registered organization requires an org_jurisdiction_id.",
+              "subject_id": null,
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_financing_statements",
+      "goal": "Provides the operations work queue filtered by status, debtor, collateral category, lapse horizon, or continuation-window-open state.",
+      "behavior": "Returns a paginated list of FinancingStatements with a computed next_deadline, filterable by status, debtor, collateral category, lapse_before, or continuation_window_open. Refuses on invalid dates.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, lapsed, or terminated.",
+          "default": null
+        },
+        {
+          "name": "debtor_id",
+          "type": "string",
+          "description": "Filter by linked debtor.",
+          "default": null
+        },
+        {
+          "name": "collateral_category",
+          "type": "string",
+          "description": "Filter by collateral category code.",
+          "default": null
+        },
+        {
+          "name": "lapse_before",
+          "type": "string",
+          "description": "Only records with lapse_date before this date.",
+          "default": null
+        },
+        {
+          "name": "continuation_window_open",
+          "type": "boolean",
+          "description": "Only active records whose continuation window has opened.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows to return.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "file_number": "2024-0471834",
+                "status": "active",
+                "collateral_category": "equipment",
+                "debtor": "Acme Manufacturing LLC",
+                "lapse_date": "2029-11-18",
+                "next_deadline": {
+                  "kind": "continuation_window_opens",
+                  "due_at": "2029-05-18",
+                  "days_remaining": 17
+                }
+              }
+            ],
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid date format.",
+              "subject_id": null,
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_financing_statement",
+      "goal": "Reads one full FinancingStatement with nested amendments and computed deadlines.",
+      "behavior": "Returns the full FinancingStatement including nested amendments and computed deadline fields. Refuses with NOT_FOUND if the file number does not exist.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Identifier of the financing statement to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "file_type": "initial",
+            "status": "active",
+            "filed_at": "2024-11-18T14:02:17Z",
+            "lapse_date": "2029-11-18",
+            "continuation_window": {
+              "opens": "2029-05-18",
+              "closes": "2029-11-18"
+            },
+            "debtors": [
+              {
+                "debtor_id": "dbr_88102",
+                "name": "Acme Manufacturing LLC",
+                "role": "debtor"
+              }
+            ],
+            "inline_deadlines": {
+              "lapse": {
+                "kind": "lapse",
+                "due_at": "2029-11-18",
+                "days_remaining": 1750,
+                "status": "open"
+              },
+              "continuation_window_opens": {
+                "kind": "continuation_window_opens",
+                "due_at": "2029-05-18",
+                "days_remaining": 1557,
+                "status": "open"
+              },
+              "continuation_window_closes": {
+                "kind": "continuation_window_closes",
+                "due_at": "2029-11-18",
+                "days_remaining": 1750,
+                "status": "open"
+              }
+            },
+            "amendments": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Financing statement not found.",
+              "subject_id": "2024-9999999",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_initial_financing_statement",
+      "goal": "Perfects a new security interest by filing a UCC-1, producing an active FinancingStatement with a lapse date and continuation window.",
+      "behavior": "Validates the collateral category and fee; assigns a new file_number; records filed_at = today's timestamp; computes lapse_date = filed_at + 5 years; sets status active; indexes under the debtor's normalized name; posts a UccAmendment of type initial; returns the active record with acknowledgment. Refuses with VALIDATION_ERROR (bad category, empty collateral), FEE_REQUIRED (fee not authorized), or DEBTOR_INACTIVE (debtor status is inactive).",
+      "parameters": [
+        {
+          "name": "debtor_id",
+          "type": "string",
+          "description": "Primary debtor identifier.",
+          "default": null
+        },
+        {
+          "name": "additional_debtor_ids",
+          "type": "list",
+          "description": "Optional additional debtor identifiers.",
+          "default": null
+        },
+        {
+          "name": "secured_party_name",
+          "type": "string",
+          "description": "Secured party name, defaults to desk lender.",
+          "default": "First Lending Corp"
+        },
+        {
+          "name": "collateral_category",
+          "type": "string",
+          "description": "Valid UCC-1 collateral category code.",
+          "default": null
+        },
+        {
+          "name": "collateral_description",
+          "type": "string",
+          "description": "Collateral description.",
+          "default": null
+        },
+        {
+          "name": "file_type",
+          "type": "string",
+          "description": "initial or transmitting_utility.",
+          "default": "initial"
+        },
+        {
+          "name": "fee_authorized",
+          "type": "boolean",
+          "description": "Whether to authorize the filing fee.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "file_type": "initial",
+            "status": "active",
+            "filed_at": "2025-02-01T09:00:00Z",
+            "lapse_date": "2030-02-01",
+            "continuation_window": {
+              "opens": "2029-08-01",
+              "closes": "2030-02-01"
+            },
+            "debtor": {
+              "debtor_id": "dbr_88102",
+              "name": "Acme Manufacturing LLC",
+              "org_type": "limited-liability-company",
+              "is_registered_organization": true,
+              "state_of_org": "DE",
+              "org_jurisdiction_id": "EIN-45-8871204"
+            },
+            "secured_party": "First Lending Corp",
+            "collateral": {
+              "category": "equipment",
+              "description": "All equipment as defined in UCC §9-102(a)(33), wherever located."
+            },
+            "acknowledgment": {
+              "fee_amount_cents": 4000,
+              "fee_paid": true,
+              "indexed_under": "ACME MANUFACTURING"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Unknown collateral category.",
+              "subject_id": null,
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_collateral_amendment",
+      "goal": "Extends or reduces the collateral covered by an active financing statement via a UCC-3 collateral amendment.",
+      "behavior": "On active statements only, records a UccAmendment of type add_collateral or delete_collateral and appends/reduces the collateral field-set. Refuses with UCC_LAPSED_RECORD if not active, or VALIDATION_ERROR on invalid inputs.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "add_collateral or delete_collateral.",
+          "default": null
+        },
+        {
+          "name": "collateral_category",
+          "type": "string",
+          "description": "Valid collateral category code.",
+          "default": null
+        },
+        {
+          "name": "collateral_description",
+          "type": "string",
+          "description": "Collateral description.",
+          "default": null
+        },
+        {
+          "name": "fee_authorized",
+          "type": "boolean",
+          "description": "Whether to authorize the filing fee.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "status": "active",
+            "collateral": {
+              "category": "inventory",
+              "description": "All inventory of the debtor."
+            },
+            "amendment": {
+              "amendment_id": "am_6672",
+              "file_number": "2024-0471834",
+              "amendment_type": "add_collateral",
+              "filed_at": "2025-03-01T10:00:00Z",
+              "effective": true,
+              "effect": "Added collateral category inventory.",
+              "fee_paid": true,
+              "created_at": "2025-03-01T10:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UCC_LAPSED_RECORD",
+              "message": "Amendment refused: statement not active (UCC § 9-516).",
+              "subject_id": "2024-0471834",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_debtor_amendment",
+      "goal": "Adds or removes a debtor on an active financing statement via a UCC-3 debtor amendment.",
+      "behavior": "On active statements only, indexes the added debtor under the office naming logic or removes an existing debtor; records a UccAmendment. Refuses with UCC_LAPSED_RECORD if not active, DEBTOR_NOT_ON_RECORD if deleting an absent debtor, or DEBTOR_INACTIVE if adding an inactive debtor.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "add_debtor or delete_debtor.",
+          "default": null
+        },
+        {
+          "name": "debtor_id",
+          "type": "string",
+          "description": "Debtor identifier to add or delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "status": "active",
+            "debtors": [
+              {
+                "debtor_id": "dbr_88102",
+                "name": "Acme Manufacturing LLC",
+                "role": "debtor"
+              },
+              {
+                "debtor_id": "dbr_99113",
+                "name": "Beta Supply Co",
+                "role": "debtor"
+              }
+            ],
+            "amendment": {
+              "amendment_id": "am_6673",
+              "amendment_type": "add_debtor",
+              "effective": true,
+              "effect": "Added debtor Beta Supply Co.",
+              "fee_paid": true,
+              "filed_at": "2025-03-05T10:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEBTOR_NOT_ON_RECORD",
+              "message": "Debtor not on record for this statement.",
+              "subject_id": "2024-0471834",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_debtor_name_amendment",
+      "goal": "Changes the debtor's name on an active financing statement, invoking the 4-month § 9-508(b) grace period.",
+      "behavior": "On active statements only, updates current_debtor_name, sets last_name_change_at = today, name_change_checkpoint_at = +4 months, and records a name_change amendment. Returns the updated statement and a warning that perfection is only preserved for collateral acquired before the checkpoint unless a new filing names the new name. Refuses with UCC_LAPSED_RECORD if not active.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        },
+        {
+          "name": "new_debtor_name",
+          "type": "string",
+          "description": "New legal name of the debtor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "status": "active",
+            "current_debtor_name": "Acme Manufacturing LLC (formerly xyz)",
+            "original_debtor_name": "Acme Manufacturing",
+            "last_name_change_at": "2025-03-10",
+            "name_change_checkpoint_at": "2025-07-10",
+            "warning": "Perfection only preserved for collateral acquired before 2025-07-10 unless a new filing names the new debtor name (UCC § 9-508(b)).",
+            "amendment": {
+              "amendment_id": "am_6674",
+              "amendment_type": "name_change",
+              "effective": true,
+              "effect": "Changed debtor name from Acme Manufacturing to Acme Manufacturing LLC (formerly xyz).",
+              "fee_paid": true,
+              "filed_at": "2025-03-10T10:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UCC_LAPSED_RECORD",
+              "message": "Amendment refused: statement not active (UCC § 9-516).",
+              "subject_id": "2024-0471834",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_continuation_statement",
+      "goal": "Renews perfection for another 5 years via a UCC-3 continuation; the core § 9-515(d) window rule.",
+      "behavior": "Allowed only when today >= continuation_window_open and today <= continuation_window_close. On success extends lapse_date by 5 years, recomputes the next window, stays active, and records a continuation amendment with effective:true. If the statement is already lapsed, refuses with UCC_LAPSED_RECORD instructing to re-file a new initial. If outside the window, refuses with UCC_AMENDMENT_WINDOW with allowed_from/allowed_to/attempted_on details.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "amendment_id": "am_6671",
+            "file_number": "2024-0471834",
+            "amendment_type": "continuation",
+            "filed_at": "2029-06-02T09:30:00Z",
+            "effective": true,
+            "status": "active",
+            "lapse_date": "2034-06-02",
+            "continuation_window": {
+              "opens": "2033-12-02",
+              "closes": "2034-06-02"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UCC_AMENDMENT_WINDOW",
+              "message": "Continuation statement not within the 6-month period before lapse (UCC § 9-515(d)).",
+              "subject_id": "2024-0471834",
+              "details": {
+                "allowed_from": "2029-05-18",
+                "allowed_to": "2029-11-18",
+                "attempted_on": "2029-12-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_obligation_satisfied",
+      "goal": "Starts the § 9-513(c) 1-month termination clock when the obligation is satisfied.",
+      "behavior": "Sets obligation_satisfied_at = satisfied_at; computes termination_due_at = satisfied_at + 1 month unless a demand has already imposed an earlier date (earlier governs). Refuses with NOT_FOUND or ALREADY_TERMINATED.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        },
+        {
+          "name": "satisfied_at",
+          "type": "string",
+          "description": "Date the obligation was satisfied, defaults to today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "status": "active",
+            "obligation_satisfied_at": "2025-02-01",
+            "termination_demand_at": null,
+            "termination_due_at": "2025-03-01",
+            "deadline": {
+              "kind": "termination_due",
+              "due_at": "2025-03-01",
+              "days_remaining": 28,
+              "status": "open"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Financing statement not found.",
+              "subject_id": "2024-9999999",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_termination_demand",
+      "goal": "Records an inbound termination demand and starts the 20-day § 9-513(d)(2) clock.",
+      "behavior": "Sets termination_demand_at = demanded_at; recomputes termination_due_at = demanded_at + 20 days; the earlier of the two clocks governs. Refuses with NOT_FOUND or ALREADY_TERMINATED.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        },
+        {
+          "name": "demanded_at",
+          "type": "string",
+          "description": "Date the demand was received, defaults to today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "status": "active",
+            "obligation_satisfied_at": null,
+            "termination_demand_at": "2025-02-10",
+            "termination_due_at": "2025-03-02",
+            "deadline": {
+              "kind": "termination_due",
+              "due_at": "2025-03-02",
+              "days_remaining": 29,
+              "status": "open"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_TERMINATED",
+              "message": "Statement already terminated.",
+              "subject_id": "2024-0471834",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_termination_statement",
+      "goal": "Releases the lien via a UCC-3 termination, optionally flagging a late filing.",
+      "behavior": "Valid only if authorized_termination (default true for the desk's own filings). Sets status to terminated, terminated_at = today, records a termination amendment. If filed after termination_due_at, records a UCC_TERMINATION_LATE compliance flag and a consequence (liability under § 9-625(f) for consumer goods or actual damages). Refuses with UCC_NOT_AUTHORIZED or ALREADY_TERMINATED.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "satisfied or demand.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "status": "terminated",
+            "terminated_at": "2025-03-02",
+            "contract_termination_reason": "satisfied",
+            "compliant_late_flag": {
+              "code": "UCC_TERMINATION_LATE",
+              "severity": "high",
+              "consequence": "Liability under UCC § 9-625(f): $500 for consumer goods or actual damages."
+            },
+            "amendment": {
+              "amendment_id": "am_6675",
+              "amendment_type": "termination",
+              "effective": true,
+              "effect": "Terminated the financing statement.",
+              "fee_paid": true,
+              "filed_at": "2025-03-02T10:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UCC_NOT_AUTHORIZED",
+              "message": "Termination not authorized.",
+              "subject_id": "2024-0471834",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_assignment",
+      "goal": "Transfers the secured party's interest to an assignee via a UCC-3 assignment; the assignee becomes secured party of record.",
+      "behavior": "On active statements only, sets assignee_secured_party to the assignee; optionally removes the assignor when delete_assignor is true; records an assignment amendment. Refuses with UCC_LAPSED_RECORD if not active.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        },
+        {
+          "name": "assignee_secured_party",
+          "type": "string",
+          "description": "Assignee name that becomes secured party of record.",
+          "default": null
+        },
+        {
+          "name": "delete_assignor",
+          "type": "boolean",
+          "description": "Whether to remove the assignor as secured party.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_number": "2024-0471834",
+            "status": "active",
+            "secured_party": "First Lending Corp",
+            "assignee_secured_party": "Second Funder LLC",
+            "amendment": {
+              "amendment_id": "am_6676",
+              "amendment_type": "assignment",
+              "effective": true,
+              "effect": "Assigned to Second Funder LLC.",
+              "fee_paid": true,
+              "filed_at": "2025-03-15T10:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UCC_LAPSED_RECORD",
+              "message": "Amendment refused: statement not active (UCC § 9-516).",
+              "subject_id": "2024-0471834",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_ucc_search",
+      "goal": "Performs a UCC-11 due-diligence/priority search, disclosing only financing statements whose indexed debtor name matches the normalized query.",
+      "behavior": "Normalizes the debtor name under IACA MAR § 5.0 (uppercase; strip articles THE/A/AN; strip business suffixes; strip punctuation/spaces); returns every FinancingStatement indexed under a debtor name whose normalized value exactly equals the normalized query, as SearchLines. Certified adds a certification fee (30 in the default fee schedule). Refuses with FEE_REQUIRED if fees not authorized, or VALIDATION_ERROR on empty query.",
+      "parameters": [
+        {
+          "name": "debtor_name",
+          "type": "string",
+          "description": "Debtor name to search for.",
+          "default": null
+        },
+        {
+          "name": "search_type",
+          "type": "string",
+          "description": "uncertified or certified.",
+          "default": "uncertified"
+        },
+        {
+          "name": "collateral_category",
+          "type": "string",
+          "description": "Optional filter to narrow disclosure by collateral category.",
+          "default": null
+        },
+        {
+          "name": "fee_authorized",
+          "type": "boolean",
+          "description": "Whether to authorize the search fee.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "search_id": "SR-4410",
+            "search_logic": "MAR_2020_standard",
+            "search_type": "uncertified",
+            "debtor_name_query": "Acme Manufacturing LLC",
+            "normalized_query": "ACMEMANUFACTURING",
+            "searched_at": "2025-02-01T11:12:00Z",
+            "result_count": 1,
+            "certification_fee_paid": false,
+            "data": [
+              {
+                "line_id": "sl_991",
+                "file_number": "2024-0471834",
+                "record_status": "active",
+                "filed_at": "2024-11-18",
+                "lapse_date": "2029-11-18",
+                "secured_party": "First Lending Corp",
+                "collateral_category": "equipment",
+                "matching_name": "ACME MANUFACTURING"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FEE_REQUIRED",
+              "message": "Search fee not authorized.",
+              "subject_id": null,
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_search_result",
+      "goal": "Reads a previously executed UCC-11 report by search_id.",
+      "behavior": "Returns the full SearchRecord with all SearchLines. Refuses with NOT_FOUND if the search_id does not exist.",
+      "parameters": [
+        {
+          "name": "search_id",
+          "type": "string",
+          "description": "Identifier of the search to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "search_id": "SR-4410",
+            "search_logic": "MAR_2020_standard",
+            "search_type": "uncertified",
+            "debtor_name_query": "Acme Manufacturing LLC",
+            "normalized_query": "ACMEMANUFACTURING",
+            "searched_at": "2025-02-01T11:12:00Z",
+            "result_count": 1,
+            "certification_fee_paid": false,
+            "data": [
+              {
+                "line_id": "sl_991",
+                "file_number": "2024-0471834",
+                "record_status": "active",
+                "filed_at": "2024-11-18",
+                "lapse_date": "2029-11-18",
+                "secured_party": "First Lending Corp",
+                "collateral_category": "equipment",
+                "matching_name": "ACME MANUFACTURING"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Search result not found.",
+              "subject_id": "SR-missing",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_searches",
+      "goal": "Provides the search history queue for audit and reference.",
+      "behavior": "Returns a paginated list of SearchRecords, optionally filtered by debtor name or searched-after date. Refuses on invalid dates.",
+      "parameters": [
+        {
+          "name": "debtor_name",
+          "type": "string",
+          "description": "Filter by originally queried debtor name.",
+          "default": null
+        },
+        {
+          "name": "searched_after",
+          "type": "string",
+          "description": "Only searches on or after this date.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows to return.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "search_id": "SR-4410",
+                "debtor_name_query": "Acme Manufacturing LLC",
+                "search_type": "uncertified",
+                "searched_at": "2025-02-01T11:12:00Z",
+                "result_count": 1,
+                "status": "completed"
+              }
+            ],
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid date format.",
+              "subject_id": null,
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_amendments",
+      "goal": "Provides amendment history per financing statement, optionally filtered by amendment type.",
+      "behavior": "Returns a paginated list of UccAmendments for a file number, optionally filtered by type. Refuses with NOT_FOUND if the file number does not exist.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Target financing statement.",
+          "default": null
+        },
+        {
+          "name": "amendment_type",
+          "type": "string",
+          "description": "Filter by amendment type.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows to return.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "amendment_id": "am_6671",
+                "file_number": "2024-0471834",
+                "amendment_type": "continuation",
+                "filed_at": "2029-06-02T09:30:00Z",
+                "effective": true,
+                "effect": "Extended lapse date to 2034-06-02.",
+                "fee_paid": true,
+                "created_at": "2029-06-02T09:30:00Z"
+              }
+            ],
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Financing statement not found.",
+              "subject_id": "2024-9999999",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Provides the derived obligation inventory computed against today, driving the operations queue.",
+      "behavior": "Computes and returns all deadlines against DeskProfile.today, optionally filtered by kind, file_number, and horizon; defaults to include overdue deadlines in the next 365 days. Never errors.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "lapse, continuation_window_opens, continuation_window_closes, name_change_checkpoint, or termination_due.",
+          "default": null
+        },
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Filter by financing statement.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only deadlines within this many days from today.",
+          "default": 365
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Whether to include overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "deadline_id": "dl_1",
+                "kind": "continuation_window_opens",
+                "subject_type": "financing_statement",
+                "subject_id": "2024-0471834",
+                "basis_date": "2029-11-18",
+                "due_at": "2029-05-18",
+                "days_remaining": 17,
+                "status": "open",
+                "consequence": "Continuation not filed before window close lapses the filing."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audits the portfolio for statutory breaches: missed continuation windows, late terminations, and name-change checkpoint risks.",
+      "behavior": "Recomputes every clock against today and flags breaches: (1) continuation window opened but not filed before close -> record lapses; (2) termination due passed without a filing -> UCC_TERMINATION_LATE; (3) name-change checkpoint passed without a name-name filing -> UCC_4MONTH_EXPIRED risk; (4) lapsed records still unpaid/unreleased. Returns findings with code, subject_id, severity, due_at, and consequence.",
+      "parameters": [
+        {
+          "name": "file_number",
+          "type": "string",
+          "description": "Optional filter; whole portfolio if omitted.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Look-ahead horizon for findings.",
+          "default": 365
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "completed",
+            "findings": [
+              {
+                "code": "UCC_4MONTH_EXPIRED",
+                "subject_id": "2024-0471834",
+                "severity": "medium",
+                "due_at": "2025-07-10",
+                "consequence": "Perfection not effective against collateral acquired after this date without new filing."
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

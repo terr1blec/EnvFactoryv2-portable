@@ -1,0 +1,3332 @@
+{
+  "name": "AcmeMarketplaceDesk",
+  "description": "A self-contained Stripe Connect marketplace-payments platform for one operator (Acme Marketplace). It accepts card payments for onboarded sellers (ConnectedAccounts), splits funds via application fees and Transfers, settles seller balances via Payouts, reverses errors via Refunds and TransferReversals, and adjudicates Radar Reviews.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "PlatformProfile",
+      "role": "Singleton configuration for the platform operator, providing fee rules, transfer schedule, and reference data that drive all financial calculations and deadlines.",
+      "visibility": "internal",
+      "lifecycle": "Supplied directly via get_platform_profile and read by all other tools. Fields are static; no tools mutate it.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Platform account identifier, e.g. acct_1HqZ4NUzLKit00wl."
+        },
+        {
+          "name": "platform_name",
+          "type": "string",
+          "description": "Operator name; shown in payout/charge descriptors."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Platform country code."
+        },
+        {
+          "name": "default_currency",
+          "type": "string",
+          "description": "Default settlement currency code."
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Default statement descriptor for charges."
+        },
+        {
+          "name": "publisher_account",
+          "type": "string",
+          "description": "Connected account for publishing; used for on_behalf_of processing."
+        },
+        {
+          "name": "variable_fee_bps",
+          "type": "integer",
+          "description": "Variable fee rate in basis points; default 400 (4%)."
+        },
+        {
+          "name": "fixed_fee_cents",
+          "type": "integer",
+          "description": "Fixed fee amount in minor units; default 30."
+        },
+        {
+          "name": "transfer_schedule",
+          "type": "dict",
+          "description": "Automatic payout schedule {interval, delay_days} from platform settings."
+        },
+        {
+          "name": "radar_rules",
+          "type": "list",
+          "description": "Active Radar rules for fraud review; on match opens a Review."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Current environment date, ISO format; drives all deadline calculations."
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "list",
+          "description": "Holiday dates that may shift settlement availability."
+        }
+      ]
+    },
+    {
+      "name": "ConnectedAccount",
+      "role": "Represents a marketplace seller whose charges/payouts are gated by capabilities and compliance requirements.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_connected_account; requirements listed in requirements.currently_due are cleared by finalize_account_onboarding (simulate_outcome); capabilities flip active/inactive based on requirements; fields update via update_connected_account and read via get_connected_account/list_connected_accounts. On deadline expiry account status may degrade.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Account id, e.g. acct_...; unique."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'account'."
+        },
+        {
+          "name": "business_profile",
+          "type": "dict",
+          "description": "mcc, name, product_description, url, support_email, support_phone; required for capability activation."
+        },
+        {
+          "name": "business_type",
+          "type": "string",
+          "description": "individual|company|non_profit|government_entity."
+        },
+        {
+          "name": "capabilities",
+          "type": "dict",
+          "description": "card_payments|transfers → active|inactive|pending."
+        },
+        {
+          "name": "charges_enabled",
+          "type": "boolean",
+          "description": "true only when card_payments capability is active and requirements met."
+        },
+        {
+          "name": "payouts_enabled",
+          "type": "boolean",
+          "description": "true only when transfers capability is active and requirements met."
+        },
+        {
+          "name": "details_submitted",
+          "type": "boolean",
+          "description": "Set true after finalize_account_onboarding with clear outcome."
+        },
+        {
+          "name": "requirements",
+          "type": "dict",
+          "description": "currently_due, past_due, eventually_due, pending_verification, current_deadline, disabled_reason, errors[]; governs capability activation."
+        },
+        {
+          "name": "external_accounts",
+          "type": "dict",
+          "description": "List of linked bank accounts (ba_) for payout destination."
+        },
+        {
+          "name": "individual",
+          "type": "dict",
+          "description": "Owner/controller details incl. first_name, last_name, dob, ssn_last_4, phone, email, address, verification."
+        },
+        {
+          "name": "company",
+          "type": "dict",
+          "description": "Legal entity details for company business_type."
+        },
+        {
+          "name": "tos_acceptance",
+          "type": "dict",
+          "description": "Timestamp/IP/user_agent of terms acceptance; part of requirements."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of account creation."
+        },
+        {
+          "name": "default_currency",
+          "type": "string",
+          "description": "Account settlement currency."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Seller contact email."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client-supplied key/value metadata."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "express|standard|custom."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Jurisdiction of registration."
+        }
+      ]
+    },
+    {
+      "name": "AccountLink",
+      "role": "Expiring session URL for onboarding/reauthentication; its completion is simulated via finalize_account_onboarding.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_account_link; expires ~24h after creation (deadline account_link_expiry); consumed by finalize_account_onboarding simulate_outcome.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Link id."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'account_link'."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        },
+        {
+          "name": "expires_at",
+          "type": "integer",
+          "description": "Unix timestamp when link expires; ~24h after created."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Opaque setup URL."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "account_onboarding|account_reauthentication|account_collection."
+        },
+        {
+          "name": "collect",
+          "type": "string",
+          "description": "currently_due|eventually_due|none."
+        }
+      ]
+    },
+    {
+      "name": "Person",
+      "role": "Individual owner/controller/representative on a ConnectedAccount; part of compliance verification.",
+      "visibility": "indirect",
+      "lifecycle": "Implicitly referenced via account.individual and embedded in create/update_connected_account; surfaced in verification flows.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Person id."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'person'."
+        },
+        {
+          "name": "account",
+          "type": "string",
+          "description": "Parent ConnectedAccount id."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name."
+        },
+        {
+          "name": "dob",
+          "type": "dict",
+          "description": "{day, month, year}."
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Postal address."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone."
+        },
+        {
+          "name": "relationship",
+          "type": "dict",
+          "description": "owner|director|executive|representative flags, title, percent_ownership."
+        },
+        {
+          "name": "verification",
+          "type": "dict",
+          "description": "Document status and due_by deadline."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        }
+      ]
+    },
+    {
+      "name": "PaymentIntent",
+      "role": "The primary payment record; captures customer intent to pay a seller, including platform fee and transfer data.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_payment_intent (requires_payment_method); confirmed via confirm_payment_intent → requires_action/processing/requires_capture/succeeded/canceled; captured via capture_payment_intent when manual; canceled via cancel_payment_intent. Uncaptured PIs auto-cancel 7 days after confirmation. Refunds create Refund records.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "PaymentIntent id, e.g. pi_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'payment_intent'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Charge amount in minor units."
+        },
+        {
+          "name": "amount_capturable",
+          "type": "integer",
+          "description": "Remaining capturable amount for manual capture; 0 when captured/automatic."
+        },
+        {
+          "name": "amount_received",
+          "type": "integer",
+          "description": "Amount captured/received; equals amount when succeeded."
+        },
+        {
+          "name": "application",
+          "type": "string",
+          "description": "Platform application id."
+        },
+        {
+          "name": "application_fee_amount",
+          "type": "integer",
+          "description": "Platform fee in minor units; calculated as round(amount × variable_fee_bps/10000) + fixed_fee_cents."
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "automatic|manual."
+        },
+        {
+          "name": "confirmation_method",
+          "type": "string",
+          "description": "automatic|manual."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Charge currency."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer id (cus_)."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Payment description."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata."
+        },
+        {
+          "name": "on_behalf_of",
+          "type": "string",
+          "description": "ConnectedAccount id on whose behalf the charge is created."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Card PaymentMethod id (pm_)."
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Email for receipt."
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Text on card statement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "requires_payment_method|requires_confirmation|requires_action|processing|requires_capture|canceled|succeeded."
+        },
+        {
+          "name": "transfer_data",
+          "type": "dict",
+          "description": "{destination — ConnectedAccount id, amount — seller cut in minor units}."
+        },
+        {
+          "name": "charges",
+          "type": "dict",
+          "description": "List envelope of Charge objects tied to this PI."
+        },
+        {
+          "name": "client_secret",
+          "type": "string",
+          "description": "Secret for client-side confirmation."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix creation timestamp."
+        },
+        {
+          "name": "livemode",
+          "type": "boolean",
+          "description": "false in test environment."
+        }
+      ]
+    },
+    {
+      "name": "Charge",
+      "role": "The actual card charge created from a PaymentIntent; drives ledger entries, fees, transfers, and reviews.",
+      "visibility": "direct",
+      "lifecycle": "Created implicitly when a PaymentIntent is confirmed on a valid Connect account (destination charge); includes ApplicationFee and Transfer when transfer_data present. Refunded via create_refund; closed Review may mark fraud.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Charge id, e.g. ch_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'charge'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Original charge amount in minor units."
+        },
+        {
+          "name": "amount_captured",
+          "type": "integer",
+          "description": "Captured portion; equals amount when captured fully."
+        },
+        {
+          "name": "amount_refunded",
+          "type": "integer",
+          "description": "Sum of refunds applied."
+        },
+        {
+          "name": "application",
+          "type": "string",
+          "description": "Platform application id."
+        },
+        {
+          "name": "application_fee",
+          "type": "string",
+          "description": "ApplicationFee id (fee_) created for this charge."
+        },
+        {
+          "name": "application_fee_amount",
+          "type": "integer",
+          "description": "Platform fee amount."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "Ledger txn_ id for the charge."
+        },
+        {
+          "name": "captured",
+          "type": "boolean",
+          "description": "Whether captured."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer id (cus_)."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "ConnectedAccount destination id."
+        },
+        {
+          "name": "on_behalf_of",
+          "type": "string",
+          "description": "ConnectedAccount on whose behalf."
+        },
+        {
+          "name": "paid",
+          "type": "boolean",
+          "description": "Whether payment succeeded."
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "Parent PaymentIntent id."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Card PaymentMethod id."
+        },
+        {
+          "name": "receipt_url",
+          "type": "string",
+          "description": "Receipt link."
+        },
+        {
+          "name": "refunded",
+          "type": "boolean",
+          "description": "Whether fully refunded."
+        },
+        {
+          "name": "refunds",
+          "type": "dict",
+          "description": "List envelope of Refund objects."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "succeeded|pending|failed."
+        },
+        {
+          "name": "transfer",
+          "type": "string",
+          "description": "Transfer id created on confirmation (if any)."
+        },
+        {
+          "name": "transfer_group",
+          "type": "string",
+          "description": "Group key for transfers linked to this charge."
+        },
+        {
+          "name": "disputed",
+          "type": "boolean",
+          "description": "Whether a DisputeDesk dispute exists."
+        },
+        {
+          "name": "outcome",
+          "type": "dict",
+          "description": "Card authorization outcome."
+        },
+        {
+          "name": "fraud_details",
+          "type": "dict",
+          "description": "Set to {user_report:'fraud'} when Review closed as fraud."
+        }
+      ]
+    },
+    {
+      "name": "PaymentMethod",
+      "role": "Customer card used to fund charges; card attributes drive decline behavior.",
+      "visibility": "indirect",
+      "lifecycle": "Provided as input to create_payment_intent / confirm_payment_intent; returned inside Charge/PaymentIntent shapes.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "PaymentMethod id, e.g. pm_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'payment_method'."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "'card'."
+        },
+        {
+          "name": "card",
+          "type": "dict",
+          "description": "brand, country, exp_month, exp_year, last4, funding, fingerprint."
+        },
+        {
+          "name": "billing_details",
+          "type": "dict",
+          "description": "Billing address/name."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer id (cus_)."
+        }
+      ]
+    },
+    {
+      "name": "Refund",
+      "role": "Record of a charge reversal; triggers TransferReversal and optionally ApplicationFeeRefund.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_refund; status pending→succeeded / canceled / failed (deadline refund_status_pending); a succeeded refund increments Charge.amount_refunded and may trigger TransferReversal and ApplicationFeeRefund.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Refund id, e.g. re_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'refund'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refunded amount in minor units."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "Ledger txn_ id."
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Parent Charge id."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata."
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "Parent PaymentIntent id."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "duplicate|fraudulent|requested_by_customer|expired_uncaptured_charge."
+        },
+        {
+          "name": "receipt_number",
+          "type": "string",
+          "description": "Receipt reference."
+        },
+        {
+          "name": "source_transfer_reversal",
+          "type": "string",
+          "description": "TransferReversal id created by refund cascade."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|requires_action|succeeded|failed|canceled."
+        },
+        {
+          "name": "transfer_reversal",
+          "type": "string",
+          "description": "TransferReversal id."
+        }
+      ]
+    },
+    {
+      "name": "Transfer",
+      "role": "Moves the seller's portion of a charge from platform to seller balance; created on payment confirmation when transfer_data present.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_transfer or implicitly on PaymentIntent confirmation; reversed via create_transfer_reversal or refund cascade; reversals tracked in reversals[] and reversed flag.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Transfer id, e.g. tr_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'transfer'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Transferred amount in minor units."
+        },
+        {
+          "name": "amount_reversed",
+          "type": "integer",
+          "description": "Sum of reversals applied."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "Ledger txn_ id."
+        },
+        {
+          "name": "connected_account",
+          "type": "string",
+          "description": "Destination ConnectedAccount id."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "ConnectedAccount id."
+        },
+        {
+          "name": "destination_payment",
+          "type": "string",
+          "description": "py_ id on seller side."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata."
+        },
+        {
+          "name": "reversals",
+          "type": "dict",
+          "description": "List envelope of TransferReversal objects."
+        },
+        {
+          "name": "reversed",
+          "type": "boolean",
+          "description": "Whether fully reversed."
+        },
+        {
+          "name": "source_transaction",
+          "type": "string",
+          "description": "Source Charge id."
+        },
+        {
+          "name": "transfer_group",
+          "type": "string",
+          "description": "Group key linking to Charge."
+        }
+      ]
+    },
+    {
+      "name": "TransferReversal",
+      "role": "Clawback of a Transfer; auto-created on refund cascade or manually via create_transfer_reversal.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_transfer_reversal or refund cascade; decrements Transfer.amount_reversed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "TransferReversal id, e.g. trr_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'transfer_reversal'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Reversed amount in minor units."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "Ledger txn_ id."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata."
+        },
+        {
+          "name": "transfer",
+          "type": "string",
+          "description": "Parent Transfer id."
+        }
+      ]
+    },
+    {
+      "name": "ApplicationFee",
+      "role": "Platform commission on each destination charge; supports refund back to the seller.",
+      "visibility": "indirect",
+      "lifecycle": "Created when a destination Charge is confirmed; refunded via refund_application_fee or refund cascade with refund_application_fee=true; tracked in amount_refunded and refunds[].",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Fee id, e.g. fee_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'application_fee'."
+        },
+        {
+          "name": "account",
+          "type": "string",
+          "description": "Platform account id."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Fee amount in minor units."
+        },
+        {
+          "name": "amount_refunded",
+          "type": "integer",
+          "description": "Refunded portion."
+        },
+        {
+          "name": "application",
+          "type": "string",
+          "description": "Platform application id."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "Ledger txn_ id."
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Source Charge id."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code."
+        },
+        {
+          "name": "originating_transaction",
+          "type": "string",
+          "description": "Txn id of origin."
+        },
+        {
+          "name": "refunded",
+          "type": "boolean",
+          "description": "Fully refunded flag."
+        },
+        {
+          "name": "refunds",
+          "type": "dict",
+          "description": "List envelope of ApplicationFeeRefund objects."
+        }
+      ]
+    },
+    {
+      "name": "ApplicationFeeRefund",
+      "role": "Record of platform fee refund; returns commission to the connected account balance.",
+      "visibility": "indirect",
+      "lifecycle": "Created via refund_application_fee or refund cascade; increments ApplicationFee.amount_refunded.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Refund id, e.g. fr_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'fee_refund'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refunded amount."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "Ledger txn_ id."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code."
+        },
+        {
+          "name": "fee",
+          "type": "string",
+          "description": "Parent ApplicationFee id."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata."
+        }
+      ]
+    },
+    {
+      "name": "Balance",
+      "role": "Rollup of platform funds by availability and source, reflecting all charges, transfers, fees, refunds, and payouts.",
+      "visibility": "direct",
+      "lifecycle": "Computed via get_balance from BalanceTransaction state; reflects ledger entries.",
+      "fields": [
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'balance'."
+        },
+        {
+          "name": "available",
+          "type": "list",
+          "description": "Available funds by currency/source_types."
+        },
+        {
+          "name": "pending",
+          "type": "list",
+          "description": "Pending (not-yet-available) funds."
+        },
+        {
+          "name": "connect_reserved",
+          "type": "list",
+          "description": "Funds in transit to/from connected accounts."
+        },
+        {
+          "name": "instant_available",
+          "type": "list",
+          "description": "Funds available for instant payouts."
+        }
+      ]
+    },
+    {
+      "name": "BalanceTransaction",
+      "role": "Audit ledger of every money movement; the source of truth for balance, fees, and reports.",
+      "visibility": "direct",
+      "lifecycle": "Created on charge/refund/transfer/reversal/fee/payout events; read via list_balance_transactions; feeds Balance rollup.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Txn id, e.g. txn_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'balance_transaction'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Net amount in minor units (negative for debits)."
+        },
+        {
+          "name": "available_on",
+          "type": "integer",
+          "description": "Unix timestamp when funds become available; derived from created+delay_days."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description."
+        },
+        {
+          "name": "fee",
+          "type": "integer",
+          "description": "Total fee in minor units."
+        },
+        {
+          "name": "fee_details",
+          "type": "list",
+          "description": "Breakdown of fees (application_fee, stripe_fee, etc.)."
+        },
+        {
+          "name": "net",
+          "type": "integer",
+          "description": "Net proceeds after fees."
+        },
+        {
+          "name": "reporting_category",
+          "type": "string",
+          "description": "charge|refund|transfer|transfer_reversal|application_fee|...|stripe_fee|payout|payout_failure|dispute|adjustment|other."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Source object id (ch_, re_, tr_, fee_, po_)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "available|pending."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "charge|refund|transfer|transfer_reversal|application_fee|application_fee_refund|payout|stripe_fee|adjustment|dispute|connected_account_payout."
+        }
+      ]
+    },
+    {
+      "name": "Payout",
+      "role": "Settlement of available platform balance to a bank account; final cash-out step.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_payout or automatically per schedule; status pending→in_transit→paid; cancellable while pending (deadline payout_cancel_window); fails with failure_code on insufficient funds; reversed_by set on cancellation.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Payout id, e.g. po_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'payout'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Payout amount in minor units."
+        },
+        {
+          "name": "arrival_date",
+          "type": "integer",
+          "description": "Unix timestamp when funds arrive; = created + schedule delay."
+        },
+        {
+          "name": "automatic",
+          "type": "boolean",
+          "description": "Whether auto-scheduled or manually created."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "Ledger txn_ id."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Bank account id (ba_)."
+        },
+        {
+          "name": "failure_code",
+          "type": "string",
+          "description": "insufficient_funds or null."
+        },
+        {
+          "name": "failure_message",
+          "type": "string",
+          "description": "Human-readable failure reason."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "standard|instant."
+        },
+        {
+          "name": "original_payout",
+          "type": "string",
+          "description": "Id of reversed payout (if any)."
+        },
+        {
+          "name": "reconciliation_status",
+          "type": "string",
+          "description": "not_applicable|unmatched|matched."
+        },
+        {
+          "name": "reversed_by",
+          "type": "string",
+          "description": "Reversal payout id (if canceled)."
+        },
+        {
+          "name": "source_type",
+          "type": "string",
+          "description": "bank_account|card."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "paid|pending|in_transit|canceled|failed."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "bank_account|card."
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Descriptor on bank statement."
+        }
+      ]
+    },
+    {
+      "name": "Review",
+      "role": "Radar fraud-review record flagging a charge for operator adjudication.",
+      "visibility": "direct",
+      "lifecycle": "Auto-opened when a charge matches a Radar rule; closed via close_review(approved|refunded|fraud); open until closed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Review id, e.g. pv_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "'review'."
+        },
+        {
+          "name": "billing_zip",
+          "type": "string",
+          "description": "Billing postal code."
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Related Charge id."
+        },
+        {
+          "name": "closed_reason",
+          "type": "string",
+          "description": "approved|refunded|fraud|rule or null while open."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp."
+        },
+        {
+          "name": "ip_address",
+          "type": "string",
+          "description": "Buyer IP address."
+        },
+        {
+          "name": "livemode",
+          "type": "boolean",
+          "description": "false in test."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "description": "true until a close outcome is applied."
+        },
+        {
+          "name": "opened_reason",
+          "type": "string",
+          "description": "rule|manual|user_feedback."
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "Related PaymentIntent id."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Trigger reason."
+        },
+        {
+          "name": "session",
+          "type": "string",
+          "description": "Session reference."
+        }
+      ]
+    },
+    {
+      "name": "Deadlines",
+      "role": "Derived dated obligations driving status transitions and compliance checks.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on read via list_deadlines from PlatformProfile.today; status transitions as deadlines pass.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Unique deadline id."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "account_link_expiry|account_requirement_deadline|payment_intent_capture_expiry|payout_cancel_window|refund_status_pending|radar_review_open."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Entity type carrying the deadline (account/link/payment_intent/payout/refund/review)."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Id of the subject record."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Date deadline was set (ISO)."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Due date (ISO)."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Days until due, computed from current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|overdue|expired|resolved."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Action taken when deadline passes."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Enum-like reference data used to validate tool inputs and describe domain states.",
+      "visibility": "internal",
+      "lifecycle": "Static; read via get_reference_data.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name."
+        },
+        {
+          "name": "entries",
+          "type": "list",
+          "description": "List of allowed values."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_platform_profile",
+      "goal": "Retrieve the singleton platform configuration (fee rates, schedule, limits). Inputs: none. Outputs are used by all other tools to compute fees and deadlines.",
+      "behavior": "Returns the PlatformProfile object. No parameters. Always succeeds.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "platform_profile",
+            "account_id": "acct_1HqZ4NUzLKit00wl",
+            "platform_name": "Acme Marketplace, Inc.",
+            "country": "US",
+            "default_currency": "usd",
+            "statement_descriptor": "ACME",
+            "publisher_account": "acct_...",
+            "variable_fee_bps": 400,
+            "fixed_fee_cents": 30,
+            "transfer_schedule": {
+              "interval": "daily",
+              "delay_days": 7
+            },
+            "radar_rules": [
+              {
+                "name": "high_risk_zip",
+                "action": "review"
+              }
+            ],
+            "today": "2024-11-20",
+            "holiday_calendar": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Return enum values used to validate inputs (account types, currencies, decline codes, review reasons, etc.). Inputs: table name. Outputs are validation sets.",
+      "behavior": "Returns entries for the requested reference table. Unknown table → refusal. Table name is required.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "reference_table",
+            "table": "currency",
+            "entries": [
+              "usd",
+              "eur",
+              "gbp",
+              "cad",
+              "aud",
+              "mxn",
+              "jpy",
+              "inr",
+              "sgd",
+              "nzd",
+              "brl",
+              "chf"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "parameter_unknown",
+              "message": "No such reference table.",
+              "param": "table",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "List derived dated obligations so the operator can see upcoming/past-due deadlines. Inputs: filters. Outputs feed compliance workflows.",
+      "behavior": "Computes Deadlines from current_time (PlatformProfile.today). Filters by kind, subject_type, subject_id, status, horizon_days, and include_overdue. Returns list envelope. Always succeeds.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by deadline kind.",
+          "default": null
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Filter by subject entity type.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by subject id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|overdue|expired|resolved.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Include deadlines due within this many days.",
+          "default": 30
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Date to compute days_remaining (defaults to today).",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue items.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "deadline_id": "dl_...",
+                "kind": "account_requirement_deadline",
+                "subject_type": "account",
+                "subject_id": "acct_...",
+                "basis_at": "2024-11-13",
+                "due_at": "2024-11-20",
+                "days_remaining": 0,
+                "status": "pending",
+                "consequence": "requirements.past_due"
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/deadlines"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Evaluate onboarding and risk posture for all accounts as of a date. Inputs: as_of_date, horizon_days. Outputs feed operator workflows.",
+      "behavior": "Returns summary of accounts with requirements due now or within horizon, reviews open, and expiring links. Always succeeds.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Date to evaluate against.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Look-ahead window in days.",
+          "default": 7
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "compliance_report",
+            "as_of_date": "2024-11-20",
+            "accounts_requiring_action": [
+              {
+                "account_id": "acct_...",
+                "currently_due": [
+                  "individual.first_name"
+                ],
+                "deadline_due_at": "2024-11-20"
+              }
+            ],
+            "reviews_open": 1,
+            "links_expiring_soon": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_connected_accounts",
+      "goal": "Discover seller accounts and their capability status. Inputs: filters. Outputs feed further account operations.",
+      "behavior": "Returns list envelope of ConnectedAccount objects matching filters (status, charges_enabled, payouts_enabled, type, country, created_after/before). Paginated with limit/starting_after. Always succeeds.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by capability status (active|inactive|pending).",
+          "default": null
+        },
+        {
+          "name": "charges_enabled",
+          "type": "boolean",
+          "description": "Filter by charges_enabled.",
+          "default": null
+        },
+        {
+          "name": "payouts_enabled",
+          "type": "boolean",
+          "description": "Filter by payouts_enabled.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "express|standard|custom.",
+          "default": null
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Country filter.",
+          "default": null
+        },
+        {
+          "name": "created_after",
+          "type": "integer",
+          "description": "Unix timestamp lower bound.",
+          "default": null
+        },
+        {
+          "name": "created_before",
+          "type": "integer",
+          "description": "Unix timestamp upper bound.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "acct_1FQvzgK2iUoXh0iB",
+                "object": "account",
+                "charges_enabled": false,
+                "payouts_enabled": false,
+                "details_submitted": false,
+                "capabilities": {
+                  "card_payments": "inactive",
+                  "transfers": "inactive"
+                }
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/accounts"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_connected_account",
+      "goal": "Onboard a new seller; creates the ConnectedAccount with requirements set. Inputs: seller details. Outputs feed onboarding flow.",
+      "behavior": "Creates a ConnectedAccount with id acct_..., details_submitted=false, capabilities inactive, charges/payouts disabled, requirements.currently_due populated per business_type and missing fields. current_deadline = today + 7 days. If external_account supplied, it is stored but still gated by requirements. Requires valid country/business_type. Returns account object. Refuses on invalid parameters.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "express|standard|custom.",
+          "default": "express"
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Jurisdiction code.",
+          "default": "US"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Seller email.",
+          "default": null
+        },
+        {
+          "name": "business_type",
+          "type": "string",
+          "description": "individual|company|non_profit|government_entity.",
+          "default": "individual"
+        },
+        {
+          "name": "default_currency",
+          "type": "string",
+          "description": "Currency code.",
+          "default": "usd"
+        },
+        {
+          "name": "business_profile",
+          "type": "dict",
+          "description": "mcc, name, product_description, url, support_email, support_phone.",
+          "default": null
+        },
+        {
+          "name": "capabilities",
+          "type": "dict",
+          "description": "Requested capabilities.",
+          "default": {
+            "card_payments": "requested",
+            "transfers": "requested"
+          }
+        },
+        {
+          "name": "external_account",
+          "type": "dict",
+          "description": "Bank account for payout destination.",
+          "default": null
+        },
+        {
+          "name": "individual",
+          "type": "dict",
+          "description": "Owner details incl. first_name, last_name, dob, ssn_last_4, phone, email, address.",
+          "default": null
+        },
+        {
+          "name": "company",
+          "type": "dict",
+          "description": "Company details for company business_type.",
+          "default": null
+        },
+        {
+          "name": "tos_acceptance",
+          "type": "dict",
+          "description": "Terms acceptance timestamp/IP.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "acct_1FQvzgK2iUoXh0iB",
+            "object": "account",
+            "business_profile": {
+              "mcc": "5734",
+              "name": "Northern Rose Florist",
+              "product_description": "Handmade flowers",
+              "support_email": "support@northernrose.example",
+              "support_phone": "+15555550127",
+              "support_url": "https://northernrose.example/support",
+              "url": "https://northernrose.example"
+            },
+            "business_type": "individual",
+            "capabilities": {
+              "card_payments": "inactive",
+              "transfers": "inactive"
+            },
+            "charges_enabled": false,
+            "country": "US",
+            "created": 1585009372,
+            "default_currency": "usd",
+            "details_submitted": false,
+            "email": "jenny.doe@northernrose.example",
+            "external_accounts": {
+              "object": "list",
+              "data": [],
+              "has_more": false,
+              "total_count": 0,
+              "url": "/v1/accounts/acct_1FQvzgK2iUoXh0iB/external_accounts"
+            },
+            "metadata": {},
+            "payouts_enabled": false,
+            "requirements": {
+              "alternatives": [],
+              "current_deadline": 1585615769,
+              "currently_due": [
+                "individual.first_name",
+                "individual.last_name",
+                "individual.dob",
+                "individual.ssn_last_4",
+                "business_profile.url",
+                "tos_acceptance"
+              ],
+              "disabled_reason": "requirements.past_due",
+              "errors": [],
+              "eventually_due": [],
+              "past_due": [],
+              "pending_verification": []
+            },
+            "settings": {
+              "payouts": {
+                "schedule": {
+                  "delay_days": 7,
+                  "interval": "daily"
+                }
+              }
+            },
+            "type": "express"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "parameter_unknown",
+              "message": "Unsupported country.",
+              "param": "country",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_connected_account",
+      "goal": "Fetch a single seller account with full requirement/capability status. Input: account_id from create/list. Outputs feed onboarding and payment operations.",
+      "behavior": "Returns the ConnectedAccount object. Refuses if id unknown.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "ConnectedAccount id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "acct_1FQvzgK2iUoXh0iB",
+            "object": "account",
+            "capabilities": {
+              "card_payments": "inactive",
+              "transfers": "inactive"
+            },
+            "charges_enabled": false,
+            "details_submitted": false,
+            "payouts_enabled": false,
+            "requirements": {
+              "currently_due": [
+                "individual.first_name"
+              ],
+              "past_due": [],
+              "eventually_due": [],
+              "current_deadline": 1585615769
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "resource_missing",
+              "message": "No such account.",
+              "param": "account_id",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_connected_account",
+      "goal": "Amend seller details (business_profile, bank account, individual, tos). Input: account_id from create/list; fields to update. Outputs feed requirement clearing.",
+      "behavior": "Updates the ConnectedAccount fields supplied. May clear requirements.currently_due entries when corresponding data is provided. If all currently_due cleared, capabilities activate (card_payments/transfers → active) and charges/payouts enabled. Refuses if account_id unknown or invalid update value.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "ConnectedAccount id.",
+          "default": null
+        },
+        {
+          "name": "business_profile",
+          "type": "dict",
+          "description": "Updated business_profile.",
+          "default": null
+        },
+        {
+          "name": "capabilities",
+          "type": "dict",
+          "description": "Updated requested capabilities.",
+          "default": null
+        },
+        {
+          "name": "external_account",
+          "type": "dict",
+          "description": "Updated bank account.",
+          "default": null
+        },
+        {
+          "name": "individual",
+          "type": "dict",
+          "description": "Updated individual details.",
+          "default": null
+        },
+        {
+          "name": "company",
+          "type": "dict",
+          "description": "Updated company details.",
+          "default": null
+        },
+        {
+          "name": "tos_acceptance",
+          "type": "dict",
+          "description": "Updated terms acceptance.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Updated metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "acct_1FQvzgK2iUoXh0iB",
+            "object": "account",
+            "capabilities": {
+              "card_payments": "inactive",
+              "transfers": "inactive"
+            },
+            "charges_enabled": false,
+            "details_submitted": false,
+            "payouts_enabled": false,
+            "requirements": {
+              "currently_due": [],
+              "past_due": [],
+              "eventually_due": [],
+              "current_deadline": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "parameter_unknown",
+              "message": "Invalid value.",
+              "param": "business_profile[mcc]",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_account_link",
+      "goal": "Create an expiring onboarding/reauthentication session URL for a seller. Input: account_id, type. Outputs feed finalize_account_onboarding.",
+      "behavior": "Creates an AccountLink with expires_at = created + 24h (platform default) or expires_in seconds if provided. Returns link object. Refuses if account_id unknown or type invalid.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "ConnectedAccount id.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "account_onboarding|account_reauthentication|account_collection.",
+          "default": "account_onboarding"
+        },
+        {
+          "name": "collect",
+          "type": "string",
+          "description": "currently_due|eventually_due|none.",
+          "default": "currently_due"
+        },
+        {
+          "name": "refresh_url",
+          "type": "string",
+          "description": "URL on failure.",
+          "default": null
+        },
+        {
+          "name": "return_url",
+          "type": "string",
+          "description": "URL on success.",
+          "default": null
+        },
+        {
+          "name": "expires_in",
+          "type": "integer",
+          "description": "Overrides expiry in seconds.",
+          "default": 86400
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "account_link",
+            "created": 1585009372,
+            "expires_at": 1585012172,
+            "url": "https://connect.stripe.com/setup/s/Xm...",
+            "type": "account_onboarding",
+            "collect": "currently_due"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "resource_missing",
+              "message": "No such account.",
+              "param": "account_id",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "finalize_account_onboarding",
+      "goal": "Simulate the seller completing the AccountLink session and update account requirements/capabilities. Input: account_id, simulate_outcome. Outputs feed account activation.",
+      "behavior": "For simulate_outcome=clear, clears all currently_due/eventually_due, sets details_submitted=true, activates capabilities (card_payments/transfers → active), sets charges_enabled/payouts_enabled=true, clears current_deadline/disabled_reason. For simulate_outcome=submit_with_errors, leaves some currently_due unresolved; for link_expired, marks link as expired (status overhead) and leaves account unchanged, setting failure. Requires a valid AccountLink for that account; refuses if none or already used. Returns updated account. Refuses on invalid outcome.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "ConnectedAccount id.",
+          "default": null
+        },
+        {
+          "name": "simulate_outcome",
+          "type": "string",
+          "description": "clear|submit_with_errors|link_expired.",
+          "default": "clear"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "acct_1FQvzgK2iUoXh0iB",
+            "object": "account",
+            "capabilities": {
+              "card_payments": "active",
+              "transfers": "active"
+            },
+            "charges_enabled": true,
+            "details_submitted": true,
+            "payouts_enabled": true,
+            "requirements": {
+              "current_deadline": null,
+              "currently_due": [],
+              "disabled_reason": null,
+              "past_due": [],
+              "eventually_due": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Account has no pending onboarding session.",
+              "param": "account_id",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_payment_intent",
+      "goal": "Initiate a customer payment for a seller with platform fee and transfer data. Inputs: amount, currency, payment_method, on_behalf_of, transfer_data, application_fee_amount. Outputs feed confirm/cancel flows.",
+      "behavior": "Creates a PaymentIntent in status requires_payment_method (or requires_confirmation if confirmation_method=manual). If on_behalf_of and transfer_data present, requires that Account has card_payments capability active; otherwise refusal account_invalid. Validates amount>0, valid currency, application_fee_amount ≤ amount, transfer_data.amount ≤ (amount − application_fee_amount) if both provided. Returns PI object. Refuses on invalid/missing data.",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Charge amount in minor units.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code.",
+          "default": "usd"
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Card PaymentMethod id.",
+          "default": null
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer id (cus_).",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Payment description.",
+          "default": null
+        },
+        {
+          "name": "on_behalf_of",
+          "type": "string",
+          "description": "ConnectedAccount id acting as seller.",
+          "default": null
+        },
+        {
+          "name": "transfer_data",
+          "type": "dict",
+          "description": "{destination: ConnectedAccount id, amount: seller cut in minor units}.",
+          "default": null
+        },
+        {
+          "name": "application_fee_amount",
+          "type": "integer",
+          "description": "Platform fee in minor units.",
+          "default": null
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "automatic|manual.",
+          "default": "automatic"
+        },
+        {
+          "name": "confirmation_method",
+          "type": "string",
+          "description": "automatic|manual.",
+          "default": "automatic"
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Descriptor text.",
+          "default": null
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Receipt email.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "pi_1FRXb5K2iUoXh0iB1q7vJz67",
+            "object": "payment_intent",
+            "amount": 1099,
+            "amount_capturable": 0,
+            "amount_received": 0,
+            "application": "ca_1FRW4czqBVUQtsYmsD4fC0Jm",
+            "application_fee_amount": 165,
+            "capture_method": "automatic",
+            "charges": {
+              "object": "list",
+              "data": [],
+              "has_more": false,
+              "total_count": 0,
+              "url": "/v1/payment_intents/pi_1FRXb5K2iUoXh0iB1q7vJz67/charges"
+            },
+            "client_secret": "pi_..._secret_...",
+            "confirmation_method": "automatic",
+            "created": 1585009372,
+            "currency": "usd",
+            "customer": "cus_N1q6XsG8XnG6vB",
+            "on_behalf_of": "acct_1FRXbAKrH6Jgy3F6",
+            "status": "requires_payment_method",
+            "statement_descriptor": "NORTHERN ROSE",
+            "transfer_data": {
+              "amount": 934,
+              "destination": "acct_1FRXbAKrH6Jgy3F6"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "account_invalid",
+              "doc_url": "https://docs.stripe.com/error-codes/account-invalid",
+              "message": "The platform cannot create a charge for this account because it is not enabled for card payments.",
+              "param": "on_behalf_of",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payment_intent",
+      "goal": "Fetch a single PaymentIntent with charges. Input: payment_intent_id. Outputs feed refund/capture/cancel decisions.",
+      "behavior": "Returns the PaymentIntent object. Refuses if unknown id.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "PaymentIntent id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "pi_1FRXb5K2iUoXh0iB1q7vJz67",
+            "object": "payment_intent",
+            "status": "succeeded",
+            "amount": 1099,
+            "application_fee_amount": 165,
+            "transfer_data": {
+              "amount": 934,
+              "destination": "acct_1FRXbAKrH6Jgy3F6"
+            },
+            "charges": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "ch_3FRXb5K2iUoXh0iB0bmFd0hQ",
+                  "object": "charge",
+                  "status": "succeeded"
+                }
+              ],
+              "has_more": false,
+              "url": "/v1/payment_intents/pi_1FRXb5K2iUoXh0iB1q7vJz67/charges"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "resource_missing",
+              "message": "No such payment_intent.",
+              "param": "payment_intent_id",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payment_intents",
+      "goal": "Discover payment intents by customer/status/date. Inputs: filters. Outputs feed operational review.",
+      "behavior": "Returns list envelope of PaymentIntents. Paginated with limit/starting_after. Always succeeds.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Filter by customer id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "created_gte",
+          "type": "integer",
+          "description": "Lower bound created timestamp.",
+          "default": null
+        },
+        {
+          "name": "created_lte",
+          "type": "integer",
+          "description": "Upper bound created timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "pi_1FRXb5K2iUoXh0iB1q7vJz67",
+                "object": "payment_intent",
+                "status": "succeeded",
+                "amount": 1099
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/payment_intents"
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_payment_intent",
+      "goal": "Confirm a PaymentIntent and execute the card charge; on success creates Charge (+ApplicationFee +Transfer if Connect). Input: payment_intent_id, simulate. Outputs feed refund/payout workflows.",
+      "behavior": "Precondition: PI in requires_payment_method (or requires_confirmation for manual). If PI has on_behalf_of+transfer_data and the destination Account lacks card_payments active → refusal account_invalid. Simulates card authorization: if card has insufficient_funds/expired_card/stolen_card/etc or simulate=decline → refusal card_declined with decline_code. If simulate=requires_action_completed → status succeeded. If simulate=requires_action → status requires_action and no charge yet. On success with automatic capture: creates Charge (status succeeded, paid=true, amount_captured=amount), ApplicationFee (if fee), Transfer to seller (if transfer_data present; amount = transfer_data.amount, source_transaction=Charge, transfer_group from metadata/transfer_data), BalanceTransactions for charge fee/stripe_fee, and moves net to available/pending per schedule. For manual capture_method → status requires_capture, Charge.status=pending, amount_capturable=amount. Refuses on invalid id or invalid state.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "PaymentIntent id.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Override PaymentMethod id.",
+          "default": null
+        },
+        {
+          "name": "return_url",
+          "type": "string",
+          "description": "3DS return URL.",
+          "default": null
+        },
+        {
+          "name": "simulate",
+          "type": "string",
+          "description": "requires_action|requires_action_completed|decline or omitted (success).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "pi_1FRXb5K2iUoXh0iB1q7vJz67",
+            "object": "payment_intent",
+            "amount": 1099,
+            "amount_capturable": 0,
+            "amount_received": 1099,
+            "application": "ca_1FRW4czqBVUQtsYmsD4fC0Jm",
+            "application_fee_amount": 165,
+            "capture_method": "automatic",
+            "charges": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "ch_3FRXb5K2iUoXh0iB0bmFd0hQ",
+                  "object": "charge",
+                  "amount": 1099,
+                  "amount_captured": 1099,
+                  "amount_refunded": 0,
+                  "application": "ca_1FRW4czqBVUQtsYmsD4fC0Jm",
+                  "application_fee": "fee_1FRXb5K2iUoXh0iB5NLKQt3A",
+                  "application_fee_amount": 165,
+                  "balance_transaction": "txn_1FRXb5K2iUoXh0iBqI6ReyTt",
+                  "captured": true,
+                  "created": 1585009372,
+                  "currency": "usd",
+                  "customer": "cus_N1q6XsG8XnG6vB",
+                  "destination": "acct_1FRXbAKrH6Jgy3F6",
+                  "paid": true,
+                  "payment_intent": "pi_1FRXb5K2iUoXh0iB1q7vJz67",
+                  "payment_method": "pm_1FRXb0K2iUoXh0iBgv1dN5GJ",
+                  "receipt_url": "https://pay.stripe.com/receipts/...",
+                  "status": "succeeded"
+                }
+              ],
+              "has_more": false,
+              "total_count": 1,
+              "url": "/v1/payment_intents/pi_1FRXb5K2iUoXh0iB1q7vJz67/charges"
+            },
+            "client_secret": "pi_1FRXb5K2iUoXh0iB1q7vJz67_secret_dX47QdFt9Rhk57cUO12U6vYeq",
+            "confirmation_method": "automatic",
+            "created": 1585009372,
+            "currency": "usd",
+            "customer": "cus_N1q6XsG8XnG6vB",
+            "on_behalf_of": "acct_1FRXbAKrH6Jgy3F6",
+            "status": "succeeded",
+            "statement_descriptor": "NORTHERN ROSE",
+            "transfer_data": {
+              "amount": 934,
+              "destination": "acct_1FRXbAKrH6Jgy3F6"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "card_declined",
+              "decline_code": "insufficient_funds",
+              "message": "Your card has insufficient funds.",
+              "type": "card_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "capture_payment_intent",
+      "goal": "Capture a manually-held PaymentIntent. Input: payment_intent_id, amount_to_capture. Outputs feed payout/settlement.",
+      "behavior": "Precondition: PI in requires_capture with a pending Charge. amount_to_capture ≤ amount_capturable. On success: Charge.status=succeeded, amount_captured=amount_to_capture, PI.amount_received=amount_to_capture, PI.status=succeeded, amount_capturable=0; creates Transfer to seller (if transfer_data present; amount = transfer_data.amount if set, else proportional to captured portion), ApplicationFee created earlier is finalized; updates BalanceTransactions. If application_fee_amount or transfer_data provided on capture, they override. Refuses if invalid id/state/amount.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "PaymentIntent id.",
+          "default": null
+        },
+        {
+          "name": "amount_to_capture",
+          "type": "integer",
+          "description": "Amount to capture; defaults to full amount.",
+          "default": null
+        },
+        {
+          "name": "application_fee_amount",
+          "type": "integer",
+          "description": "Override fee amount on capture.",
+          "default": null
+        },
+        {
+          "name": "transfer_data",
+          "type": "dict",
+          "description": "Override transfer data on capture.",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Override statement descriptor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "pi_1FRXb5K2iUoXh0iB1q7vJz67",
+            "object": "payment_intent",
+            "status": "succeeded",
+            "amount_capturable": 0,
+            "amount_received": 1099,
+            "charges": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "ch_3FRXb5K2iUoXh0iB0bmFd0hQ",
+                  "object": "charge",
+                  "status": "succeeded",
+                  "amount_captured": 1099
+                }
+              ],
+              "has_more": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "This PaymentIntent is not in a capturable state.",
+              "param": "payment_intent_id",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_payment_intent",
+      "goal": "Cancel an uncaptured/unconfirmed PaymentIntent. Input: payment_intent_id, cancellation_reason. Outputs: status is terminal.",
+      "behavior": "Precondition: PI is in requires_payment_method, requires_confirmation, requires_action, or requires_capture. Sets status=canceled; if a pending Charge exists, Charge.status=refunded (expired_uncaptured_charge semantics only if auto-canceled; manual cancel marks as canceled). Creates a Zero BalanceTransaction for reversal of pending charge. Refuses on non-cancellable states (processing/succeeded).",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "PaymentIntent id.",
+          "default": null
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "duplicate|fraudulent|requested_by_customer|abandoned.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "pi_1FRXb5K2iUoXh0iB1q7vJz67",
+            "object": "payment_intent",
+            "status": "canceled",
+            "amount_capturable": 0,
+            "amount_received": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "This PaymentIntent cannot be canceled in its current state.",
+              "param": "payment_intent_id",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_refund",
+      "goal": "Reverse a charge, cascading to TransferReversal and optionally ApplicationFeeRefund. Input: payment_intent_id, amount, reason, refund_application_fee. Outputs feed settlement and fee adjustment.",
+      "behavior": "Precondition: charge is paid (status succeeded). amount ≤ (charge.amount − charge.amount_refunded) or defaults to remaining. Creates Refund status=pending; schedules auto-status transition to succeeded (or failure if card already declined). On success: increments Charge.amount_refunded, sets refunded=true if full, creates BalanceTransaction (type=refund, negative amount). If the charge created a Transfer: auto-creates TransferReversal for min(transfer.amount − transfer.amount_reversed, refund amount), sets Transfer.reversed/amount_reversed. If refund_application_fee=true: creates ApplicationFeeRefund for min(fee.amount − fee.amount_refunded, refund amount) up to application_fee_amount of charge. Refuses if amount exceeds refundable, charge not refundable, or invalid params.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "PaymentIntent id.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refund amount in minor units; default full charge.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "duplicate|fraudulent|requested_by_customer|expired_uncaptured_charge.",
+          "default": null
+        },
+        {
+          "name": "refund_application_fee",
+          "type": "boolean",
+          "description": "Whether to refund the platform application fee too.",
+          "default": false
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "re_1FRY4wK2iUoXh0iB...",
+            "object": "refund",
+            "amount": 1099,
+            "balance_transaction": "txn_...",
+            "charge": "ch_3FRXb5K2iUoXh0iB0bmFd0hQ",
+            "created": 1585009880,
+            "currency": "usd",
+            "metadata": {},
+            "payment_intent": "pi_1FRXb5K2iUoXh0iB1q7vJz67",
+            "reason": "requested_by_customer",
+            "receipt_number": null,
+            "source_transfer_reversal": "trr_1FRY4wK2iUoXh0iBqWpJ3daR",
+            "status": "succeeded",
+            "transfer_reversal": "trr_1FRY4wK2iUoXh0iBqWpJ3daR"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Refund amount exceeds remaining charge amount.",
+              "param": "amount",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_refunds",
+      "goal": "Discover refunds by PI/charge/date. Inputs: filters. Outputs feed reconciliation and review closure.",
+      "behavior": "Returns list envelope of Refund objects. Paginated. Always succeeds.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Filter by PaymentIntent id.",
+          "default": null
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Filter by Charge id.",
+          "default": null
+        },
+        {
+          "name": "created_gte",
+          "type": "integer",
+          "description": "Lower bound created timestamp.",
+          "default": null
+        },
+        {
+          "name": "created_lte",
+          "type": "integer",
+          "description": "Upper bound created timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "re_...",
+                "object": "refund",
+                "status": "succeeded",
+                "amount": 1099
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/refunds"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_transfer",
+      "goal": "Create a standalone transfer to a seller account (manual payout of platform-originated funds). Input: amount, destination. Outputs feed payouts.",
+      "behavior": "Precondition: destination Account has transfers capability active and payouts_enabled. amount must be positive and ≤ available platform balance. Creates Transfer status not explicitly stored (implicitly succeeded), BalanceTransaction type=transfer (negative on platform). Requires destination is a ConnectedAccount with transfers active; otherwise refusal transfer_invalid. Refuses on insufficient balance.",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in minor units.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code.",
+          "default": "usd"
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "ConnectedAccount id.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Transfer description.",
+          "default": null
+        },
+        {
+          "name": "transfer_group",
+          "type": "string",
+          "description": "Group key.",
+          "default": null
+        },
+        {
+          "name": "source_transaction",
+          "type": "string",
+          "description": "Source Charge id.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "tr_1FRXb8K2iUoXh0iB3wqJmE4W",
+            "object": "transfer",
+            "amount": 934,
+            "amount_reversed": 0,
+            "balance_transaction": "txn_1FRXb8K2iUoXh0iBk6iQ4wt9",
+            "connected_account": "acct_1FRXbAKrH6Jgy3F6",
+            "created": 1585009378,
+            "currency": "usd",
+            "destination": "acct_1FRXbAKrH6Jgy3F6",
+            "destination_payment": "py_1FRXb8K2iUoXh0iBrO1n2nqP",
+            "livemode": false,
+            "metadata": {
+              "order_id": "5218"
+            },
+            "reversals": {
+              "object": "list",
+              "data": [],
+              "has_more": false,
+              "total_count": 0,
+              "url": "/v1/transfers/tr_1FRXb8K2iUoXh0iB3wqJmE4W/reversals"
+            },
+            "reversed": false,
+            "source_transaction": "ch_3FRXb5K2iUoXh0iB0bmFd0hQ",
+            "transfer_group": "ORDER_5218"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "transfer_invalid",
+              "message": "The destination account is not enabled for transfers.",
+              "param": "destination",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transfers",
+      "goal": "Discover transfers by destination/group/date. Inputs: filters. Outputs feed reversal workflows.",
+      "behavior": "Returns list envelope of Transfer objects. Paginated. Always succeeds.",
+      "parameters": [
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Filter by destination account id.",
+          "default": null
+        },
+        {
+          "name": "transfer_group",
+          "type": "string",
+          "description": "Filter by group key.",
+          "default": null
+        },
+        {
+          "name": "created_gte",
+          "type": "integer",
+          "description": "Lower bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "created_lte",
+          "type": "integer",
+          "description": "Upper bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "tr_1FRXb8K2iUoXh0iB3wqJmE4W",
+                "object": "transfer",
+                "amount": 934,
+                "reversed": false,
+                "destination": "acct_1FRXbAKrH6Jgy3F6"
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/transfers"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_transfer_reversal",
+      "goal": "Claw back funds from a seller. Input: transfer_id, amount. Outputs feed settlement and fee adjustments.",
+      "behavior": "Precondition: Transfer exists and amount ≤ (transfer.amount − transfer.amount_reversed). Creates TransferReversal, increments transfer.amount_reversed, sets reversed=true if full, creates BalanceTransaction type=transfer_reversal (positive on platform). Refuses if exceeds reversable amount or transfer already fully reversed.",
+      "parameters": [
+        {
+          "name": "transfer_id",
+          "type": "string",
+          "description": "Transfer id.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount to reverse; default full amount.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Reversal description.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "trr_1FRY4wK2iUoXh0iBqWpJ3daR",
+            "object": "transfer_reversal",
+            "amount": 934,
+            "balance_transaction": "txn_1FRY4wK2iUoXh0iB9xM1p3qD",
+            "created": 1585009880,
+            "currency": "usd",
+            "metadata": {},
+            "transfer": "tr_1FRXb8K2iUoXh0iB3wqJmE4W"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Reversal amount exceeds remaining transfer amount.",
+              "param": "amount",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_application_fees",
+      "goal": "Discover platform fees by account/date. Inputs: filters. Outputs feed fee refund workflows.",
+      "behavior": "Returns list envelope of ApplicationFee objects. Paginated. Always succeeds.",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "string",
+          "description": "Filter by account id.",
+          "default": null
+        },
+        {
+          "name": "created_gte",
+          "type": "integer",
+          "description": "Lower bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "created_lte",
+          "type": "integer",
+          "description": "Upper bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "fee_1FRXb5K2iUoXh0iB5NLKQt3A",
+                "object": "application_fee",
+                "amount": 165,
+                "amount_refunded": 0,
+                "charge": "ch_3FRXb5K2iUoXh0iB0bmFd0hQ",
+                "refunded": false
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/application_fees"
+          }
+        }
+      ]
+    },
+    {
+      "name": "refund_application_fee",
+      "goal": "Return platform commission to seller. Input: fee_id, amount. Outputs feed settlement.",
+      "behavior": "Precondition: ApplicationFee exists and amount ≤ (fee.amount − fee.amount_refunded). Creates ApplicationFeeRefund, increments fee.amount_refunded, sets refunded=true if full, creates BalanceTransaction type=application_fee_refund. Refuses if exceeds remaining fee.",
+      "parameters": [
+        {
+          "name": "fee_id",
+          "type": "string",
+          "description": "ApplicationFee id.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount to refund; default full fee.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "fr_1FRY4wK2iUoXh0iB...",
+            "object": "fee_refund",
+            "amount": 165,
+            "balance_transaction": "txn_...",
+            "created": 1585009900,
+            "currency": "usd",
+            "fee": "fee_1FRXb5K2iUoXh0iB5NLKQt3A",
+            "metadata": {}
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Refund amount exceeds remaining fee amount.",
+              "param": "amount",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_balance",
+      "goal": "Retrieve platform available/pending/connect_reserved balances. Inputs: none. Outputs feed payout decisions.",
+      "behavior": "Computes Balance from BalanceTransaction state: available = sum of available transactions; pending = sum of pending; connect_reserved = funds in transit. Returns balance object. Always succeeds.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "balance",
+            "available": [
+              {
+                "amount": 49100,
+                "currency": "usd",
+                "source_types": {
+                  "bank_account": 31200,
+                  "card": 17900
+                }
+              }
+            ],
+            "connect_reserved": [
+              {
+                "amount": 0,
+                "currency": "usd",
+                "source_types": {
+                  "bank_account": 0,
+                  "card": 0
+                }
+              }
+            ],
+            "instant_available": [
+              {
+                "amount": 0,
+                "currency": "usd",
+                "source_types": {
+                  "bank_account": 0,
+                  "card": 0
+                }
+              }
+            ],
+            "issuing": {
+              "available": [
+                {
+                  "amount": 0,
+                  "currency": "usd",
+                  "source_types": {}
+                }
+              ],
+              "pending": [
+                {
+                  "amount": 0,
+                  "currency": "usd",
+                  "source_types": {}
+                }
+              ]
+            },
+            "livemode": false,
+            "pending": [
+              {
+                "amount": 20900,
+                "currency": "usd",
+                "source_types": {
+                  "bank_account": 0,
+                  "card": 20900
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_balance_transactions",
+      "goal": "Audit ledger of all money movements. Inputs: filters. Outputs feed reconciliation and balance verification.",
+      "behavior": "Returns list envelope of BalanceTransaction objects. Paginated. Filter by type, status, payout_id, currency, date. Always succeeds.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Transaction type.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "available|pending.",
+          "default": null
+        },
+        {
+          "name": "payout_id",
+          "type": "string",
+          "description": "Filter by related payout id.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency filter.",
+          "default": null
+        },
+        {
+          "name": "created_gte",
+          "type": "integer",
+          "description": "Lower bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "created_lte",
+          "type": "integer",
+          "description": "Upper bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "txn_1FRXb5K2iUoXh0iBqI6ReyTt",
+                "object": "balance_transaction",
+                "amount": 1099,
+                "available_on": 1585610569,
+                "created": 1585009372,
+                "currency": "usd",
+                "description": "Charge from Northern Rose Florist",
+                "fee": 165,
+                "fee_details": [
+                  {
+                    "amount": 165,
+                    "application": "ca_1FRW4czqBVUQtsYmsD4fC0Jm",
+                    "currency": "usd",
+                    "description": "Platform fee",
+                    "type": "application_fee"
+                  }
+                ],
+                "net": 934,
+                "reporting_category": "charge",
+                "source": "ch_3FRXb5K2iUoXh0iB0bmFd0hQ",
+                "status": "pending",
+                "type": "charge"
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/balance/history"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_payout",
+      "goal": "Settle available platform balance to a bank account. Input: amount, currency, destination. Outputs feed settlement lifecycle.",
+      "behavior": "Precondition: amount ≤ available balance. Creates Payout with status=pending, arrival_date = created + schedule delay (7 days standard). Debits available balance (BalanceTransaction type=payout, negative). If amount > available → creates Payout status=failed with failure_code=insufficient_funds and creates payout_failure BalanceTransaction. automatic=false for manual creation. Refuses on invalid destination or missing money.",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Payout amount in minor units.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code.",
+          "default": "usd"
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Bank account id (ba_).",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Payout note.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "standard|instant.",
+          "default": "standard"
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Bank statement descriptor.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "po_1FRYz3K2iUoXh0iBQsN7eZnz",
+            "object": "payout",
+            "amount": 49100,
+            "arrival_date": 1585094714,
+            "automatic": true,
+            "balance_transaction": "txn_1FRYz3K2iUoXh0iBhWbSgT34",
+            "created": 1585009385,
+            "currency": "usd",
+            "destination": "ba_1FQw3dK2iUoXh0iBP0xKz9qW",
+            "failure_balance_transaction": null,
+            "failure_code": null,
+            "failure_message": null,
+            "livemode": false,
+            "metadata": {},
+            "method": "standard",
+            "original_payout": null,
+            "reconciliation_status": "not_applicable",
+            "reversed_by": null,
+            "source_type": "card",
+            "statement_descriptor": null,
+            "status": "paid",
+            "type": "bank_account"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Amount exceeds available balance.",
+              "param": "amount",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payouts",
+      "goal": "Discover payout records by status/destination/date. Inputs: filters. Outputs feed cancel/reconciliation workflows.",
+      "behavior": "Returns list envelope of Payout objects. Paginated. Always succeeds.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "paid|pending|in_transit|canceled|failed.",
+          "default": null
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Filter by bank account id.",
+          "default": null
+        },
+        {
+          "name": "created_gte",
+          "type": "integer",
+          "description": "Lower bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "created_lte",
+          "type": "integer",
+          "description": "Upper bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "po_1FRYz3K2iUoXh0iBQsN7eZnz",
+                "object": "payout",
+                "status": "paid",
+                "amount": 49100
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/payouts"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_payout",
+      "goal": "Cancel a pending payout before arrival, returning funds to balance. Input: payout_id. Outputs feed settlement.",
+      "behavior": "Precondition: Payout status=pending and current_time < arrival_date. On success: sets status=canceled, reversed_by=new payout id (self), original_payout set on counterpart, creates reversing BalanceTransaction type=payout (positive), restores available. Refuses if not cancellable (paid/in_transit/failed) or past arrival_date.",
+      "parameters": [
+        {
+          "name": "payout_id",
+          "type": "string",
+          "description": "Payout id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "po_1FRYz3K2iUoXh0iBQsN7eZnz",
+            "object": "payout",
+            "status": "canceled",
+            "amount": 49100,
+            "reversed_by": "po_1FRYz3K2iUoXh0iBQsN7eZnz",
+            "original_payout": "po_1FRYz3K2iUoXh0iBQsN7eZnz"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "This payout can no longer be canceled.",
+              "param": "payout_id",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reviews",
+      "goal": "Discover open/closed Radar reviews by status/date. Inputs: filters. Outputs feed review adjudication.",
+      "behavior": "Returns list envelope of Review objects. Paginated. Always succeeds.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open|closed.",
+          "default": null
+        },
+        {
+          "name": "created_gte",
+          "type": "integer",
+          "description": "Lower bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "created_lte",
+          "type": "integer",
+          "description": "Upper bound timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "pv_1FRXcAK2iUoXh0iBoO4g8mp1",
+                "object": "review",
+                "billing_zip": "94111",
+                "charge": "ch_3FRXcAK2iUoXh0iBzYXG3vQH",
+                "closed_reason": null,
+                "created": 1585009386,
+                "ip_address": "172.22.132.118",
+                "livemode": false,
+                "open": true,
+                "opened_reason": "rule",
+                "payment_intent": "pi_1FRXcAK2iUoXh0iB3yE6wqHD",
+                "reason": "rule",
+                "session": null
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/reviews"
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_review",
+      "goal": "Adjudicate a Radar review: approve, refund, or mark fraud. Input: review_id, outcome. Outputs feed settlement, refund, and fraud handling.",
+      "behavior": "Precondition: Review.open=true. outcome=approved: sets open=false, closed_reason=approved, leaves Charge unchanged. outcome=refunded: sets open=false, closed_reason=refunded, creates a full Refund for the Charge (cascading per create_refund rules). outcome=fraud: sets open=false, closed_reason=fraud, marks Charge.fraud_details.user_report=fraud; for fraud, creates TransferReversal for any Transfer and ApplicationFeeRefund for fee, and blocks any payouts from that account. Refuses if already closed or unknown outcome.",
+      "parameters": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Review id.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "approved|refunded|fraud.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "pv_1FRXcAK2iUoXh0iBoO4g8mp1",
+            "object": "review",
+            "open": false,
+            "closed_reason": "approved",
+            "charge": "ch_3FRXcAK2iUoXh0iBzYXG3vQH",
+            "payment_intent": "pi_1FRXcAK2iUoXh0iB3yE6wqHD"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "This review is already closed.",
+              "param": "review_id",
+              "type": "invalid_request_error"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

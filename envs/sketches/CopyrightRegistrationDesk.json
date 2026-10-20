@@ -1,0 +1,2472 @@
+{
+  "name": "CopyrightRegistrationDesk",
+  "description": "Applicant-side system of record for U.S. Copyright Office registration and recordation: file claims, furnish deposits, pay statutory fees, respond to examiner correspondence, contest refusals, receive certificates, record transfers under 17 U.S.C. § 205, and serve/record termination notices under §§ 203/304.",
+  "domain": "ip",
+  "entities": [
+    {
+      "name": "OfficeProfile",
+      "role": "Singleton identity and clock for the desk: supplies the simulated current date, fee schedule, holiday calendar, and counterparty divisions.",
+      "visibility": "indirect",
+      "lifecycle": "Read via get_office_profile; never mutated. today derives all business-day deadlines and status transitions.",
+      "fields": [
+        {
+          "name": "office_id",
+          "type": "string",
+          "description": "Desk identity, 'COPYREG-001'."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date (ISO yyyy-mm-dd); sole clock of the environment."
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "list[string]",
+          "description": "Federal holidays on which business-day clocks pause."
+        },
+        {
+          "name": "fee_schedule",
+          "type": "dict",
+          "description": "Map of fee_type to amount_cents."
+        },
+        {
+          "name": "divisions",
+          "type": "list[dict]",
+          "description": "Counterparty divisions: Examining (TX, VIS, MUS, MD/SD), Recordation, Licensing."
+        },
+        {
+          "name": "retention_years",
+          "type": "integer",
+          "description": "How long records of registration must be kept, default 25."
+        }
+      ]
+    },
+    {
+      "name": "Claimant",
+      "role": "The party in whose name the copyright is claimed — owner, author, or full-rights transferee.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_claimant; listed by list_claimants; read by get_claimant; referenced by file_application. death_date drives termination-by-heir scenarios.",
+      "fields": [
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "Identifier, 'clm_' + UUID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Claimant name."
+        },
+        {
+          "name": "claim_category",
+          "type": "string",
+          "description": "author | work_for_hire | transferee_by_contract."
+        },
+        {
+          "name": "citizenship",
+          "type": "string",
+          "description": "ISO country code."
+        },
+        {
+          "name": "domicile",
+          "type": "string",
+          "description": "ISO country code."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Postal address."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email."
+        },
+        {
+          "name": "deceased",
+          "type": "boolean",
+          "description": "Whether the claimant is deceased; gates statutory-heir termination standing."
+        },
+        {
+          "name": "death_date",
+          "type": "string",
+          "description": "Date of death (ISO); nullable, relevant only when deceased."
+        },
+        {
+          "name": "source_document",
+          "type": "string",
+          "description": "For transferees, reference to a recorded document proving rights."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Work",
+      "role": "Subject of a claim: the original authorship being registered, separated so one work can be registered, pre-registered, and supplemented.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_work; listed by list_works; read by get_work; referenced by file_application. publication_date seeds the § 412 statutory_damages_deadline.",
+      "fields": [
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Identifier, 'wrk_' + UUID."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title of the work or collective work title."
+        },
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "literary | musical | dramatic | pantomime_choreographic | pictorial_graphic_sculptural | motion_picture_audiovisual | sound_recording | architectural."
+        },
+        {
+          "name": "class_code",
+          "type": "string",
+          "description": "TX, TXu, PA, PAu, VA, VAu, SR, SRu, SE, SEu, GR; must agree with work_type."
+        },
+        {
+          "name": "authors",
+          "type": "list[dict]",
+          "description": "Authorship list: {name, nationality, domicile, work_for_hire, contribution_desc}."
+        },
+        {
+          "name": "publication_status",
+          "type": "string",
+          "description": "published | unpublished."
+        },
+        {
+          "name": "publication_date",
+          "type": "string",
+          "description": "First publication date (ISO); required when published; seeds the § 412 3-month statutory-damages deadline."
+        },
+        {
+          "name": "year_of_creation",
+          "type": "integer",
+          "description": "Year the work was completed."
+        },
+        {
+          "name": "nation_of_first_publication",
+          "type": "string",
+          "description": "Place of first publication (ISO country), nullable."
+        },
+        {
+          "name": "preregistration_eligible",
+          "type": "boolean",
+          "description": "Whether the work is in a pre-registration category (17 U.S.C. § 411(b))."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Language of the work."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text note."
+        }
+      ]
+    },
+    {
+      "name": "RegistrationApplication",
+      "role": "Aggregate root of the eCO claim state machine. Holds status, effective date, registration number, examiner assignment, and linked deposit/fee/correspondence.",
+      "visibility": "direct",
+      "lifecycle": "Created in 'draft' by file_application, immediately advanced to 'submitted'. Progresses submitted → examining ⇄ requires_information → registrable → registered; refusal branches to refused → (reconsideration) → registrable | rejected; withdrawal to abandoned. Mutated by update_application, submit_deposit, record_fee_payment, respond_to_correspondence, request_reconsideration, request_appeal_review, receive_registration_certificate.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Identifier, 'app_' + UUID; used as the claim number in correspondence."
+        },
+        {
+          "name": "application_type",
+          "type": "string",
+          "description": "standard | single | group | pre_registration."
+        },
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "FK to Claimant."
+        },
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "FK to Work."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Claim title; may differ from work title."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | submitted | examining | requires_information | registrable | registered | refused | rejected | abandoned."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Date the Office received all three elements (application + deposit + fee) in acceptable form; set exactly when the claim becomes registrable per § 410(d)."
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "Certificate number, e.g. 'TX0001234567' or 'VAu000123456'; set on registration."
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "Date the certificate was issued."
+        },
+        {
+          "name": "certificate_status",
+          "type": "string",
+          "description": "issued | pending."
+        },
+        {
+          "name": "examiner",
+          "type": "string",
+          "description": "Counterparty division/comparator, e.g. 'VIS'."
+        },
+        {
+          "name": "fee",
+          "type": "dict",
+          "description": "{fee_id, fee_type, amount_cents, status}."
+        },
+        {
+          "name": "deposit",
+          "type": "dict",
+          "description": "{deposit_id, kind, received_at, acceptable}."
+        },
+        {
+          "name": "added_handling",
+          "type": "boolean",
+          "description": "Whether $880 expedited handling was requested."
+        },
+        {
+          "name": "requested_added_handling",
+          "type": "boolean",
+          "description": "Whether added handling was requested before the claim became registrable."
+        },
+        {
+          "name": "correspondence_open",
+          "type": "boolean",
+          "description": "Whether the examiner has an unanswered registration request."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Deposit",
+      "role": "The copies or identifying material furnished as deposit for a claim (17 U.S.C. § 407/408); one of the three elements required for registrability.",
+      "visibility": "indirect",
+      "lifecycle": "Created by submit_deposit; linked to an application; must be acceptable (best-edition for published, single copy for unpublished). Closing a submit_deposit correspondence sets it acceptable.",
+      "fields": [
+        {
+          "name": "deposit_id",
+          "type": "string",
+          "description": "Identifier, 'dpt_' + UUID."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "FK to RegistrationApplication."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "electronic | physical | identifying_material | digital_file."
+        },
+        {
+          "name": "best_edition",
+          "type": "boolean",
+          "description": "Whether the copies are the best edition (required for published works where applicable)."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO datetime when the Office received the deposit."
+        },
+        {
+          "name": "acceptable",
+          "type": "boolean",
+          "description": "Whether the deposit satisfies the statutory requirement; set by submit_deposit."
+        },
+        {
+          "name": "acceptance_note",
+          "type": "string",
+          "description": "Note on acceptance."
+        },
+        {
+          "name": "files",
+          "type": "list[dict]",
+          "description": "Uploaded file metadata: {name, checksum_sha256, size_bytes, pages}."
+        }
+      ]
+    },
+    {
+      "name": "Fee",
+      "role": "Statutory fee charged for a claim, reconsideration, supplementary registration, recordation, or added handling.",
+      "visibility": "indirect",
+      "lifecycle": "Created by file_application (claim fees) or by the reconsideration/supplementary/recordation tools; paid by record_fee_payment (for claims) or accepted at filing of other fees; status pending → paid → refunded.",
+      "fields": [
+        {
+          "name": "fee_id",
+          "type": "string",
+          "description": "Identifier, 'fee_' + UUID."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "FK to the associated application."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Statutory fee, in cents, per the fee schedule."
+        },
+        {
+          "name": "fee_type",
+          "type": "string",
+          "description": "single | standard | group | pre_registration | supplementary | added_handling | recordation | certificate_additional."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | paid | refunded."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "ISO datetime when paid."
+        },
+        {
+          "name": "receipt",
+          "type": "string",
+          "description": "Payment receipt reference."
+        }
+      ]
+    },
+    {
+      "name": "Correspondence",
+      "role": "Inbound examiner record: registration request, request for information, refusal notice, reconsideration decision, or certificate-issuance notice. Carries a business-day response deadline.",
+      "visibility": "direct",
+      "lifecycle": "Created by counterparty (examiner) actions; read via get_correspondence/list_correspondence; responded via respond_to_correspondence or auto-resolved by other tools (submit_deposit closes submit_deposit requests; request_reconsideration resolves the refusal; receive_registration_certificate closes certificate-issuance notices).",
+      "fields": [
+        {
+          "name": "correspondence_id",
+          "type": "string",
+          "description": "Identifier, 'cor_' + UUID."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "FK to RegistrationApplication."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "request_to_correct | request_for_information | notice_of_refusal_final | notice_of_refusal_nonfinal | reconsideration_decision | certificate_issuance_notice."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO datetime received."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Business-day response deadline (ISO), computed from received_at, skipping holidays."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Examiner's message."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | responded | overdue | resolved."
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "The applicant's reply text/action; null while open."
+        },
+        {
+          "name": "responded_at",
+          "type": "string",
+          "description": "ISO datetime of response; null while open."
+        },
+        {
+          "name": "requested_action",
+          "type": "string",
+          "description": "submit_deposit | correct_claimant | furnish_information | elect_classification, etc."
+        }
+      ]
+    },
+    {
+      "name": "ReconsiderationRequest",
+      "role": "Contest path after a final refusal: first-level Registration Program review, then Board-of-Review appeal. Each stage is fee-bearing and yields a decision that moves the claim back to registrable or forward to rejected.",
+      "visibility": "indirect",
+      "lifecycle": "Created by request_reconsideration (stage 'first') or request_appeal_review (stage 'appeal'); status filed → under_review → granted | denied. A granted appeal returns the claim to registrable; a denied appeal sets rejected.",
+      "fields": [
+        {
+          "name": "reconsideration_id",
+          "type": "string",
+          "description": "Identifier, 'rcn_' + UUID."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "FK to RegistrationApplication."
+        },
+        {
+          "name": "refusal_correspondence_id",
+          "type": "string",
+          "description": "The final-refusal correspondence being contested."
+        },
+        {
+          "name": "stage",
+          "type": "string",
+          "description": "first | appeal (second/Board of Review)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filed | under_review | granted | denied."
+        },
+        {
+          "name": "arguments",
+          "type": "string",
+          "description": "Legal arguments supplied by the applicant."
+        },
+        {
+          "name": "fee",
+          "type": "dict",
+          "description": "{fee_id, amount_cents, status}."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Date filed (ISO)."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Date decided (ISO); null while under review."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "register | uphold_refusal; null while under review."
+        },
+        {
+          "name": "deciding_body",
+          "type": "string",
+          "description": "registration_program | board_of_review."
+        }
+      ]
+    },
+    {
+      "name": "Registration",
+      "role": "Closed record of a registered claim: the issued certificate with number, effective date (§ 410(d)), and denormalized certificate fields.",
+      "visibility": "indirect",
+      "lifecycle": "Created by receive_registration_certificate from a registrable claim (or by file_pre_registration with a PRE-number); read back as the tool result; referenced by file_supplementary_registration. Holds supplementary_numbers that accumulate -S## suffixes.",
+      "fields": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "Identifier, 'reg_' + UUID."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "FK to the underlying claim."
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "Certificate number, e.g. 'TX0001234567'."
+        },
+        {
+          "name": "certificate_issued_at",
+          "type": "string",
+          "description": "Date the certificate was issued (ISO)."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Equals the application's effective_date (§ 410(d))."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "Class prefix, e.g. 'TX'."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Denormalized title."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Denormalized author."
+        },
+        {
+          "name": "claimant",
+          "type": "string",
+          "description": "Denormalized claimant."
+        },
+        {
+          "name": "is_preregistration",
+          "type": "boolean",
+          "description": "Whether this is a § 411(b) pre-registration."
+        },
+        {
+          "name": "supplementary_numbers",
+          "type": "list[string]",
+          "description": "Form CA '-S##' linked numbers."
+        }
+      ]
+    },
+    {
+      "name": "SupplementaryRegistration",
+      "role": "Form CA correction/amplification of a prior registration (17 U.S.C. § 408(d)); gets its own registration number with a -S## suffix.",
+      "visibility": "indirect",
+      "lifecycle": "Created by file_supplementary_registration against a registered base; status filed → registered; returns its own supplementary_number and appends it to the base registration's supplementary_numbers.",
+      "fields": [
+        {
+          "name": "supplementary_id",
+          "type": "string",
+          "description": "Identifier, 'sup_' + UUID."
+        },
+        {
+          "name": "base_registration_number",
+          "type": "string",
+          "description": "The number being corrected."
+        },
+        {
+          "name": "correction",
+          "type": "dict",
+          "description": "{field_changed, from_value, to_value}."
+        },
+        {
+          "name": "amplification",
+          "type": "string",
+          "description": "Additional info; nullable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filed | registered."
+        },
+        {
+          "name": "supplementary_number",
+          "type": "string",
+          "description": "e.g. 'TX0001234567-S1'."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO date; null while filed."
+        },
+        {
+          "name": "fee",
+          "type": "dict",
+          "description": "{fee_id, amount_cents, status}."
+        }
+      ]
+    },
+    {
+      "name": "Recordation",
+      "role": "Recorded transfer / exclusive license / security interest / other document under § 205; its recordation date establishes priority and constructive notice.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_document (status draft → recorded at creation); listed by list_recordations; read by get_recordation. Derives the § 205(d) priority deadline from execution_date and flags conflicts.",
+      "fields": [
+        {
+          "name": "recordation_id",
+          "type": "string",
+          "description": "Identifier, 'rec_' + UUID."
+        },
+        {
+          "name": "recordation_number",
+          "type": "string",
+          "description": "Number assigned by the Recordation section, e.g. 'V3987P432'."
+        },
+        {
+          "name": "document_title",
+          "type": "string",
+          "description": "Title of the document."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "assignment | exclusive_license | mortgage_security_interest | other."
+        },
+        {
+          "name": "parties",
+          "type": "list[dict]",
+          "description": "[{role: grantor|grantee, name}]."
+        },
+        {
+          "name": "titles",
+          "type": "list[string]",
+          "description": "The copyrighted work titles the document covers."
+        },
+        {
+          "name": "execution_date",
+          "type": "string",
+          "description": "Date the document was executed (ISO)."
+        },
+        {
+          "name": "recordation_date",
+          "type": "string",
+          "description": "Date recorded (ISO, today at recording); priority/notice run from this."
+        },
+        {
+          "name": "certificate_pages",
+          "type": "string",
+          "description": "Certificate page reference."
+        },
+        {
+          "name": "fee",
+          "type": "dict",
+          "description": "{fee_type: 'recordation', amount_cents, status}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | recorded | voided."
+        },
+        {
+          "name": "conflicting_claim_flag",
+          "type": "boolean",
+          "description": "Whether a conflicting transfer claims earlier priority (§ 205(d)); set at recording by comparing recordation_date to the priority deadline."
+        }
+      ]
+    },
+    {
+      "name": "TerminationNotice",
+      "role": "Notice of termination of transfer under § 203/§ 304; must be served 2–10 years before the effective date and recorded before it to be effective.",
+      "visibility": "direct",
+      "lifecycle": "Created by file_termination_notice (served); optionally recorded by the same tool's flow; status draft → served → recorded → effective (the last derived when recorded_at < effective_date).",
+      "fields": [
+        {
+          "name": "termination_id",
+          "type": "string",
+          "description": "Identifier, 'trm_' + UUID."
+        },
+        {
+          "name": "statute",
+          "type": "string",
+          "description": "203 | 304c | 304d."
+        },
+        {
+          "name": "grant",
+          "type": "dict",
+          "description": "{grantor, grantee, work_title, execution_date}."
+        },
+        {
+          "name": "terminating_party",
+          "type": "string",
+          "description": "Grantor (or statutory heir providing the majority interest)."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "The set termination effective date (ISO)."
+        },
+        {
+          "name": "service_due_min",
+          "type": "string",
+          "description": "Earliest date notice may be served (effective_date minus 10 years)."
+        },
+        {
+          "name": "service_due_max",
+          "type": "string",
+          "description": "Latest date notice may be served (effective_date minus 2 years)."
+        },
+        {
+          "name": "served_at",
+          "type": "string",
+          "description": "Date the notice was served (ISO); nullable."
+        },
+        {
+          "name": "served_on",
+          "type": "list[string]",
+          "description": "Persons to whom notice was served per statute."
+        },
+        {
+          "name": "recordation_status",
+          "type": "string",
+          "description": "not_recorded | recorded."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Date recorded (ISO); must precede effective_date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | served | recorded | effective."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived (not stored) obligation inventory: every statutory clock is an inspectable row with a citation. Backs list_deadlines and check_compliance.",
+      "visibility": "direct",
+      "lifecycle": "Derived at each tool call from state: correspondence_response, statutory_damages_deadline (§ 412, 3 months post-publication), recordation_priority_window (§ 205(d)), termination_service_window (§ 203/304, 2–10 years), termination_recordation_before_effective (§ 203(b)(3)), prereg_registration_followup (§ 411(b), 2 years post-publication), reconsideration_response. Status open | met | overdue flowing from today.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Identifier, 'dln_' + index."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "correspondence_response | statutory_damages_deadline | recordation_priority_window | termination_service_window | termination_recordation_before_effective | prereg_registration_followup | reconsideration_response."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "registration_application | termination_notice | recordation | correspondence."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "FK to the subject entity."
+        },
+        {
+          "name": "due_min",
+          "type": "string",
+          "description": "Earliest actionable date for window deadlines; nullable for single-point deadlines."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "The deadline date (ISO)."
+        },
+        {
+          "name": "basis_citation",
+          "type": "string",
+          "description": "Statute/regulation citation, e.g. '17 U.S.C. § 203(a)(4)(A)'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | met | overdue."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_office_profile",
+      "goal": "Read the OfficeProfile: today's date, fee schedule, holiday calendar, and divisions. Precondition for every workflow and for the caller to know current fees/dates.",
+      "behavior": "Always returns the singleton profile; never errors.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "office_id": "COPYREG-001",
+            "today": "2026-10-02",
+            "holiday_calendar": [
+              "2026-01-01"
+            ],
+            "fee_schedule": {
+              "standard": 6500
+            },
+            "divisions": [
+              {
+                "code": "TX",
+                "name": "Examining"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve closed enums and fee/class tables used to validate tool inputs (class codes per work type, fee amounts, reconsideration stages).",
+      "behavior": "Returns the requested reference table. Errors INVALID_TABLE (400) for an unknown table name.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "One of work_types, application_types, class_codes, correspondence_kinds, reconsideration_stages, recordation_document_types, fees, deadline_types, termination_statutes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "fees",
+            "rows": [
+              {
+                "fee_type": "standard",
+                "amount_cents": 6500
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_TABLE",
+              "message": "unknown table 'foo'",
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_claimant",
+      "goal": "Register a claimant (author, work-for-hire claimant, or full-rights transferee) so file_application can reference it.",
+      "behavior": "Validates required name and claim_category; creates the claimant with a clm_ ID. Errors VALIDATION (400) on missing name/claim_category.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Claimant name.",
+          "default": null
+        },
+        {
+          "name": "claim_category",
+          "type": "string",
+          "description": "author | work_for_hire | transferee_by_contract.",
+          "default": null
+        },
+        {
+          "name": "citizenship",
+          "type": "string",
+          "description": "ISO country.",
+          "default": null
+        },
+        {
+          "name": "domicile",
+          "type": "string",
+          "description": "ISO country.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Postal address.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email.",
+          "default": null
+        },
+        {
+          "name": "deceased",
+          "type": "boolean",
+          "description": "Whether the claimant is deceased.",
+          "default": false
+        },
+        {
+          "name": "death_date",
+          "type": "string",
+          "description": "Date of death; required if deceased.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claimant_id": "clm_51ad7b",
+            "name": "Lisbeth Amaro",
+            "claim_category": "author",
+            "deceased": false,
+            "created_at": "2026-10-02T11:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION",
+              "message": "name is required",
+              "details": [
+                {
+                  "field": "name",
+                  "reason": "required"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claimants",
+      "goal": "Discover claimant IDs for later file_application calls (e.g., to reuse an existing creator).",
+      "behavior": "Returns {items, total, limit, offset} filtered by name_contains and claim_category.",
+      "parameters": [
+        {
+          "name": "name_contains",
+          "type": "string",
+          "description": "Substring filter on claimant name.",
+          "default": null
+        },
+        {
+          "name": "claim_category",
+          "type": "string",
+          "description": "Filter by category.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 20.",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset, default 0.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "claimant_id": "clm_51ad7b",
+                "name": "Lisbeth Amaro",
+                "claim_category": "author"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claimant",
+      "goal": "Read a claimant's full record including death_date and source_document, e.g., to verify termination standing.",
+      "behavior": "Returns the claimant by ID. Errors NOT_FOUND (404) for unknown ID.",
+      "parameters": [
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "Claimant ID from create_claimant or list_claimants.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claimant_id": "clm_51ad7b",
+            "name": "Lisbeth Amaro",
+            "claim_category": "author",
+            "citizenship": "US",
+            "domicile": "US",
+            "deceased": false,
+            "death_date": null,
+            "created_at": "2026-10-02T11:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_work",
+      "goal": "Register a work so file_application can claim it. publication_date seeds the § 412 statutory-damages deadline.",
+      "behavior": "Validates that class_code matches work_type; publication_date required when publication_status is published. Creates the work with a wrk_ ID. Errors VALIDATION (400).",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Work title.",
+          "default": null
+        },
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "One of the § 102 categories.",
+          "default": null
+        },
+        {
+          "name": "class_code",
+          "type": "string",
+          "description": "TX, TXu, PA, PAu, VA, VAu, SR, SRu, SE, SEu, GR; must agree with work_type.",
+          "default": null
+        },
+        {
+          "name": "authors",
+          "type": "list[dict]",
+          "description": "[{name, nationality, domicile, work_for_hire, contribution_desc}].",
+          "default": null
+        },
+        {
+          "name": "publication_status",
+          "type": "string",
+          "description": "published | unpublished.",
+          "default": null
+        },
+        {
+          "name": "publication_date",
+          "type": "string",
+          "description": "First publication date; required if published.",
+          "default": null
+        },
+        {
+          "name": "year_of_creation",
+          "type": "integer",
+          "description": "Year completed.",
+          "default": null
+        },
+        {
+          "name": "nation_of_first_publication",
+          "type": "string",
+          "description": "ISO country.",
+          "default": null
+        },
+        {
+          "name": "preregistration_eligible",
+          "type": "boolean",
+          "description": "Whether the work is in a § 411(b) category.",
+          "default": false
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Language.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "wrk_90c4e2f1",
+            "title": "A Field Guide to Coastal Grasses",
+            "work_type": "literary",
+            "class_code": "TX",
+            "publication_status": "published",
+            "publication_date": "2026-03-15",
+            "year_of_creation": 2025
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION",
+              "message": "class_code 'motion_picture' is invalid for work_type 'literary'",
+              "details": [
+                {
+                  "field": "class_code",
+                  "reason": "work_type/class_code mismatch"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_works",
+      "goal": "Discover work IDs for file_application (e.g., to check whether a work was already claimed).",
+      "behavior": "Returns {items, total, limit, offset} filtered by work_type, publication_status, title_contains.",
+      "parameters": [
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "Filter by work type.",
+          "default": null
+        },
+        {
+          "name": "publication_status",
+          "type": "string",
+          "description": "Filter by published/unpublished.",
+          "default": null
+        },
+        {
+          "name": "title_contains",
+          "type": "string",
+          "description": "Substring filter on title.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 20.",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Offset, default 0.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "work_id": "wrk_90c4e2f1",
+                "title": "A Field Guide to Coastal Grasses",
+                "work_type": "literary",
+                "class_code": "TX",
+                "publication_status": "published"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_work",
+      "goal": "Read a work's full record including authors and preregistration_eligible to plan registration vs pre-registration.",
+      "behavior": "Returns the work by ID. Errors NOT_FOUND (404) for unknown ID.",
+      "parameters": [
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Work ID from create_work or list_works.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "wrk_90c4e2f1",
+            "title": "A Field Guide to Coastal Grasses",
+            "work_type": "literary",
+            "class_code": "TX",
+            "authors": [
+              {
+                "name": "Lisbeth Amaro",
+                "work_for_hire": false
+              }
+            ],
+            "publication_status": "published",
+            "publication_date": "2026-03-15",
+            "year_of_creation": 2025,
+            "preregistration_eligible": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_application",
+      "goal": "Create a registration (or pre-registration) claim linking a claimant and work, with the statutory fee created pending. This is the entry point of the claim lifecycle.",
+      "behavior": "Validates single-application eligibility (one work, sole person author not for hire, no transfer) and group/pre-registration category rules; creates the fee at the schedule amount (plus added handling if requested); sets status 'submitted'. Rejects with CONFLICT (409) if the work already has a pending claim. Errors VALIDATION (single eligibility) and ELIGIBILITY (pre-registration category).",
+      "parameters": [
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "From create_claimant/list_claimants.",
+          "default": null
+        },
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "From create_work/list_works.",
+          "default": null
+        },
+        {
+          "name": "application_type",
+          "type": "string",
+          "description": "standard | single | group | pre_registration.",
+          "default": "standard"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Claim title (may differ from work title).",
+          "default": null
+        },
+        {
+          "name": "group_members",
+          "type": "list[string]",
+          "description": "Member titles for group applications.",
+          "default": null
+        },
+        {
+          "name": "added_handling",
+          "type": "boolean",
+          "description": "Whether to request $880 expedited handling.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_2f8c1a9e",
+            "status": "submitted",
+            "application_type": "standard",
+            "claim": {
+              "claimant_id": "clm_51ad7b",
+              "work_id": "wrk_90c4e2f1",
+              "title": "A Field Guide to Coastal Grasses",
+              "class_code": "TX",
+              "authors": [
+                {
+                  "name": "Lisbeth Amaro",
+                  "work_for_hire": false
+                }
+              ],
+              "publication_status": "published",
+              "publication_date": "2026-03-15"
+            },
+            "effective_date": null,
+            "registration_number": null,
+            "fee": {
+              "fee_id": "fee_3e01",
+              "fee_type": "standard",
+              "amount_cents": 6500,
+              "status": "pending"
+            },
+            "deposit": null,
+            "correspondence_open": false,
+            "created_at": "2026-10-02T11:20:00Z",
+            "updated_at": "2026-10-02T11:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFLICT",
+              "message": "work wrk_90c4e2f1 already has a pending claim",
+              "details": [
+                {
+                  "field": "work_id",
+                  "reason": "duplicate_pending_claim"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application",
+      "goal": "Read a claim's full state including linked deposit, fee, correspondence, and reconsiderations, to plan the next action.",
+      "behavior": "Returns the application with derived status and optional includes. Errors NOT_FOUND (404).",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "From file_application or list_applications.",
+          "default": null
+        },
+        {
+          "name": "include",
+          "type": "list[string]",
+          "description": "Subresources: deposit, fee, correspondence, reconsiderations.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_2f8c1a9e",
+            "status": "examining",
+            "application_type": "standard",
+            "effective_date": null,
+            "registration_number": null,
+            "fee": {
+              "fee_id": "fee_3e01",
+              "fee_type": "standard",
+              "amount_cents": 6500,
+              "status": "paid"
+            },
+            "deposit": {
+              "deposit_id": "dpt_1",
+              "kind": "electronic",
+              "acceptable": true
+            },
+            "correspondence_open": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_applications",
+      "goal": "Discover application IDs and statuses to find claims needing deposit, fee, or response action.",
+      "behavior": "Returns {items, total, limit, offset} filtered by status, application_type, work_id, claimant_id, filed_from, filed_to.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by claim status.",
+          "default": null
+        },
+        {
+          "name": "application_type",
+          "type": "string",
+          "description": "Filter by type.",
+          "default": null
+        },
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Filter by work.",
+          "default": null
+        },
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "Filter by claimant.",
+          "default": null
+        },
+        {
+          "name": "filed_from",
+          "type": "string",
+          "description": "Earliest filed date (ISO).",
+          "default": null
+        },
+        {
+          "name": "filed_to",
+          "type": "string",
+          "description": "Latest filed date (ISO).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 20.",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Offset, default 0.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "application_id": "app_54bb",
+                "status": "requires_information",
+                "application_type": "single",
+                "title": "Deep Basin Echoes",
+                "effective_date": null,
+                "registration_number": null,
+                "fee": {
+                  "status": "paid",
+                  "amount_cents": 4500
+                },
+                "correspondence_open": true
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_application",
+      "goal": "Correct a claim's title/authorship while it is still under examination, e.g., in response to a request_to_correct.",
+      "behavior": "Only allowed while status is submitted/examining/requires_information. Rejects STATE (409) if already registered. Returns the updated application.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "From file_application/list_applications.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Corrected title.",
+          "default": null
+        },
+        {
+          "name": "authors_statement",
+          "type": "string",
+          "description": "Revised authorship statement.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_2f8c1a9e",
+            "status": "requires_information",
+            "title": "A Field Guide to Coastal Grasses, 2nd ed.",
+            "updated_at": "2026-10-03T10:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE",
+              "message": "application app_2f8c1a9e is 'registered'; a registered claim may not be amended in place — file a supplementary registration (Form CA).",
+              "details": [
+                {
+                  "field": "application_id",
+                  "reason": "state_transition_forbidden"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_deposit",
+      "goal": "Furnish the deposit copies or identifying material for a claim, satisfying one of the three elements required for registrability.",
+      "behavior": "Validates that the deposit form suits the work type and publication status (best-edition for published works, single copy for unpublished, identifying material for certain pictorial/architectural works). Marks the deposit acceptable, sets received_at = today. If a submit_deposit correspondence is open, it is closed and correspondence_open is cleared. Errors VALIDATION (best-edition) and STATE (deposit not accepted after registration began).",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "From file_application/list_applications.",
+          "default": null
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "electronic | physical | identifying_material | digital_file.",
+          "default": null
+        },
+        {
+          "name": "files",
+          "type": "list[dict]",
+          "description": "[{name, checksum_sha256, size_bytes, pages}].",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit": {
+              "deposit_id": "dpt_1",
+              "kind": "electronic",
+              "received_at": "2026-10-02T12:00:00Z",
+              "acceptable": true
+            },
+            "application_id": "app_2f8c1a9e",
+            "status": "examining"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION",
+              "message": "published works require best-edition deposit",
+              "details": [
+                {
+                  "field": "kind",
+                  "reason": "best_edition_required"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_fee_payment",
+      "goal": "Pay the outstanding statutory fee for a claim so that, combined with the deposit, the claim becomes registrable with its § 410(d) effective date.",
+      "behavior": "Marks the fee paid. When both fee and deposit are present and acceptable, sets effective_date = the later of the fee and deposit received dates and advances status to 'registrable'. Rejects PAYMENT_MISMATCH (400) if amount_cents does not equal the quoted statutory fee. Errors STATE if not in a payable state.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "From file_application/list_applications.",
+          "default": null
+        },
+        {
+          "name": "fee_type",
+          "type": "string",
+          "description": "The fee type to pay (standard, added_handling, etc.).",
+          "default": null
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Must equal the quoted statutory fee.",
+          "default": null
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Payment receipt reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_2f8c1a9e",
+            "status": "registrable",
+            "effective_date": "2026-10-02",
+            "fee": {
+              "fee_id": "fee_3e01",
+              "fee_type": "standard",
+              "amount_cents": 6500,
+              "status": "paid",
+              "receipt": "rcpt_9a"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PAYMENT_MISMATCH",
+              "message": "amount 5000 does not match quoted fee 6500",
+              "details": [
+                {
+                  "field": "amount_cents",
+                  "reason": "fee_mismatch"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_correspondence",
+      "goal": "Discover open or overdue examiner correspondence for a claim to plan responses.",
+      "behavior": "Returns {items, total} filtered by application_id, status, kind, due_before; each item carries due_at.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Filter by claim.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | responded | overdue | resolved.",
+          "default": null
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by correspondence kind.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only items due on or before this date (ISO).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "correspondence_id": "cor_77d",
+                "application_id": "app_54bb",
+                "kind": "request_to_correct",
+                "status": "open",
+                "due_at": "2026-10-01",
+                "requested_action": "elect_classification"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_correspondence",
+      "goal": "Read the full examiner message, its requested action, and business-day deadline to prepare a response.",
+      "behavior": "Returns the full correspondence record by ID. Errors NOT_FOUND (404).",
+      "parameters": [
+        {
+          "name": "correspondence_id",
+          "type": "string",
+          "description": "From list_correspondence.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "correspondence_id": "cor_77d",
+            "application_id": "app_54bb",
+            "kind": "request_to_correct",
+            "received_at": "2026-09-25T10:00:00Z",
+            "due_at": "2026-10-01",
+            "body": "Please elect a classification for the group of photographs.",
+            "status": "open",
+            "requested_action": "elect_classification",
+            "response": null,
+            "responded_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_correspondence",
+      "goal": "Answer an open registration request from the examiner, returning the claim to examining (or submitted if more is needed) or withdrawing it to abandoned.",
+      "behavior": "Validates the requested action is satisfiable (e.g., elect_classification requires a refined_classification action). Records the response and clears the open flag; returns the claim to 'examining' (or 'submitted'). If action_taken is 'withdraw', moves the claim to 'abandoned'. Rejects STATE if already responded; OVERDUE (409) if the due_at has passed and no written explanation is supplied.",
+      "parameters": [
+        {
+          "name": "correspondence_id",
+          "type": "string",
+          "description": "From list_correspondence.",
+          "default": null
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "Reply text.",
+          "default": null
+        },
+        {
+          "name": "action_taken",
+          "type": "string",
+          "description": "furnished_info | corrected_claim | submitted_deposit | refined_classification | withdraw.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "correspondence": {
+              "correspondence_id": "cor_77d",
+              "status": "responded",
+              "response": "Classification elected: VA.",
+              "responded_at": "2026-09-28T09:00:00Z"
+            },
+            "application": {
+              "application_id": "app_54bb",
+              "status": "examining",
+              "correspondence_open": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OVERDUE",
+              "message": "correspondence cor_77d was due 2026-10-01 and is overdue; supply a written explanation or the claim cannot advance",
+              "details": [
+                {
+                  "field": "correspondence_id",
+                  "reason": "overdue_response"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_reconsideration",
+      "goal": "Contest a final refusal by filing a first reconsideration with the Registration Program, taking the claim from refused back to examining/under review.",
+      "behavior": "Only allowed when the application has a final-refusal correspondence. Marks the refusal correspondence resolved, sets claim status 'examining', creates the first-stage reconsideration (status under_review, deciding_body registration_program, fee paid). Rejects STATE (no final refusal) and PAYMENT_MISMATCH (fee mismatch).",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "From file_application/list_applications.",
+          "default": null
+        },
+        {
+          "name": "refusal_correspondence_id",
+          "type": "string",
+          "description": "The final-refusal correspondence from list_correspondence.",
+          "default": null
+        },
+        {
+          "name": "arguments",
+          "type": "string",
+          "description": "Legal arguments.",
+          "default": null
+        },
+        {
+          "name": "fee_amount_cents",
+          "type": "integer",
+          "description": "The statutory reconsideration_first fee, 8000.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconsideration_id": "rcn_1",
+            "stage": "first",
+            "status": "under_review",
+            "application_id": "app_54bb",
+            "deciding_body": "registration_program",
+            "fee": {
+              "fee_id": "fee_4",
+              "amount_cents": 8000,
+              "status": "paid"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE",
+              "message": "no final refusal on file for app_54bb",
+              "details": [
+                {
+                  "field": "application_id",
+                  "reason": "state_transition_forbidden"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_appeal_review",
+      "goal": "Appeal a denied first reconsideration to the Register/Board of Review; a granted appeal returns the claim to registrable, a denied appeal sets it rejected.",
+      "behavior": "Only allowed after a first reconsideration was denied. Creates the appeal-stage reconsideration (stage 'appeal', deciding_body board_of_review). If the Board grants, claim status returns to 'registrable'; if denied, claim status becomes 'rejected'. Rejects STATE if no denied first reconsideration.",
+      "parameters": [
+        {
+          "name": "reconsideration_id",
+          "type": "string",
+          "description": "The denied first reconsideration from request_reconsideration.",
+          "default": null
+        },
+        {
+          "name": "arguments",
+          "type": "string",
+          "description": "Appeal arguments.",
+          "default": null
+        },
+        {
+          "name": "fee_amount_cents",
+          "type": "integer",
+          "description": "The statutory reconsideration_appeal fee, 1000.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconsideration_id": "rcn_1",
+            "stage": "appeal",
+            "status": "under_review",
+            "deciding_body": "board_of_review",
+            "decision": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE",
+              "message": "reconsideration rcn_1 was not denied; cannot appeal",
+              "details": [
+                {
+                  "field": "reconsideration_id",
+                  "reason": "state_transition_forbidden"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_registration_certificate",
+      "goal": "Record the Office's issuance of a certificate for a registrable claim, closing the lifecycle with a Registration record and the § 410(d) effective date.",
+      "behavior": "Requires status 'registrable' (fee, deposit, and application all acceptable). Sets registration_number (validating the class prefix matches the claim's class code), registration_date, certificate_status 'issued', creates the Registration, sets claim status 'registered'. Closes any open certificate-issuance correspondence. Rejects STATE if not registrable and VALIDATION for number format/class mismatch.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "From file_application/list_applications.",
+          "default": null
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "Certificate number, e.g. 'TX0001234567'; prefix must match the claim's class.",
+          "default": null
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Date the certificate was issued (ISO).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "reg_77a1",
+            "application_id": "app_2f8c1a9e",
+            "registration_number": "TX0001234567",
+            "class": "TX",
+            "title": "A Field Guide to Coastal Grasses",
+            "claimant": "Lisbeth Amaro",
+            "effective_date": "2026-10-02",
+            "certificate_issued_at": "2026-10-09",
+            "certificate_status": "issued",
+            "is_preregistration": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE",
+              "message": "application app_2f8c1a9e is not registrable (fee not paid)",
+              "details": [
+                {
+                  "field": "application_id",
+                  "reason": "state_transition_forbidden"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_supplementary_registration",
+      "goal": "File Form CA to correct or amplify a prior registration, producing its own -S## number linked to the base.",
+      "behavior": "Requires the base registration to be registered. Records the supplementary with a -S## number (incrementing from the base's existing supplementary_numbers), links it to the base registration, status 'registered'. Rejects VALIDATION if base not registered and PAYMENT_MISMATCH on the 14000 supplementary fee.",
+      "parameters": [
+        {
+          "name": "base_registration_number",
+          "type": "string",
+          "description": "The registered base number, e.g. 'TX0001234567'.",
+          "default": null
+        },
+        {
+          "name": "correction",
+          "type": "dict",
+          "description": "{field_changed, from_value, to_value}.",
+          "default": null
+        },
+        {
+          "name": "amplification",
+          "type": "string",
+          "description": "Additional information.",
+          "default": null
+        },
+        {
+          "name": "fee_amount_cents",
+          "type": "integer",
+          "description": "The statutory supplementary fee, 14000.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "supplementary_id": "sup_1",
+            "base_registration_number": "TX0001234567",
+            "supplementary_number": "TX0001234567-S1",
+            "status": "registered",
+            "correction": {
+              "field_changed": "title",
+              "from_value": "A Field Guide",
+              "to_value": "A Field Guide to Coastal Grasses"
+            },
+            "effective_date": "2026-10-09"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION",
+              "message": "base registration TX0001234567 is not registered",
+              "details": [
+                {
+                  "field": "base_registration_number",
+                  "reason": "not_registered"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_pre_registration",
+      "goal": "Register a § 411(b) pre-registration for an unpublished work being prepared for commercial distribution, enabling suit before publication while deferring the deposit.",
+      "behavior": "Validates the work is not published and in a statutory category. Creates a Registration with a 'PRE' prefix number, is_preregistration true, no deposit; opens the prereg_registration_followup deadline (register within 2 years of first publication). Rejects ELIGIBILITY (uncovered category) and VALIDATION.",
+      "parameters": [
+        {
+          "name": "claimant_id",
+          "type": "string",
+          "description": "From create_claimant/list_claimants.",
+          "default": null
+        },
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "From create_work/list_works.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "motion_picture | sound_recording | literary | musical | computer_program | advertising_or_marketing_photograph.",
+          "default": null
+        },
+        {
+          "name": "expected_publication_date",
+          "type": "string",
+          "description": "Expected date of first publication (ISO).",
+          "default": null
+        },
+        {
+          "name": "fee_amount_cents",
+          "type": "integer",
+          "description": "The statutory pre_registration fee, 30000.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "reg_9",
+            "registration_number": "PRE0000000001",
+            "class": "PRE",
+            "is_preregistration": true,
+            "effective_date": "2026-10-02",
+            "certificate_status": "issued",
+            "followup_deadline": {
+              "type": "prereg_registration_followup",
+              "due_at": "2028-03-15",
+              "citation": "17 U.S.C. § 411(b)"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ELIGIBILITY",
+              "message": "work wrk_1 is not in a pre-registration category",
+              "details": [
+                {
+                  "field": "work_id",
+                  "reason": "not_covered_category"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_document",
+      "goal": "Record a transfer, exclusive license, mortgage/security interest, or other document under § 205; establishes priority and constructive notice from the recordation date.",
+      "behavior": "Requires at least one title. Computes the recordation fee (12500 base + 2500 per additional title beyond the first) and rejects PAYMENT_MISMATCH if the supplied fee differs. Sets recordation_date = today, assigns a recordation_number, and derives the § 205(d) priority deadline (1 month after execution if US, 2 months if foreign); sets conflicting_claim_flag if a conflicting recorded transfer claims earlier priority.",
+      "parameters": [
+        {
+          "name": "document_title",
+          "type": "string",
+          "description": "Title of the document.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "assignment | exclusive_license | mortgage_security_interest | other.",
+          "default": null
+        },
+        {
+          "name": "parties",
+          "type": "list[dict]",
+          "description": "[{role: grantor|grantee, name}].",
+          "default": null
+        },
+        {
+          "name": "titles",
+          "type": "list[string]",
+          "description": "The covered work titles; at least one required.",
+          "default": null
+        },
+        {
+          "name": "execution_date",
+          "type": "string",
+          "description": "Date the document was executed (ISO); drives the § 205(d) priority window and US/foreign determination.",
+          "default": null
+        },
+        {
+          "name": "fee_amount_cents",
+          "type": "integer",
+          "description": "The full recordation fee (base + per-title).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recordation_id": "rec_a9f2",
+            "recordation_number": "V3987P432",
+            "document_title": "Assignment of Copyright in 'Deep Basin Echoes'",
+            "document_type": "assignment",
+            "parties": [
+              {
+                "role": "grantor",
+                "name": "Lisbeth Amaro"
+              },
+              {
+                "role": "grantee",
+                "name": "Tidewater Press LLC"
+              }
+            ],
+            "titles": [
+              "Deep Basin Echoes"
+            ],
+            "execution_date": "2026-11-01",
+            "recordation_date": "2026-11-20",
+            "fee": {
+              "fee_type": "recordation",
+              "amount_cents": 12500,
+              "status": "paid"
+            },
+            "priority_deadline": {
+              "due_at": "2026-12-01",
+              "basis_citation": "17 U.S.C. § 205(d)"
+            },
+            "conflicting_claim_flag": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION",
+              "message": "at least one title is required",
+              "details": [
+                {
+                  "field": "titles",
+                  "reason": "required"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_recordations",
+      "goal": "Discover recordation records (by type, date range, or title) to verify what has been recorded.",
+      "behavior": "Returns {items, total, limit, offset} filtered by document_type, recordation_date_from, titles_contains.",
+      "parameters": [
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "Filter by type.",
+          "default": null
+        },
+        {
+          "name": "recordation_date_from",
+          "type": "string",
+          "description": "Earliest recordation date (ISO).",
+          "default": null
+        },
+        {
+          "name": "titles_contains",
+          "type": "string",
+          "description": "Substring filter on covered titles.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 20.",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Offset, default 0.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "recordation_id": "rec_a9f2",
+                "recordation_number": "V3987P432",
+                "document_type": "assignment",
+                "recordation_date": "2026-11-20",
+                "titles": [
+                  "Deep Basin Echoes"
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_recordation",
+      "goal": "Read a recorded document's full record including certificate, parties, and derived priority deadline.",
+      "behavior": "Returns the full recordation by ID. Errors NOT_FOUND (404).",
+      "parameters": [
+        {
+          "name": "recordation_id",
+          "type": "string",
+          "description": "From record_document or list_recordations.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recordation_id": "rec_a9f2",
+            "recordation_number": "V3987P432",
+            "document_title": "Assignment of Copyright in 'Deep Basin Echoes'",
+            "document_type": "assignment",
+            "parties": [
+              {
+                "role": "grantor",
+                "name": "Lisbeth Amaro"
+              },
+              {
+                "role": "grantee",
+                "name": "Tidewater Press LLC"
+              }
+            ],
+            "titles": [
+              "Deep Basin Echoes"
+            ],
+            "execution_date": "2026-11-01",
+            "recordation_date": "2026-11-20",
+            "priority_deadline": {
+              "due_at": "2026-12-01",
+              "basis_citation": "17 U.S.C. § 205(d)"
+            },
+            "conflicting_claim_flag": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_termination_notice",
+      "goal": "Serve and record a § 203/§ 304 termination-of-transfer notice within the statutory service window, preserving the statutory right to terminate.",
+      "behavior": "Validate the effective date falls in the permitted window (≥35 years after execution for § 203, the § 304(c)/(d) windows for older grants) and that the service date is between 2 and 10 years before the effective date. Marks status 'served' (and 'recorded' with recorded_at when the recordation request is included); opens the termination_recordation_before_effective deadline. Rejects VALIDATION (window violations) and STATE (already effective).",
+      "parameters": [
+        {
+          "name": "statute",
+          "type": "string",
+          "description": "203 | 304c | 304d.",
+          "default": null
+        },
+        {
+          "name": "grant",
+          "type": "dict",
+          "description": "{grantor, grantee, work_title, execution_date}.",
+          "default": null
+        },
+        {
+          "name": "terminating_party",
+          "type": "string",
+          "description": "Grantor or statutory heir providing the majority interest.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "The set termination effective date (ISO).",
+          "default": null
+        },
+        {
+          "name": "served_on",
+          "type": "list[string]",
+          "description": "Persons served.",
+          "default": null
+        },
+        {
+          "name": "served_at",
+          "type": "string",
+          "description": "Date the notice was served; must lie 2–10 years before the effective date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "termination_id": "trm_31f8",
+            "statute": "203",
+            "grant": {
+              "grantor": "Lisbeth Amaro",
+              "grantee": "Tidewater Press LLC",
+              "work_title": "Deep Basin Echoes",
+              "execution_date": "1987-03-01"
+            },
+            "effective_date": "2034-07-01",
+            "served_at": "2026-07-01",
+            "status": "served",
+            "service_window": {
+              "due_min": "2024-07-01",
+              "due_max": "2032-07-01"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION",
+              "message": "effective date 2030-01-01 is fewer than 35 years after execution 1987-03-01",
+              "details": [
+                {
+                  "field": "effective_date",
+                  "reason": "outside_termination_window"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_termination_notices",
+      "goal": "Discover termination notices by statute or status to track recording obligations.",
+      "behavior": "Returns {items, total, limit, offset} filtered by statute, status, effective_after.",
+      "parameters": [
+        {
+          "name": "statute",
+          "type": "string",
+          "description": "Filter by statute.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | served | recorded | effective.",
+          "default": null
+        },
+        {
+          "name": "effective_after",
+          "type": "string",
+          "description": "Only notices effective on/after this date (ISO).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows, default 20.",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Offset, default 0.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "termination_id": "trm_31f8",
+                "statute": "203",
+                "status": "served",
+                "effective_date": "2034-07-01"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Inspect every statutory clock as a row with a citation, due date, and remaining days.",
+      "behavior": "Returns the derived deadline inventory filtered by type, status, due_before, subject_id. Errors INVALID_FILTER (400) for an unknown type.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "correspondence_response | statutory_damages_deadline | recordation_priority_window | termination_service_window | termination_recordation_before_effective | prereg_registration_followup | reconsideration_response.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | met | overdue.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only rows due on/before this date (ISO).",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by the subject entity ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "deadline_id": "dln_011",
+                "type": "termination_service_window",
+                "subject_type": "termination_notice",
+                "subject_id": "trm_31f8",
+                "due_min": "2026-07-01",
+                "due_at": "2034-07-01",
+                "basis_citation": "17 U.S.C. § 203(a)(4)(A)",
+                "status": "open"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "unknown type 'foo'",
+              "details": [
+                {
+                  "field": "type",
+                  "reason": "unknown_type"
+                }
+              ],
+              "request_id": "req_x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Aggregate read-back rolling up every open obligation, violation, and statutory-damages exposure so the operator can see at a glance what requires action.",
+      "behavior": "Rolls up: OVERDUE_CORRESPONDENCE, PENDING_FINAL_REFUSAL, claim stalled in requires_information, termination service/recording windows at risk, § 412 statutory-damages exposure, and recordation priority windows at risk. Never errors.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "violations": [
+              {
+                "type": "OVERDUE_CORRESPONDENCE",
+                "subject_id": "cor_77d",
+                "detail": "request_to_correct due 2026-10-01 unanswered",
+                "citation": "17 U.S.C. § 410"
+              }
+            ],
+            "open_obligations": [
+              {
+                "type": "TERMINATION_RECORDATION",
+                "subject_id": "trm_31f8",
+                "due": "2034-07-01",
+                "citation": "17 U.S.C. § 203(b)(3)"
+              }
+            ],
+            "statutory_damages_exposure": 2
+          }
+        }
+      ]
+    }
+  ]
+}

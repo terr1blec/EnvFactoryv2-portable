@@ -1,5 +1,6 @@
 """Incremental ecosystem maintenance, independent of persona/Seed/task generation."""
 
+import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -121,6 +122,50 @@ class EcosystemGen(Gen):
                 await self.dump_log(context.id, method.__name__)
             finally:
                 self.context_manager.close_session(context.id)
+
+    async def match_new_environment(self, env: str) -> list[str]:
+        """Match one admitted system to existing settings; do not generate new ecosystems."""
+        from src.gen.env_gen.library import library_lock
+
+        admitted = json.loads(Path(self.config.environment_config_path).read_text())
+        if env not in admitted:
+            raise ValueError(f"Cannot match unregistered environment {env}")
+        registry = load_ecosystems(self.config.ecosystem_config_path)
+        existing = [name for name, spec in registry.items() if env in spec["environments"]]
+        choices = {name: spec for name, spec in usable_ecosystems(
+            registry, list(admitted), self.config.max_ecosystem_envs).items()
+            if len(spec["environments"]) < self.config.max_ecosystem_envs}
+        try:
+            decision = {"matches": [], "reason": "Already assigned to an existing ecosystem."} if existing else (
+                await self._operation(self.match, env, choices) if choices else {
+                "matches": [], "reason": "No existing compatible ecosystem has capacity."}
+            )
+        except Exception as exc:
+            decision = {"matches": [], "reason": f"Ecosystem matching failed: {type(exc).__name__}: {exc}"}
+            self.logger.logger.warning("Could not match %s: %s", env, decision["reason"])
+
+        def persist():
+            # Merge only this new membership under the library lock; concurrent requests keep their additions.
+            with library_lock(self.config.sketch_folder.parent / "tools"):
+                latest = load_ecosystems(self.config.ecosystem_config_path)
+                for spec in decision["matches"]:
+                    current = latest.get(spec["name"])
+                    if (current and current["description"] == choices[spec["name"]]["description"]
+                            and len(current["environments"]) < self.config.max_ecosystem_envs):
+                        current["environments"].setdefault(env, spec["environments"][env])
+                save_ecosystems(self.config.ecosystem_config_path, latest)
+                matched = [name for name, spec in latest.items() if env in spec["environments"]]
+                state = load_pending(self.config.ecosystem_pending_path)
+                if matched:
+                    state["pending"].pop(env, None)
+                else:
+                    state["pending"][env] = (
+                        "Proposed ecosystem changed or reached its member cap before assignment."
+                        if decision["matches"] else decision["reason"])
+                write_ecosystem_json(self.config.ecosystem_pending_path, state)
+                return matched
+
+        return await asyncio.to_thread(persist)
 
     def _admit(self):
         names = json.loads(Path(self.config.environment_config_path).read_text())

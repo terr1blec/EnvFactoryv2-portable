@@ -242,7 +242,7 @@ def test_rejudge_receives_previous_results_and_revision_diff():
 
 
 def test_all_library_defaults_materialize_as_json_state():
-    config_path = Path("configs/environment_config_v5.json")
+    config_path = Path("configs/environment_config.json")
     configured = list(json.loads(config_path.read_text(encoding="utf-8")))
     manager = ToolManager(
         str(config_path),

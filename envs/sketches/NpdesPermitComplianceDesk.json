@@ -1,0 +1,2439 @@
+{
+  "name": "NpdesPermitComplianceDesk",
+  "description": "Operator workspace for one industrial discharge facility that holds an NPDES individual permit plus stormwater coverage under the 2021 MSGP. The desk reflects the permit, records lab sample results, files electronic Discharge Monitoring Reports (DMRs) against effluent limits, tracks compliance-schedule milestones, reports unauthorized discharges/bypasses/upsets on 24-hour and 5-day clocks, responds to enforcement actions and CWA §505 citizen-suit notices, applies for renewal 180 days before expiry, and runs the stormwater coverage (NOI, quarterly benchmarks, January 30 Annual Report, Notice of Termination). All dates and obligations are derived on demand from FacilityProfile.today and the policy windows.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "FacilityProfile",
+      "role": "The operator's identity and the single simulated clock from which every deadline, window, and compliance status is derived.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment start; read by get_facility_profile and used by check_compliance and all date derivation.",
+      "fields": [
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Internal facility identifier."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Facility legal name."
+        },
+        {
+          "name": "npdes_pd_id",
+          "type": "string",
+          "description": "NPDES permit number, e.g. VA0001234."
+        },
+        {
+          "name": "permit_type",
+          "type": "string",
+          "description": "Type of principal permit: individual or stormwater_msgp."
+        },
+        {
+          "name": "authorized_state",
+          "type": "string",
+          "description": "State with Clean Water Act authorization, e.g. VA."
+        },
+        {
+          "name": "epa_region",
+          "type": "string",
+          "description": "EPA region, e.g. Region 3."
+        },
+        {
+          "name": "is_major",
+          "type": "boolean",
+          "description": "Whether the facility is a major discharger."
+        },
+        {
+          "name": "mailing_address",
+          "type": "string",
+          "description": "Mailing address for agency correspondence."
+        },
+        {
+          "name": "facility_address",
+          "type": "string",
+          "description": "Physical facility address."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Primary contact person."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Contact email address."
+        },
+        {
+          "name": "netdmr_user",
+          "type": "string",
+          "description": "Electronic signature identity used when signing DMRs."
+        },
+        {
+          "name": "electronic_reporting_enabled",
+          "type": "boolean",
+          "description": "Whether electronic reporting via NetDMR is active."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "The simulated current date (ISO 8601). All deadlines computed against this."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Policy constants: electronic_dmr_due_day, renewal_advance_days=180, comment_days=30, bypass_24h_hours, bypass_5d_days, citizen_suit_60d_days, msgp_annual_report_due_month_day=01-30."
+        }
+      ]
+    },
+    {
+      "name": "DischargePermit",
+      "role": "The root aggregate representing either the individual NPDES permit (process outfalls) or the MSGP stormwater coverage.",
+      "visibility": "direct",
+      "lifecycle": "Created by receive_permit_issuance (individual) or apply_stormwater_coverage (stormwater); updated through add_compliance_schedule_milestone, submit_renewal_application (transition to renewal_pending/administratively_continued), and record_notice_of_termination; observed via list_permits and get_permit.",
+      "fields": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Unique permit identifier."
+        },
+        {
+          "name": "permit_number",
+          "type": "string",
+          "description": "NPDES permit number."
+        },
+        {
+          "name": "permit_type",
+          "type": "string",
+          "description": "individual or stormwater_msgp."
+        },
+        {
+          "name": "permit_status",
+          "type": "string",
+          "description": "proposed, final_issued, renewal_pending, administratively_continued, or terminated."
+        },
+        {
+          "name": "issuing_authority",
+          "type": "string",
+          "description": "epa or state."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "Date the permit was issued."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Date the permit became effective."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Date the permit expires (effective + term_years)."
+        },
+        {
+          "name": "term_years",
+          "type": "integer",
+          "description": "Permit term in years; defaults to 5."
+        },
+        {
+          "name": "receiving_water",
+          "type": "string",
+          "description": "Name of the receiving waterbody."
+        },
+        {
+          "name": "renewed_by",
+          "type": "string",
+          "description": "permit_id of the successor permit after renewal."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Free-text rationale for the current status."
+        },
+        {
+          "name": "outfalls",
+          "type": "list",
+          "description": "List of Outfall records tied to the permit."
+        },
+        {
+          "name": "limits",
+          "type": "list",
+          "description": "List of EffluentLimit records tied to the permit."
+        },
+        {
+          "name": "compliance_schedule",
+          "type": "list",
+          "description": "List of ComplianceScheduleMilestone records tied to the permit."
+        }
+      ]
+    },
+    {
+      "name": "Outfall",
+      "role": "A single permitted discharge point against which sample measurements are recorded and compared against effluent limits.",
+      "visibility": "indirect",
+      "lifecycle": "Created through receive_permit_issuance; observed via get_permit; referenced by record_sample_measurement and report_unauthorized_discharge.",
+      "fields": [
+        {
+          "name": "outfall_id",
+          "type": "string",
+          "description": "Unique outfall identifier."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Parent permit."
+        },
+        {
+          "name": "outfall_number",
+          "type": "string",
+          "description": "Outfall label, e.g. OUT001."
+        },
+        {
+          "name": "receiving_water",
+          "type": "string",
+          "description": "Receiving waterbody."
+        },
+        {
+          "name": "design_flow_mgd",
+          "type": "float",
+          "description": "Design flow in million gallons per day."
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Latitude."
+        },
+        {
+          "name": "lon",
+          "type": "float",
+          "description": "Longitude."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Outfall operational status."
+        },
+        {
+          "name": "monitoring_requirements",
+          "type": "list",
+          "description": "Monitoring requirements and frequencies assigned to this outfall."
+        }
+      ]
+    },
+    {
+      "name": "EffluentLimit",
+      "role": "One numeric discharge limit on an outfall used as the comparison basis when preparing DMRs and detecting exceedances.",
+      "visibility": "indirect",
+      "lifecycle": "Created through receive_permit_issuance; compared during prepare_dmr; never mutated directly (superseded limits are deactivated via renewal).",
+      "fields": [
+        {
+          "name": "limit_id",
+          "type": "string",
+          "description": "Unique limit identifier."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Parent permit."
+        },
+        {
+          "name": "outfall_id",
+          "type": "string",
+          "description": "Outfall to which the limit applies."
+        },
+        {
+          "name": "parameter_code",
+          "type": "string",
+          "description": "EPA 5-digit parameter code, e.g. 00530."
+        },
+        {
+          "name": "parameter_name",
+          "type": "string",
+          "description": "Parameter name, e.g. TSS."
+        },
+        {
+          "name": "limit_type",
+          "type": "string",
+          "description": "daily_max, monthly_avg, 30d_avg, 7d_avg, annual_avg, instant_min, or instant_max."
+        },
+        {
+          "name": "limit_value",
+          "type": "float",
+          "description": "Numeric limit value."
+        },
+        {
+          "name": "limit_units",
+          "type": "string",
+          "description": "Units of measure, e.g. mg/L."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "technology_elg, water_quality_rp, or production_based."
+        },
+        {
+          "name": "elg_cfr_citation",
+          "type": "string",
+          "description": "CFR citation for technology-based limits, e.g. 40 CFR 437."
+        },
+        {
+          "name": "monitoring_frequency",
+          "type": "string",
+          "description": "daily, weekly, monthly, quarterly, semiannual, annual, or continuous."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "composite or grab."
+        },
+        {
+          "name": "monitoring_location",
+          "type": "string",
+          "description": "Where the sample is taken."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the limit is currently in effect."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "limit_id of the limit that replaced this one, if any."
+        }
+      ]
+    },
+    {
+      "name": "SampleMeasurement",
+      "role": "A single laboratory result for an outfall and parameter; the raw data used when preparing DMRs.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_sample_measurement; listed by list_sample_measurements; consumed by prepare_dmr when computing period averages/maxima.",
+      "fields": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Unique sample identifier."
+        },
+        {
+          "name": "outfall_id",
+          "type": "string",
+          "description": "Outfall where the sample was taken."
+        },
+        {
+          "name": "parameter_code",
+          "type": "string",
+          "description": "EPA parameter code."
+        },
+        {
+          "name": "sample_date",
+          "type": "string",
+          "description": "Date the sample was taken."
+        },
+        {
+          "name": "measured_value",
+          "type": "float",
+          "description": "Measured numeric result."
+        },
+        {
+          "name": "measured_units",
+          "type": "string",
+          "description": "Units of the result."
+        },
+        {
+          "name": "lab",
+          "type": "string",
+          "description": "Laboratory that performed the analysis."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "Analytical method code."
+        },
+        {
+          "name": "result_qualifier",
+          "type": "string",
+          "description": "Qualifier if any, e.g. ND for non-detect."
+        },
+        {
+          "name": "reportable",
+          "type": "boolean",
+          "description": "Whether the result is reportable on a DMR."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "sample_id of the corrected replacement, if any."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes."
+        }
+      ]
+    },
+    {
+      "name": "DischargeMonitoringReport",
+      "role": "The filed aggregate of sample results vs effluent limits for one reporting period; the facility's core compliance obligation.",
+      "visibility": "direct",
+      "lifecycle": "Created by prepare_dmr from samples and limits; submitted by submit_dmr (prepared → submitted/certified/certified_late); observed via get_dmr and list_dmrs.",
+      "fields": [
+        {
+          "name": "dmr_id",
+          "type": "string",
+          "description": "Unique DMR identifier, e.g. dmr-00042."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Parent permit."
+        },
+        {
+          "name": "reporting_period_type",
+          "type": "string",
+          "description": "monthly, quarterly, semiannual, or annual."
+        },
+        {
+          "name": "reporting_period_start",
+          "type": "string",
+          "description": "First day of the period."
+        },
+        {
+          "name": "reporting_period_end",
+          "type": "string",
+          "description": "Last day of the period."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Derived electronic filing deadline."
+        },
+        {
+          "name": "no_discharge",
+          "type": "boolean",
+          "description": "True if no discharge occurred during the period."
+        },
+        {
+          "name": "limit_comparisons",
+          "type": "list",
+          "description": "Per-parameter comparison of measured vs limit, including computed average/maximum values."
+        },
+        {
+          "name": "exceedances",
+          "type": "list",
+          "description": "Exceedance records detected during preparation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, prepared, submitted, certified, late, or certified_late."
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date electronically filed."
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "Signatory identity (netdmr_user)."
+        },
+        {
+          "name": "electronic_system",
+          "type": "string",
+          "description": "netdmr."
+        },
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "System confirmation identifier, e.g. CDX-8F3A19C2."
+        },
+        {
+          "name": "digital_signature",
+          "type": "string",
+          "description": "Digital signature record."
+        }
+      ]
+    },
+    {
+      "name": "Exceedance",
+      "role": "A detected violation of an effluent limit on a DMR, which triggers a 40 CFR 122.41 reporting duty.",
+      "visibility": "indirect",
+      "lifecycle": "Created during prepare_dmr when a limit is exceeded; closed by record_exceedance_report (reported=true).",
+      "fields": [
+        {
+          "name": "exceedance_id",
+          "type": "string",
+          "description": "Unique exceedance identifier."
+        },
+        {
+          "name": "dmr_id",
+          "type": "string",
+          "description": "Parent DMR."
+        },
+        {
+          "name": "parameter_code",
+          "type": "string",
+          "description": "Parameter that exceeded the limit."
+        },
+        {
+          "name": "limit_type",
+          "type": "string",
+          "description": "Type of limit violated."
+        },
+        {
+          "name": "limit_value",
+          "type": "float",
+          "description": "The applicable limit value."
+        },
+        {
+          "name": "measured_value",
+          "type": "float",
+          "description": "The measured result that violated the limit."
+        },
+        {
+          "name": "exceedance_date",
+          "type": "string",
+          "description": "Date of the exceeding sample."
+        },
+        {
+          "name": "reported",
+          "type": "boolean",
+          "description": "Whether the noncompliance notice has been filed."
+        },
+        {
+          "name": "report_deadline",
+          "type": "string",
+          "description": "Derived deadline for the noncompliance notice."
+        },
+        {
+          "name": "report_submitted",
+          "type": "string",
+          "description": "Date the notice was filed, if any."
+        }
+      ]
+    },
+    {
+      "name": "ComplianceScheduleMilestone",
+      "role": "A dated action item from the permit's compliance schedule that must be completed by its due date.",
+      "visibility": "indirect",
+      "lifecycle": "Created by receive_permit_issuance or add_compliance_schedule_milestone; completed by complete_compliance_milestone (sets status completed or overdue with enforcement_flag); observed via get_permit and list_compliance_milestones.",
+      "fields": [
+        {
+          "name": "milestone_id",
+          "type": "string",
+          "description": "Unique milestone identifier."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Parent permit."
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "engineering_design, construction_start, construction_complete, best_available_tech_install, interim_effluent_limit_achieved, final_effluent_limit, complete_wet_test, submit_certification, or operator_certification."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of the required action."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Date the milestone is due."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "not_due, pending, overdue, or completed."
+        },
+        {
+          "name": "completed_date",
+          "type": "string",
+          "description": "Date completed, if any."
+        },
+        {
+          "name": "enforcement_flag",
+          "type": "boolean",
+          "description": "True if completed late, flagging enforcement attention."
+        }
+      ]
+    },
+    {
+      "name": "DischargeReport",
+      "role": "A record of a bypass, upset, unauthorized discharge, or noncompliance notice with its 24-hour and 5-day reporting clocks.",
+      "visibility": "indirect",
+      "lifecycle": "Created by report_unauthorized_discharge opening both clocks; updated as verbal and written notifications are made; observed via list_discharge_reports.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Unique report identifier."
+        },
+        {
+          "name": "outfall_id",
+          "type": "string",
+          "description": "Outfall involved."
+        },
+        {
+          "name": "report_type",
+          "type": "string",
+          "description": "bypass, upset, unauthorized_discharge, or noncompliance_notice."
+        },
+        {
+          "name": "occurrence_date_time",
+          "type": "string",
+          "description": "Date and time of the occurrence."
+        },
+        {
+          "name": "discovery_date_time",
+          "type": "string",
+          "description": "Date and time the facility learned of the occurrence."
+        },
+        {
+          "name": "24h_deadline",
+          "type": "string",
+          "description": "Derived verbal notification deadline (24 hours after knowledge)."
+        },
+        {
+          "name": "5d_deadline",
+          "type": "string",
+          "description": "Derived written report deadline (5 days after knowledge)."
+        },
+        {
+          "name": "verbal_notified",
+          "type": "boolean",
+          "description": "Whether the 24-hour verbal notification was made."
+        },
+        {
+          "name": "written_report_submitted",
+          "type": "boolean",
+          "description": "Whether the 5-day written report was filed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, verbal_pending, verbal_done, written_pending, written_done, overdue, or closed."
+        }
+      ]
+    },
+    {
+      "name": "EnforcementAction",
+      "role": "An inbound agency action (NOV, ACO, penalty, citation, or emergency action) with a response deadline.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_enforcement_action; responded to by respond_to_enforcement_action; observed via list_enforcement_actions.",
+      "fields": [
+        {
+          "name": "enforcement_id",
+          "type": "string",
+          "description": "Unique enforcement identifier."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Parent permit."
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "notice_of_violation, administrative_compliance_order, administrative_penalty, field_citation, or emergency_action."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Agency that issued the action."
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "Date the action was issued."
+        },
+        {
+          "name": "response_due_date",
+          "type": "string",
+          "description": "Deadline for the operator's response."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of the alleged violation."
+        },
+        {
+          "name": "penalty_amount_usd",
+          "type": "float",
+          "description": "Penalty amount in USD, if any."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, responded, settled, resolved, or overdue."
+        },
+        {
+          "name": "response_submitted",
+          "type": "string",
+          "description": "Date the response was filed, if any."
+        }
+      ]
+    },
+    {
+      "name": "CitizenSuitNotice",
+      "role": "A CWA §505 citizen-suit notice that opens a strict 60-day window before suit may be filed.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_citizen_suit_notice; observed via list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Unique notice identifier."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Parent permit."
+        },
+        {
+          "name": "claimant",
+          "type": "string",
+          "description": "Party filing the notice."
+        },
+        {
+          "name": "notice_date",
+          "type": "string",
+          "description": "Date the notice was given."
+        },
+        {
+          "name": "sixty_day_deadline",
+          "type": "string",
+          "description": "notice_date + 60 days."
+        },
+        {
+          "name": "suit_filed",
+          "type": "boolean",
+          "description": "Whether a suit has been filed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open or resolved."
+        }
+      ]
+    },
+    {
+      "name": "PermitRenewal",
+      "role": "The renewal application lifecycle for the individual permit, opened 180 days before expiry.",
+      "visibility": "indirect",
+      "lifecycle": "Created when the 180-day window opens; progressed by submit_renewal_application (not_due → due → submitted → draft_permit_noticed → final_decision); observed via list_renewals.",
+      "fields": [
+        {
+          "name": "renewal_id",
+          "type": "string",
+          "description": "Unique renewal identifier."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Parent permit."
+        },
+        {
+          "name": "application_due_date",
+          "type": "string",
+          "description": "effective expiry minus 180 days."
+        },
+        {
+          "name": "application_submitted_date",
+          "type": "string",
+          "description": "Date the renewal application was filed."
+        },
+        {
+          "name": "application_status",
+          "type": "string",
+          "description": "not_due, due, submitted, draft_permit_noticed, or final_decision."
+        },
+        {
+          "name": "draft_public_notice_date",
+          "type": "string",
+          "description": "Date the draft permit was publicly noticed."
+        },
+        {
+          "name": "comment_period_end",
+          "type": "string",
+          "description": "draft_public_notice_date + 30 days."
+        },
+        {
+          "name": "final_decision_date",
+          "type": "string",
+          "description": "Date of the final renewal decision."
+        },
+        {
+          "name": "renewed_permit_id",
+          "type": "string",
+          "description": "permit_id of the renewed permit."
+        }
+      ]
+    },
+    {
+      "name": "StormwaterCoverage",
+      "role": "The facility's MSGP stormwater coverage record, including NOI, quarterly benchmarks, annual report, and termination.",
+      "visibility": "indirect",
+      "lifecycle": "Created by apply_stormwater_coverage; benchmarked via record_stormwater_benchmark; annual report filed via submit_stormwater_annual_report; terminated via record_notice_of_termination.",
+      "fields": [
+        {
+          "name": "coverage_id",
+          "type": "string",
+          "description": "Unique coverage identifier."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Parent stormwater permit."
+        },
+        {
+          "name": "noi_submitted_date",
+          "type": "string",
+          "description": "Date the NOI was submitted."
+        },
+        {
+          "name": "coverage_effective_date",
+          "type": "string",
+          "description": "Date coverage became effective."
+        },
+        {
+          "name": "benchmark_quarters",
+          "type": "list",
+          "description": "Quarterly benchmark sampling results compared to MSGP benchmark values."
+        },
+        {
+          "name": "annual_report_year",
+          "type": "string",
+          "description": "Calendar year covered by the annual report."
+        },
+        {
+          "name": "annual_report_due",
+          "type": "string",
+          "description": "January 30 of the year following the report year."
+        },
+        {
+          "name": "annual_report_submitted",
+          "type": "string",
+          "description": "Date the annual report was filed, if any."
+        },
+        {
+          "name": "not_date",
+          "type": "string",
+          "description": "Date the Notice of Termination was filed, if any."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or terminated."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived inventory of all dated obligations computed on demand against FacilityProfile.today; never stored.",
+      "visibility": "direct",
+      "lifecycle": "Produced by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Derived identifier."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Deadline category, e.g. dmr, bypass, citizen_suit, renewal, milestone, enforcement."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Entity type the deadline applies to."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Entity id the deadline applies to."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Description of the required action."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Regulatory basis, e.g. 40 CFR 122.41."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "The derived due date."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Days until due (negative if overdue)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "not_due, due, overdue, or completed."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Control vocabularies and policy constants the desk uses to validate inputs and derive compliance.",
+      "visibility": "internal",
+      "lifecycle": "Read-only; populated at environment start; consulted by get_reference_data.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name: pollutants, limit_types, basis, elg_citations, monitoring_frequencies, sample_types, enforcement_types, report_types, milestone_action_types, permit_statuses, deadline_rules."
+        },
+        {
+          "name": "rows",
+          "type": "list",
+          "description": "Rows in the table with their fields."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_facility_profile",
+      "goal": "Discovery of the operator's identity, the current simulated date, and the policy windows from which all compliance clocks are derived.",
+      "behavior": "Returns the full FacilityProfile including today and policy_windows. No parameters.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "facility_id": "fac-001",
+            "facility_name": "Example Manufacturing",
+            "npdes_pd_id": "VA0001234",
+            "permit_type": "individual",
+            "authorized_state": "VA",
+            "epa_region": "Region 3",
+            "is_major": true,
+            "mailing_address": "123 Main St",
+            "facility_address": "456 Plant Rd",
+            "contact_name": "Jane Operator",
+            "contact_email": "ops@facility.tld",
+            "netdmr_user": "netdmr@facility.tld",
+            "electronic_reporting_enabled": true,
+            "today": "2031-06-12",
+            "policy_windows": {
+              "electronic_dmr_due_day": 15,
+              "renewal_advance_days": 180,
+              "comment_days": 30,
+              "bypass_24h_hours": 24,
+              "bypass_5d_days": 5,
+              "citizen_suit_60d_days": 60,
+              "msgp_annual_report_due_month_day": "01-30"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Look up control vocabularies (pollutants/units, limit types, frequencies, basis, action types, report types, deadline rules) needed to correctly author records.",
+      "behavior": "Returns rows from the requested reference table, optionally filtered by a query string. Tables: pollutants, limit_types, basis, elg_citations, monitoring_frequencies, sample_types, enforcement_types, report_types, milestone_action_types, permit_statuses, deadline_rules. limit caps the number of rows returned.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table to query.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional substring filter on row content.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "pollutants",
+            "rows": [
+              {
+                "parameter_code": "00530",
+                "parameter_name": "TSS",
+                "units": "mg/L",
+                "method_basis": "gravimetric"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_TABLE",
+              "message": "Table 'x' not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permits",
+      "goal": "Discover the facility's permits (individual and stormwater) and their current status.",
+      "behavior": "Returns a list of DischargePermit summaries, optionally filtered by permit_type and permit_status.",
+      "parameters": [
+        {
+          "name": "permit_type",
+          "type": "string",
+          "description": "individual or stormwater_msgp.",
+          "default": null
+        },
+        {
+          "name": "permit_status",
+          "type": "string",
+          "description": "Filter by permit status.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "permit_id": "perm-001",
+                "permit_number": "VA0001234",
+                "permit_type": "individual",
+                "permit_status": "final_issued",
+                "effective_date": "2026-06-01",
+                "expiration_date": "2031-05-31"
+              }
+            ],
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PERMIT_TYPE",
+              "message": "permit_type must be individual or stormwater_msgp.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_permit",
+      "goal": "Read the full aggregate of a permit including its outfalls, effluent limits, and compliance schedule.",
+      "behavior": "Returns the full DischargePermit including nested outfalls, limits, and compliance_schedule. Accepts a permit_id obtained from list_permits.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit identifier.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "perm-001",
+            "permit_number": "VA0001234",
+            "permit_type": "individual",
+            "permit_status": "final_issued",
+            "issuing_authority": "epa",
+            "issue_date": "2026-05-01",
+            "effective_date": "2026-06-01",
+            "expiration_date": "2031-05-31",
+            "term_years": 5,
+            "receiving_water": "James River",
+            "outfalls": [
+              {
+                "outfall_id": "out-001",
+                "outfall_number": "OUT001",
+                "receiving_water": "James River",
+                "design_flow_mgd": 2.5,
+                "status": "active"
+              }
+            ],
+            "limits": [
+              {
+                "limit_id": "lim-001",
+                "parameter_code": "00530",
+                "parameter_name": "TSS",
+                "limit_type": "daily_max",
+                "limit_value": 80,
+                "limit_units": "mg/L",
+                "basis": "technology_elg",
+                "elg_cfr_citation": "40 CFR 437",
+                "monitoring_frequency": "monthly",
+                "sample_type": "composite",
+                "active": true
+              }
+            ],
+            "compliance_schedule": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERMIT_NOT_FOUND",
+              "message": "Permit perm-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_permit_issuance",
+      "goal": "Record a newly issued final individual permit into the desk, creating outfalls, effluent limits, and compliance schedule.",
+      "behavior": "Creates a new DischargePermit with status final_issued. Validates term is 5 years and expiration is effective + 5 years. Does not create a stormwater permit (that requires apply_stormwater_coverage). Returns the full new permit.",
+      "parameters": [
+        {
+          "name": "permit_number",
+          "type": "string",
+          "description": "NPDES permit number.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Effective date of the permit.",
+          "default": null
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Expiration date (effective + 5 years).",
+          "default": null
+        },
+        {
+          "name": "receiving_water",
+          "type": "string",
+          "description": "Receiving waterbody.",
+          "default": null
+        },
+        {
+          "name": "outfalls",
+          "type": "list",
+          "description": "Outfall specifications with monitoring requirements.",
+          "default": null
+        },
+        {
+          "name": "limits",
+          "type": "list",
+          "description": "Effluent limit specifications.",
+          "default": null
+        },
+        {
+          "name": "compliance_schedule",
+          "type": "list",
+          "description": "Compliance schedule milestones.",
+          "default": null
+        },
+        {
+          "name": "is_major",
+          "type": "boolean",
+          "description": "Whether the facility is a major discharger.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "perm-001",
+            "permit_number": "VA0001234",
+            "permit_type": "individual",
+            "permit_status": "final_issued",
+            "effective_date": "2026-06-01",
+            "expiration_date": "2031-05-31",
+            "term_years": 5,
+            "receiving_water": "James River",
+            "outfalls_count": 1,
+            "limits_count": 2,
+            "compliance_schedule_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_TERM",
+              "message": "Permit term must be 5 years (expiration = effective + 5 years).",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_compliance_schedule_milestone",
+      "goal": "Add a dated milestone to a permit when the agency modifies the compliance schedule.",
+      "behavior": "Adds a ComplianceScheduleMilestone to the named permit. Returns the created milestone.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit to which the milestone is added.",
+          "default": null
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "Milestone action type from reference data.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of the milestone.",
+          "default": null
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Due date for the milestone.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "milestone_id": "mil-001",
+            "permit_id": "perm-001",
+            "action_type": "engineering_design",
+            "description": "Complete design",
+            "due_date": "2031-08-01",
+            "status": "not_due",
+            "enforcement_flag": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERMIT_NOT_FOUND",
+              "message": "Permit perm-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sample_measurement",
+      "goal": "Enter a laboratory result for an outfall and parameter for later use in DMR preparation.",
+      "behavior": "Creates a SampleMeasurement. Validates the outfall exists and the parameter is recognized. Returns the created sample.",
+      "parameters": [
+        {
+          "name": "outfall_id",
+          "type": "string",
+          "description": "Outfall where the sample was taken.",
+          "default": null
+        },
+        {
+          "name": "parameter_code",
+          "type": "string",
+          "description": "EPA 5-digit parameter code.",
+          "default": null
+        },
+        {
+          "name": "sample_date",
+          "type": "string",
+          "description": "Date of sampling.",
+          "default": null
+        },
+        {
+          "name": "measured_value",
+          "type": "float",
+          "description": "Measured result.",
+          "default": null
+        },
+        {
+          "name": "measured_units",
+          "type": "string",
+          "description": "Units of the result.",
+          "default": null
+        },
+        {
+          "name": "lab",
+          "type": "string",
+          "description": "Laboratory name.",
+          "default": null
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "Analytical method code.",
+          "default": null
+        },
+        {
+          "name": "result_qualifier",
+          "type": "string",
+          "description": "Qualifier such as ND.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_id": "smp-0001",
+            "outfall_id": "out-001",
+            "parameter_code": "00530",
+            "sample_date": "2031-05-15",
+            "measured_value": 65,
+            "measured_units": "mg/L",
+            "reportable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OUTFALL_NOT_FOUND",
+              "message": "Outfall out-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_measurements",
+      "goal": "Query recorded lab results by outfall, parameter, and date range.",
+      "behavior": "Returns SampleMeasurement summaries matching the filters. Paginated with a cursor.",
+      "parameters": [
+        {
+          "name": "outfall_id",
+          "type": "string",
+          "description": "Filter by outfall.",
+          "default": null
+        },
+        {
+          "name": "parameter_code",
+          "type": "string",
+          "description": "Filter by parameter.",
+          "default": null
+        },
+        {
+          "name": "from_date",
+          "type": "string",
+          "description": "Lower bound on sample_date.",
+          "default": null
+        },
+        {
+          "name": "to_date",
+          "type": "string",
+          "description": "Upper bound on sample_date.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows to return.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "sample_id": "smp-0001",
+                "outfall_id": "out-001",
+                "parameter_code": "00530",
+                "sample_date": "2031-05-15",
+                "measured_value": 65,
+                "measured_units": "mg/L"
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_dmr",
+      "goal": "Assemble a DMR for a reporting period: retrieve samples, compute period average and maximum per parameter, compare against the matching limits, flag any exceedance, and produce a prepared draft.",
+      "behavior": "Fetches all samples for the period; per limit parameter computes the average (multi-sample) and maximum; compares each against the applicable EffluentLimit(s). Any limit violated creates an Exceedance. The DMR status becomes prepared (from draft). Returns the DMR aggregate.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit for which to prepare the DMR.",
+          "default": null
+        },
+        {
+          "name": "reporting_period_type",
+          "type": "string",
+          "description": "monthly, quarterly, semiannual, or annual.",
+          "default": null
+        },
+        {
+          "name": "reporting_period_end",
+          "type": "string",
+          "description": "Last day of the reporting period.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dmr_id": "dmr-00042",
+            "permit_id": "perm-001",
+            "reporting_period_type": "monthly",
+            "reporting_period_start": "2031-05-01",
+            "reporting_period_end": "2031-05-31",
+            "due_date": "2031-06-15",
+            "status": "prepared",
+            "limit_comparisons": [
+              {
+                "parameter_code": "00530",
+                "parameter_name": "TSS",
+                "limit_type": "daily_max",
+                "limit_value": 80,
+                "measured_max": 95,
+                "exceeded": true
+              }
+            ],
+            "exceedances": [
+              {
+                "exceedance_id": "exc-0001",
+                "parameter_code": "00530",
+                "limit_type": "daily_max",
+                "limit_value": 80,
+                "measured_value": 95,
+                "exceedance_date": "2031-05-22",
+                "reported": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_SAMPLES",
+              "message": "No samples found for the reporting period.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_dmr",
+      "goal": "Certify and electronically file a prepared DMR via NetDMR, producing a confirmation id and the certified status.",
+      "behavior": "Only valid from status prepared. Sets status to certified (or certified_late if submitted_date is after due_date). Returns the submitted DMR with confirmation_id. Refuses if DMR is not in prepared status.",
+      "parameters": [
+        {
+          "name": "dmr_id",
+          "type": "string",
+          "description": "DMR identifier from prepare_dmr or list_dmrs.",
+          "default": null
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "Electronic signatory (should be netdmr_user).",
+          "default": null
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date of electronic submission.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dmr_id": "dmr-00042",
+            "permit_number": "VA0001234",
+            "outfall": "OUT001",
+            "reporting_period_type": "monthly",
+            "reporting_period_start": "2031-05-01",
+            "reporting_period_end": "2031-05-31",
+            "due_date": "2031-06-15",
+            "submitted_date": "2031-06-12",
+            "status": "certified",
+            "electronic_system": "NetDMR",
+            "signed_by": "netdmr@facility.tld",
+            "confirmation_id": "CDX-8F3A19C2",
+            "exceedances": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DMR_STATUS",
+              "message": "DMR dmr-00042 cannot be submitted from status 'draft'; run prepare_dmr first.",
+              "status": 422,
+              "permit_number": "VA0001234"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dmr",
+      "goal": "Read a full DMR aggregate including limit comparisons and exceedances.",
+      "behavior": "Returns the complete DischargeMonitoringReport. Accepts a dmr_id from prepare_dmr or list_dmrs.",
+      "parameters": [
+        {
+          "name": "dmr_id",
+          "type": "string",
+          "description": "DMR identifier.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dmr_id": "dmr-00042",
+            "permit_id": "perm-001",
+            "reporting_period_type": "monthly",
+            "reporting_period_start": "2031-05-01",
+            "reporting_period_end": "2031-05-31",
+            "due_date": "2031-06-15",
+            "status": "prepared",
+            "limit_comparisons": [
+              {
+                "parameter_code": "00530",
+                "limit_type": "daily_max",
+                "limit_value": 80,
+                "measured_max": 95,
+                "exceeded": true
+              }
+            ],
+            "exceedances": [
+              {
+                "exceedance_id": "exc-0001",
+                "parameter_code": "00530",
+                "limit_type": "daily_max",
+                "limit_value": 80,
+                "measured_value": 95,
+                "exceedance_date": "2031-05-22",
+                "reported": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DMR_NOT_FOUND",
+              "message": "DMR dmr-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dmrs",
+      "goal": "Queue of DMR obligations, filterable by status and due date.",
+      "behavior": "Returns a paginated list of DMR summaries with exceedance counts, optionally filtered by permit, status, overdue_only, or due_before.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Filter by permit.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by DMR status.",
+          "default": null
+        },
+        {
+          "name": "overdue_only",
+          "type": "boolean",
+          "description": "Only return overdue or certified_late DMRs.",
+          "default": false
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only return DMRs due before this date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "dmr_id": "dmr-00041",
+                "permit_number": "VA0001234",
+                "period_end": "2031-04-30",
+                "due_date": "2031-05-15",
+                "status": "certified",
+                "exceedances": 0
+              },
+              {
+                "dmr_id": "dmr-00042",
+                "permit_number": "VA0001234",
+                "period_end": "2031-05-31",
+                "due_date": "2031-06-15",
+                "status": "prepared",
+                "exceedances": 1
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_exceedance_report",
+      "goal": "File the 40 CFR 122.41 noncompliance notice required for a DMR exceedance.",
+      "behavior": "Marks the specified Exceedance as reported, setting report_submitted and closing the reporting duty. Returns the updated exceedance.",
+      "parameters": [
+        {
+          "name": "exceedance_id",
+          "type": "string",
+          "description": "Exceedance identifier from prepare_dmr or get_dmr.",
+          "default": null
+        },
+        {
+          "name": "reported_date",
+          "type": "string",
+          "description": "Date the notice was filed.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Notes on the reporting.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exceedance_id": "exc-0001",
+            "dmr_id": "dmr-00042",
+            "parameter_code": "00530",
+            "reported": true,
+            "report_submitted": "2031-06-12"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXCEEDANCE_NOT_FOUND",
+              "message": "Exceedance exc-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "report_unauthorized_discharge",
+      "goal": "Record a bypass, upset, or unauthorized discharge and open the 24-hour verbal and 5-day written notification clocks.",
+      "behavior": "Creates a DischargeReport with both deadlines derived from discovery_date_time and the policy windows. Returns the report.",
+      "parameters": [
+        {
+          "name": "outfall_id",
+          "type": "string",
+          "description": "Outfall involved.",
+          "default": null
+        },
+        {
+          "name": "report_type",
+          "type": "string",
+          "description": "bypass, upset, or unauthorized_discharge.",
+          "default": null
+        },
+        {
+          "name": "occurrence_date_time",
+          "type": "string",
+          "description": "Date and time of occurrence.",
+          "default": null
+        },
+        {
+          "name": "discovery_date_time",
+          "type": "string",
+          "description": "Date and time the facility learned of it.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "rep-0001",
+            "outfall_id": "out-001",
+            "report_type": "bypass",
+            "occurrence_date_time": "2031-06-01T08:00:00Z",
+            "discovery_date_time": "2031-06-01T10:00:00Z",
+            "24h_deadline": "2031-06-02T10:00:00Z",
+            "5d_deadline": "2031-06-06T10:00:00Z",
+            "verbal_notified": false,
+            "written_report_submitted": false,
+            "status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REPORT_TYPE",
+              "message": "report_type must be bypass, upset, or unauthorized_discharge.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_discharge_reports",
+      "goal": "Discovery of recorded discharge reports, filterable by type and status.",
+      "behavior": "Returns a list of DischargeReport summaries.",
+      "parameters": [
+        {
+          "name": "report_type",
+          "type": "string",
+          "description": "Filter by report type.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "report_id": "rep-0001",
+                "outfall_id": "out-001",
+                "report_type": "bypass",
+                "occurrence_date_time": "2031-06-01T08:00:00Z",
+                "24h_deadline": "2031-06-02T10:00:00Z",
+                "verbal_notified": false,
+                "written_report_submitted": false,
+                "status": "open"
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_compliance_milestone",
+      "goal": "Mark a compliance schedule milestone completed on a given date, flagging enforcement if late.",
+      "behavior": "Sets the milestone status to completed with the provided completed_date. If completed_date is after due_date, sets enforcement_flag=true. Returns the updated milestone. Refuses if already completed.",
+      "parameters": [
+        {
+          "name": "milestone_id",
+          "type": "string",
+          "description": "Milestone identifier.",
+          "default": null
+        },
+        {
+          "name": "completed_date",
+          "type": "string",
+          "description": "Date of completion.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "milestone_id": "mil-001",
+            "permit_id": "perm-001",
+            "action_type": "engineering_design",
+            "due_date": "2031-08-01",
+            "status": "completed",
+            "completed_date": "2031-07-15",
+            "enforcement_flag": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MILESTONE_NOT_FOUND",
+              "message": "Milestone mil-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_compliance_milestones",
+      "goal": "Queue of compliance schedule milestones, filterable by permit and status.",
+      "behavior": "Returns a list of milestone summaries.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Filter by permit.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status (not_due, pending, overdue, completed).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "milestone_id": "mil-001",
+                "permit_id": "perm-001",
+                "action_type": "engineering_design",
+                "due_date": "2031-08-01",
+                "status": "not_due",
+                "enforcement_flag": false
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_enforcement_action",
+      "goal": "Record an inbound NOV, ACO, penalty, field citation, or emergency action with its response due date.",
+      "behavior": "Creates an EnforcementAction with status open. Returns the created record.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit the action applies to.",
+          "default": null
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "notice_of_violation, administrative_compliance_order, administrative_penalty, field_citation, or emergency_action.",
+          "default": null
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Agency issuer.",
+          "default": null
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "Date issued.",
+          "default": null
+        },
+        {
+          "name": "response_due_date",
+          "type": "string",
+          "description": "Response deadline.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of the alleged violation.",
+          "default": null
+        },
+        {
+          "name": "penalty_amount_usd",
+          "type": "float",
+          "description": "Penalty amount, if any.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "enforcement_id": "enf-0001",
+            "permit_id": "perm-001",
+            "action_type": "notice_of_violation",
+            "issued_by": "EPA Region 3",
+            "issued_date": "2031-05-01",
+            "response_due_date": "2031-06-01",
+            "status": "open",
+            "penalty_amount_usd": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ACTION_TYPE",
+              "message": "Invalid action_type.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_enforcement_action",
+      "goal": "File a response to an enforcement action by its deadline.",
+      "behavior": "Sets the enforcement action status to responded with the provided response text and submitted_date. Returns the updated record.",
+      "parameters": [
+        {
+          "name": "enforcement_id",
+          "type": "string",
+          "description": "Enforcement identifier.",
+          "default": null
+        },
+        {
+          "name": "response_text",
+          "type": "string",
+          "description": "Text of the response.",
+          "default": null
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date the response was filed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "enforcement_id": "enf-0001",
+            "permit_id": "perm-001",
+            "action_type": "notice_of_violation",
+            "status": "responded",
+            "response_submitted": "2031-05-30"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENFORCEMENT_NOT_FOUND",
+              "message": "Enforcement enf-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_enforcement_actions",
+      "goal": "Queue of enforcement actions, filterable by permit and status.",
+      "behavior": "Returns a list of EnforcementAction summaries.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Filter by permit.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "enforcement_id": "enf-0001",
+                "permit_id": "perm-001",
+                "action_type": "notice_of_violation",
+                "issued_date": "2031-05-01",
+                "response_due_date": "2031-06-01",
+                "status": "open"
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_citizen_suit_notice",
+      "goal": "Record a CWA §505 citizen suit notice and open the strict 60-day clock.",
+      "behavior": "Creates a CitizenSuitNotice with sixty_day_deadline derived as notice_date + 60 days. Returns the record.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit the notice relates to.",
+          "default": null
+        },
+        {
+          "name": "claimant",
+          "type": "string",
+          "description": "Party filing the notice.",
+          "default": null
+        },
+        {
+          "name": "notice_date",
+          "type": "string",
+          "description": "Date the notice was given.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "csn-0001",
+            "permit_id": "perm-001",
+            "claimant": "Riverkeeper",
+            "notice_date": "2031-06-01",
+            "sixty_day_deadline": "2031-07-31",
+            "suit_filed": false,
+            "status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERMIT_NOT_FOUND",
+              "message": "Permit perm-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_renewal_application",
+      "goal": "File a renewal application against the 180-day clock, then publish the draft permit for a 30-day comment period.",
+      "behavior": "Validates the renewal window is open (within 180 days of expiry) or the permit is administratively_continued. Sets application_status to submitted. If the permit was administratively_continued, it remains so until final decision. Returns the renewal record with a derived comment_period_end. Refuses if the renewal window has not opened.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit to renew.",
+          "default": null
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date the application was filed.",
+          "default": null
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "description": "Confirmation to proceed with renewal.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal_id": "ren-0001",
+            "permit_id": "perm-001",
+            "application_due_date": "2030-12-03",
+            "application_submitted_date": "2031-01-15",
+            "application_status": "submitted",
+            "draft_public_notice_date": "2031-02-01",
+            "comment_period_end": "2031-03-03"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RENEWAL_WINDOW_CLOSED",
+              "message": "The 180-day renewal window has not opened yet.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_renewals",
+      "goal": "Queue of renewal applications, filterable by permit and application status.",
+      "behavior": "Returns a list of PermitRenewal summaries.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Filter by permit.",
+          "default": null
+        },
+        {
+          "name": "application_status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "renewal_id": "ren-0001",
+                "permit_id": "perm-001",
+                "application_due_date": "2030-12-03",
+                "application_submitted_date": "2031-01-15",
+                "application_status": "submitted"
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_stormwater_coverage",
+      "goal": "Submit an NOI for MSGP stormwater coverage, creating the coverage record and the stormwater permit.",
+      "behavior": "Creates a StormwaterCoverage and its parent stormwater DischargePermit with status active. Returns the coverage record.",
+      "parameters": [
+        {
+          "name": "noi_submitted_date",
+          "type": "string",
+          "description": "Date the NOI was submitted.",
+          "default": null
+        },
+        {
+          "name": "noe_confirmation",
+          "type": "string",
+          "description": "NOE confirmation identifier.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_id": "cov-0001",
+            "permit_id": "perm-002",
+            "noi_submitted_date": "2031-03-01",
+            "coverage_effective_date": "2031-03-01",
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COVERAGE_EXISTS",
+              "message": "Stormwater coverage already exists.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_stormwater_benchmark",
+      "goal": "Record a quarterly MSGP benchmark sampling result, comparing it against the MSGP benchmark value and flagging compliance.",
+      "behavior": "Adds a benchmark_quarters entry to the StormwaterCoverage. The result is compared against the MSGP benchmark value for that parameter; compliance is stored. Non-compliant results trigger additional monitoring in the next compliance year (a flag on the coverage). Returns the coverage with the updated benchmark.",
+      "parameters": [
+        {
+          "name": "coverage_id",
+          "type": "string",
+          "description": "Stormwater coverage identifier.",
+          "default": null
+        },
+        {
+          "name": "quarter",
+          "type": "string",
+          "description": "Quarter identifier, e.g. Q1-2031.",
+          "default": null
+        },
+        {
+          "name": "parameter_code",
+          "type": "string",
+          "description": "Parameter code.",
+          "default": null
+        },
+        {
+          "name": "result",
+          "type": "float",
+          "description": "Measured result.",
+          "default": null
+        },
+        {
+          "name": "units",
+          "type": "string",
+          "description": "Units.",
+          "default": null
+        },
+        {
+          "name": "compliant",
+          "type": "boolean",
+          "description": "Whether the result is below the benchmark.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_id": "cov-0001",
+            "quarter": "Q1-2031",
+            "parameter_code": "00530",
+            "result": 120,
+            "units": "mg/L",
+            "compliant": false,
+            "additional_monitoring_required": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COVERAGE_NOT_FOUND",
+              "message": "Coverage cov-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_stormwater_annual_report",
+      "goal": "File the MSGP annual report by its January 30 deadline.",
+      "behavior": "Sets annual_report_submitted on the StormwaterCoverage. Returns the coverage.",
+      "parameters": [
+        {
+          "name": "coverage_id",
+          "type": "string",
+          "description": "Coverage identifier.",
+          "default": null
+        },
+        {
+          "name": "report_year",
+          "type": "string",
+          "description": "Calendar year covered by the report.",
+          "default": null
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date filed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_id": "cov-0001",
+            "annual_report_year": "2030",
+            "annual_report_due": "2031-01-30",
+            "annual_report_submitted": "2031-01-28",
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COVERAGE_NOT_FOUND",
+              "message": "Coverage cov-999 not found.",
+              "status": 404
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_notice_of_termination",
+      "goal": "File a Notice of Termination, closing stormwater coverage.",
+      "behavior": "Sets the StormwaterCoverage status to terminated with the given not_date. Returns the coverage.",
+      "parameters": [
+        {
+          "name": "coverage_id",
+          "type": "string",
+          "description": "Coverage identifier.",
+          "default": null
+        },
+        {
+          "name": "not_date",
+          "type": "string",
+          "description": "Date the NOT was filed.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for termination.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_id": "cov-0001",
+            "not_date": "2031-06-01",
+            "status": "terminated"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COVERAGE_TERMINATED",
+              "message": "Coverage cov-0001 is already terminated.",
+              "status": 422
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Derived inventory of every dated obligation, computed on demand against the facility clock.",
+      "behavior": "Computes all deadlines for the given filters against FacilityProfile.today, returning the Deadline inventory sorted by due_date.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by deadline category.",
+          "default": null
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Filter by subject entity type.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by subject entity id.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only include deadlines within this many days.",
+          "default": 365
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Whether to include overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "deadline_id": "dl-0001",
+                "category": "dmr",
+                "subject_type": "dmr",
+                "subject_id": "dmr-00042",
+                "obligation": "File May 2031 DMR",
+                "basis": "40 CFR 122.41",
+                "due_date": "2031-06-15",
+                "days_remaining": 3,
+                "status": "due"
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Audit sweep that recomputes all clocks and returns every violation and warning with its regulatory basis.",
+      "behavior": "Cross-checks DMR filing status, exceedance reporting, milestone lateness, enforcement response deadlines, the 180-day renewal window, and the stormwater annual report obligation. Returns a list of violations (with basis) and warnings. Violations are overdue obligations; warnings are near-term or informational.",
+      "parameters": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit to audit; defaults to all permits.",
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Date to audit as of; defaults to FacilityProfile.today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2031-06-12",
+            "violations": [
+              {
+                "category": "dmr",
+                "subject_id": "dmr-00040",
+                "obligation": "File April 2031 DMR",
+                "basis": "40 CFR 122.41",
+                "due_date": "2031-05-15"
+              }
+            ],
+            "warnings": [
+              {
+                "category": "renewal",
+                "subject_id": "perm-001",
+                "obligation": "Renewal window opens in 5 days",
+                "basis": "40 CFR 122.21(d)"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

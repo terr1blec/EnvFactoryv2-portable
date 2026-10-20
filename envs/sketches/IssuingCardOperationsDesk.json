@@ -1,0 +1,2644 @@
+{
+  "name": "IssuingCardOperationsDesk",
+  "description": "An issuing-side card-program operations desk for one card issuer/program manager, reproducing the Stripe Issuing API object model. It owns the full card → authorization → transaction → dispute → statement/settlement lifecycle for the program's own issued cards, entirely self-contained: the merchant is a state record submitting purchases as simulated counterparty events.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "The program identity and the seed for every derived clock. Holds policy windows and cadence; everything dated derives from its today field.",
+      "visibility": "direct",
+      "lifecycle": "Created by get_desk_profile; read by every date-derived calculation (activation expiry, dispute evidence deadline, statement due date, settlement funding due date).",
+      "fields": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "description": "Program identity, dsk_ prefix."
+        },
+        {
+          "name": "program_name",
+          "type": "string",
+          "description": "Issuer/program display name."
+        },
+        {
+          "name": "default_currency",
+          "type": "string",
+          "description": "Default program currency (usd)."
+        },
+        {
+          "name": "merchant_approval",
+          "type": "boolean",
+          "description": "Whether pending authorizations require operator approval; if false, simulate_purchase auto-approves."
+        },
+        {
+          "name": "card_activation_days",
+          "type": "integer",
+          "description": "Window to activate an unactivated physical card before it expires (default 90)."
+        },
+        {
+          "name": "dispute_evidence_days",
+          "type": "integer",
+          "description": "Network deadline to submit dispute evidence before auto-loss (default 14)."
+        },
+        {
+          "name": "statement_due_after_close_days",
+          "type": "integer",
+          "description": "Days after statement close to settle (default 14)."
+        },
+        {
+          "name": "settlement_funding_due_days",
+          "type": "integer",
+          "description": "Network funding due after settlement clearing date (default 2)."
+        },
+        {
+          "name": "statement_schedule",
+          "type": "string",
+          "description": "Statement cadence (monthly)."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current operational date; basis for all derivations."
+        }
+      ]
+    },
+    {
+      "name": "Cardholder",
+      "role": "The person/company the cards belong to. Holds default spending controls applied to all its cards unless overridden; its blocked status immediately blocks all cards.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_cardholder (starts pending); status advanced to active by update_cardholder; blocked by update_cardholder. Cards are created against it; authorize blocks if blocked.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe object id, ich_ prefix."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "issuing.cardholder."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "individual | company."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address."
+        },
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "Phone number."
+        },
+        {
+          "name": "billing",
+          "type": "dict",
+          "description": "Billing address block {city,country,line1,line2,postal_code,state}."
+        },
+        {
+          "name": "individual",
+          "type": "dict",
+          "description": "{first_name, last_name, dob, ssn_last_4} for individual type."
+        },
+        {
+          "name": "company",
+          "type": "dict",
+          "description": "{tax_id} for company type."
+        },
+        {
+          "name": "spending_controls",
+          "type": "dict",
+          "description": "Default controls: allowed_categories, blocked_categories, spending_limits."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | blocked | pending. Default pending on create; active before cards can be used; blocked immediately blocks all its cards and future auths."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Free-form metadata."
+        }
+      ]
+    },
+    {
+      "name": "Card",
+      "role": "A physical or virtual payment card issued to a cardholder. Its status gates all authorization.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_card (physical starts inactive, virtual starts active); status advanced by update_card (inactive→active activation, active↔inactive block/unblock, inactive/active→canceled, active→lost/stolen terminal). Cannot authorize unless active; auto-cancels if unactivated physical expires.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe object id, ic_ prefix."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "issuing.card."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "visa | mastercard | amex."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "physical | virtual."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Cardholder display name on card."
+        },
+        {
+          "name": "last4",
+          "type": "string",
+          "description": "Last four digits; used for activation and card provisioning."
+        },
+        {
+          "name": "exp_month",
+          "type": "integer",
+          "description": "Expiry month."
+        },
+        {
+          "name": "exp_year",
+          "type": "integer",
+          "description": "Expiry year."
+        },
+        {
+          "name": "cvc",
+          "type": "string",
+          "description": "Masked card verification code."
+        },
+        {
+          "name": "cardholder",
+          "type": "string",
+          "description": "Owner, ich_ reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | inactive | canceled | lost | stolen. Only active cards authorize."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Nullable; e.g. expired_unactivated."
+        },
+        {
+          "name": "spending_controls",
+          "type": "dict",
+          "description": "Card-level: allowed/blocked categories, spending_limits; overrides cardholder defaults."
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Physical-only delivery/address."
+        },
+        {
+          "name": "replaced_by",
+          "type": "string",
+          "description": "Replacement card link; nullable."
+        },
+        {
+          "name": "replacement_for",
+          "type": "string",
+          "description": "Original card link for a replacement; nullable."
+        },
+        {
+          "name": "activation_expiry",
+          "type": "string",
+          "description": "Nullable date; derived from DeskProfile.card_activation_days; only physical inactive cards."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Free-form metadata."
+        }
+      ]
+    },
+    {
+      "name": "Authorization",
+      "role": "The central state machine of a card transaction: the merchant's request to reserve funds. Each pending auth holds funds on the FinancialAccount.",
+      "visibility": "direct",
+      "lifecycle": "Created by simulate_purchase (pending or declined); approved by approve_authorization, declined by decline_authorization (releasing hold); captured into a Transaction by capture_transaction.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe object id, iauth_ prefix."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "issuing.authorization."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | approved | declined. Terminal on approved (until capture) or declined."
+        },
+        {
+          "name": "approved",
+          "type": "boolean",
+          "description": "Whether operator approved."
+        },
+        {
+          "name": "authorization_method",
+          "type": "string",
+          "description": "chip | contactless | keyed_in | online | swipe."
+        },
+        {
+          "name": "card",
+          "type": "string",
+          "description": "ic_ reference."
+        },
+        {
+          "name": "cardholder",
+          "type": "string",
+          "description": "ich_ reference."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount held, in currency, minor units."
+        },
+        {
+          "name": "held_amount",
+          "type": "integer",
+          "description": "Hold amount placed on balance."
+        },
+        {
+          "name": "total_amount",
+          "type": "integer",
+          "description": "Total captured after all settlements."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "usd."
+        },
+        {
+          "name": "requesting_currency",
+          "type": "string",
+          "description": "Merchant currency."
+        },
+        {
+          "name": "merchant_data",
+          "type": "dict",
+          "description": "{category, category_code, name, city, state, postal_code, country}."
+        },
+        {
+          "name": "declined_reason",
+          "type": "string",
+          "description": "Nullable; e.g. card_not_active, invalid_amount, blocked_category, cardholder_blocked, spending_control_violation, insufficient_balance, declined."
+        },
+        {
+          "name": "is_held_amount_controllable",
+          "type": "boolean",
+          "description": "Whether capture amount is operator-controllable."
+        },
+        {
+          "name": "pending_request",
+          "type": "dict",
+          "description": "{amount, amount_details, currency, is_amount_controllable, merchant_data}."
+        },
+        {
+          "name": "request_history",
+          "type": "list",
+          "description": "Append-only approve/decline log."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        }
+      ]
+    },
+    {
+      "name": "Transaction",
+      "role": "A posted money movement on a card: capture, refund, or dispute adjustment. Each posts to the FinancialAccount ledger.",
+      "visibility": "direct",
+      "lifecycle": "Created by capture_transaction (from approved auth), refund_transaction (against a capture), record_dispute_outcome (dispute or dispute_loss). Status posted on creation; read back by list/get_transaction and folded into statements.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe object id, ixn_ prefix."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "issuing.transaction."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "capture | refund | cash_withdrawal | dispute | dispute_loss. Signed by type: capture/debit negative to balance, refund/dispute positive."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | posted. Always posted on creation."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount, signed by type, minor units."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "usd."
+        },
+        {
+          "name": "authorization",
+          "type": "string",
+          "description": "Source auth, iauth_ reference."
+        },
+        {
+          "name": "card",
+          "type": "string",
+          "description": "ic_ reference."
+        },
+        {
+          "name": "cardholder",
+          "type": "string",
+          "description": "ich_ reference."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "Ledger post reference, txn_ prefix."
+        },
+        {
+          "name": "dispute",
+          "type": "string",
+          "description": "Nullable; dispute id if disputed."
+        },
+        {
+          "name": "merchant_amount",
+          "type": "integer",
+          "description": "Capture amount in merchant currency."
+        },
+        {
+          "name": "merchant_currency",
+          "type": "string",
+          "description": "Merchant currency."
+        },
+        {
+          "name": "merchant_data",
+          "type": "dict",
+          "description": "{name, category, ...}."
+        },
+        {
+          "name": "purchase_details",
+          "type": "dict",
+          "description": "Flight/fuel/lodging/receipt."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Free-form metadata."
+        }
+      ]
+    },
+    {
+      "name": "IssuingDispute",
+      "role": "A cardholder contest of a posted transaction, escalated to the card network. Resolves to a win/loss/expiry that posts to the ledger.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_dispute (status under_review); evidence amended by update_dispute_evidence; submitted by submit_dispute (sets submitted_at, starts network window); resolved by record_dispute_outcome (terminal won/lost/expired).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe object id, idp_ prefix."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "issuing.dispute."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "duplicate | fraudulent | product_not_received | product_unacceptable | subscription_canceled | unrecognized."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount, in currency, minor units."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "usd."
+        },
+        {
+          "name": "transaction",
+          "type": "string",
+          "description": "Disputed transaction, ixn_ reference."
+        },
+        {
+          "name": "card",
+          "type": "string",
+          "description": "ic_ reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "under_review | lost | won | expired. Terminal after outcome."
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "{cancelation_policy, fraud..., reason, service_not_as_described, ...} plus operator fields."
+        },
+        {
+          "name": "submitted_at",
+          "type": "integer",
+          "description": "Nullable; set on submit."
+        },
+        {
+          "name": "evidence_due_at",
+          "type": "string",
+          "description": "Nullable date; derived from submission/creation + dispute_evidence_days."
+        },
+        {
+          "name": "balance_transactions",
+          "type": "list",
+          "description": "Posted ledger on resolution."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        },
+        {
+          "name": "updated",
+          "type": "integer",
+          "description": "Unix timestamp of last update."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Free-form metadata."
+        }
+      ]
+    },
+    {
+      "name": "FinancialAccount",
+      "role": "The program balance ledger that every hold, capture, refund, dispute win/loss, and settlement posts against.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as the single program account; read by get_balance; mutated by holds (simulate_purchase), releases (decline/capture), credits (refund/dispute win), debits (dispute loss), and funding (run_network_settlement).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe financial account id, fa_ prefix."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "financial_account."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "usd."
+        },
+        {
+          "name": "balance",
+          "type": "dict",
+          "description": "{cash:{available,held}, issued:{available,held}}."
+        },
+        {
+          "name": "current_balance",
+          "type": "integer",
+          "description": "Settled program balance; equals available + holds."
+        },
+        {
+          "name": "available_balance",
+          "type": "integer",
+          "description": "Funds available (excl. holds); current_balance − holds."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        }
+      ]
+    },
+    {
+      "name": "Statement",
+      "role": "A monthly period closing over posted transactions; carries the totals the operator settles.",
+      "visibility": "direct",
+      "lifecycle": "Created by close_statement (status closed, due_at set, next period opens); settled by run_network_settlement (status settled).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe issuing statement id, ist_ prefix."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "issuing.statement."
+        },
+        {
+          "name": "period",
+          "type": "dict",
+          "description": "{interval_start, interval_end}."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "usd."
+        },
+        {
+          "name": "subtotals",
+          "type": "dict",
+          "description": "{unheld, processing, disputed, approved, declined, total}."
+        },
+        {
+          "name": "total",
+          "type": "integer",
+          "description": "Net amount due to/from network."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | closed | settled. Lifecycle."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Nullable; statement_due_after_close_days after close."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        }
+      ]
+    },
+    {
+      "name": "Settlement",
+      "role": "A per-bin network settlement funding the program for captured/refunded amounts in a closed statement.",
+      "visibility": "indirect",
+      "lifecycle": "Created by run_network_settlement from a closed statement (status created); advanced to cleared (clearing_date set), then funded (funding posted, statement marks settled).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe issuing settlement id, ish_ prefix."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "issuing.settlement."
+        },
+        {
+          "name": "bin",
+          "type": "string",
+          "description": "Card BIN."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Net settled amount."
+        },
+        {
+          "name": "transaction_amount",
+          "type": "integer",
+          "description": "Gross."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "usd."
+        },
+        {
+          "name": "merchant_bank_account",
+          "type": "string",
+          "description": "Program funding account."
+        },
+        {
+          "name": "clearing_date",
+          "type": "string",
+          "description": "Settlement clearing date."
+        },
+        {
+          "name": "funding_due_at",
+          "type": "string",
+          "description": "Nullable; clearing + settlement_funding_due_days."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "created | cleared | funded. Lifecycle."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp of creation."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated obligation; never stored, computed on demand against DeskProfile.today for list_deadlines and check_compliance.",
+      "visibility": "indirect",
+      "lifecycle": "Computed by list_deadlines and check_compliance from DeskProfile windows and subject records; no mutation tools.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Unique derived id."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "card_activation | card_blocked | dispute_evidence | dispute_outcome | statement_due | settlement_funding."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "Type of subject (card, dispute, statement, settlement, cardholder)."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Identifier of the subject."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Date the obligation was based on."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Date due (computed from basis + DeskProfile window)."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "Signed; positive until due, negative when overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | due | overdue."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Human-readable description of what happens if missed."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Ships every controlled vocabulary: MCC categories, card brands, statuses, decline reasons, intervals, deadline kinds.",
+      "visibility": "internal",
+      "lifecycle": "Read by get_reference_data; consumed by validation of create_cardholder, create_card, simulate_purchase spending controls.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name."
+        },
+        {
+          "name": "data",
+          "type": "list",
+          "description": "Array of the allowed values."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Return the DeskProfile identity and today's date; the seed for every derived clock and policy-window calculation.",
+      "behavior": "Returns the DeskProfile record with profile_id, program_name, default_currency, merchant_approval, card_activation_days, dispute_evidence_days, statement_due_after_close_days, settlement_funding_due_days, statement_schedule, and today (current simulated operational date). No parameters; no mutation.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile_id": "dsk_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "program_name": "Acme Issuing",
+            "default_currency": "usd",
+            "merchant_approval": true,
+            "card_activation_days": 90,
+            "dispute_evidence_days": 14,
+            "statement_due_after_close_days": 14,
+            "settlement_funding_due_days": 2,
+            "statement_schedule": "monthly",
+            "today": "2020-04-15"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Return a controlled vocabulary table (MCC categories, card brands, statuses, etc.) for validation and display.",
+      "behavior": "Returns the requested reference table as {table, data}. Errors with invalid_request_error if the table name is unknown.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the reference table (e.g. mcc_categories, card_brand, card_status).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "mcc_categories",
+            "data": [
+              "fast_food_restaurants",
+              "taxicabs_limousines",
+              "automobile_rental_agencies",
+              "hotels_motels_resorts",
+              "airlines_air_carriers",
+              "department_stores",
+              "grocery_stores_supermarkets",
+              "drug_stores_pharmacies",
+              "book_stores",
+              "computer_software_stores",
+              "computer_services",
+              "telecommunication_equipment_and_telephone_sales",
+              "government_services",
+              "legal_services_attorneys",
+              "accounting_bookkeeping_services",
+              "medical_services_health_practitioners",
+              "veterinary_services",
+              "public_golf_courses",
+              "restaurants",
+              "miscellaneous_general_merchandise"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "parameter_unknown",
+              "message": "No such reference table: 'bad'",
+              "param": "table",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cardholders",
+      "goal": "Paginated cardholder list for discovery and selection; feeds create_card's cardholder parameter.",
+      "behavior": "Returns a paginated list envelope {object:list, data, has_more, url}. Filters by type and status; limit defaults 10; starting_after paginates by id. Errors invalid_request_error on invalid params.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by cardholder type (individual|company).",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status (active|blocked|pending).",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results to return.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor; return records after this id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+                "object": "issuing.cardholder",
+                "type": "individual",
+                "name": "Jenny Rosen",
+                "status": "active"
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/issuing/cardholders"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "parameter_invalid",
+              "message": "Invalid status",
+              "param": "status",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cardholder",
+      "goal": "Return a full Cardholder record for detail view; source of cardholder_id for create_card.",
+      "behavior": "Returns the full Cardholder with billing, spending_controls, status. Errors resource_missing with code cardholder_not_found if id unknown.",
+      "parameters": [
+        {
+          "name": "cardholder_id",
+          "type": "string",
+          "description": "ich_ id of the cardholder.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "object": "issuing.cardholder",
+            "type": "individual",
+            "name": "Jenny Rosen",
+            "email": "jenny.rosen@example.com",
+            "phone_number": "+18008675309",
+            "billing": {
+              "address": {
+                "city": "San Francisco",
+                "country": "US",
+                "line1": "1234 Main Street",
+                "line2": null,
+                "postal_code": "94110",
+                "state": "CA"
+              }
+            },
+            "individual": {
+              "first_name": "Jenny",
+              "last_name": "Rosen"
+            },
+            "company": null,
+            "spending_controls": {
+              "allowed_categories": [],
+              "blocked_categories": [
+                "fast_food_restaurants"
+              ],
+              "spending_limits": []
+            },
+            "status": "active",
+            "metadata": {},
+            "created": 1587406506
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "resource_missing",
+              "code": "cardholder_not_found",
+              "message": "No such cardholder: 'ich_invalid'",
+              "param": "cardholder_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_cardholder",
+      "goal": "Create a new Cardholder (individual or company) as the owner for subsequent card issuance.",
+      "behavior": "Creates the Cardholder with status default pending; the operator must set it to active before cards can be used. Requires type match with individual/company payload. Returns the full created Cardholder. Errors validation_error if type/payload mismatch or required fields missing.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "individual | company.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address.",
+          "default": null
+        },
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "Phone number.",
+          "default": null
+        },
+        {
+          "name": "billing",
+          "type": "dict",
+          "description": "Billing address block {city,country,line1,line2,postal_code,state}.",
+          "default": null
+        },
+        {
+          "name": "individual",
+          "type": "dict",
+          "description": "{first_name, last_name, dob, ssn_last_4} required if type=individual.",
+          "default": null
+        },
+        {
+          "name": "company",
+          "type": "dict",
+          "description": "{tax_id} required if type=company.",
+          "default": null
+        },
+        {
+          "name": "spending_controls",
+          "type": "dict",
+          "description": "Default controls: allowed_categories, blocked_categories, spending_limits.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Free-form metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "object": "issuing.cardholder",
+            "type": "individual",
+            "name": "Jenny Rosen",
+            "email": "jenny.rosen@example.com",
+            "phone_number": "+18008675309",
+            "billing": {
+              "address": {
+                "city": "San Francisco",
+                "country": "US",
+                "line1": "1234 Main Street",
+                "line2": null,
+                "postal_code": "94110",
+                "state": "CA"
+              }
+            },
+            "individual": {
+              "first_name": "Jenny",
+              "last_name": "Rosen"
+            },
+            "company": null,
+            "spending_controls": {
+              "allowed_categories": [],
+              "blocked_categories": [
+                "fast_food_restaurants"
+              ],
+              "spending_limits": []
+            },
+            "status": "pending",
+            "metadata": {},
+            "created": 1587406506
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "validation_error",
+              "message": "individual data is required for type=individual",
+              "param": "individual",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_cardholder",
+      "goal": "Advance cardholder status (pending→active, active→blocked, blocked→active) and edit default spending controls.",
+      "behavior": "Updates the Cardholder. Status blocked immediately blocks all its cards and future authorizations; status active unblocks. Spending controls are the defaults applied to all its cards unless overridden. Returns the updated Cardholder. Errors cardholder_not_found if unknown id; validation_error on bad status.",
+      "parameters": [
+        {
+          "name": "cardholder_id",
+          "type": "string",
+          "description": "ich_ id of the cardholder.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | blocked | pending.",
+          "default": null
+        },
+        {
+          "name": "spending_controls",
+          "type": "dict",
+          "description": "Updated default controls.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "object": "issuing.cardholder",
+            "type": "individual",
+            "name": "Jenny Rosen",
+            "status": "active",
+            "spending_controls": {
+              "allowed_categories": [],
+              "blocked_categories": [
+                "fast_food_restaurants"
+              ],
+              "spending_limits": []
+            },
+            "created": 1587406506
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "resource_missing",
+              "code": "cardholder_not_found",
+              "message": "No such cardholder: 'ich_invalid'",
+              "param": "cardholder_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cards",
+      "goal": "Paginated card list for discovery, filtering, and selection for authorization/capture flows.",
+      "behavior": "Returns a paginated list envelope. Filters by cardholder, status, type; limit defaults 10; starting_after paginates. Errors invalid_request_error on invalid params.",
+      "parameters": [
+        {
+          "name": "cardholder",
+          "type": "string",
+          "description": "ich_ filter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Active|inactive|canceled|lost|stolen filter.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "physical|virtual filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+                "object": "issuing.card",
+                "brand": "visa",
+                "type": "physical",
+                "name": "Jenny Rosen",
+                "last4": "4242",
+                "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+                "status": "inactive"
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/issuing/cards"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "parameter_invalid",
+              "message": "Invalid status",
+              "param": "status",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_card",
+      "goal": "Return a full Card record including status, spending_controls, and activation_expiry to plan activation and controls.",
+      "behavior": "Returns the full Card. Errors resource_missing with code card_not_found if unknown id.",
+      "parameters": [
+        {
+          "name": "card_id",
+          "type": "string",
+          "description": "ic_ id of the card.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "object": "issuing.card",
+            "brand": "visa",
+            "type": "physical",
+            "name": "Jenny Rosen",
+            "last4": "4242",
+            "exp_month": 4,
+            "exp_year": 2029,
+            "cvc": "121",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "status": "inactive",
+            "cancellation_reason": null,
+            "activation_expiry": "2020-05-15",
+            "spending_controls": {
+              "allowed_categories": null,
+              "blocked_categories": [
+                "fast_food_restaurants"
+              ],
+              "spending_limits": [
+                {
+                  "amount": 1000,
+                  "categories": [
+                    "fast_food_restaurants"
+                  ],
+                  "interval": "per_authorization"
+                }
+              ]
+            },
+            "replaced_by": null,
+            "replacement_for": null,
+            "metadata": {},
+            "created": 1587409120
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "resource_missing",
+              "code": "card_not_found",
+              "message": "No such issuing card: 'ic_invalid'",
+              "param": "card_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_card",
+      "goal": "Issue a new physical or virtual Card to an existing cardholder; physical starts inactive (until activated), virtual starts active.",
+      "behavior": "Creates a Card. Physical type starts inactive with activation_expiry; virtual starts active. Requires active (or pending? blocked refused) cardholder; errors cardholder_not_found if unknown, cardholder_blocked if owner blocked. Returns the full created Card including last4, exp, cvc, activation_expiry.",
+      "parameters": [
+        {
+          "name": "cardholder",
+          "type": "string",
+          "description": "ich_ owner id.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "physical | virtual.",
+          "default": null
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "visa | mastercard | amex.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Cardholder display name on card.",
+          "default": null
+        },
+        {
+          "name": "spending_controls",
+          "type": "dict",
+          "description": "Card-level controls overriding cardholder defaults.",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Physical-only delivery/address.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Free-form metadata.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "object": "issuing.card",
+            "brand": "visa",
+            "type": "physical",
+            "name": "Jenny Rosen",
+            "last4": "4242",
+            "exp_month": 4,
+            "exp_year": 2029,
+            "cvc": "121",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "status": "inactive",
+            "cancellation_reason": null,
+            "activation_expiry": "2020-05-15",
+            "spending_controls": {
+              "allowed_categories": null,
+              "blocked_categories": [
+                "fast_food_restaurants"
+              ],
+              "spending_limits": [
+                {
+                  "amount": 1000,
+                  "categories": [
+                    "fast_food_restaurants"
+                  ],
+                  "interval": "per_authorization"
+                }
+              ]
+            },
+            "replaced_by": null,
+            "replacement_for": null,
+            "metadata": {},
+            "created": 1587409120
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "card_error",
+              "code": "cardholder_blocked",
+              "message": "Cardholder is blocked: 'ich_1G4sYaIpkPZc3VQBaQnVOjkM'",
+              "param": "cardholder",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_card",
+      "goal": "Advance card lifecycle status (activate, block, cancel, lost, stolen) and edit card-level spending controls.",
+      "behavior": "State advance: inactive→active (activation), active↔inactive (block/unblock), inactive/active→canceled (cancel), active→lost, active→stolen (terminal cancel states). Editing spending_controls allowed on non-terminal statuses. Returns the updated Card. Errors invalid_card_state on illegal transition or terminal status; card_not_found if unknown id.",
+      "parameters": [
+        {
+          "name": "card_id",
+          "type": "string",
+          "description": "ic_ id of the card.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: active | inactive | canceled | lost | stolen.",
+          "default": null
+        },
+        {
+          "name": "spending_controls",
+          "type": "dict",
+          "description": "Updated card-level spending controls.",
+          "default": null
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason when canceling (e.g. expired_unactivated).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "object": "issuing.card",
+            "brand": "visa",
+            "type": "physical",
+            "name": "Jenny Rosen",
+            "last4": "4242",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "status": "active",
+            "cancellation_reason": null,
+            "activation_expiry": "2020-05-15",
+            "spending_controls": {
+              "allowed_categories": null,
+              "blocked_categories": [
+                "fast_food_restaurants"
+              ],
+              "spending_limits": []
+            },
+            "created": 1587409120
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_card_state",
+              "message": "Cannot transition card to status 'canceled' from 'lost'",
+              "param": "status",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_authorizations",
+      "goal": "Paginated authorization list; the approval work queue for pending authorizations.",
+      "behavior": "Returns a paginated list envelope. Filters by status, card, created_after, created_before; limit defaults 10; starting_after paginates. Errors invalid_request_error on invalid params.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | approved | declined filter.",
+          "default": null
+        },
+        {
+          "name": "card",
+          "type": "string",
+          "description": "ic_ filter.",
+          "default": null
+        },
+        {
+          "name": "created_after",
+          "type": "integer",
+          "description": "Unix timestamp lower bound on created.",
+          "default": null
+        },
+        {
+          "name": "created_before",
+          "type": "integer",
+          "description": "Unix timestamp upper bound on created.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+                "object": "issuing.authorization",
+                "status": "pending",
+                "approved": false,
+                "authorization_method": "chip",
+                "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+                "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+                "amount": 1575,
+                "held_amount": 1575,
+                "total_amount": 0,
+                "currency": "usd",
+                "requesting_currency": "usd",
+                "merchant_data": {
+                  "category": "taxicabs_limousines",
+                  "category_code": "4121",
+                  "name": "Saddle Creek Cab Co",
+                  "city": "San Francisco",
+                  "state": "CA",
+                  "postal_code": "94110",
+                  "country": "US"
+                },
+                "declined_reason": null,
+                "is_held_amount_controllable": false,
+                "pending_request": {
+                  "amount": 1575,
+                  "currency": "usd",
+                  "is_amount_controllable": false,
+                  "merchant_data": {
+                    "category": "taxicabs_limousines",
+                    "name": "Saddle Creek Cab Co"
+                  }
+                },
+                "request_history": [],
+                "created": 1587413431
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/issuing/authorizations"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "parameter_invalid",
+              "message": "Invalid status",
+              "param": "status",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_authorization",
+      "goal": "Return a single full Authorization with merchant_data, pending_request, and request_history for approval/decline review.",
+      "behavior": "Returns the full Authorization. Errors resource_missing with code issuing_authorization_not_found if unknown id.",
+      "parameters": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "iauth_ id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+            "object": "issuing.authorization",
+            "status": "pending",
+            "approved": false,
+            "authorization_method": "chip",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "amount": 1575,
+            "held_amount": 1575,
+            "total_amount": 0,
+            "currency": "usd",
+            "requesting_currency": "usd",
+            "merchant_data": {
+              "category": "taxicabs_limousines",
+              "category_code": "4121",
+              "name": "Saddle Creek Cab Co",
+              "city": "San Francisco",
+              "state": "CA",
+              "postal_code": "94110",
+              "country": "US"
+            },
+            "declined_reason": null,
+            "is_held_amount_controllable": false,
+            "pending_request": {
+              "amount": 1575,
+              "currency": "usd",
+              "is_amount_controllable": false,
+              "merchant_data": {
+                "category": "taxicabs_limousines",
+                "name": "Saddle Creek Cab Co"
+              }
+            },
+            "request_history": [],
+            "created": 1587413431
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "resource_missing",
+              "code": "issuing_authorization_not_found",
+              "message": "No such authorization: 'iauth_invalid'",
+              "param": "authorization_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "simulate_purchase",
+      "goal": "The environment counterparty for an inbound merchant authorization event: creates a pending Authorization (with hold) or an already-declined one when hard blocks apply.",
+      "behavior": "Creates an Authorization. If card not active (inactive/canceled/lost/stolen), cardholder blocked, category in blocked_categories or not in allowed_categories, or a spending limit is exceeded → returns already-declined Authorization (approved=false) with declined_reason, no hold placed. If available balance insufficient → declined with insufficient_balance. Otherwise places a hold (available_balance decreases by amount), status pending; if DeskProfile.merchant_approval=false, auto-approves instead of leaving pending. Errors card_not_found if unknown card id.",
+      "parameters": [
+        {
+          "name": "card_id",
+          "type": "string",
+          "description": "ic_ card being used.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Purchase amount in minor units.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency (usd).",
+          "default": "usd"
+        },
+        {
+          "name": "merchant",
+          "type": "dict",
+          "description": "{name, category, city, state, postal_code, country}.",
+          "default": null
+        },
+        {
+          "name": "authorization_method",
+          "type": "string",
+          "description": "chip | contactless | keyed_in | online | swipe.",
+          "default": "chip"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+            "object": "issuing.authorization",
+            "status": "pending",
+            "approved": false,
+            "authorization_method": "chip",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "amount": 1575,
+            "held_amount": 1575,
+            "total_amount": 0,
+            "currency": "usd",
+            "requesting_currency": "usd",
+            "merchant_data": {
+              "category": "taxicabs_limousines",
+              "category_code": "4121",
+              "name": "Saddle Creek Cab Co",
+              "city": "San Francisco",
+              "state": "CA",
+              "postal_code": "94110",
+              "country": "US"
+            },
+            "declined_reason": null,
+            "is_held_amount_controllable": false,
+            "pending_request": {
+              "amount": 1575,
+              "currency": "usd",
+              "is_amount_controllable": false,
+              "merchant_data": {
+                "category": "taxicabs_limousines",
+                "name": "Saddle Creek Cab Co"
+              }
+            },
+            "request_history": [],
+            "created": 1587413431
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "resource_missing",
+              "code": "card_not_found",
+              "message": "No such issuing card: 'ic_invalid'",
+              "param": "card_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_authorization",
+      "goal": "Approve a pending authorization, keeping the hold in place until capture.",
+      "behavior": "Requires the authorization status is pending. Sets approved=true, status=approved, appends to request_history. Hold remains. Returns the updated Authorization. Errors invalid_authorization_state if already approved or declined.",
+      "parameters": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "iauth_ id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+            "object": "issuing.authorization",
+            "status": "approved",
+            "approved": true,
+            "authorization_method": "chip",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "amount": 1575,
+            "held_amount": 1575,
+            "total_amount": 0,
+            "currency": "usd",
+            "requesting_currency": "usd",
+            "merchant_data": {
+              "category": "taxicabs_limousines",
+              "category_code": "4121",
+              "name": "Saddle Creek Cab Co"
+            },
+            "declined_reason": null,
+            "is_held_amount_controllable": false,
+            "pending_request": {
+              "amount": 1575,
+              "currency": "usd",
+              "is_amount_controllable": false,
+              "merchant_data": {
+                "category": "taxicabs_limousines",
+                "name": "Saddle Creek Cab Co"
+              }
+            },
+            "request_history": [
+              {
+                "action": "approved",
+                "at": 1587413500
+              }
+            ],
+            "created": 1587413431
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_authorization_state",
+              "message": "Authorization cannot be approved in state 'declined'",
+              "param": "authorization_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_authorization",
+      "goal": "Decline a pending authorization, releasing the hold back to available balance.",
+      "behavior": "Requires the authorization status is pending. Sets status=declined, approved=false, releases the hold (restores available_balance by held_amount). Appends to request_history. Returns the updated Authorization. Errors invalid_authorization_state if already approved or declined.",
+      "parameters": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "iauth_ id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+            "object": "issuing.authorization",
+            "status": "declined",
+            "approved": false,
+            "authorization_method": "chip",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "amount": 1575,
+            "held_amount": 0,
+            "total_amount": 0,
+            "currency": "usd",
+            "requesting_currency": "usd",
+            "merchant_data": {
+              "category": "taxicabs_limousines",
+              "name": "Saddle Creek Cab Co"
+            },
+            "declined_reason": "declined",
+            "is_held_amount_controllable": false,
+            "pending_request": {
+              "amount": 1575,
+              "currency": "usd",
+              "is_amount_controllable": false,
+              "merchant_data": {
+                "category": "taxicabs_limousines",
+                "name": "Saddle Creek Cab Co"
+              }
+            },
+            "request_history": [
+              {
+                "action": "declined",
+                "at": 1587413500
+              }
+            ],
+            "created": 1587413431
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_authorization_state",
+              "message": "Authorization cannot be declined in state 'approved'",
+              "param": "authorization_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transactions",
+      "goal": "Paginated transaction list for discovery, filtering, and finding captures to refund or dispute.",
+      "behavior": "Returns a paginated list envelope. Filters by card, authorization, type, status; limit defaults 10; starting_after paginates. Errors invalid_request_error on invalid params.",
+      "parameters": [
+        {
+          "name": "card",
+          "type": "string",
+          "description": "ic_ filter.",
+          "default": null
+        },
+        {
+          "name": "authorization",
+          "type": "string",
+          "description": "iauth_ filter.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "capture | refund | cash_withdrawal | dispute | dispute_loss filter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | posted filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "ixn_1G4sYaIpkPZc3VQBPAJVYxwO",
+                "object": "issuing.transaction",
+                "type": "capture",
+                "status": "posted",
+                "amount": 1575,
+                "currency": "usd",
+                "authorization": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+                "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+                "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+                "balance_transaction": "txn_1G4sYaIpkPZc3VQB5cbnHskS",
+                "dispute": null,
+                "merchant_amount": 1575,
+                "merchant_currency": "usd",
+                "merchant_data": {
+                  "name": "Saddle Creek Cab Co",
+                  "category": "taxicabs_limousines"
+                },
+                "purchase_details": {
+                  "flight": null,
+                  "fuel": null,
+                  "lodging": null,
+                  "receipt": []
+                },
+                "created": 1587414193
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/issuing/transactions"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "parameter_invalid",
+              "message": "Invalid type",
+              "param": "type",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transaction",
+      "goal": "Return a single full Transaction with merchant_data, dispute link, and purchase_details to support refund/dispute decisions.",
+      "behavior": "Returns the full Transaction. Errors resource_missing with code transaction_not_found if unknown id.",
+      "parameters": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "ixn_ id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ixn_1G4sYaIpkPZc3VQBPAJVYxwO",
+            "object": "issuing.transaction",
+            "type": "capture",
+            "status": "posted",
+            "amount": 1575,
+            "currency": "usd",
+            "authorization": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "balance_transaction": "txn_1G4sYaIpkPZc3VQB5cbnHskS",
+            "dispute": null,
+            "merchant_amount": 1575,
+            "merchant_currency": "usd",
+            "merchant_data": {
+              "name": "Saddle Creek Cab Co",
+              "category": "taxicabs_limousines"
+            },
+            "purchase_details": {
+              "flight": null,
+              "fuel": null,
+              "lodging": null,
+              "receipt": []
+            },
+            "metadata": {},
+            "created": 1587414193
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "resource_missing",
+              "code": "transaction_not_found",
+              "message": "No such transaction: 'ixn_invalid'",
+              "param": "transaction_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "capture_transaction",
+      "goal": "Merchant settlement of an approved authorization: post a capture Transaction, debit available balance by captured amount, release the remaining hold.",
+      "behavior": "Requires the authorization status is approved (pending auths may not capture). Posts a Transaction type=capture status=posted, debits available_balance by amount, releases the remaining hold (held_amount − amount) back to available, and sets total_amount on the auth to the sum of captures. Returns the created Transaction. Errors invalid_authorization_state if not approved; amount_exceeds_hold if amount > held_amount.",
+      "parameters": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "iauth_ id of the approved auth.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Capture amount in minor units; must be ≤ held_amount.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ixn_1G4sYaIpkPZc3VQBPAJVYxwO",
+            "object": "issuing.transaction",
+            "type": "capture",
+            "status": "posted",
+            "amount": 1575,
+            "currency": "usd",
+            "authorization": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "balance_transaction": "txn_1G4sYaIpkPZc3VQB5cbnHskS",
+            "dispute": null,
+            "merchant_amount": 1575,
+            "merchant_currency": "usd",
+            "merchant_data": {
+              "name": "Saddle Creek Cab Co",
+              "category": "taxicabs_limousines"
+            },
+            "purchase_details": {
+              "flight": null,
+              "fuel": null,
+              "lodging": null,
+              "receipt": []
+            },
+            "metadata": {},
+            "created": 1587414193
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "amount_exceeds_hold",
+              "message": "Capture amount exceeds held amount",
+              "param": "amount",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "refund_transaction",
+      "goal": "Post a refund Transaction against a capture, crediting available_balance by the refunded amount.",
+      "behavior": "Requires the target transaction is a posted capture. Posts a Transaction type=refund status=posted, credits available_balance by amount. Refund cannot exceed the original capture's remaining refundable balance. Returns the created refund Transaction. Errors transaction_not_found if unknown; invalid_refund_amount if it exceeds remaining refundable.",
+      "parameters": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "ixn_ id of the original capture.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refund amount in minor units.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ixn_1G4sYaIpkPZc3VQBRGFLRCRE",
+            "object": "issuing.transaction",
+            "type": "refund",
+            "status": "posted",
+            "amount": 1575,
+            "currency": "usd",
+            "authorization": "iauth_1G4sYaIpkPZc3VQBDbORXfQ",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "cardholder": "ich_1G4sYaIpkPZc3VQBaQnVOjkM",
+            "balance_transaction": "txn_1G4sYaIpkPZc3VQBRGFLRCRE",
+            "dispute": null,
+            "merchant_amount": 1575,
+            "merchant_currency": "usd",
+            "merchant_data": {
+              "name": "Saddle Creek Cab Co",
+              "category": "taxicabs_limousines"
+            },
+            "purchase_details": {
+              "flight": null,
+              "fuel": null,
+              "lodging": null,
+              "receipt": []
+            },
+            "metadata": {},
+            "created": 1587414300
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_refund_amount",
+              "message": "Refund amount exceeds remaining refundable balance",
+              "param": "amount",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_dispute",
+      "goal": "Start an IssuingDispute against a posted capture Transaction, entering under_review with an evidence deadline.",
+      "behavior": "Validates the transaction is a posted capture and not already disputed. Creates IssuingDispute status under_review with evidence_due_at = creation + DeskProfile.dispute_evidence_days. Returns the created dispute. Errors transaction_not_found if unknown; transaction_not_disputable if not a posted capture; duplicate_dispute if already disputed.",
+      "parameters": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "ixn_ id of the capture.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "duplicate | fraudulent | product_not_received | product_unacceptable | subscription_canceled | unrecognized.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "idp_1G5KvCIpkPZc3VQBpUDTFQW7",
+            "object": "issuing.dispute",
+            "reason": "unrecognized",
+            "amount": 1575,
+            "currency": "usd",
+            "transaction": "ixn_1G4sYaIpkPZc3VQBPAJVYxwO",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "status": "under_review",
+            "submitted_at": null,
+            "evidence_due_at": "2020-04-29",
+            "evidence": {
+              "cancelation_policy": null,
+              "unrecognized": null,
+              "reason": "unrecognized"
+            },
+            "balance_transactions": [],
+            "metadata": {},
+            "created": 1595893262,
+            "updated": 1595893262
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "transaction_not_disputable",
+              "message": "Transaction is not a posted capture",
+              "param": "transaction_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_dispute_evidence",
+      "goal": "Amend evidence on an under_review dispute before submission.",
+      "behavior": "Requires the dispute is under_review (not yet resolved). Updates the evidence object. Returns the updated dispute. Errors dispute_not_found if unknown; dispute_not_submittable if not under_review.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "idp_ id.",
+          "default": null
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "Evidence object {cancelation_policy, cancelation_rebuttal, fraudulent, service_not_as_described, unrecognized, showing_new_evidence, ...}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "idp_1G5KvCIpkPZc3VQBpUDTFQW7",
+            "object": "issuing.dispute",
+            "reason": "unrecognized",
+            "amount": 1575,
+            "currency": "usd",
+            "transaction": "ixn_1G4sYaIpkPZc3VQBPAJVYxwO",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "status": "under_review",
+            "submitted_at": null,
+            "evidence_due_at": "2020-04-29",
+            "evidence": {
+              "cancelation_policy": null,
+              "unrecognized": {
+                "explanation": "I did not take this cab ride"
+              },
+              "reason": "unrecognized"
+            },
+            "balance_transactions": [],
+            "metadata": {},
+            "created": 1595893262,
+            "updated": 1595893300
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "dispute_not_submittable",
+              "message": "Dispute cannot be updated in state 'lost'",
+              "param": "dispute_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_dispute",
+      "goal": "Submit a dispute to the card network, starting the network response window.",
+      "behavior": "Requires the dispute is under_review and today (DeskProfile.today) ≤ evidence_due_at. Sets submitted_at to now. Network outcome becomes pending (awaiting record_dispute_outcome). Returns the updated dispute. Errors dispute_not_found if unknown; dispute_submit_expired if past evidence_due_at; dispute_not_submittable if not under_review.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "idp_ id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "idp_1G5KvCIpkPZc3VQBpUDTFQW7",
+            "object": "issuing.dispute",
+            "reason": "unrecognized",
+            "amount": 1575,
+            "currency": "usd",
+            "transaction": "ixn_1G4sYaIpkPZc3VQBPAJVYxwO",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "status": "under_review",
+            "submitted_at": 1595894000,
+            "evidence_due_at": "2020-04-29",
+            "evidence": {
+              "cancelation_policy": null,
+              "unrecognized": {
+                "explanation": "I did not take this cab ride"
+              },
+              "reason": "unrecognized"
+            },
+            "balance_transactions": [],
+            "metadata": {},
+            "created": 1595893262,
+            "updated": 1595894000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "dispute_submit_expired",
+              "message": "Dispute evidence was due 2020-04-29 and can no longer be submitted",
+              "param": "dispute_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dispute_outcome",
+      "goal": "Record the network counterparty decision (won/lost/expired), posting the resulting ledger entries and resolving the dispute terminally.",
+      "behavior": "Requires the dispute is under_review (submitted or not). Outcome won (or expired): credit available_balance by dispute amount, post a type=dispute Transaction (positive), resolve dispute to won/expired. Outcome lost: debit available_balance, post type=dispute_loss Transaction (negative), resolve to lost. Populates balance_transactions. Returns the resolved dispute. Errors dispute_not_found if unknown; invalid_outcome value or dispute not under_review.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "idp_ id.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "won | lost | expired.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "idp_1G5KvCIpkPZc3VQBpUDTFQW7",
+            "object": "issuing.dispute",
+            "reason": "unrecognized",
+            "amount": 1575,
+            "currency": "usd",
+            "transaction": "ixn_1G4sYaIpkPZc3VQBPAJVYxwO",
+            "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+            "status": "won",
+            "submitted_at": 1595894000,
+            "evidence_due_at": "2020-04-29",
+            "evidence": {
+              "cancelation_policy": null,
+              "unrecognized": {
+                "explanation": "I did not take this cab ride"
+              },
+              "reason": "unrecognized"
+            },
+            "balance_transactions": [
+              "ixn_1G5KvCIpkPZc3VQBpUDTFQZ9"
+            ],
+            "metadata": {},
+            "created": 1595893262,
+            "updated": 1595895000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_outcome",
+              "message": "Dispute outcome can only be recorded in under_review state",
+              "param": "dispute_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_disputes",
+      "goal": "Paginated dispute list, or fetch a single dispute by id with nested evidence and balance_transactions.",
+      "behavior": "Returns a paginated list envelope. Filters by status, transaction, reason; limit defaults 10; starting_after paginates. If dispute_id given, returns that single dispute (with nested evidence/balance_transactions). Errors dispute_not_found if id unknown.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "under_review | lost | won | expired filter.",
+          "default": null
+        },
+        {
+          "name": "transaction",
+          "type": "string",
+          "description": "ixn_ filter.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Dispute reason filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max results.",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        },
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "If given, return just this dispute by id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "id": "idp_1G5KvCIpkPZc3VQBpUDTFQW7",
+                "object": "issuing.dispute",
+                "reason": "unrecognized",
+                "amount": 1575,
+                "currency": "usd",
+                "transaction": "ixn_1G4sYaIpkPZc3VQBPAJVYxwO",
+                "card": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+                "status": "won",
+                "submit_attempts": null,
+                "created": 1595893262
+              }
+            ],
+            "has_more": false,
+            "url": "/v1/issuing/disputes"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "resource_missing",
+              "code": "dispute_not_found",
+              "message": "No such dispute: 'idp_invalid'",
+              "param": "dispute_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_balance",
+      "goal": "Return the program FinancialAccount with cash/issued available and held balances, current_balance, and available_balance.",
+      "behavior": "Returns the full FinancialAccount: balance {cash:{available,held}, issued:{available,held}}, current_balance, available_balance (current_balance − holds). The ledger read-back for every reconcile. No parameters.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "fa_1G4sYaIpkPZc3VQB5cbnHskS",
+            "object": "financial_account",
+            "currency": "usd",
+            "balance": {
+              "cash": {
+                "available": 250000,
+                "held": 1575
+              },
+              "issued": {
+                "available": 250000,
+                "held": 1575
+              }
+            },
+            "current_balance": 251575,
+            "available_balance": 250000,
+            "created": 1587400000
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_statement",
+      "goal": "Materialize the monthly Statement over posted transactions for the current open period, computing subtotals and freezing the period.",
+      "behavior": "Requires the period is currently open (only the current open period may close). Computes subtotals (unheld, processing, disputed, approved, declined, total) over posted captures/refunds/disputes/refunds in the period. Sets status=closed, due_at = close + statement_due_after_close_days. Next period opens. Returns the closed Statement. Errors statement_already_closed if already closed; invalid_period if not the current period.",
+      "parameters": [
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "End date of the period to close (YYYY-MM-DD). Must be the current open period.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ist_1G4sYaIpkPZc3VQBpUDTFQXY",
+            "object": "issuing.statement",
+            "period": {
+              "interval_start": "2020-03-15",
+              "interval_end": "2020-04-15"
+            },
+            "currency": "usd",
+            "subtotals": {
+              "unheld": 0,
+              "processing": 1575,
+              "disputed": 0,
+              "approved": 1575,
+              "declined": 0,
+              "total": 1575
+            },
+            "total": 1575,
+            "status": "closed",
+            "due_at": "2020-04-29",
+            "created": 1586900000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "statement_already_closed",
+              "message": "Statement for period ending 2020-04-15 is already closed",
+              "param": "period_end",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_network_settlement",
+      "goal": "Run the network settlement for a closed statement: create per-BIN Settlements, set clearing/funding dates, fund the FinancialAccount, and mark the statement settled.",
+      "behavior": "Requires the statement is closed and not already settled. Creates Settlement(s) per BIN with amount = net settled, sets clearing_date, funding_due_at = clearing + settlement_funding_due_days. On funding, credits the FinancialAccount for the settled net amount and marks the statement settled. Returns the settled statement with its settlements. Errors statement_not_closed; statement_already_settled.",
+      "parameters": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "ist_ id of the closed statement.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ist_1G4sYaIpkPZc3VQBpUDTFQXY",
+            "object": "issuing.statement",
+            "period": {
+              "interval_start": "2020-03-15",
+              "interval_end": "2020-04-15"
+            },
+            "currency": "usd",
+            "subtotals": {
+              "unheld": 0,
+              "processing": 1575,
+              "disputed": 0,
+              "approved": 1575,
+              "declined": 0,
+              "total": 1575
+            },
+            "total": 1575,
+            "status": "settled",
+            "due_at": "2020-04-29",
+            "settlements": [
+              {
+                "id": "ish_1G4sYaIpkPZc3VQBpUDTFQZZ",
+                "object": "issuing.settlement",
+                "bin": "424242",
+                "amount": 1575,
+                "transaction_amount": 1575,
+                "currency": "usd",
+                "merchant_bank_account": "ba_1G4sYaIpkPZc3VQBpUDTFQZZ",
+                "clearing_date": "2020-04-16",
+                "funding_due_at": "2020-04-18",
+                "status": "funded",
+                "created": 1587000000
+              }
+            ],
+            "created": 1586900000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "statement_not_closed",
+              "message": "Statement must be closed before settlement",
+              "param": "statement_id",
+              "request_id": "req_OWDf4Mb5QdrvgM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Recompute the derived Deadline inventory on demand: card_activation expiries, blocked-card risk, dispute evidence wedges, dispute outcome windows, statement due dates, settlement funding due dates.",
+      "behavior": "Computes objections against DeskProfile.today for each subject in scope. Filters by kind, subject_id, horizon_days; include_overdue controls whether overdue statuses included; as_of overrides today for the computation. Returns an array of Deadline objects with days_remaining and status. No mutation.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "card_activation | card_blocked | dispute_evidence | dispute_outcome | statement_due | settlement_funding filter.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by subject id (card/dispute/statement/etc).",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only show deadlines within this many days.",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Whether to include overdue deadlines.",
+          "default": true
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Override date for the computation (YYYY-MM-DD); defaults to DeskProfile.today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "deadline_id": "dl_card_activation_ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+              "kind": "card_activation",
+              "subject_type": "card",
+              "subject_id": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+              "basis_at": "2020-04-15",
+              "due_at": "2020-05-15",
+              "days_remaining": 2,
+              "status": "open",
+              "consequence": "Unactivated physical card auto-cancels (expired_unactivated)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Sweep: reconcile the FinancialAccount against posted transactions and holds; report open/overdue obligations with consequence; flag cards whose status/activation risks future declines.",
+      "behavior": "Computes a compliance projection as_of_date + horizon_days. Reconciles FinancialAccount available_balance = current_balance − holds against outstanding auth holds and posted transactions. Lists every open/overdue obligation (from the deadline inventory) with consequence. Flags cards at risk (inactive nearing activation expiry, blocked, etc.). Returns a violations array. No mutation.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Date for the sweep (YYYY-MM-DD); defaults to DeskProfile.today.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "How many days ahead to project obligations.",
+          "default": 30
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciled": true,
+            "balance_reconciliation": {
+              "current_balance": 251575,
+              "held": 1575,
+              "available_balance": 250000,
+              "expected_available_balance": 250000
+            },
+            "violations": [
+              {
+                "deadline_id": "dl_card_activation_ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+                "kind": "card_activation",
+                "subject_type": "card",
+                "subject_id": "ic_1G4sYaIpkPZc3VQBBhYdUN3N",
+                "due_at": "2020-05-15",
+                "days_remaining": 2,
+                "status": "open",
+                "consequence": "Unactivated physical card auto-cancels (expired_unactivated)"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

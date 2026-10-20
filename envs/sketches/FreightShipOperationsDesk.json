@@ -1,0 +1,2729 @@
+{
+  "name": "FreightShipOperationsDesk",
+  "description": "A freight shipping and carrier-integration operations desk for a single fulfillment/3PL operator that books physical parcel freight through one carrier-aggregator platform. The desk owns carrier accounts, addresses, parcels, customs info, shipments with rates, postage labels, trackers, insurance, claims, computed deadlines, and an append-only event ledger, all self-contained in desk state with a simulated current date.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "WorkspaceProfile",
+      "role": "Desk seed: identity, label formats, default carrier accounts, insurance provider, policy windows (claim filing deadline, blank-label refund window, international departure notice, carrier follow-up, investigation), and the simulated current date that all temporal derivations read.",
+      "visibility": "direct",
+      "lifecycle": "Created at environment setup; read-only via get_workspace_profile. Provides policy_windows and today consumed by list_deadlines, check_compliance, buy_shipment, purchase_insurance, create_claim, refund_shipment.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Workspace display name."
+        },
+        {
+          "name": "organization_name",
+          "type": "string",
+          "description": "Organization legal name."
+        },
+        {
+          "name": "easy_post_account_id",
+          "type": "string",
+          "description": "Aggregator account identifier."
+        },
+        {
+          "name": "api_version",
+          "type": "string",
+          "description": "API version, always \"v2\"."
+        },
+        {
+          "name": "production",
+          "type": "boolean",
+          "description": "Always false; test mode."
+        },
+        {
+          "name": "label_formats",
+          "type": "list[string]",
+          "description": "Supported label formats, e.g. [\"PNG\",\"ZPL\"]."
+        },
+        {
+          "name": "default_carrier_accounts",
+          "type": "list[string]",
+          "description": "List of ca_* ids used when no explicit carrier_accounts are passed to create_shipment."
+        },
+        {
+          "name": "default_insurance_provider",
+          "type": "string",
+          "description": "Default provider: \"CarrierInsurance\" or \"EasyPostInsurance\"."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Map: international_departure_notice_days, claim_filing_deadline_days per carrier, blank_label_refund_window_days, precarrier_investigation_days, carrier_parameter_update_days."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date (ISO 8601) that all derivations read; advanced by the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "CarrierAccount",
+      "role": "Onboarded carrier connecting the desk to physical parcel carriers; determines which rates appear in shipments and which carriers can carry, insure, and accept claims.",
+      "visibility": "direct",
+      "lifecycle": "Created via register_carrier_account; listed via list_carrier_accounts; read via get_carrier_account summary; consumed by create_shipment for rate generation and by buy_shipment for purchase/provider selection.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "ca_* identifier."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "e.g. USPSAccount, FedexAccount, UpsAccount, DhlEcommerceAccount, OnTracAccount."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Operator reference for the account."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human description."
+        },
+        {
+          "name": "billing_type",
+          "type": "string",
+          "description": "\"carrier\" or \"ezp\"."
+        },
+        {
+          "name": "credentials",
+          "type": "dict",
+          "description": "Masked credential object; never reveals secrets."
+        },
+        {
+          "name": "operational_status",
+          "type": "string",
+          "description": "enabled | disabled | review. Only enabled accounts yield rates."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Address",
+      "role": "Physical origin/destination address used by parcels, shipments, insurance, and claims; carries verification results that gate shipment creation.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_address; read via get_address; listed via list_addresses; reused as to_address/from_address in create_shipment and purchase_insurance; verification state produced by create_address and consulted by create_shipment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "adr_* identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Recipient/sender name."
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "Company name, optional."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email."
+        },
+        {
+          "name": "street1",
+          "type": "string",
+          "description": "Primary street line."
+        },
+        {
+          "name": "street2",
+          "type": "string",
+          "description": "Secondary street line, optional."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State/province code."
+        },
+        {
+          "name": "zip",
+          "type": "string",
+          "description": "Postal code."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code."
+        },
+        {
+          "name": "residential",
+          "type": "boolean",
+          "description": "Whether it is a residential address."
+        },
+        {
+          "name": "verify",
+          "type": "boolean",
+          "description": "Whether verification was requested at creation."
+        },
+        {
+          "name": "verifications",
+          "type": "dict",
+          "description": "Map: delivery:{status: success|failure|missing, messages:[...]}. Populated when verify=true."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Parcel",
+      "role": "The physical package definition (dimensions/weight or predefined package type) that rates and labels are calculated from.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_parcel; read via get_parcel; reused as parcel in create_shipment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "prcl_* identifier."
+        },
+        {
+          "name": "predefined_package",
+          "type": "string",
+          "description": "Standard package enum or null for custom dimensions."
+        },
+        {
+          "name": "length",
+          "type": "float",
+          "description": "Length in inches, null if predefined_package set."
+        },
+        {
+          "name": "width",
+          "type": "float",
+          "description": "Width in inches, null if predefined_package set."
+        },
+        {
+          "name": "height",
+          "type": "float",
+          "description": "Height in inches, null if predefined_package set."
+        },
+        {
+          "name": "weight",
+          "type": "float",
+          "description": "Weight in ounces (oz)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CustomsItem",
+      "role": "A single declared line item within customs info for cross-border shipments; each has value, quantity, HS code.",
+      "visibility": "indirect",
+      "lifecycle": "Created inline as part of create_customs_info; embedded in CustomsInfo.customs_items; referenced in international create_shipment validation.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "cstitem_* identifier."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Item description."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity, must be > 0."
+        },
+        {
+          "name": "weight",
+          "type": "float",
+          "description": "Weight in ounces."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Declared value in minor units (cents) as string."
+        },
+        {
+          "name": "hs_tariff_number",
+          "type": "string",
+          "description": "Harmonized System tariff code."
+        },
+        {
+          "name": "origin_country",
+          "type": "string",
+          "description": "ISO country of origin."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code, e.g. USD."
+        }
+      ]
+    },
+    {
+      "name": "CustomsInfo",
+      "role": "Required customs declaration bundle for cross-border shipments; certifies contents and holds customs items.",
+      "visibility": "indirect",
+      "lifecycle": "Created via create_customs_info; attached to create_shipment for international destinations; validated during create_shipment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "cstinfo_* identifier."
+        },
+        {
+          "name": "customs_certify",
+          "type": "boolean",
+          "description": "Whether the shipper certifies the declaration."
+        },
+        {
+          "name": "customs_signer",
+          "type": "string",
+          "description": "Name of the certifying signer."
+        },
+        {
+          "name": "contents_type",
+          "type": "string",
+          "description": "merchandise | sample | gift | documents | returned_goods."
+        },
+        {
+          "name": "contents_explanation",
+          "type": "string",
+          "description": "Explanation, required for certain contents types."
+        },
+        {
+          "name": "restriction_type",
+          "type": "string",
+          "description": "none | quarantine | sanitary_phytosanitary_inspection | other."
+        },
+        {
+          "name": "non_delivery_option",
+          "type": "string",
+          "description": "return | abandon."
+        },
+        {
+          "name": "eel_pfc",
+          "type": "string",
+          "description": "Exempt/Electronic Export Information or Post-Departure filing code."
+        },
+        {
+          "name": "customs_items",
+          "type": "list[dict]",
+          "description": "List of embedded CustomsItem objects."
+        }
+      ]
+    },
+    {
+      "name": "Rate",
+      "role": "A priced service option from an enabled carrier for a given shipment; the selectable unit for purchase.",
+      "visibility": "indirect",
+      "lifecycle": "Generated by create_shipment from the seeded rate table; refreshed on get_shipment; selected via buy_shipment; one rate per (carrier,service).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "rate_* identifier."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "Carrier service name, e.g. Priority, Ground, FedEx Ground."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name, e.g. USPS, FedEx, UPS, DHL eCommerce."
+        },
+        {
+          "name": "rate",
+          "type": "string",
+          "description": "Price in USD as string."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "retail_rate",
+          "type": "string",
+          "description": "Retail price as string."
+        },
+        {
+          "name": "list_rate",
+          "type": "string",
+          "description": "List price as string."
+        },
+        {
+          "name": "delivery_days",
+          "type": "integer",
+          "description": "Nominal delivery days."
+        },
+        {
+          "name": "delivery_date",
+          "type": "string",
+          "description": "ISO delivery date or null."
+        },
+        {
+          "name": "delivery_date_guaranteed",
+          "type": "boolean",
+          "description": "Whether delivery date is guaranteed."
+        },
+        {
+          "name": "est_delivery_days",
+          "type": "integer",
+          "description": "Estimated delivery days."
+        },
+        {
+          "name": "carrier_account_id",
+          "type": "string",
+          "description": "Ca_* account id that priced this rate."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "shp_* id of the owning shipment."
+        }
+      ]
+    },
+    {
+      "name": "Shipment",
+      "role": "The central resource bundling to/from addresses, a parcel, optional customs info, and rates; progresses from created to purchased and carries the label, tracker, insurance, and refund state.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_shipment; read via get_shipment; listed via list_shipments; purchased via buy_shipment (mints label + tracker); refunded via refund_shipment (refund_status submitted→refunded/rejected); consumed by check_compliance and list_deadlines.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "shp_* identifier."
+        },
+        {
+          "name": "to_address",
+          "type": "dict",
+          "description": "Embedded Address object."
+        },
+        {
+          "name": "from_address",
+          "type": "dict",
+          "description": "Embedded Address object."
+        },
+        {
+          "name": "parcel",
+          "type": "dict",
+          "description": "Embedded Parcel object."
+        },
+        {
+          "name": "carrier_accounts",
+          "type": "list[dict]",
+          "description": "List of carrier account objects considered for rates."
+        },
+        {
+          "name": "customs_info",
+          "type": "dict",
+          "description": "Embedded CustomsInfo object or null for domestic."
+        },
+        {
+          "name": "options",
+          "type": "dict",
+          "description": "Map: label_format, payment, etc."
+        },
+        {
+          "name": "rates",
+          "type": "list[dict]",
+          "description": "List of Rate objects available for this shipment."
+        },
+        {
+          "name": "selected_rate",
+          "type": "dict",
+          "description": "Rate chosen at buy, or null before purchase."
+        },
+        {
+          "name": "postage_label",
+          "type": "dict",
+          "description": "PostageLabel object after purchase, null before."
+        },
+        {
+          "name": "tracker",
+          "type": "dict",
+          "description": "Tracker object after purchase, null before."
+        },
+        {
+          "name": "insurance",
+          "type": "dict",
+          "description": "Insurance object if bought, null otherwise."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Order reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "created | purchased."
+        },
+        {
+          "name": "refund_status",
+          "type": "string",
+          "description": "null | \"\" | submitted | refunded | rejected."
+        },
+        {
+          "name": "is_return",
+          "type": "boolean",
+          "description": "Whether this is a return shipment."
+        },
+        {
+          "name": "buy_rate",
+          "type": "string",
+          "description": "Selected rate price as string, set at purchase."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Batch identifier, null (batch not in scope)."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Warning message if any, e.g. verify warning."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC3339 last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "PostageLabel",
+      "role": "The printable shipping label minted at purchase; the physical artifact that can be refunded if unused.",
+      "visibility": "indirect",
+      "lifecycle": "Created by buy_shipment; embedded in Shipment.postage_label; refund eligibility via refund_shipment; observed via get_shipment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "pl_* identifier."
+        },
+        {
+          "name": "label_url",
+          "type": "string",
+          "description": "URL to the PNG label."
+        },
+        {
+          "name": "label_file_type",
+          "type": "string",
+          "description": "PNG or ZPL."
+        },
+        {
+          "name": "label_zpl_url",
+          "type": "string",
+          "description": "URL to the ZPL variant."
+        },
+        {
+          "name": "integrated_form",
+          "type": "string",
+          "description": "Integrated form data or null."
+        }
+      ]
+    },
+    {
+      "name": "Tracker",
+      "role": "The carrier tracking lifecycle of a purchased label; its terminal statuses (delivered, undelivered, delivery_failed) gate claims and refunds and drive dated obligations.",
+      "visibility": "direct",
+      "lifecycle": "Created by buy_shipment or create_tracker; read via get_tracker; listed via list_trackers; status advances via carrier webhook records (internal state); consumed by claims, refunds, insurance, list_deadlines, check_compliance.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "trk_* identifier."
+        },
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Carrier tracking barcode."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "unknown | pre_transit | in_transit | out_for_delivery | delivered | available_for_pickup | return_to_sender | undelivered | delivery_failed."
+        },
+        {
+          "name": "status_detail",
+          "type": "string",
+          "description": "Detailed status label."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name."
+        },
+        {
+          "name": "public_url",
+          "type": "string",
+          "description": "Public tracking URL."
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "Name of signer when delivered, else null."
+        },
+        {
+          "name": "weight",
+          "type": "string",
+          "description": "Delivered weight as string or null."
+        },
+        {
+          "name": "est_delivery_date",
+          "type": "string",
+          "description": "Estimated delivery date ISO."
+        },
+        {
+          "name": "is_return",
+          "type": "boolean",
+          "description": "Whether return shipment."
+        },
+        {
+          "name": "tracking_details",
+          "type": "list[dict]",
+          "description": "Chronological TrackingDetail events."
+        },
+        {
+          "name": "carrier_detail",
+          "type": "dict",
+          "description": "CarrierDetail service meta."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC3339 last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "TrackingDetail",
+      "role": "A single event in the tracker's history recording a status transition.",
+      "visibility": "internal",
+      "lifecycle": "Appended to Tracker.tracking_details by internal carrier webhook records; read via get_tracker or list_trackers.",
+      "fields": [
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Human-readable event message."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Tracker status at this event."
+        },
+        {
+          "name": "datetime",
+          "type": "string",
+          "description": "RFC3339 event time."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Carrier source of the event."
+        },
+        {
+          "name": "tracking_location",
+          "type": "dict",
+          "description": "Map: city, state, zip, country of the scan."
+        }
+      ]
+    },
+    {
+      "name": "Insurance",
+      "role": "Optional coverage purchased on a shipment/tracking code; a failed insurance must be cancelled before a claim can be filed.",
+      "visibility": "direct",
+      "lifecycle": "Created via purchase_insurance; listed via list_insurances; read via get_shipment/insurance; status advances through lifecycle; consumed by create_claim.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "ins_* identifier."
+        },
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "Insured amount in minor units as string."
+        },
+        {
+          "name": "provider",
+          "type": "string",
+          "description": "CarrierInsurance or EasyPostInsurance."
+        },
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Tracking code insured."
+        },
+        {
+          "name": "to_address",
+          "type": "dict",
+          "description": "Destination address."
+        },
+        {
+          "name": "from_address",
+          "type": "dict",
+          "description": "Origin address."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | requires_auth | pending | success | failed | cancelled | error | void."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "role": "A formal loss/damage claim filed against a carrier for a purchased, non-refunded shipment whose tracker ended in a claimable terminal state; its status lifecycle and refund outcomes are the desk's settlement record.",
+      "visibility": "direct",
+      "lifecycle": "Created via create_claim; advanced via submit_claim_evidence; read via get_claim; listed via list_claims; resolved terminal states complete/declined/employee_related_canceled; consumed by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "clm_* identifier."
+        },
+        {
+          "name": "insurance_id",
+          "type": "string",
+          "description": "ins_* id if insurance attached, else null."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "damage | loss | multiple_lost_packages | multiple_damaged_packages | theft | general."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "awaiting_to_receive_fundamentals | pending | insurance_requested | evidence_review | settlement_decided | complete | declined | employee_related_canceled."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Claim reason enum, e.g. package_lost."
+        },
+        {
+          "name": "incident_date",
+          "type": "string",
+          "description": "ISO date of delivery/incident."
+        },
+        {
+          "name": "estimated_refund_amount",
+          "type": "string",
+          "description": "Estimated refund in cents as string."
+        },
+        {
+          "name": "total_refund_amount",
+          "type": "string",
+          "description": "Actual paid refund when complete, else null."
+        },
+        {
+          "name": "payer",
+          "type": "string",
+          "description": "Paying carrier, e.g. \"usps\"."
+        },
+        {
+          "name": "claimant",
+          "type": "dict",
+          "description": "Map: name, company, phone."
+        },
+        {
+          "name": "evidence",
+          "type": "list[dict]",
+          "description": "List: {id, file_type, created_at} evidence attachments."
+        },
+        {
+          "name": "refund",
+          "type": "dict",
+          "description": "Refund object when settled, else null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC3339 last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentDeadline",
+      "role": "Derived dated obligation inventory (buy, verify address, international departure notice, claim filing, refund label, carrier follow-up, investigation, claim evidence) reconciling desk state against policy windows and the current date.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on demand by list_deadlines; never stored as mutable state; reads WorkspaceProfile.today and policy windows; consumed by check_compliance.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Stable derived id for the deadline."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "shp_*/trk_*/ins_*/clm_* id the deadline pertains to."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "buy | verify_address | international_departure | insurance_claim_filing | refund_label | carrier_followup | investigation | claim_evidence."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human description of what must be done."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Anchor timestamp the window is measured from (e.g. purchase time, delivery time)."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Computed due timestamp."
+        },
+        {
+          "name": "hours_remaining",
+          "type": "float",
+          "description": "Hours until due_at from today; negative if overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | due | overdue | completed."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Consequence if not met, e.g. claim barred."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only ledger mirroring every state advance; provides auditability of all mutations.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool (create/buy/refund/register/insurance/claim) and by internal tracker-status webhook records; read only via internal audit (no public read tool).",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Unique event id."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "Id of the entity the event concerns."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Event type, e.g. shipment.created, shipment.purchased, tracker.updated."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "api or webhook."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 event time."
+        },
+        {
+          "name": "payload_ref",
+          "type": "string",
+          "description": "Reference into the payload/state."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_workspace_profile",
+      "goal": "Provide desk identity, enabled carrier accounts, label formats, policy windows, and the current simulated date to the caller; anchors all derivations.",
+      "behavior": "No preconditions. Returns the WorkspaceProfile with default_carrier_accounts, policy_windows, and today. Never mutates state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "name": "Aptify Ops Desk",
+            "organization_name": "Aptify Fulfillment",
+            "easy_post_account_id": "ep_123456",
+            "api_version": "v2",
+            "production": false,
+            "label_formats": [
+              "PNG",
+              "ZPL"
+            ],
+            "default_carrier_accounts": [
+              "ca_111111",
+              "ca_222222"
+            ],
+            "default_insurance_provider": "CarrierInsurance",
+            "policy_windows": {
+              "international_departure_notice_days": 3,
+              "claim_filing_deadline_days": {
+                "USPS": 60,
+                "FedEx": 270,
+                "UPS": 270
+              },
+              "blank_label_refund_window_days": 7,
+              "precarrier_investigation_days": 30,
+              "carrier_parameter_update_days": 30
+            },
+            "today": "2026-01-12"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover enums, carrier services, predefined packages, tracker statuses, claim types/statuses, customs types, insurance/refund statuses, error codes, and seeded rate/zone tables.",
+      "behavior": "No preconditions. Returns reference data for the requested table, optionally filtered by query and limited. Uses paging envelope for list-like tables. Never mutates state.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name: carrier_types, services, predefined_packages, tracker_statuses, claim_types, claim_statuses, claim_reasons, contents_types, restriction_types, non_delivery_options, insurance_statuses, refund_statuses, error_codes, rate_table, zone_table.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional search filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max entries to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "ReferenceData",
+            "table": "tracker_statuses",
+            "data": [
+              {
+                "status": "unknown",
+                "message": "Label created, awaiting carrier scan"
+              },
+              {
+                "status": "pre_transit",
+                "message": "Shipping label created, awaiting item"
+              },
+              {
+                "status": "in_transit",
+                "message": "Package in transit"
+              },
+              {
+                "status": "out_for_delivery",
+                "message": "Out for delivery"
+              },
+              {
+                "status": "delivered",
+                "message": "Delivered"
+              },
+              {
+                "status": "available_for_pickup",
+                "message": "Available for pickup"
+              },
+              {
+                "status": "return_to_sender",
+                "message": "Returning to sender"
+              },
+              {
+                "status": "undelivered",
+                "message": "Undeliverable"
+              },
+              {
+                "status": "delivery_failed",
+                "message": "Delivery failed"
+              }
+            ],
+            "has_more": false,
+            "page": {
+              "per_page": 20,
+              "current_page": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_carrier_accounts",
+      "goal": "Discover ca_* ids and which are enabled/disabled/review; foundation for choosing carrier_accounts on create_shipment.",
+      "behavior": "No preconditions. Returns carrier accounts filtered by type and operational_status, paged. Never mutates state.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by carrier type.",
+          "default": null
+        },
+        {
+          "name": "operational_status",
+          "type": "string",
+          "description": "Filter by enabled|disabled|review.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max entries per page.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "carrier_accounts": [
+              {
+                "id": "ca_111111",
+                "object": "CarrierAccount",
+                "type": "USPSAccount",
+                "reference": "USPS-PROD",
+                "description": "USPS Production",
+                "billing_type": "carrier",
+                "credentials": {
+                  "key": "****"
+                },
+                "operational_status": "enabled",
+                "created_at": "2025-11-01T09:00:00Z"
+              }
+            ],
+            "has_more": false,
+            "page": {
+              "per_page": 20,
+              "current_page": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_carrier_account",
+      "goal": "Onboard a new carrier account so it can price, carry, insure, and accept claims.",
+      "behavior": "Preconditions: type must be a valid carrier type; credentials must validate. Creates a CarrierAccount with operational_status enabled and masks credentials. Returns the created ca_* object. Refuses with CARRIER_ACCOUNT.TYPE_INVALID or CARRIER_ACCOUNT.CREDENTIALS_INVALID on invalid input. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Carrier type, e.g. USPSAccount.",
+          "default": null
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Operator reference.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human description.",
+          "default": null
+        },
+        {
+          "name": "billing_type",
+          "type": "string",
+          "description": "carrier or ezp.",
+          "default": "carrier"
+        },
+        {
+          "name": "credentials",
+          "type": "dict",
+          "description": "Credential object (validated, stored masked).",
+          "default": null
+        },
+        {
+          "name": "test_credentials",
+          "type": "dict",
+          "description": "Optional test-mode credentials.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ca_333333",
+            "object": "CarrierAccount",
+            "type": "OnTracAccount",
+            "reference": "ONT-01",
+            "description": "OnTrac Ground",
+            "billing_type": "carrier",
+            "credentials": {
+              "key": "****"
+            },
+            "operational_status": "enabled",
+            "created_at": "2026-01-12T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CARRIER_ACCOUNT.TYPE_INVALID",
+              "message": "Carrier type not supported",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_address",
+      "goal": "Create a physical address, optionally with delivery verification whose result gates later shipment use.",
+      "behavior": "Preconditions: required fields street1, city, state, zip, country. Idempotency key dedupes. If verify=true, runs verification producing verifications.delivery status success/failure/missing with messages. Returns the created adr_* Address. State unchanged on validation refusal.",
+      "parameters": [
+        {
+          "name": "street1",
+          "type": "string",
+          "description": "Primary street.",
+          "default": null
+        },
+        {
+          "name": "street2",
+          "type": "string",
+          "description": "Secondary street.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State code.",
+          "default": null
+        },
+        {
+          "name": "zip",
+          "type": "string",
+          "description": "Postal code.",
+          "default": null
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO country code.",
+          "default": "US"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Recipient name.",
+          "default": null
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "Company name.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email.",
+          "default": null
+        },
+        {
+          "name": "residential",
+          "type": "boolean",
+          "description": "Residential flag.",
+          "default": false
+        },
+        {
+          "name": "verify",
+          "type": "boolean",
+          "description": "Run delivery verification.",
+          "default": false
+        },
+        {
+          "name": "idempotency_key",
+          "type": "string",
+          "description": "Dedup key for retries.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "adr_6a1b",
+            "object": "Address",
+            "mode": "test",
+            "name": "Ava Chen",
+            "company": null,
+            "phone": "+1-555-0100",
+            "email": "ava@example.com",
+            "street1": "388 Townsend St",
+            "street2": null,
+            "city": "San Francisco",
+            "state": "CA",
+            "zip": "94107",
+            "country": "US",
+            "residential": true,
+            "verify": true,
+            "verifications": {
+              "delivery": {
+                "status": "success",
+                "messages": []
+              }
+            },
+            "created_at": "2026-01-12T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_address",
+      "goal": "Read an address and its verification result; used to re-check a failed verification before reusing an adr id.",
+      "behavior": "Preconditions: id must exist. Returns the Address with verifications. Never mutates state. Refuses if id unknown.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "adr_* id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "adr_6a1b",
+            "object": "Address",
+            "mode": "test",
+            "name": "Ava Chen",
+            "street1": "388 Townsend St",
+            "city": "San Francisco",
+            "state": "CA",
+            "zip": "94107",
+            "country": "US",
+            "residential": true,
+            "verify": true,
+            "verifications": {
+              "delivery": {
+                "status": "success",
+                "messages": []
+              }
+            },
+            "created_at": "2026-01-12T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Address not found",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_addresses",
+      "goal": "Find adr_* ids by zip/city/company for reuse in later shipments.",
+      "behavior": "No preconditions. Returns address list filtered by zip, city, company, paged. Never mutates state.",
+      "parameters": [
+        {
+          "name": "zip",
+          "type": "string",
+          "description": "Filter by postal code.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Filter by city.",
+          "default": null
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "Filter by company.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "addresses": [
+              {
+                "id": "adr_6a1b",
+                "object": "Address",
+                "name": "Ava Chen",
+                "street1": "388 Townsend St",
+                "city": "San Francisco",
+                "state": "CA",
+                "zip": "94107",
+                "country": "US"
+              }
+            ],
+            "has_more": false,
+            "page": {
+              "per_page": 20,
+              "current_page": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_parcel",
+      "goal": "Create a parcel definition (custom dimensions/weight or predefined package) to attach to shipments.",
+      "behavior": "Preconditions: either predefined_package or dimensions+weight valid. Weight must be > 0; dimensions if given must be > 0. Returns prcl_* Parcel. Refuses PARCEL.DIMENSIONS_INVALID or PARCEL.WEIGHT_INVALID. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "predefined_package",
+          "type": "string",
+          "description": "Standard package enum, or null for custom.",
+          "default": null
+        },
+        {
+          "name": "length",
+          "type": "float",
+          "description": "Length inches.",
+          "default": null
+        },
+        {
+          "name": "width",
+          "type": "float",
+          "description": "Width inches.",
+          "default": null
+        },
+        {
+          "name": "height",
+          "type": "float",
+          "description": "Height inches.",
+          "default": null
+        },
+        {
+          "name": "weight",
+          "type": "float",
+          "description": "Weight in ounces.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "prcl_5e7f",
+            "object": "Parcel",
+            "mode": "test",
+            "predefined_package": null,
+            "length": 8.0,
+            "width": 5.0,
+            "height": 3.0,
+            "weight": 6.0,
+            "created_at": "2026-01-12T14:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PARCEL.WEIGHT_INVALID",
+              "message": "Weight must be greater than 0",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_parcel",
+      "goal": "Read a parcel to reuse a prcl id in a later shipment.",
+      "behavior": "Preconditions: id exists. Returns the Parcel. Never mutates state.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "prcl_* id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "prcl_5e7f",
+            "object": "Parcel",
+            "mode": "test",
+            "predefined_package": null,
+            "length": 8.0,
+            "width": 5.0,
+            "height": 3.0,
+            "weight": 6.0,
+            "created_at": "2026-01-12T14:10:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_customs_info",
+      "goal": "Create a customs declaration bundle with certified contents and customs items for cross-border shipments.",
+      "behavior": "Preconditions: customs_certify true, customs_signer present, contents_type valid, non_delivery_option valid, at least one customs_item with value and non-zero quantity. Refuses with CUSTOMS_INFO.CONTENTS_TYPE_INVALID or item validation errors. Returns cstinfo_* CustomsInfo. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "customs_certify",
+          "type": "boolean",
+          "description": "Certification flag.",
+          "default": null
+        },
+        {
+          "name": "customs_signer",
+          "type": "string",
+          "description": "Signer name.",
+          "default": null
+        },
+        {
+          "name": "contents_type",
+          "type": "string",
+          "description": "merchandise|sample|gift|documents|returned_goods.",
+          "default": null
+        },
+        {
+          "name": "contents_explanation",
+          "type": "string",
+          "description": "Explanation.",
+          "default": null
+        },
+        {
+          "name": "restriction_type",
+          "type": "string",
+          "description": "none|quarantine|sanitary_phytosanitary_inspection|other.",
+          "default": "none"
+        },
+        {
+          "name": "non_delivery_option",
+          "type": "string",
+          "description": "return|abandon.",
+          "default": "return"
+        },
+        {
+          "name": "eel_pfc",
+          "type": "string",
+          "description": "Export filing code.",
+          "default": null
+        },
+        {
+          "name": "customs_items",
+          "type": "list[dict]",
+          "description": "List of {description, quantity, weight, value, hs_tariff_number, origin_country, currency}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "cstinfo_8a1b",
+            "object": "CustomsInfo",
+            "mode": "test",
+            "customs_certify": true,
+            "customs_signer": "Aptify Fulfillment",
+            "contents_type": "merchandise",
+            "contents_explanation": null,
+            "restriction_type": "none",
+            "non_delivery_option": "return",
+            "eel_pfc": "NOEEI_30_37",
+            "customs_items": [
+              {
+                "id": "cstitem_2c3d",
+                "object": "CustomsItem",
+                "description": "Widget",
+                "quantity": 2,
+                "weight": 6.0,
+                "value": "5000",
+                "hs_tariff_number": "8473.30",
+                "origin_country": "US",
+                "currency": "USD"
+              }
+            ],
+            "created_at": "2026-01-12T14:15:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shipment",
+      "goal": "The core discovery advance: build a shipment from addresses, parcel, optional customs, and carrier accounts; prefetch and return rates from every enabled carrier.",
+      "behavior": "Preconditions: to_address and from_address (ids or inline objects), parcel (id or inline), carrier_accounts optional (defaults to profile default). For international destinations (to_address.country != US), customs_info required with certify/signer/contents_type/non_delivery_option and valid items, else CUSTOMS_INFO.RECIPIENT_OR_SENDER.CUSTOMS_INFO_REQUIRED. If from_address residential mismatch triggers message with verify_address warning. If a failed-verified address is used as to/from, ADDRESS.VERIFICATION_FAILED. Generates rates from seeded zone×weight table for each enabled carrier. Returns shipment with rates and status created. Refuses SHIPMENT.NO_RATES if no enabled carriers yield rates. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "to_address",
+          "type": "dict",
+          "description": "adr_* id or inline Address object.",
+          "default": null
+        },
+        {
+          "name": "from_address",
+          "type": "dict",
+          "description": "adr_* id or inline Address object.",
+          "default": null
+        },
+        {
+          "name": "parcel",
+          "type": "dict",
+          "description": "prcl_* id or inline Parcel object.",
+          "default": null
+        },
+        {
+          "name": "carrier_accounts",
+          "type": "list[string]",
+          "description": "ca_* ids to rate against; defaults to profile default.",
+          "default": null
+        },
+        {
+          "name": "customs_info",
+          "type": "dict",
+          "description": "cstinfo_* id or inline CustomsInfo, required for international.",
+          "default": null
+        },
+        {
+          "name": "options",
+          "type": "dict",
+          "description": "Map: label_format (PNG|ZPL), payment.",
+          "default": {
+            "label_format": "PNG"
+          }
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Order reference.",
+          "default": null
+        },
+        {
+          "name": "is_return",
+          "type": "boolean",
+          "description": "Return shipment flag.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "shp_8f2b3c4d5e6f",
+            "object": "Shipment",
+            "mode": "test",
+            "created_at": "2026-01-12T14:30:22Z",
+            "updated_at": "2026-01-12T14:30:22Z",
+            "status": "created",
+            "reference": "ORD-1042",
+            "to_address": {
+              "id": "adr_6a1b",
+              "object": "Address",
+              "name": "Ava Chen",
+              "street1": "388 Townsend St",
+              "city": "San Francisco",
+              "state": "CA",
+              "zip": "94107",
+              "country": "US",
+              "verifications": {}
+            },
+            "from_address": {
+              "id": "adr_2c9d",
+              "object": "Address",
+              "name": "Aptify Fulfillment",
+              "street1": "1750 Kraft Dr",
+              "city": "Blacksburg",
+              "state": "VA",
+              "zip": "24060",
+              "country": "US"
+            },
+            "parcel": {
+              "id": "prcl_5e7f",
+              "object": "Parcel",
+              "predefined_package": null,
+              "length": 8.0,
+              "width": 5.0,
+              "height": 3.0,
+              "weight": 6.0
+            },
+            "carrier_accounts": [
+              {
+                "id": "ca_111111",
+                "type": "USPSAccount"
+              },
+              {
+                "id": "ca_222222",
+                "type": "FedexAccount"
+              }
+            ],
+            "rates": [
+              {
+                "id": "rate_9a8b7c6d5e4f",
+                "object": "Rate",
+                "mode": "test",
+                "service": "Priority",
+                "carrier": "USPS",
+                "rate": "16.75",
+                "currency": "USD",
+                "retail_rate": "16.75",
+                "list_rate": "16.75",
+                "delivery_days": 3,
+                "delivery_date": null,
+                "delivery_date_guaranteed": false,
+                "est_delivery_days": 3,
+                "carrier_account_id": "ca_111111",
+                "created_at": "2026-01-12T14:30:22Z"
+              },
+              {
+                "id": "rate_1f2e3d4c5b6a",
+                "object": "Rate",
+                "mode": "test",
+                "service": "Ground",
+                "carrier": "FedEx",
+                "rate": "18.34",
+                "currency": "USD",
+                "retail_rate": "19.10",
+                "list_rate": "20.40",
+                "delivery_days": 4,
+                "delivery_date": "2026-01-16",
+                "delivery_date_guaranteed": false,
+                "est_delivery_days": 4,
+                "carrier_account_id": "ca_222222",
+                "created_at": "2026-01-12T14:30:22Z"
+              }
+            ],
+            "options": {
+              "label_format": "PNG"
+            },
+            "customs_info": null,
+            "return_address": null,
+            "insurance": null,
+            "tracker": null,
+            "selected_rate": null,
+            "postage_label": null,
+            "message": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHIPMENT.NO_RATES",
+              "message": "No rates available for the requested carrier accounts",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment",
+      "goal": "Read a shipment with rates, selected_rate, postage_label, tracker, refund_status, and status; verification that buy/refund landed; rates refresh on each read.",
+      "behavior": "Preconditions: id exists. Re-prices rates (delivery estimate can move). Returns full Shipment with current rates, selected_rate, postage_label, tracker, refund_status. Never mutates state. Refuses if not found.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "shp_* id.",
+          "default": null
+        },
+        {
+          "name": "qr_code",
+          "type": "string",
+          "description": "QR/barcode lookup alternative.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "shp_8f2b3c4d5e6f",
+            "object": "Shipment",
+            "mode": "test",
+            "created_at": "2026-01-12T14:30:22Z",
+            "updated_at": "2026-01-12T14:34:02Z",
+            "status": "purchased",
+            "reference": "ORD-1042",
+            "buy_rate": "16.75",
+            "selected_rate": {
+              "id": "rate_9a8b7c6d5e4f",
+              "object": "Rate",
+              "service": "Priority",
+              "carrier": "USPS",
+              "rate": "16.75",
+              "currency": "USD"
+            },
+            "postage_label": {
+              "id": "pl_3b2a1c9d",
+              "object": "PostageLabel",
+              "label_url": "https://.../label-v1-3b2a1c9d.png",
+              "label_file_type": "PNG",
+              "label_zpl_url": "https://.../label-zpl-3b2a1c9d.png",
+              "integrated_form": null
+            },
+            "tracker": {
+              "id": "trk_7c6d5e4f3a",
+              "object": "Tracker",
+              "tracking_code": "9400111899561234567890",
+              "status": "pre_transit",
+              "carrier": "USPS",
+              "signed_by": null,
+              "est_delivery_date": "2026-01-15",
+              "tracking_details": []
+            },
+            "insurance": null,
+            "refund_status": null,
+            "customs_info": null,
+            "rates": [
+              {
+                "id": "rate_9a8b7c6d5e4f",
+                "object": "Rate",
+                "service": "Priority",
+                "carrier": "USPS",
+                "rate": "16.75",
+                "currency": "USD"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Shipment not found",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "The dated queue entry point: find shipments by reference, carrier, status, tracking code, purchase/creation windows, or rate type.",
+      "behavior": "No preconditions. Returns shipments matching filters, paged. Never mutates state.",
+      "parameters": [
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Filter by reference.",
+          "default": null
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Filter by carrier.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "created|purchased.",
+          "default": null
+        },
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Filter by tracking code.",
+          "default": null
+        },
+        {
+          "name": "purchased_after",
+          "type": "string",
+          "description": "ISO datetime lower bound on purchase.",
+          "default": null
+        },
+        {
+          "name": "purchased_before",
+          "type": "string",
+          "description": "ISO datetime upper bound on purchase.",
+          "default": null
+        },
+        {
+          "name": "created_after",
+          "type": "string",
+          "description": "ISO datetime lower bound on creation.",
+          "default": null
+        },
+        {
+          "name": "created_before",
+          "type": "string",
+          "description": "ISO datetime upper bound on creation.",
+          "default": null
+        },
+        {
+          "name": "rate_type",
+          "type": "string",
+          "description": "Filter by selected rate service.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipments": [
+              {
+                "id": "shp_8f2b3c4d5e6f",
+                "object": "Shipment",
+                "status": "purchased",
+                "reference": "ORD-1042",
+                "selected_rate": {
+                  "service": "Priority",
+                  "carrier": "USPS",
+                  "rate": "16.75"
+                }
+              }
+            ],
+            "has_more": false,
+            "page": {
+              "per_page": 20,
+              "current_page": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "buy_shipment",
+      "goal": "The core purchase advance: select a rate, pay, and mint the postage label and tracker, turning a created shipment into purchased.",
+      "behavior": "Preconditions: shipment exists with status created, rate (rate_* id) belongs to the shipment and is selectable (not expired/refreshed-out). Validates rate/carrier/address. For international shipments, starts the departure-notice clock. On success sets status=purchased, selected_rate, buy_rate, postage_label, tracker (status pre_transit), refund_status=null, and appends DeskEvent. Optional insurance param purchases coverage in same call. Refuses BUY_SHIPMENT_INVALID_RATE, RATE.UNSELECTABLE, or BUY_SHIPMENT.PAYMENT.FAILED. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "shp_* id.",
+          "default": null
+        },
+        {
+          "name": "rate",
+          "type": "string",
+          "description": "rate_* id to purchase, or shipment id when shipment id given as id.",
+          "default": null
+        },
+        {
+          "name": "insurance",
+          "type": "string",
+          "description": "Optional insurance amount in minor units (cents string).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "shp_8f2b3c4d5e6f",
+            "object": "Shipment",
+            "mode": "test",
+            "created_at": "2026-01-12T14:30:22Z",
+            "updated_at": "2026-01-12T14:34:02Z",
+            "status": "purchased",
+            "reference": "ORD-1042",
+            "buy_rate": "16.75",
+            "selected_rate": {
+              "id": "rate_9a8b7c6d5e4f",
+              "object": "Rate",
+              "service": "Priority",
+              "carrier": "USPS",
+              "rate": "16.75",
+              "currency": "USD"
+            },
+            "postage_label": {
+              "id": "pl_3b2a1c9d",
+              "object": "PostageLabel",
+              "label_url": "https://.../label-v1-3b2a1c9d.png",
+              "label_file_type": "PNG",
+              "label_zpl_url": "https://.../label-zpl-3b2a1c9d.png",
+              "integrated_form": null
+            },
+            "tracker": {
+              "id": "trk_7c6d5e4f3a",
+              "object": "Tracker",
+              "mode": "test",
+              "tracking_code": "9400111899561234567890",
+              "status": "pre_transit",
+              "status_detail": "pre_transit",
+              "carrier": "USPS",
+              "public_url": "https://track.easypost.com/djE6c2hwa184...",
+              "signed_by": null,
+              "weight": null,
+              "est_delivery_date": "2026-01-15",
+              "is_return": false,
+              "tracking_details": [
+                {
+                  "object": "TrackingDetail",
+                  "message": "Shipping label created, awaiting item",
+                  "status": "pre_transit",
+                  "datetime": "2026-01-12T14:34:02Z",
+                  "source": "USPS",
+                  "tracking_location": {
+                    "city": "Blacksburg",
+                    "state": "VA",
+                    "zip": "24060",
+                    "country": "US"
+                  }
+                }
+              ],
+              "created_at": "2026-01-12T14:34:02Z"
+            },
+            "insurance": null,
+            "refund_status": null,
+            "customs_info": null,
+            "rates": [
+              {
+                "id": "rate_9a8b7c6d5e4f",
+                "object": "Rate",
+                "service": "Priority",
+                "carrier": "USPS",
+                "rate": "16.75",
+                "currency": "USD"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BUY_SHIPMENT_INVALID_RATE",
+              "message": "Buying shipment failed: invalid rate",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "refund_shipment",
+      "goal": "Reclaim a purchased, unused label before the carrier's blank-label window closes.",
+      "behavior": "Preconditions: shipment status purchased; tracker.status is unknown or pre_transit (never moved); within blank_label_refund_window_days from purchase. Sets refund_status submitted, then advances to refunded on success. Refuses REFUND_LABEL_ALREADY_IN_TRANSIT if tracker moved past pre_transit or window closed. A refunded shipment is terminal (no further buy/refund/claim). Appends DeskEvent. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "shp_* id.",
+          "default": null
+        },
+        {
+          "name": "customer_refund_idempotency_key",
+          "type": "string",
+          "description": "Idempotency key for the refund.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "shp_8f2b3c4d5e6f",
+            "object": "Shipment",
+            "status": "purchased",
+            "refund_status": "refunded",
+            "updated_at": "2026-01-13T10:00:00Z",
+            "postage_label": {
+              "id": "pl_3b2a1c9d",
+              "object": "PostageLabel",
+              "label_url": "https://.../label-v1-3b2a1c9d.png",
+              "label_file_type": "PNG"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFUND_LABEL_ALREADY_IN_TRANSIT",
+              "message": "Label cannot be refunded: package already in transit",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_tracker",
+      "goal": "Register a tracking code for a label bought on a supported carrier or for an external carrier shipment; used to re-attach tracking after a refund/regenerate or for non-desk shipments.",
+      "behavior": "Preconditions: tracking_code valid, carrier supported. Creates a Tracker with status unknown (or pre_transit from carrier scan) and tracking_details seeded. Returns trk_* Tracker. Refuses TRACKER.TRACKING_CODE_INVALID or TRACKER.CARRIER_NOT_SUPPORTED. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Carrier tracking barcode.",
+          "default": null
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name.",
+          "default": null
+        },
+        {
+          "name": "data",
+          "type": "dict",
+          "description": "Optional overrides.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "trk_9a8b7c6d",
+            "object": "Tracker",
+            "mode": "test",
+            "tracking_code": "9400111899561234567890",
+            "status": "unknown",
+            "status_detail": "unknown",
+            "carrier": "USPS",
+            "public_url": "https://track.easypost.com/abc",
+            "signed_by": null,
+            "weight": null,
+            "est_delivery_date": null,
+            "is_return": false,
+            "tracking_details": [],
+            "created_at": "2026-01-12T15:00:00Z",
+            "updated_at": "2026-01-12T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TRACKER.CARRIER_NOT_SUPPORTED",
+              "message": "Tracking for this carrier is not supported",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_tracker",
+      "goal": "Read one tracker's status, tracking_details, signed_by, and est_delivery_date; verification that a delivery happened.",
+      "behavior": "Preconditions: id or tracking_code resolves to a tracker. Returns full Tracker including status, tracking_details, signed_by, est_delivery_date. Never mutates state. Refuses if not found.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "trk_* id.",
+          "default": null
+        },
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Tracking code alternative.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "trk_7c6d5e4f3a",
+            "object": "Tracker",
+            "mode": "test",
+            "tracking_code": "9400111899561234567890",
+            "status": "delivered",
+            "status_detail": "delivered",
+            "carrier": "USPS",
+            "public_url": "https://track.easypost.com/djE6c2hwa184...",
+            "signed_by": "Chen",
+            "weight": "6.0",
+            "est_delivery_date": "2026-01-15",
+            "is_return": false,
+            "tracking_details": [
+              {
+                "object": "TrackingDetail",
+                "message": "Shipping label created, awaiting item",
+                "status": "pre_transit",
+                "datetime": "2026-01-12T14:34:02Z",
+                "source": "USPS",
+                "tracking_location": {
+                  "city": "Blacksburg",
+                  "state": "VA",
+                  "zip": "24060",
+                  "country": "US"
+                }
+              },
+              {
+                "object": "TrackingDetail",
+                "message": "Delivered, Front Door/Porch",
+                "status": "delivered",
+                "datetime": "2026-01-15T13:22:00Z",
+                "source": "USPS",
+                "tracking_location": {
+                  "city": "San Francisco",
+                  "state": "CA",
+                  "zip": "94107",
+                  "country": "US"
+                }
+              }
+            ],
+            "carrier_detail": {
+              "object": "CarrierDetail",
+              "service": "USPS Priority",
+              "container_type": null,
+              "est_delivery_date_local": null
+            },
+            "created_at": "2026-01-12T14:34:02Z",
+            "updated_at": "2026-01-15T13:22:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Tracker not found",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_trackers",
+      "goal": "The transit queue: find trackers by carrier, status, tracking code, or creation window; feeds date obligations.",
+      "behavior": "No preconditions. Returns trackers matching filters, paged. Never mutates state.",
+      "parameters": [
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Filter by carrier.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by tracker status.",
+          "default": null
+        },
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Filter by tracking code.",
+          "default": null
+        },
+        {
+          "name": "created_at_after",
+          "type": "string",
+          "description": "ISO lower bound on created_at.",
+          "default": null
+        },
+        {
+          "name": "created_at_before",
+          "type": "string",
+          "description": "ISO upper bound on created_at.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "trackers": [
+              {
+                "id": "trk_7c6d5e4f3a",
+                "object": "Tracker",
+                "tracking_code": "9400111899561234567890",
+                "status": "in_transit",
+                "carrier": "USPS",
+                "est_delivery_date": "2026-01-15"
+              }
+            ],
+            "has_more": false,
+            "page": {
+              "per_page": 20,
+              "current_page": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "purchase_insurance",
+      "goal": "Buy optional coverage on a shipment/tracking code; eligibility gates on transit state and provider rules.",
+      "behavior": "Preconditions: amount > 0 in minor units; eligible per provider (CarrierInsurance only while in transit; EasyPostInsurance up to 72h after delivery). shipment_id or tracking_code must resolve. Creates Insurance with status pending then success. Attaches to the shipment. Refuses INSURANCE.AMOUNT_INVALID or INSURANCE.NOT_ELIGIBLE. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "Insured amount in minor units (cents string).",
+          "default": null
+        },
+        {
+          "name": "provider",
+          "type": "string",
+          "description": "CarrierInsurance or EasyPostInsurance.",
+          "default": null
+        },
+        {
+          "name": "to_address",
+          "type": "string",
+          "description": "adr_* id.",
+          "default": null
+        },
+        {
+          "name": "from_address",
+          "type": "string",
+          "description": "adr_* id.",
+          "default": null
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "shp_* id to insure.",
+          "default": null
+        },
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Tracking code alternative to shipment_id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ins_2a1b3c4d",
+            "object": "Insurance",
+            "mode": "test",
+            "amount": "5000",
+            "provider": "CarrierInsurance",
+            "tracking_code": "9400111899561234567890",
+            "to_address": {
+              "id": "adr_6a1b"
+            },
+            "from_address": {
+              "id": "adr_2c9d"
+            },
+            "carrier": "USPS",
+            "status": "success",
+            "created_at": "2026-01-12T14:35:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSURANCE.NOT_ELIGIBLE",
+              "message": "Insurance not eligible for this package state",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_insurances",
+      "goal": "Find ins_* ids and their status (pending/success/failed) to manage coverage for claims.",
+      "behavior": "No preconditions. Returns insurance list filtered by shipment/tracking_code, paged. Never mutates state.",
+      "parameters": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Filter by shipment.",
+          "default": null
+        },
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Filter by tracking code.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "insurances": [
+              {
+                "id": "ins_2a1b3c4d",
+                "object": "Insurance",
+                "amount": "5000",
+                "provider": "CarrierInsurance",
+                "tracking_code": "9400111899561234567890",
+                "status": "success",
+                "created_at": "2026-01-12T14:35:00Z"
+              }
+            ],
+            "has_more": false,
+            "page": {
+              "per_page": 20,
+              "current_page": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_claim",
+      "goal": "Open a formal claim against a carrier for a lost/damaged shipment whose tracker reached a claimable terminal state.",
+      "behavior": "Preconditions: shipment purchased and not refunded; tracker.status in delivered (damage/theft), undelivered, or delivery_failed/return_to_sender (loss); filed within carrier claim window (USPS 60 days, FedEx/UPS 9 months) from delivery/incident_date; concealed damage within concealed notice window, visible damage within ~21-day notice. insurance_id or tracking_code resolves; if insurance present it must be success (failed insurance must be cancelled/re-purchased first). Validates type and reason. Creates Claim with status awaiting_to_receive_fundamentals (or pending via payment path), estimated_refund_amount set. Refuses CLAIM.TYPE_INVALID, CLAIM.INCIDENT_AFTER_DEADLINE, or claimability errors. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "insurance_id",
+          "type": "string",
+          "description": "ins_* id or tracking_code alternative.",
+          "default": null
+        },
+        {
+          "name": "tracking_code",
+          "type": "string",
+          "description": "Tracking code alternative to insurance_id.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "damage|loss|multiple_lost_packages|multiple_damaged_packages|theft|general.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Claim reason enum.",
+          "default": null
+        },
+        {
+          "name": "incident_date",
+          "type": "string",
+          "description": "ISO date of incident/delivery.",
+          "default": null
+        },
+        {
+          "name": "claimant",
+          "type": "dict",
+          "description": "Map: name, company, phone.",
+          "default": null
+        },
+        {
+          "name": "evidence",
+          "type": "list[string]",
+          "description": "Evidence file ids.",
+          "default": []
+        },
+        {
+          "name": "refund_bank_account",
+          "type": "string",
+          "description": "Refund destination bank account.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_5e4d3c2b1a",
+            "object": "Claim",
+            "mode": "test",
+            "status": "awaiting_to_receive_fundamentals",
+            "type": "loss",
+            "reason": "package_never_arrived",
+            "incident_date": "2026-01-15",
+            "insurance_id": "ins_2a1b3c4d",
+            "tracking_code": "9400111899561234567890",
+            "carrier": "USPS",
+            "estimated_refund_amount": "16.75",
+            "total_refund_amount": null,
+            "payer": "usps",
+            "claimant": {
+              "name": "Aptify Fulfillment",
+              "company": "Aptify Fulfillment",
+              "phone": "..."
+            },
+            "evidence": [],
+            "refund": null,
+            "created_at": "2026-01-17T10:05:00Z",
+            "updated_at": "2026-01-17T10:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM.INCIDENT_AFTER_DEADLINE",
+              "message": "Claims must be filed within the carrier's documented window from delivery/incident (FedEx/UPS: 9 months; USPS: 60 days)",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_claim_evidence",
+      "goal": "Advance a claim from fundamentals to evidence review by attaching proof-of-loss/invoice/docs.",
+      "behavior": "Preconditions: claim exists and is in awaiting_to_receive_fundamentals/pending; at least one evidence file required. Adds evidence to claim.evidence, moves status to evidence_review. Refuses CLAIM.EVIDENCE_REQUIRED if no evidence. Appends DeskEvent. State unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "clm_* id.",
+          "default": null
+        },
+        {
+          "name": "evidence",
+          "type": "list[string]",
+          "description": "Evidence file ids.",
+          "default": null
+        },
+        {
+          "name": "covering_letter_pdf",
+          "type": "string",
+          "description": "Path/data for covering letter PDF.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_5e4d3c2b1a",
+            "object": "Claim",
+            "status": "evidence_review",
+            "type": "loss",
+            "evidence": [
+              {
+                "id": "file_1",
+                "file_type": "pdf",
+                "created_at": "2026-01-17T11:00:00Z"
+              }
+            ],
+            "updated_at": "2026-01-17T11:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM.EVIDENCE_REQUIRED",
+              "message": "At least one evidence file is required",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Read a claim's status, estimated/total refund, and evidence to confirm settlement or decline.",
+      "behavior": "Preconditions: id exists. Returns the Claim with current status, estimated_refund_amount, total_refund_amount, evidence. Never mutates state. Refuses if not found.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "clm_* id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "clm_5e4d3c2b1a",
+            "object": "Claim",
+            "mode": "test",
+            "status": "complete",
+            "type": "loss",
+            "reason": "package_never_arrived",
+            "incident_date": "2026-01-15",
+            "insurance_id": "ins_2a1b3c4d",
+            "tracking_code": "9400111899561234567890",
+            "carrier": "USPS",
+            "estimated_refund_amount": "16.75",
+            "total_refund_amount": "16.75",
+            "payer": "usps",
+            "claimant": {
+              "name": "Aptify Fulfillment",
+              "company": "Aptify Fulfillment",
+              "phone": "..."
+            },
+            "evidence": [
+              {
+                "id": "file_1",
+                "file_type": "pdf",
+                "created_at": "2026-01-17T11:00:00Z"
+              }
+            ],
+            "refund": {
+              "id": "refund_1",
+              "amount": "16.75",
+              "status": "paid"
+            },
+            "created_at": "2026-01-17T10:05:00Z",
+            "updated_at": "2026-02-01T09:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Claim not found",
+              "errors": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "Claims work queue: find clm_* ids by status, type, or creation window.",
+      "behavior": "No preconditions. Returns claims matching filters, paged. Never mutates state.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by claim status.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by claim type.",
+          "default": null
+        },
+        {
+          "name": "created_at_after",
+          "type": "string",
+          "description": "ISO lower bound.",
+          "default": null
+        },
+        {
+          "name": "created_at_before",
+          "type": "string",
+          "description": "ISO upper bound.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claims": [
+              {
+                "id": "clm_5e4d3c2b1a",
+                "object": "Claim",
+                "status": "awaiting_to_receive_fundamentals",
+                "type": "loss",
+                "estimated_refund_amount": "16.75"
+              }
+            ],
+            "has_more": false,
+            "page": {
+              "per_page": 20,
+              "current_page": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The computed dated-obligation inventory: what must be bought, tracked, claimed, or refunded, with due times and hours remaining.",
+      "behavior": "No preconditions. Computes ShipmentDeadline entries by reconciling desk state (shipments, trackers, insurances, claims) against WorkspaceProfile.today and policy_windows. Filters by entity_ref, category, horizon_hours, include_overdue. Returns computed deadlines; never persists. Never mutates state.",
+      "parameters": [
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "Filter by entity id.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by category: buy|verify_address|international_departure|insurance_claim_filing|refund_label|carrier_followup|investigation|claim_evidence.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Only deadlines due within this horizon.",
+          "default": 168
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadline_id": "dl_1",
+                "entity_ref": "shp_8f2b3c4d5e6f",
+                "category": "buy",
+                "obligation": "Purchase label for shipment ORD-1042",
+                "basis_at": "2026-01-12T14:30:22Z",
+                "due_at": "2026-01-12T20:30:22Z",
+                "hours_remaining": 6.0,
+                "status": "open",
+                "consequence": "Rate may expire"
+              },
+              {
+                "deadline_id": "dl_2",
+                "entity_ref": "trk_7c6d5e4f3a",
+                "category": "carrier_followup",
+                "obligation": "Follow up on package stuck in pre_transit",
+                "basis_at": "2026-01-12T14:34:02Z",
+                "due_at": "2026-01-22T14:34:02Z",
+                "hours_remaining": 240.0,
+                "status": "open",
+                "consequence": "Investigation may be delayed"
+              }
+            ],
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "The audit gate reconciling a shipment's desk state (label, tracker, paid, insurance, customs) with policy obligations and carrier clocks, emitting violations/warnings.",
+      "behavior": "Preconditions: shipment_id or tracker_id resolves. Evaluates: label issued + tracker present + paid; insurance present if promised; customs filed for international; claim inside window; blank-label refund inside window. Returns compliance report with violations (hard) and warnings (soft). Never mutates state.",
+      "parameters": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "shp_* id.",
+          "default": null
+        },
+        {
+          "name": "tracker_id",
+          "type": "string",
+          "description": "trk_* id alternative.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Look-ahead horizon for deadline checks.",
+          "default": 168
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "compliance": {
+              "status": "compliant",
+              "violations": [],
+              "warnings": [
+                {
+                  "code": "INTERNATIONAL_DEPARTURE_NOTICE",
+                  "message": "International departure notice due in 2 days"
+                }
+              ],
+              "checked_at": "2026-01-12T14:40:00Z"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

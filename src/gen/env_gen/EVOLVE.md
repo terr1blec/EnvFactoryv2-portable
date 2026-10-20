@@ -37,6 +37,12 @@ Generation writes two places only:
 
 All settings are in `configs/gen/env_gen.yaml`:
 
+All five actions are enabled by default: `repair`, `clarify`, `extend`, `request`, and
+`decompose`. Each batch still exposes only the actions eligible for its evidence and mode.
+In publish mode, `request` builds a missing system through normal EnvGen admission. Read-only
+modes propose it without building. run_gen then matches the admitted system to existing ecosystems;
+if none fit or have capacity, it remains in the maintenance queue. Existing task snapshots stay frozen.
+
 | Key | Meaning |
 |---|---|
 | `evolve` | run_gen evolves after each lifecycle (`ENV_EVO_ENABLED` overrides) |
@@ -64,7 +70,7 @@ evolves against `ENVIRONMENT_CONFIG_PATH` when set (the launchers point it at an
 | repair | wrong behavior on schema-valid input | exact declared tool/helper/constant bindings; no schema change | fails before, passes after |
 | clarify | misleading documentation | docstrings only; imports, annotations, schemas and executable code stay unchanged (AST-checked) | none |
 | extend | tasks need state no tool reads, or a step the real system supports that no tool performs | new read or write tools over existing state fields | fails before, passes after (calls the new tool) |
-| request | a whole system is missing | nothing; recorded as `requested` for `run_envgen.py --requests` | none |
+| request | a whole system is missing | builds a new environment through full EnvGen checks and Judge admission | normal EnvGen admission |
 | decompose | every phase qualified and read tools embed a related record the reference used | those tools return the record's id, through definitions no other tool reaches; a resolver read tool may be added | explicit field projections checked on the saved worlds (below) |
 
 **Decompose** replaces embedded related data with a reference hop (A→B, B→C); whether later

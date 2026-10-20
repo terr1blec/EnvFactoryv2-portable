@@ -1,0 +1,2514 @@
+{
+  "name": "AirCargoForwardingDesk",
+  "description": "IATA air-cargo forwarder's export operations desk: Shipment folder, House/Master Air Waybill issuance, flight Booking against carrier cut-offs, IATA DGR dangerous-goods declaration and carrier acceptance, ULD build-up, Cargo-IMP FSU tracking milestones, proof of delivery, and Montreal Convention 1999 cargo-claim adjudication capped at the 17 SDR/kg limit, all gated by DeskProfile.today and the IATA holiday calendar.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Forwarder identity and the single clock; supplies today's date, the daily SDR rate, policy windows, and the holiday calendar from which every derived date and deadline is computed.",
+      "visibility": "direct",
+      "lifecycle": "Created by environment seed; read by get_desk_profile; consumed by every tool that derives a cut-off, notice deadline, action deadline, or compliance check.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Desk identifier."
+        },
+        {
+          "name": "forwarder_name",
+          "type": "string",
+          "description": "Legal name of the forwarder."
+        },
+        {
+          "name": "iata_cargo_agent_code",
+          "type": "string",
+          "description": "7–8 digit IATA CASS code."
+        },
+        {
+          "name": "cass_house_prefix",
+          "type": "string",
+          "description": "3-digit numeric HAWB prefix, fixed 981."
+        },
+        {
+          "name": "base_currency",
+          "type": "string",
+          "description": "Settlement currency, fixed USD."
+        },
+        {
+          "name": "daily_sdr_rate_usd",
+          "type": "float",
+          "description": "SDR to USD conversion rate used for claim liability limits."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "notice_damage_days=14, notice_delay_days=21, action_time_limit_years=2, booking_cutoff_hours=6, cargo_receipt_cutoff_hours=24, claim_response_days=10."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Current date used for all derivations; advances as the clock moves."
+        },
+        {
+          "name": "holiday_calendar",
+          "type": "list",
+          "description": "IATA/cargo country holidays affecting cut-off and deadline computation."
+        }
+      ]
+    },
+    {
+      "name": "Counterparty",
+      "role": "Shipment parties (shipper, consignee, notify) and service providers (issuing airline, ground handler) the desk ships against.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_counterparty; listed/read by list_counterparties and get_counterparty; referenced by create_shipment, issue_air_waybill, and create_claim; status suspended blocks new shipments.",
+      "fields": [
+        {
+          "name": "counterparty_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal name."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "shipper / consignee / notify / airline / ground_handler."
+        },
+        {
+          "name": "iata_code",
+          "type": "string",
+          "description": "Two-letter IATA code when role=airline."
+        },
+        {
+          "name": "awb_prefix",
+          "type": "string",
+          "description": "3-digit airline numeric AWB prefix when role=airline."
+        },
+        {
+          "name": "city_airport",
+          "type": "string",
+          "description": "Principal IATA airport of the counterparty."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Street/city address."
+        },
+        {
+          "name": "contact",
+          "type": "string",
+          "description": "Contact person/phone."
+        },
+        {
+          "name": "carrier_liability_opted_out",
+          "type": "boolean",
+          "description": "Whether the shipper signed the SDR-limit disclaimer."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active / suspended; suspended parties block new shipments."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Flight",
+      "role": "Read-only carrier projection holding STD/STA, capacity, and the derived booking and cargo-receipt cut-offs that gate bookings and tenders.",
+      "visibility": "direct",
+      "lifecycle": "Created by environment seed; discovered by list_carrier_flights and get_carrier_flight; referenced by create_booking and confirm_booking; status transitions scheduled → departed/arrived/cancelled driven by the clock.",
+      "fields": [
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "airline_id",
+          "type": "string",
+          "description": "Issuing carrier counterparty id."
+        },
+        {
+          "name": "flight_number",
+          "type": "string",
+          "description": "e.g. LX 0017."
+        },
+        {
+          "name": "origin_airport",
+          "type": "string",
+          "description": "IATA origin."
+        },
+        {
+          "name": "destination_airport",
+          "type": "string",
+          "description": "IATA destination."
+        },
+        {
+          "name": "std",
+          "type": "string",
+          "description": "Scheduled departure datetime."
+        },
+        {
+          "name": "sta",
+          "type": "string",
+          "description": "Scheduled arrival datetime."
+        },
+        {
+          "name": "aircraft_type",
+          "type": "string",
+          "description": "e.g. B747-8F."
+        },
+        {
+          "name": "capacity_kg",
+          "type": "float",
+          "description": "Allocatable chargeable kg remaining."
+        },
+        {
+          "name": "booking_deadline",
+          "type": "string",
+          "description": "Derived = STD − booking_cutoff_hours(6)."
+        },
+        {
+          "name": "cargo_receipt_cutoff",
+          "type": "string",
+          "description": "Derived = STD − cargo_receipt_cutoff_hours(24)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled / departed / arrived / cancelled routed by the clock."
+        }
+      ]
+    },
+    {
+      "name": "Booking",
+      "role": "Allocation of space for one AWB on one flight; only a confirmed booking permits tender.",
+      "visibility": "direct",
+      "lifecycle": "Created requested by create_booking; moved to confirmed/standby/rejected by confirm_booking; referenced by record_cargo_milestone for RCS tender gating.",
+      "fields": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "The AWB being booked."
+        },
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "The flight allocated."
+        },
+        {
+          "name": "chargeable_weight_kg",
+          "type": "float",
+          "description": "Space allocated."
+        },
+        {
+          "name": "booking_status",
+          "type": "string",
+          "description": "requested / confirmed / standby / rejected."
+        },
+        {
+          "name": "cutoff_met",
+          "type": "boolean",
+          "description": "Derived: tendered before cargo_receipt_cutoff."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Timestamp when confirmed."
+        }
+      ]
+    },
+    {
+      "name": "CargoShipment",
+      "role": "The job folder holding parties, commodity lines, weights, Incoterm, and freight terms; the unit of work being executed.",
+      "visibility": "direct",
+      "lifecycle": "Created draft by create_shipment; lines appended by add_cargo_line; AirWaybill issued against it by issue_air_waybill; status advances awb_issued→booked→tendered→in_transit→delivered→closed alongside AWB and milestones.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "shipper_id",
+          "type": "string",
+          "description": "Counterparty id."
+        },
+        {
+          "name": "consignee_id",
+          "type": "string",
+          "description": "Counterparty id."
+        },
+        {
+          "name": "notify_id",
+          "type": "string",
+          "description": "Counterparty id."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Generic description."
+        },
+        {
+          "name": "total_pieces",
+          "type": "integer",
+          "description": "Total piece count."
+        },
+        {
+          "name": "gross_weight_kg",
+          "type": "float",
+          "description": "Gross weight."
+        },
+        {
+          "name": "volume_cbm",
+          "type": "float",
+          "description": "Volume in cubic meters."
+        },
+        {
+          "name": "chargeable_weight_kg",
+          "type": "float",
+          "description": "Derived = max(gross, volume×167)."
+        },
+        {
+          "name": "incoterm",
+          "type": "string",
+          "description": "EXW/FCA/FOB/CIF/CIP/DPU/DAP/DDP."
+        },
+        {
+          "name": "freight_terms",
+          "type": "string",
+          "description": "prepaid / collect."
+        },
+        {
+          "name": "declared_value_carriage",
+          "type": "string",
+          "description": "NVD or SVD with amount."
+        },
+        {
+          "name": "declared_value_customs_usd",
+          "type": "float",
+          "description": "Customs declared value."
+        },
+        {
+          "name": "dg_flag",
+          "type": "boolean",
+          "description": "True when a DangerousGoods record attaches."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft / awb_issued / booked / tendered / in_transit / delivered / closed / cancelled."
+        }
+      ]
+    },
+    {
+      "name": "CargoLine",
+      "role": "One commodity line within a shipment supplying detail used in the AWB.",
+      "visibility": "indirect",
+      "lifecycle": "Created by add_cargo_line; read through get_shipment; consumed by issue_air_waybill to aggregate shipment totals.",
+      "fields": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Owning shipment."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Commodity description."
+        },
+        {
+          "name": "hs_code",
+          "type": "string",
+          "description": "Harmonized System code."
+        },
+        {
+          "name": "units",
+          "type": "integer",
+          "description": "Number of units."
+        },
+        {
+          "name": "gross_weight_kg",
+          "type": "float",
+          "description": "Line gross weight."
+        },
+        {
+          "name": "volume_cbm",
+          "type": "float",
+          "description": "Line volume."
+        },
+        {
+          "name": "value_usd",
+          "type": "float",
+          "description": "Line value."
+        }
+      ]
+    },
+    {
+      "name": "AirWaybill",
+      "role": "The contract of carriage and the central state machine; holds routing, charges, DG flag, and FSU/FWB message trail.",
+      "visibility": "direct",
+      "lifecycle": "Created issued by issue_air_waybill (house or master); booked via create_booking; accepted_by_carrier via DG/carrier acceptance; in_transit/delivered via record_cargo_milestone; closed/cancelled by completion or cancellation; read by get_air_waybill / list_air_waybills.",
+      "fields": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "awb_number",
+          "type": "string",
+          "description": "HAWB 981-{serial} or MAWB {airline_prefix}-{serial}."
+        },
+        {
+          "name": "awb_type",
+          "type": "string",
+          "description": "house / master."
+        },
+        {
+          "name": "master_awb_id",
+          "type": "string",
+          "description": "House's holding master, null for master."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Owning shipment for house; consolidation shipment for master."
+        },
+        {
+          "name": "issuing_carrier_id",
+          "type": "string",
+          "description": "Airline counterparty that signed the AWB."
+        },
+        {
+          "name": "origin_airport",
+          "type": "string",
+          "description": "IATA origin."
+        },
+        {
+          "name": "destination_airport",
+          "type": "string",
+          "description": "IATA destination."
+        },
+        {
+          "name": "routing",
+          "type": "list",
+          "description": "Array of {carrier_code, first, second, third} airport legs."
+        },
+        {
+          "name": "pieces",
+          "type": "integer",
+          "description": "Piece count."
+        },
+        {
+          "name": "gross_weight_kg",
+          "type": "float",
+          "description": "Gross weight."
+        },
+        {
+          "name": "chargeable_weight_kg",
+          "type": "float",
+          "description": "Billing weight = max(gross, volume×167)."
+        },
+        {
+          "name": "rate_class",
+          "type": "string",
+          "description": "M / R / Q / C / S."
+        },
+        {
+          "name": "rate_charge",
+          "type": "float",
+          "description": "Per-kg rate."
+        },
+        {
+          "name": "weight_charge_usd",
+          "type": "float",
+          "description": "Weight charge."
+        },
+        {
+          "name": "valuation_charge_usd",
+          "type": "float",
+          "description": "Valuation charge."
+        },
+        {
+          "name": "other_charges_usd",
+          "type": "float",
+          "description": "Other charges."
+        },
+        {
+          "name": "total_charge_usd",
+          "type": "float",
+          "description": "weight + valuation + tax + other."
+        },
+        {
+          "name": "freight_terms",
+          "type": "string",
+          "description": "prepaid / collect."
+        },
+        {
+          "name": "handling_information",
+          "type": "string",
+          "description": "Free-text handling notes."
+        },
+        {
+          "name": "dg_flag",
+          "type": "boolean",
+          "description": "True when a DangerousGoods record attaches."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft / issued / accepted_by_carrier / in_transit / delivered / closed / cancelled."
+        },
+        {
+          "name": "messages_sent",
+          "type": "list",
+          "description": "FWB / FHL / FSU messages emitted."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issue timestamp."
+        }
+      ]
+    },
+    {
+      "name": "DangerousGoods",
+      "role": "IATA DGR shipper's declaration and carrier acceptance record that must be accepted before a DG-flagged AWB can be tendered.",
+      "visibility": "indirect",
+      "lifecycle": "Created by add_dangerous_goods which runs DGR rules and sets carrier_acceptance; read via get_air_waybill dg_flag and check_compliance; rejected blocks tender.",
+      "fields": [
+        {
+          "name": "dg_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning AWB."
+        },
+        {
+          "name": "un_number",
+          "type": "string",
+          "description": "e.g. UN 3481."
+        },
+        {
+          "name": "proper_shipping_name",
+          "type": "string",
+          "description": "Proper shipping name."
+        },
+        {
+          "name": "dg_class",
+          "type": "integer",
+          "description": "1..9."
+        },
+        {
+          "name": "subsidiary_risk",
+          "type": "string",
+          "description": "Subsidiary risk class."
+        },
+        {
+          "name": "packing_group",
+          "type": "string",
+          "description": "I / II / III."
+        },
+        {
+          "name": "net_qty_kg",
+          "type": "float",
+          "description": "Net quantity."
+        },
+        {
+          "name": "packaging_type",
+          "type": "string",
+          "description": "Packaging type."
+        },
+        {
+          "name": "declared",
+          "type": "boolean",
+          "description": "Declaration complete."
+        },
+        {
+          "name": "carrier_acceptance",
+          "type": "string",
+          "description": "pending / accepted / rejected."
+        },
+        {
+          "name": "limited_quantity_flag",
+          "type": "boolean",
+          "description": "LQ indication."
+        },
+        {
+          "name": "checked_rules",
+          "type": "boolean",
+          "description": "DGR packing/labelling/quantity pass."
+        }
+      ]
+    },
+    {
+      "name": "Uld",
+      "role": "Records the physical build-up of a consignment onto a ULD for uplift.",
+      "visibility": "internal",
+      "lifecycle": "Created by create_uld; read indirectly through get_air_waybill; unloaded when milestones complete.",
+      "fields": [
+        {
+          "name": "uld_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "uld_code",
+          "type": "string",
+          "description": "e.g. PMC."
+        },
+        {
+          "name": "uld_serial",
+          "type": "string",
+          "description": "Serial number."
+        },
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning AWB."
+        },
+        {
+          "name": "pieces",
+          "type": "integer",
+          "description": "Pieces on ULD."
+        },
+        {
+          "name": "gross_weight_kg",
+          "type": "float",
+          "description": "Loaded gross weight."
+        },
+        {
+          "name": "tare_kg",
+          "type": "float",
+          "description": "ULD tare weight."
+        },
+        {
+          "name": "built_at",
+          "type": "string",
+          "description": "Build timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CargoMilestone",
+      "role": "Append-only Cargo-IMP FSU tracking ledger proving movement of the consignment.",
+      "visibility": "direct",
+      "lifecycle": "Appended in enforced order RCS→DEP→ARR→RCF→DLV by record_cargo_milestone; DLV additionally closes transit and opens claim clocks; read by list_cargo_milestones.",
+      "fields": [
+        {
+          "name": "milestone_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning AWB."
+        },
+        {
+          "name": "airport",
+          "type": "string",
+          "description": "IATA airport of event."
+        },
+        {
+          "name": "event_code",
+          "type": "string",
+          "description": "RCS/DEP/ARR/RCF/DLV/TGC."
+        },
+        {
+          "name": "event_datetime",
+          "type": "string",
+          "description": "Event timestamp."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Record timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "role": "Montreal Convention 1999 cargo claim: captures the consignee's timely notice of complaint and adjudicates against the 17 SDR/kg liability cap.",
+      "visibility": "direct",
+      "lifecycle": "Created pending by create_claim after DLV; adjudicated pending→acknowledged/paid/rejected/closed by respond_to_claim; read by get_claim and list_claims; action deadline gated by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Primary key."
+        },
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning AWB."
+        },
+        {
+          "name": "consignee_id",
+          "type": "string",
+          "description": "Counterparty claimant."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "damage / loss / delay."
+        },
+        {
+          "name": "notice_due_at",
+          "type": "string",
+          "description": "Derived DLV+14d damage, DLV+21d delay."
+        },
+        {
+          "name": "noticed_at",
+          "type": "string",
+          "description": "When notice was given."
+        },
+        {
+          "name": "notice_timely",
+          "type": "boolean",
+          "description": "Whether notice was within the window."
+        },
+        {
+          "name": "weight_kg",
+          "type": "float",
+          "description": "Claim basis weight."
+        },
+        {
+          "name": "claimed_usd",
+          "type": "float",
+          "description": "Amount claimed."
+        },
+        {
+          "name": "liability_limit_sdr_usd",
+          "type": "float",
+          "description": "Derived kg × 17 SDR × daily rate."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "pending / acknowledged / paid / rejected / closed."
+        },
+        {
+          "name": "paid_usd",
+          "type": "float",
+          "description": "Capped at liability_limit_sdr_usd."
+        },
+        {
+          "name": "action_deadline",
+          "type": "string",
+          "description": "Derived arrival + 2 years."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Resolution timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived, never-stored dated-obligation inventory row surfacing every cut-off, notice window, action deadline, and claim-response due date.",
+      "visibility": "indirect",
+      "lifecycle": "Derived on demand by list_deadlines from DeskProfile.today and policy windows; never persisted; consumed by check_compliance.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Deterministic id."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "cargo_receipt_cutoff / notice_damage / notice_delay / action_limit / claim_response."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "flight / awb / claim."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "The owning record id."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Basis timestamp (STD or DLV)."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Due timestamp."
+        },
+        {
+          "name": "hours_remaining",
+          "type": "float",
+          "description": "Hours from now to due_at."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open / due / overdue."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens at expiry."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies (airlines, airports, ULDs, DG classes, UN numbers, FSU codes, rate classes, Incoterms, roles) supporting lookups and validation.",
+      "visibility": "indirect",
+      "lifecycle": "Created by environment seed; read by get_reference_data; consumed by create_counterparty, issue_air_waybill, add_dangerous_goods, create_uld, record_cargo_milestone.",
+      "fields": [
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "e.g. airlines, airports, aircraft_types, uld_codes, dg_classes, un_numbers, fsu_codes, charge_codes, rate_classes, incoterms, roles, currencies."
+        },
+        {
+          "name": "rows",
+          "type": "list",
+          "description": "Rows of the named reference table."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Seed all date-derived windows: returns desk identity, CASS code, house prefix, daily SDR rate, policy windows, holiday calendar, and today. Every deadline tool consumes today and the windows it returns.",
+      "behavior": "Returns the single DeskProfile record. Always succeeds; no parameters.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "desk_id": "dsk_01",
+              "forwarder_name": "ACME Air Freight",
+              "iata_cargo_agent_code": "01-4 56789",
+              "cass_house_prefix": "981",
+              "base_currency": "USD",
+              "daily_sdr_rate_usd": 1.34,
+              "policy_windows": {
+                "notice_damage_days": 14,
+                "notice_delay_days": 21,
+                "action_time_limit_years": 2,
+                "booking_cutoff_hours": 6,
+                "cargo_receipt_cutoff_hours": 24,
+                "claim_response_days": 10
+              },
+              "today": "2026-05-14",
+              "holiday_calendar": [
+                "2026-05-25",
+                "2026-12-25"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supply shipped controlled vocabularies so users can discover valid airline codes, airports, ULD codes, DG classes, UN numbers, FSU codes, charge codes, rate classes, Incoterms, roles, and currencies before passing them to other tools.",
+      "behavior": "Searches the named ReferenceTable with an optional query substring and returns up to limit rows. Unknown table name returns a refusal.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name: airlines / airports / aircraft_types / uld_codes / dg_classes / un_numbers / fsu_codes / charge_codes / rate_classes / incoterms / roles / currencies.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Case-insensitive substring filter on row label/code; empty returns all.",
+          "default": ""
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows to return.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "code": "LH",
+                "name": "Lufthansa",
+                "awb_prefix": "020"
+              }
+            ],
+            "total": 1,
+            "limit": 25
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_TABLE",
+              "message": "Reference table not found.",
+              "detail": {
+                "table": "bogus"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_counterparty",
+      "goal": "Onboard a shipper, consignee, notify party, airline (with IATA code + AWB prefix), or ground handler so it can be referenced by create_shipment, issue_air_waybill, and create_claim.",
+      "behavior": "Creates an active Counterparty with the given role and id. For role=airline, validates iata_code and awb_prefix against reference data. Returns the created record. Invalid role or duplicate id returns a refusal.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal name.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "shipper / consignee / notify / airline / ground_handler.",
+          "default": null
+        },
+        {
+          "name": "iata_code",
+          "type": "string",
+          "description": "Two-letter code when role=airline.",
+          "default": null
+        },
+        {
+          "name": "awb_prefix",
+          "type": "string",
+          "description": "3-digit AWB prefix when role=airline.",
+          "default": null
+        },
+        {
+          "name": "city_airport",
+          "type": "string",
+          "description": "Principal IATA airport.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Address.",
+          "default": null
+        },
+        {
+          "name": "contact",
+          "type": "string",
+          "description": "Contact.",
+          "default": null
+        },
+        {
+          "name": "carrier_liability_opted_out",
+          "type": "boolean",
+          "description": "SDR disclaimer on file.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "counterparty_id": "cp_consignee_1",
+              "name": "Acme Retail GmbH",
+              "role": "consignee",
+              "city_airport": "FRA",
+              "status": "active",
+              "created_at": "2026-05-14T08:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ROLE",
+              "message": "Unsupported counterparty role.",
+              "detail": {
+                "role": "broker"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_counterparties",
+      "goal": "Discover onboarded parties by role/status so create_shipment can reference valid shipper/consignee/notify ids.",
+      "behavior": "Lists Counterparty rows filtered by role and status, paginated by limit/offset. Returns matching records. Always succeeds for valid filters.",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Filter by role; null returns all.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status; null returns all.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "counterparty_id": "cp_lh",
+                "name": "Lufthansa Cargo",
+                "role": "airline",
+                "iata_code": "LH",
+                "awb_prefix": "020"
+              }
+            ],
+            "total": 1,
+            "limit": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_counterparty",
+      "goal": "Read one Counterparty record supplying details consumed by issue_air_waybill (airline prefix) and create_claim (consignee).",
+      "behavior": "Returns the named counterparty. Unknown id returns a refusal.",
+      "parameters": [
+        {
+          "name": "counterparty_id",
+          "type": "string",
+          "description": "Counterparty id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "counterparty_id": "cp_lh",
+              "name": "Lufthansa Cargo",
+              "role": "airline",
+              "iata_code": "LH",
+              "awb_prefix": "020",
+              "status": "active"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Counterparty not found.",
+              "detail": {
+                "counterparty_id": "cp_xx"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_carrier_flights",
+      "goal": "Discover the airline schedule with STD/STA, capacity, and cut-off deadlines so create_booking can select a viable flight.",
+      "behavior": "Lists Flight projections filtered by origin/destination/status and when an AWB of the given chargeable weight can be accommodated. Returns flights with booking_deadline and cargo_receipt_cutoff derived from STD and policy windows.",
+      "parameters": [
+        {
+          "name": "origin_airport",
+          "type": "string",
+          "description": "IATA origin filter.",
+          "default": null
+        },
+        {
+          "name": "destination_airport",
+          "type": "string",
+          "description": "IATA destination filter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled / departed / arrived / cancelled.",
+          "default": "scheduled"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "flight_id": "flt_77",
+                "airline_id": "cp_lx",
+                "flight_number": "LX 0017",
+                "origin_airport": "JFK",
+                "destination_airport": "FRA",
+                "std": "2026-05-16T08:00:00Z",
+                "sta": "2026-05-16T20:30:00Z",
+                "aircraft_type": "B747-8F",
+                "capacity_kg": 102400.0,
+                "booking_deadline": "2026-05-16T02:00:00Z",
+                "cargo_receipt_cutoff": "2026-05-15T18:00:00Z",
+                "status": "scheduled"
+              }
+            ],
+            "total": 1,
+            "limit": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_carrier_flight",
+      "goal": "Read one Flight record with full capacity and cut-off detail before booking.",
+      "behavior": "Returns the named flight. Unknown id returns a refusal.",
+      "parameters": [
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "Flight id from list_carrier_flights.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "flight_id": "flt_77",
+              "airline_id": "cp_lx",
+              "flight_number": "LX 0017",
+              "origin_airport": "JFK",
+              "destination_airport": "FRA",
+              "std": "2026-05-16T08:00:00Z",
+              "sta": "2026-05-16T20:30:00Z",
+              "capacity_kg": 102400.0,
+              "booking_deadline": "2026-05-16T02:00:00Z",
+              "cargo_receipt_cutoff": "2026-05-15T18:00:00Z",
+              "status": "scheduled"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Flight not found.",
+              "detail": {
+                "flight_id": "flt_bogus"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shipment",
+      "goal": "Open the cargo job folder that issue_air_waybill will draw parties, weights, and freight terms from.",
+      "behavior": "Creates a draft CargoShipment with the given shipper/consignee/notify counterparty ids, commodity, pieces, gross weight, volume, Incoterm, freight terms, declared values, and dg_flag. Derives chargeable_weight_kg = max(gross, volume×167). Rejects reference to a suspended or nonexistent counterparty. Returns the shipment with a generated shipment_id.",
+      "parameters": [
+        {
+          "name": "shipper_id",
+          "type": "string",
+          "description": "Counterparty id of shipper.",
+          "default": null
+        },
+        {
+          "name": "consignee_id",
+          "type": "string",
+          "description": "Counterparty id of consignee.",
+          "default": null
+        },
+        {
+          "name": "notify_id",
+          "type": "string",
+          "description": "Counterparty id of notify party; optional.",
+          "default": null
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Generic description.",
+          "default": null
+        },
+        {
+          "name": "total_pieces",
+          "type": "integer",
+          "description": "Piece count > 0.",
+          "default": null
+        },
+        {
+          "name": "gross_weight_kg",
+          "type": "float",
+          "description": "Gross weight > 0.",
+          "default": null
+        },
+        {
+          "name": "volume_cbm",
+          "type": "float",
+          "description": "Volume in m3 ≥ 0.",
+          "default": null
+        },
+        {
+          "name": "incoterm",
+          "type": "string",
+          "description": "EXW/FCA/FOB/CIF/CIP/DPU/DAP/DDP.",
+          "default": "FCA"
+        },
+        {
+          "name": "freight_terms",
+          "type": "string",
+          "description": "prepaid / collect.",
+          "default": "prepaid"
+        },
+        {
+          "name": "declared_value_carriage",
+          "type": "string",
+          "description": "NVD or SVD with amount.",
+          "default": "NVD"
+        },
+        {
+          "name": "declared_value_customs_usd",
+          "type": "float",
+          "description": "Customs value.",
+          "default": null
+        },
+        {
+          "name": "dg_flag",
+          "type": "boolean",
+          "description": "Whether DG declaration attaches.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "shipment_id": "shp_1a2b3c",
+              "shipper_id": "cp_shipper_1",
+              "consignee_id": "cp_consignee_1",
+              "commodity": "ELECTRONICS",
+              "total_pieces": 12,
+              "gross_weight_kg": 1520.0,
+              "volume_cbm": 4.8,
+              "chargeable_weight_kg": 1760.0,
+              "incoterm": "FCA",
+              "freight_terms": "prepaid",
+              "dg_flag": false,
+              "status": "draft"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PARTY",
+              "message": "Counterparty not found or suspended.",
+              "detail": {
+                "counterparty_id": "cp_suspended"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment",
+      "goal": "Read the full job folder including cargo lines and computed chargeable weight before issuing the AWB.",
+      "behavior": "Returns the named CargoShipment with its cargo_lines array. Unknown id returns a refusal.",
+      "parameters": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "shipment_id": "shp_1a2b3c",
+              "commodity": "ELECTRONICS",
+              "total_pieces": 12,
+              "gross_weight_kg": 1520.0,
+              "volume_cbm": 4.8,
+              "chargeable_weight_kg": 1760.0,
+              "status": "draft",
+              "cargo_lines": [
+                {
+                  "line_id": "ln_01",
+                  "description": "LAPTOPS",
+                  "hs_code": "847130",
+                  "units": 200,
+                  "gross_weight_kg": 1500.0,
+                  "volume_cbm": 4.5,
+                  "value_usd": 120000.0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Shipment not found.",
+              "detail": {
+                "shipment_id": "shp_bogus"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Work queue across draft folders, issued AWBs, and in-transit jobs by status and airport.",
+      "behavior": "Lists CargoShipment rows filtered by status, optionally by origin airport derived from the attached AWB. Returns summary with id, commodity, status, chargeable weight, and next deadline.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft / awb_issued / booked / tendered / in_transit / delivered / closed / cancelled.",
+          "default": null
+        },
+        {
+          "name": "origin_airport",
+          "type": "string",
+          "description": "IATA origin filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "shipment_id": "shp_1a2b3c",
+                "commodity": "ELECTRONICS",
+                "status": "awb_issued",
+                "chargeable_weight_kg": 1760.0
+              }
+            ],
+            "total": 1,
+            "limit": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_cargo_line",
+      "goal": "Append a commodity line to a draft shipment so issue_air_waybill can aggregate totals.",
+      "behavior": "Appends a CargoLine with description, hs_code, units, gross, volume, and value to the named shipment. The shipment must be in status draft. Returns the updated cargo_lines list. Unknown or non-draft shipment returns a refusal.",
+      "parameters": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Owning shipment.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Commodity description.",
+          "default": null
+        },
+        {
+          "name": "hs_code",
+          "type": "string",
+          "description": "Harmonized System code.",
+          "default": null
+        },
+        {
+          "name": "units",
+          "type": "integer",
+          "description": "Unit count.",
+          "default": null
+        },
+        {
+          "name": "gross_weight_kg",
+          "type": "float",
+          "description": "Line gross weight.",
+          "default": null
+        },
+        {
+          "name": "volume_cbm",
+          "type": "float",
+          "description": "Line volume.",
+          "default": null
+        },
+        {
+          "name": "value_usd",
+          "type": "float",
+          "description": "Line value.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "shipment_id": "shp_1a2b3c",
+              "cargo_lines": [
+                {
+                  "line_id": "ln_02",
+                  "description": "ADAPTERS",
+                  "hs_code": "850440",
+                  "units": 400,
+                  "gross_weight_kg": 120.0,
+                  "volume_cbm": 0.5,
+                  "value_usd": 8000.0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHIPMENT_NOT_DRAFT",
+              "message": "Lines can only be added to a draft shipment.",
+              "detail": {
+                "shipment_id": "shp_1a2b3c",
+                "status": "awb_issued"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_air_waybill",
+      "goal": "Issuance or amendment of the transport document (HAWB under an existing MAWB for a consolidation, or a MAWB itself); mints the AWB number, computes chargeable weight and charges, emits the FWB message, and sets status issued.",
+      "behavior": "For a house AWB: reads the CargoShipment, validates draft status, picks a serial, mints 981-{serial}, computes chargeable weight = max(gross, volume×167), applies rate class M at or below minimum else the given class, computes weight_charge = chargeable × rate, valuation/other/tax, sets total = weight + valuation + tax + other, emits FWB/FSU to messages_sent, sets status issued, advances shipment to awb_issued. For a master: similarly mints {airline_prefix}-{serial} for the issuing carrier. Returns the full AWB record. If editing an issued AWB, replaces mutable fields while retaining id and message trail; any such edit that invalidates compliance re-surfaces via check_compliance. AWB must be in issued or draft status to amend.",
+      "parameters": [
+        {
+          "name": "awb_type",
+          "type": "string",
+          "description": "house / master.",
+          "default": "house"
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment to draw data from.",
+          "default": null
+        },
+        {
+          "name": "issuing_carrier_id",
+          "type": "string",
+          "description": "Airline counterparty.",
+          "default": null
+        },
+        {
+          "name": "master_awb_id",
+          "type": "string",
+          "description": "Holding MAWB id for house AWBs; null for master.",
+          "default": null
+        },
+        {
+          "name": "origin_airport",
+          "type": "string",
+          "description": "IATA origin.",
+          "default": null
+        },
+        {
+          "name": "destination_airport",
+          "type": "string",
+          "description": "IATA destination.",
+          "default": null
+        },
+        {
+          "name": "routing",
+          "type": "list",
+          "description": "Array of {carrier_code, first, second, third}.",
+          "default": null
+        },
+        {
+          "name": "rate_class",
+          "type": "string",
+          "description": "M / R / Q / C / S.",
+          "default": "Q"
+        },
+        {
+          "name": "rate_charge",
+          "type": "float",
+          "description": "Per-kg rate.",
+          "default": null
+        },
+        {
+          "name": "valuation_charge_usd",
+          "type": "float",
+          "description": "Valuation charge.",
+          "default": 0.0
+        },
+        {
+          "name": "other_charges_usd",
+          "type": "float",
+          "description": "Other charges.",
+          "default": 0.0
+        },
+        {
+          "name": "freight_terms",
+          "type": "string",
+          "description": "prepaid / collect.",
+          "default": "prepaid"
+        },
+        {
+          "name": "handling_information",
+          "type": "string",
+          "description": "Handling notes.",
+          "default": null
+        },
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "When amending an existing AWB; null creates new.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "awb_id": "awb_9f3a2",
+              "awb_number": "981-84219365",
+              "awb_type": "house",
+              "master_awb_id": "awb_m_7d1c",
+              "shipment_id": "shp_1a2b3c",
+              "issuing_carrier": {
+                "counterparty_id": "cp_lh",
+                "iata_code": "LH",
+                "awb_prefix": "020"
+              },
+              "origin_airport": "JFK",
+              "destination_airport": "FRA",
+              "routing": [
+                {
+                  "carrier_code": "020",
+                  "first": "JFK",
+                  "second": "CDG",
+                  "third": "FRA"
+                }
+              ],
+              "pieces": 12,
+              "gross_weight_kg": 1520.0,
+              "chargeable_weight_kg": 1760.0,
+              "rate_class": "Q",
+              "rate_charge": 3.85,
+              "weight_charge_usd": 6776.0,
+              "valuation_charge_usd": 0.0,
+              "other_charges_usd": 214.5,
+              "total_charge_usd": 6990.5,
+              "freight_terms": "prepaid",
+              "handling_information": "KEEP DRY / NOTIFY CONSIGNEE BLDG 402",
+              "dg_flag": false,
+              "status": "issued",
+              "messages_sent": [
+                "FWB"
+              ],
+              "issued_at": "2026-05-14T09:30:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHIPMENT_NOT_DRAFT",
+              "message": "AWB can only be issued from a draft shipment.",
+              "detail": {
+                "shipment_id": "shp_1a2b3c",
+                "status": "booked"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_air_waybill",
+      "goal": "Read one AWB with routing, charges, messages, and status, usually to verify issuance before booking.",
+      "behavior": "Returns the named AirWaybill with full nesting per response example. Unknown id returns a refusal.",
+      "parameters": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "AWB id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "awb_id": "awb_9f3a2",
+              "awb_number": "981-84219365",
+              "awb_type": "house",
+              "master_awb_id": "awb_m_7d1c",
+              "shipment_id": "shp_1a2b3c",
+              "issuing_carrier": {
+                "counterparty_id": "cp_lh",
+                "iata_code": "LH",
+                "awb_prefix": "020"
+              },
+              "origin_airport": "JFK",
+              "destination_airport": "FRA",
+              "routing": [
+                {
+                  "carrier_code": "020",
+                  "first": "JFK",
+                  "second": "CDG",
+                  "third": "FRA"
+                }
+              ],
+              "pieces": 12,
+              "gross_weight_kg": 1520.0,
+              "chargeable_weight_kg": 1760.0,
+              "rate_class": "Q",
+              "rate_charge": 3.85,
+              "weight_charge_usd": 6776.0,
+              "valuation_charge_usd": 0.0,
+              "other_charges_usd": 214.5,
+              "total_charge_usd": 6990.5,
+              "freight_terms": "prepaid",
+              "handling_information": "KEEP DRY / NOTIFY CONSIGNEE BLDG 402",
+              "dg_flag": false,
+              "status": "issued",
+              "messages_sent": [
+                "FWB",
+                "FSU"
+              ],
+              "issued_at": "2026-05-14T09:30:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "AWB not found.",
+              "detail": {
+                "awb_id": "awb_bogus"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_air_waybills",
+      "goal": "Discovery and work-queue view across AWBs by type/status/airport, each row carrying the next derived deadline from the flight cut-off.",
+      "behavior": "Lists AirWaybill summaries filtered by awb_type, status, origin, and destination. Each row includes next_deadline computed from the booking's flight cargo_receipt_cutoff and DeskProfile.today. Paginated by limit/offset.",
+      "parameters": [
+        {
+          "name": "awb_type",
+          "type": "string",
+          "description": "house / master.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued / accepted_by_carrier / in_transit / delivered / closed / cancelled.",
+          "default": null
+        },
+        {
+          "name": "origin_airport",
+          "type": "string",
+          "description": "IATA origin filter.",
+          "default": null
+        },
+        {
+          "name": "destination_airport",
+          "type": "string",
+          "description": "IATA destination filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max rows.",
+          "default": 25
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "awb_id": "awb_9f3a2",
+                "awb_number": "981-84219365",
+                "awb_type": "house",
+                "status": "issued",
+                "origin_airport": "JFK",
+                "destination_airport": "FRA",
+                "pieces": 12,
+                "total_charge_usd": 6990.5,
+                "next_deadline": {
+                  "kind": "cargo_receipt_cutoff",
+                  "due_at": "2026-05-15T18:00:00Z",
+                  "hours_remaining": 31.5
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_booking",
+      "goal": "Request space for an issued AWB on a viable scheduled flight, setting requested status and deriving whether tender can meet the cut-off.",
+      "behavior": "Creates a Booking on the named flight for the AWB's chargeable weight. Refuses if the AWB is not issued or if requested weight exceeds remaining capacity. Returns the booking with booking_status requested and cutoff_met derived by comparing today against cargo_receipt_cutoff. If today exceeds cargo_receipt_cutoff, refuses with CUTOFF_PASSED.",
+      "parameters": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "AWB id from list_air_waybills.",
+          "default": null
+        },
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "Flight id from list_carrier_flights.",
+          "default": null
+        },
+        {
+          "name": "chargeable_weight_kg",
+          "type": "float",
+          "description": "Space to allocate; default AWB chargeable weight.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "booking_id": "bk_0a1",
+              "awb_id": "awb_9f3a2",
+              "flight_id": "flt_77",
+              "chargeable_weight_kg": 1760.0,
+              "booking_status": "requested",
+              "cutoff_met": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CUTOFF_PASSED",
+              "message": "Cargo acceptance for flight LX0017 has closed.",
+              "detail": {
+                "flight_id": "flt_77",
+                "std": "2026-05-16T08:00:00Z",
+                "cargo_receipt_cutoff": "2026-05-15T18:00:00Z",
+                "today": "2026-05-16T06:00:00Z"
+              },
+              "suggestion": "Book on a later flight or request a carrier acceptance waiver."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_booking",
+      "goal": "Record the carrier's decision on a requested booking, marking it confirmed (tender allowed) or standby, or rejected (capacity exhausted).",
+      "behavior": "Moves a booking from requested to confirmed, standby, or rejected. Confirmed sets confirmed_at and locks allocated capacity; rejected releases capacity back to the flight. Only confirmed bookings permit the RCS tender milestone. Re-booking onto a standby/rejected booking on close of flight advances booking to rejected.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking id from create_booking.",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "confirmed / standby / rejected.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "booking_id": "bk_0a1",
+              "awb_id": "awb_9f3a2",
+              "flight_id": "flt_77",
+              "booking_status": "confirmed",
+              "cutoff_met": true,
+              "confirmed_at": "2026-05-14T10:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Booking is not in requested state.",
+              "detail": {
+                "booking_id": "bk_0a1",
+                "booking_status": "confirmed"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_dangerous_goods",
+      "goal": "Attach an IATA DGR shipper's declaration to a DG-flagged AWB and record carrier acceptance, which together gate tender.",
+      "behavior": "Creates a DangerousGoods record for the AWB. Validates UN number, class 1–9, packing group, packaging, and quantity against DGR rules; sets declared=true and checked_rules true when they pass, carrier_acceptance=accepted, and marks awb dg_flag=true. Returns the DG record with carrier_acceptance. DGR rule failure sets carrier_acceptance=rejected and returns the record with refusal-detail listing the violated rules. A rejected DG blocks RCS milestone.",
+      "parameters": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning AWB.",
+          "default": null
+        },
+        {
+          "name": "un_number",
+          "type": "string",
+          "description": "e.g. UN 3481.",
+          "default": null
+        },
+        {
+          "name": "proper_shipping_name",
+          "type": "string",
+          "description": "Proper shipping name.",
+          "default": null
+        },
+        {
+          "name": "dg_class",
+          "type": "integer",
+          "description": "1..9.",
+          "default": null
+        },
+        {
+          "name": "subsidiary_risk",
+          "type": "string",
+          "description": "Subsidiary risk class.",
+          "default": null
+        },
+        {
+          "name": "packing_group",
+          "type": "string",
+          "description": "I / II / III.",
+          "default": null
+        },
+        {
+          "name": "net_qty_kg",
+          "type": "float",
+          "description": "Net quantity.",
+          "default": null
+        },
+        {
+          "name": "packaging_type",
+          "type": "string",
+          "description": "Packaging type.",
+          "default": null
+        },
+        {
+          "name": "limited_quantity_flag",
+          "type": "boolean",
+          "description": "LQ indication.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "dg_id": "dg_01",
+              "awb_id": "awb_9f3a2",
+              "un_number": "UN 3481",
+              "dg_class": 9,
+              "packing_group": "II",
+              "net_qty_kg": 8.0,
+              "declared": true,
+              "carrier_acceptance": "accepted",
+              "limited_quantity_flag": false,
+              "checked_rules": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DGR_VIOLATION",
+              "message": "DGR packing/labelling/quantity rules not met.",
+              "detail": {
+                "dg_id": "dg_02",
+                "awb_id": "awb_9f3a2",
+                "carrier_acceptance": "rejected",
+                "violations": [
+                  "UN 1203 requires PG II packaging",
+                  "net qty exceeds single-package limit"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_uld",
+      "goal": "Record a ULD build-up for an AWB, fixing code, serial, pieces, gross, and tare for uplift reporting.",
+      "behavior": "Creates a Uld record for a booked AWB. Validates the ULD code against reference data and that pieces on ULD ≤ AWB pieces. Returns created record. Unknown ULD code or exceeding pieces returns a refusal.",
+      "parameters": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning AWB.",
+          "default": null
+        },
+        {
+          "name": "uld_code",
+          "type": "string",
+          "description": "e.g. PMC.",
+          "default": null
+        },
+        {
+          "name": "uld_serial",
+          "type": "string",
+          "description": "Serial number.",
+          "default": null
+        },
+        {
+          "name": "pieces",
+          "type": "integer",
+          "description": "Pieces loaded.",
+          "default": null
+        },
+        {
+          "name": "gross_weight_kg",
+          "type": "float",
+          "description": "Loaded gross.",
+          "default": null
+        },
+        {
+          "name": "tare_kg",
+          "type": "float",
+          "description": "ULD tare.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "uld_id": "uld_01",
+              "uld_code": "PMC",
+              "uld_serial": "PMC98765LH",
+              "awb_id": "awb_9f3a2",
+              "pieces": 12,
+              "gross_weight_kg": 1720.0,
+              "tare_kg": 350.0,
+              "built_at": "2026-05-14T11:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_ULD_CODE",
+              "message": "ULD code not in reference data.",
+              "detail": {
+                "uld_code": "XYZ"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_cargo_milestone",
+      "goal": "Append an FSU tracking milestone in Cargo-IMP order, proving movement; RCS tender is gated on booking confirmed, DG accepted, cut-off met, and MAWB present.",
+      "behavior": "Appends a CargoMilestone with the given event_code and airport to the AWB's ledger, enforcing order RCS→DEP→ARR→RCF→DLV; emits the FSU message to messages_sent. RCS additionally: verifies booking confirmed, DG accepted when dg_flag, cargo_receipt_cutoff met, and for a house AWB its master exists and is accepted; then sets AWB accepted_by_carrier and shipment tendered. DEP/ARR/RCF leave status in_transit. DLV sets AWB and shipment delivered, closes transit, and starts the claim clocks. Out-of-order milestone returns a refusal; unknown event code returns a refusal.",
+      "parameters": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning AWB.",
+          "default": null
+        },
+        {
+          "name": "event_code",
+          "type": "string",
+          "description": "RCS/DEP/ARR/RCF/DLV.",
+          "default": null
+        },
+        {
+          "name": "airport",
+          "type": "string",
+          "description": "IATA airport of event.",
+          "default": null
+        },
+        {
+          "name": "event_datetime",
+          "type": "string",
+          "description": "Event timestamp; must be after prior milestone and ≤ now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "milestone_id": "ms_98",
+              "awb_id": "awb_9f3a2",
+              "airport": "JFK",
+              "event_code": "RCS",
+              "event_datetime": "2026-05-15T10:00:00Z",
+              "recorded_at": "2026-05-15T10:00:05Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MILESTONE_OUT_OF_ORDER",
+              "message": "FSU sequence requires RCS before DEP.",
+              "detail": {
+                "awb_id": "awb_9f3a2",
+                "last_event": "RCS",
+                "attempted": "DLV"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cargo_milestones",
+      "goal": "Audit the FSU tracking ledger for an AWB, confirming the consignment's movement chain.",
+      "behavior": "Returns all CargoMilestone rows for the named AWB ordered by event_datetime. Unknown AWB returns empty list.",
+      "parameters": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "AWB id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "milestone_id": "ms_97",
+                "awb_id": "awb_9f3a2",
+                "airport": "JFK",
+                "event_code": "RCS",
+                "event_datetime": "2026-05-15T10:00:00Z"
+              },
+              {
+                "milestone_id": "ms_98",
+                "awb_id": "awb_9f3a2",
+                "airport": "JFK",
+                "event_code": "DEP",
+                "event_datetime": "2026-05-16T06:00:00Z"
+              }
+            ],
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery",
+      "goal": "Record proof of delivery after the DLV milestone, capturing signer/time and consignee, which closes transit and opens the notice-of-complaint and 2-year action clocks.",
+      "behavior": "Records a DLV milestone with proof-of-delivery signer and timestamp. Requires the consignee to match the AWB's consignee and the AWB to be in_transit status. Sets AWB and shipment delivered, emits FSU DLV, and derives the claim clocks (notice_due_at DLV+14d damage or DLV+21d delay; action_deadline arrival+2y). Returns the DLV milestone.",
+      "parameters": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning AWB.",
+          "default": null
+        },
+        {
+          "name": "signer_name",
+          "type": "string",
+          "description": "Proof-of-delivery signer.",
+          "default": null
+        },
+        {
+          "name": "signed_at",
+          "type": "string",
+          "description": "Delivery timestamp; must be after RCF.",
+          "default": null
+        },
+        {
+          "name": "airport",
+          "type": "string",
+          "description": "IATA airport of delivery.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "milestone_id": "ms_100",
+              "awb_id": "awb_9f3a2",
+              "airport": "FRA",
+              "event_code": "DLV",
+              "event_datetime": "2026-05-16T10:00:00Z",
+              "recorded_at": "2026-05-16T10:00:05Z",
+              "signer_name": "H. Mueller",
+              "consignee_id": "cp_consignee_1"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_IN_TRANSIT",
+              "message": "AWB must be in_transit before delivery.",
+              "detail": {
+                "awb_id": "awb_9f3a2",
+                "status": "issued"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_claim",
+      "goal": "Register the consignee's Montreal Convention notice of complaint after delivery, computing notice timeliness, the SDR liability cap, and the 2-year action deadline.",
+      "behavior": "Creates a pending Claim for a delivered AWB. Computes derived notice_due_at = DLV+14d damage, DLV+21d delay (from the DLV milestone) and action_deadline = arrival+2y. Sets notice_timely by comparing noticed_at against notice_due_at, claims weight_kg, claimed_usd, liability_limit_sdr_usd = weight × 17 × daily_sdr_rate_usd. Requires AWB delivered and consignee matching. Returns full claim. Untimely notice sets notice_timely=false but still stores the claim for consideration.",
+      "parameters": [
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "Owning delivered AWB.",
+          "default": null
+        },
+        {
+          "name": "consignee_id",
+          "type": "string",
+          "description": "Claimant counterparty.",
+          "default": null
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "damage / loss / delay.",
+          "default": null
+        },
+        {
+          "name": "noticed_at",
+          "type": "string",
+          "description": "When written notice was given.",
+          "default": null
+        },
+        {
+          "name": "weight_kg",
+          "type": "float",
+          "description": "Claim basis weight.",
+          "default": null
+        },
+        {
+          "name": "claimed_usd",
+          "type": "float",
+          "description": "Amount claimed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "claim_id": "clm_01",
+              "awb_id": "awb_9f3a2",
+              "consignee_id": "cp_consignee_1",
+              "claim_type": "damage",
+              "notice_due_at": "2026-05-30T10:00:00Z",
+              "noticed_at": "2026-05-20T09:00:00Z",
+              "notice_timely": true,
+              "weight_kg": 1760.0,
+              "claimed_usd": 25000.0,
+              "liability_limit_sdr_usd": 40086.4,
+              "outcome": "pending",
+              "paid_usd": 0.0,
+              "action_deadline": "2028-05-16T10:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AWB_NOT_DELIVERED",
+              "message": "A claim requires a delivered AWB.",
+              "detail": {
+                "awb_id": "awb_9f3a2",
+                "status": "in_transit"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Read one claim with full notice-timeliness, liability cap, and action-deadline detail before adjudicating.",
+      "behavior": "Returns the named Claim. Unknown id returns a refusal.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "claim_id": "clm_01",
+              "awb_id": "awb_9f3a2",
+              "consignee_id": "cp_consignee_1",
+              "claim_type": "damage",
+              "notice_due_at": "2026-05-30T10:00:00Z",
+              "noticed_at": "2026-05-20T09:00:00Z",
+              "notice_timely": true,
+              "weight_kg": 1760.0,
+              "claimed_usd": 25000.0,
+              "liability_limit_sdr_usd": 40086.4,
+              "outcome": "pending",
+              "paid_usd": 0.0,
+              "action_deadline": "2028-05-16T10:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Claim not found.",
+              "detail": {
+                "claim_id": "clm_bogus"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "Work queue over pending claims by type, outcome, and overdue notice or action-window status.",
+      "behavior": "Lists Claim rows filtered by claim_type, outcome, and optional overdue flag computed against DeskProfile.today (notice overdue or action deadline passed). Paginated.",
+      "parameters": [
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "damage / loss / delay.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "pending / acknowledged / paid / rejected / closed.",
+          "default": null
+        },
+        {
+          "name": "overdue",
+          "type": "boolean",
+          "description": "Only outages where notice or action is overdue.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "claim_id": "clm_01",
+                "awb_id": "awb_9f3a2",
+                "claim_type": "damage",
+                "notice_timely": true,
+                "claimed_usd": 25000.0,
+                "liability_limit_sdr_usd": 40086.4,
+                "outcome": "pending"
+              }
+            ],
+            "total": 1,
+            "limit": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_claim",
+      "goal": "Adjudicate the claim, recording paid (capped at the SDR limit), rejected, or closed outcomes and the settlement.",
+      "behavior": "Moves a claim from pending to acknowledged, paid, rejected, or closed. paid sets paid_usd = min(claimed_usd, liability_limit_sdr_usd) and resolved_at; rejected or closed sets resolved_at and leaves paid_usd at 0. If carrier_liability_opted_out is on the shipper file, paid_usd may be 0 upon rejection even when claimed exceeds cap. Sets AWB and shipment closed on terminal outcome. Returns updated claim.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim id.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "acknowledged / paid / rejected / closed.",
+          "default": null
+        },
+        {
+          "name": "paid_amount_usd",
+          "type": "float",
+          "description": "Settlement amount; capped at liability limit.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "claim_id": "clm_01",
+              "awb_id": "awb_9f3a2",
+              "claim_type": "damage",
+              "notice_timely": true,
+              "weight_kg": 1760.0,
+              "claimed_usd": 25000.0,
+              "liability_limit_sdr_usd": 40086.4,
+              "outcome": "paid",
+              "paid_usd": 25000.0,
+              "action_deadline": "2028-05-16T10:00:00Z",
+              "resolved_at": "2026-05-21T14:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_NOT_PENDING",
+              "message": "Only pending claims can be adjudicated.",
+              "detail": {
+                "claim_id": "clm_01",
+                "outcome": "paid"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Derive the entire dated-obligation inventory (cargo cut-off, notice damage, notice delay, 2-year action, claim response) with hour counts and consequences, filtered by kind and subject.",
+      "behavior": "Computes Deadline rows on demand from DeskProfile.today, the holiday calendar, policy windows, and the derived basis (STD or DLV). Returns deadlines with due_at, hours_remaining, status open/due/overdue, and consequence. Filter by kind, subject_id, and horizon; include_overdue toggles whether overdue rows are hidden.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "cargo_receipt_cutoff / notice_damage / notice_delay / action_limit / claim_response.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "flight_id / awb_id / claim_id.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "float",
+          "description": "Only show deadlines within this many hours from now.",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include overdue rows; default true.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "deadline_id": "dlc_1",
+                "kind": "cargo_receipt_cutoff",
+                "subject_type": "flight",
+                "subject_id": "flt_77",
+                "basis_at": "2026-05-16T08:00:00Z",
+                "due_at": "2026-05-15T18:00:00Z",
+                "hours_remaining": 31.5,
+                "status": "open",
+                "consequence": "Tender after this time blocks the flight."
+              }
+            ],
+            "total": 1,
+            "limit": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Desk-wide sweep recomputing every clock and cross-checking DG acceptance before tender, cut-off met, timely notice, and action within 2 years for a given AWB, returning violations with consequence and citation.",
+      "behavior": "Recomputes against DeskProfile.today every derived window for the named AWB: cargo receipt cut-off met (from booking flight), DG accepted before tender, DLV before notice due, claim notice within 14/21-day window, action within 2 years, MAWB present if house. Returns the AWB's compliance report listing each rule as satisfied or violated with the consequence and citation. Unknown AWB returns a refusal. This is a pure computation; it does not mutate state.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Assessment date; must be ≥ AWB issued_at and ≤ today; default today.",
+          "default": null
+        },
+        {
+          "name": "awb_id",
+          "type": "string",
+          "description": "AWB id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "awb_id": "awb_9f3a2",
+              "assessed_at": "2026-05-14",
+              "violations": [],
+              "checks": [
+                {
+                  "rule": "dg_accepted_before_tender",
+                  "status": "satisfied",
+                  "detail": "No DG declared."
+                },
+                {
+                  "rule": "cargo_receipt_cutoff_met",
+                  "status": "satisfied",
+                  "consequence": "Tender within cargo receipt window."
+                },
+                {
+                  "rule": "master_present",
+                  "status": "satisfied",
+                  "detail": "House riding awb_m_7d1c."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "AWB not found.",
+              "detail": {
+                "awb_id": "awb_bogus"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

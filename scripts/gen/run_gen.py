@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import time
@@ -22,6 +23,7 @@ from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
+from src.gen.scen_gen.ecosystem_gen import EcosystemGen
 from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
 from src.utils.query_sample import load_query_sample
 
@@ -91,9 +93,12 @@ async def _provider_ready() -> bool:
 
 
 def _run_prefix() -> str:
-    """<date>_<run id>, dated by the run's local start; a default run id already starts with its date."""
+    """<date>_<QueryGen design model>_<run id>, without repeating the run's date."""
     date = f"{datetime.fromisoformat(run_record()['started_at']).astimezone():%Y%m%d}"
-    return run_id() if run_id().startswith(date) else f"{date}_{run_id()}"
+    config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml")
+    model = config_models(config)[config.design_model].rsplit("/", 1)[-1]
+    model = re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip(".-") or "model"
+    return f"{date}_{model}_{run_id().removeprefix(f'{date}_')}"
 
 
 def _new_batch_folder(index: int) -> Path:
@@ -223,11 +228,22 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Excepti
     if not evo_config.evolve:
         merge_run_metadata(folder, evolution={"outcome": "disabled", "changed_environments": []})
         return None
+    result = None
     try:
         result = await EnvGen.for_evolution(replace(evo_config, log_folder=folder / "logs" / "EnvEvo")).evolve(folder)
+        if result.action == "request" and result.outcome in {"published", "unchanged"}:
+            config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **_scen_overrides(),
+                                    log_folder=folder / "logs" / "EnvEvo" / "EcosystemMatch")
+            matcher = EcosystemGen(config)
+            for env in result.changed_environments:
+                matched = await matcher.match_new_environment(env)
+                result.validation.update(ecosystems=matched, ecosystem_pending=not bool(matched))
     except Exception as exc:
-        merge_run_metadata(folder, evolution={"outcome": "failed", "reason": str(exc)[:500],
-                                              "error_type": type(exc).__name__})
+        failure = {"outcome": "failed", "reason": str(exc)[:500], "error_type": type(exc).__name__}
+        if result is not None and result.action == "request" and result.outcome == "published":
+            failure = asdict(result)
+            failure["validation"].update(ecosystem_pending=True, ecosystem_error=str(exc)[:500])
+        merge_run_metadata(folder, evolution=failure)
         logger.exception("Batch %d environment evolution failed", index)
         return exc
     # Publish mode already saved it transactionally; this also covers read-only modes.
@@ -244,7 +260,6 @@ async def run_scengen() -> None:
     recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
     # Each batch freezes the envs it loaded, so a publication never changes a running lifecycle
     slots, env_locks = asyncio.Semaphore(pool), {}
-    shared = set(json.loads(Path(evo_config.environment_config_path).read_text(encoding="utf-8")))
     # Set by an interrupt or an unreachable provider: running batches finish, no new one starts
     halted, provider_down = asyncio.Event(), asyncio.Event()
 
@@ -265,6 +280,7 @@ async def run_scengen() -> None:
             return generation_error
         # Lifecycles on other envs evolve meanwhile; one env's critiques and edits stay one at a time
         async with contextlib.AsyncExitStack() as held:
+            shared = set(json.loads(Path(evo_config.environment_config_path).read_text(encoding="utf-8")))
             for env in sorted(path.stem for path in (folder / "envs").glob("*.py") if path.stem in shared):
                 await held.enter_async_context(env_locks.setdefault(env, asyncio.Lock()))
             evolution_error = await _evolve(index, folder, evo_config)

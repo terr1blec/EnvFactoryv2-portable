@@ -1,0 +1,4429 @@
+{
+  "name": "DrinkingWaterComplianceDesk",
+  "description": "Safe Drinking Water Act compliance system of record for Riverton Water Department (PWS PA1460055), a ~151,800-person surface-water community water system. It owns the state-approved sampling-site roster, planned and collected samples, contract-laboratory results, rule computations (90th percentile lead/copper, LRAA for TTHM/HAA5, monthly coliform percent-positive, E. coli MCL, disinfectant RAA, minimum residual, monitoring completeness), the exceedances and dated obligations they trigger, RTCR Level 1/Level 2 assessments and sanitary defects, the SDWIS-shaped violation register, Tier 1/2/3 public notices and lead public education, the LCRR service-line inventory with its customer-notification ledger, the annual Consumer Confidence Report, and periodic state reports — all dated from a single desk clock and closed out with in-desk counterparties (PA DEP, certified contract labs).",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Single regulatory-identity and derived-obligation record for the system; supplies the PWS population that drives every monitoring requirement and the period/CCR/survey/inventory state the operator plans against.",
+      "visibility": "direct",
+      "lifecycle": "Created with the environment; read by get_desk_profile; its derived sub-objects (current_periods, ccr_status, sanitary_survey, service_line_inventory) are recomputed at every call from the stored entity state and the environment clock.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "desk identifier, fixed DWCD-01"
+        },
+        {
+          "name": "utility_name",
+          "type": "string",
+          "description": "operator name, Riverton Water Department"
+        },
+        {
+          "name": "pws_id",
+          "type": "string",
+          "description": "SDWIS public water system id, immutable, pattern ^[A-Z]{2}\\d{7}$, PA1460055"
+        },
+        {
+          "name": "pws_name",
+          "type": "string",
+          "description": "SDWIS PWS_NAME"
+        },
+        {
+          "name": "system_type_code",
+          "type": "string",
+          "description": "SDWIS system type, CWS"
+        },
+        {
+          "name": "primary_source_type",
+          "type": "string",
+          "description": "SW | GW | GWUDI; selects the DBPR/SWTR monitoring and PN tier rows"
+        },
+        {
+          "name": "source_water",
+          "type": "string",
+          "description": "'Cedar Creek / Riverton Reservoir'"
+        },
+        {
+          "name": "treatment_summary",
+          "type": "list[string]",
+          "description": "installed treatment trains (conventional filtration, free-chlorine disinfection, orthophosphate corrosion control, fluoridation)"
+        },
+        {
+          "name": "population_served",
+          "type": "integer",
+          "description": "151800; keys every monitoring-requirement lookup"
+        },
+        {
+          "name": "service_connections",
+          "type": "integer",
+          "description": "60000 metered connections"
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/New_York — local clock for collection windows and 24-hour deadlines"
+        },
+        {
+          "name": "primacy_agency",
+          "type": "dict",
+          "description": "{agency_code, name, program, epa_region, e_reporting_portal} — the agency every notice, report and certification is addressed to"
+        },
+        {
+          "name": "operator_in_charge",
+          "type": "dict",
+          "description": "{name, certification_number, class, expires_on} — certified-operator requirement behind collector validation"
+        },
+        {
+          "name": "current_periods",
+          "type": "list[dict]",
+          "description": "derived per rule: period begin/end, required sample or site count, valid count, days remaining"
+        },
+        {
+          "name": "ccr_status",
+          "type": "dict",
+          "description": "derived: ccr_id, report year, delivery due (July 1), certification due (Oct 1), status, delivered date"
+        },
+        {
+          "name": "sanitary_survey",
+          "type": "dict",
+          "description": "derived: last survey date, next survey due (3-year cycle), outstanding significant deficiencies"
+        },
+        {
+          "name": "service_line_inventory",
+          "type": "dict",
+          "description": "derived: as-of date, totals by LCRR material class, annual update due Oct 16, last annual notice cycle"
+        }
+      ]
+    },
+    {
+      "name": "SamplingSite",
+      "role": "State-approved sampling-point roster: which physical taps, hydrants, entry points and residential taps may host compliance samples for which rules.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_sampling_site (pending_state_approval, or active when a state approval reference is supplied); amended by update_sampling_site (status, tier, purposes, cadence); read by list_sampling_sites and consumed by get_monitoring_status, schedule_sample_collection and schedule_repeat_samples; last_sampled_date and samples_collected_ytd are derived from the sample collections recorded against it.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "PK, SS-####"
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "state-assigned unique code, e.g. RT-0042, LCR-0131, EP-01"
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "human label, e.g. 'Maple Ave & 3rd St hydrant'"
+        },
+        {
+          "name": "site_type",
+          "type": "string",
+          "description": "distribution | entry_point | source_water | treated_water_tap | residential_tap | school_or_childcare | storage_tank | commercial"
+        },
+        {
+          "name": "monitoring_purposes",
+          "type": "list[string]",
+          "description": "non-empty analyses the site serves: total_coliform, e_coli, chlorine_residual, tthm, haa5, lead, copper, nitrate, turbidity"
+        },
+        {
+          "name": "coliform_rotation_group",
+          "type": "string",
+          "description": "A-D or null; the rotation group used to spread monthly coliform sampling"
+        },
+        {
+          "name": "routine_frequency",
+          "type": "string",
+          "description": "monthly | quarterly | as_scheduled"
+        },
+        {
+          "name": "lcr_tier",
+          "type": "string",
+          "description": "1 | 2 | 3 | null; §141.86(a) LCR site-selection hierarchy (1 = lead service line/lead plumbing)"
+        },
+        {
+          "name": "service_line_id",
+          "type": "string",
+          "description": "FK to ServiceLine; required when lcr_tier is set, and must be lead or galvanized-requiring-replacement for Tier 1"
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "read-only reference to the shared billing service-address key"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "read-only reference to the shared field-services meter key"
+        },
+        {
+          "name": "address_line1",
+          "type": "string",
+          "description": "street address of the tap"
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "city"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "two-letter state"
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "postal code"
+        },
+        {
+          "name": "latitude",
+          "type": "number",
+          "description": "-90..90"
+        },
+        {
+          "name": "longitude",
+          "type": "number",
+          "description": "-180..180"
+        },
+        {
+          "name": "premise_contact_name",
+          "type": "string",
+          "description": "occupant contact used to arrange LCR first-draw taps"
+        },
+        {
+          "name": "premise_contact_phone",
+          "type": "string",
+          "description": "contact phone"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending_state_approval | active | inactive; only active sites may host compliance samples, inactive sites keep history"
+        },
+        {
+          "name": "state_approval_date",
+          "type": "string",
+          "description": "date the site entered active status (required for activation)"
+        },
+        {
+          "name": "last_sampled_date",
+          "type": "string",
+          "description": "derived from the most recent collection at the site"
+        },
+        {
+          "name": "samples_collected_ytd",
+          "type": "integer",
+          "description": "derived count of the site's collections in the desk clock's calendar year"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        }
+      ]
+    },
+    {
+      "name": "SampleCollection",
+      "role": "One physical sample from planning through laboratory result — the unit of monitoring compliance and the anchor for holding-time, repeat and assessment triggers.",
+      "visibility": "direct",
+      "lifecycle": "planned (schedule_sample_collection) → collected → in_transit/received_by_lab (record_sample_collection) → resulted (record_lab_result); planned or collected samples leave the chain terminally as cancelled (planned) or invalidated (collected/resulted) via invalidate_sample; repeats are created by schedule_repeat_samples against a positive trigger.",
+      "fields": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "PK, SC-<year>-######"
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "FK to SamplingSite"
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "RTCR | LCR | DBPR | SWTR | NITRATE"
+        },
+        {
+          "name": "analysis_suite",
+          "type": "list[string]",
+          "description": "contaminant codes requested, e.g. [\"TC\",\"EC\",\"CL2F\"]"
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "routine | repeat | confirmation | follow_up | split | duplicate | source_water | quality_control | special; split and duplicate never count for compliance"
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "routine_monitoring | repeat_after_positive | confirmation | al_followup | wqp_monitoring | assessment_followup | ccr_data"
+        },
+        {
+          "name": "collection_date",
+          "type": "string",
+          "description": "local collection date"
+        },
+        {
+          "name": "collection_time",
+          "type": "string",
+          "description": "local collection time, start of the holding-time clock"
+        },
+        {
+          "name": "collected_by",
+          "type": "string",
+          "description": "operator id from ReferenceData.operators"
+        },
+        {
+          "name": "collector_certification_number",
+          "type": "string",
+          "description": "validated against the operator roster at collection time"
+        },
+        {
+          "name": "due_by",
+          "type": "string",
+          "description": "ISO-8601 deadline; for repeats the positive-result notification time + 24 h"
+        },
+        {
+          "name": "trigger_sample_id",
+          "type": "string",
+          "description": "FK to the positive routine sample that caused this sample (repeats)"
+        },
+        {
+          "name": "linked_routine_sample_id",
+          "type": "string",
+          "description": "FK to the routine sample a confirmation sample answers"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planned | collected | in_transit | received_by_lab | resulted | invalidated | cancelled"
+        },
+        {
+          "name": "shipped_date",
+          "type": "string",
+          "description": "date the sample was shipped to the laboratory"
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "FK to ReferenceData.laboratories"
+        },
+        {
+          "name": "lab_received_datetime",
+          "type": "string",
+          "description": "ISO-8601 receipt time; drives the 30-hour coliform holding check"
+        },
+        {
+          "name": "holding_time_deadline",
+          "type": "string",
+          "description": "derived: collection datetime + 30 h for coliform, method-specific otherwise"
+        },
+        {
+          "name": "field_measurements",
+          "type": "dict",
+          "description": "{chlorine_residual_mg_l, ph, water_temperature_c, ambient_temperature_c}"
+        },
+        {
+          "name": "invalidation",
+          "type": "dict",
+          "description": "{reason_code, reason_note, invalidated_by, invalidated_at, state_approval_reference} populated by invalidate_sample"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        }
+      ]
+    },
+    {
+      "name": "LabResult",
+      "role": "One analyte result on one sample as reported by the certified contract laboratory; the input to every compliance computation and the source of acute triggers.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_lab_result (which also sets the sample to resulted and derives compliance_flags); read back through list_sample_collections results_summary and the flags; consumed by compute_compliance_determination as input_result_ids.",
+      "fields": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "PK, LR-<year>-######"
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "FK to SampleCollection"
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "FK to ReferenceData.laboratories; must be accredited for the analyte/method"
+        },
+        {
+          "name": "lab_sample_number",
+          "type": "string",
+          "description": "unique per lab accession number"
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "TC, EC, PB, CU, TTHM, HAA5, CL2F, NO3, NO2, AS, F, TURB, RA226_228, GA, U, ATZ, TCE, PCE, 2,4-D, GLY"
+        },
+        {
+          "name": "analytical_method_code",
+          "type": "string",
+          "description": "FK to ReferenceData.analytical_methods, e.g. SM_9223B, EPA_200.8"
+        },
+        {
+          "name": "result_value",
+          "type": "number",
+          "description": "numeric result; nullable for qualitative results"
+        },
+        {
+          "name": "result_text",
+          "type": "string",
+          "description": "Present | Absent | TNTC | null for microbiological results"
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "mg/L | MPN/100mL | CFU/100mL | NTU | pCi/L | %"
+        },
+        {
+          "name": "qualifier",
+          "type": "string",
+          "description": "null | ND | detected | estimated | J"
+        },
+        {
+          "name": "method_detection_limit",
+          "type": "number",
+          "description": "reported MDL"
+        },
+        {
+          "name": "reporting_level",
+          "type": "number",
+          "description": "reported RL"
+        },
+        {
+          "name": "analysis_date",
+          "type": "string",
+          "description": "date of analysis; validated against the holding-time window"
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "date the result was received by the desk"
+        },
+        {
+          "name": "result_status",
+          "type": "string",
+          "description": "preliminary | final | amended (default final); only final results count for compliance"
+        },
+        {
+          "name": "amendment_reason",
+          "type": "string",
+          "description": "required when result_status is amended"
+        },
+        {
+          "name": "compliance_flags",
+          "type": "list[string]",
+          "description": "derived: acute_mcl_trigger, triggers_repeat_sampling, single_sample_above_mcl, distribution_residual_below_minimum, within_limit"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        }
+      ]
+    },
+    {
+      "name": "ComplianceDetermination",
+      "role": "The stored rule computation over a compliance period; the only routine source of exceedances and of monitoring-shortfall violations.",
+      "visibility": "direct",
+      "lifecycle": "Created by compute_compliance_determination (preliminary only with allow_partial=true, final only after the period closes); read back through get_monitoring_status current_determination and the returned object; consumed by list_exceedances via its exceedances.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "PK, CD-<period>-<rule>[-<site>] e.g. CD-2026H1-LCR-PB"
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "RTCR | LCR | DBPR | SWTR | NITRATE"
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "contaminant the computation covers"
+        },
+        {
+          "name": "determination_type",
+          "type": "string",
+          "description": "ninety_percentile | locational_running_annual_average | coliform_monthly_percent_positive | e_coli_mcl | disinfectant_running_annual_average | minimum_residual_percent_below | monitoring_completeness"
+        },
+        {
+          "name": "period_begin_date",
+          "type": "string",
+          "description": "compliance period begin (monthly, quarterly, six-month or annual by rule)"
+        },
+        {
+          "name": "period_end_date",
+          "type": "string",
+          "description": "compliance period end"
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "FK to SamplingSite for site-specific LRAAs/ALs; null for system-wide determinations"
+        },
+        {
+          "name": "required_sample_count",
+          "type": "integer",
+          "description": "samples/sites required by the population-based monitoring table"
+        },
+        {
+          "name": "valid_sample_count",
+          "type": "integer",
+          "description": "final, non-invalidated, non-split/duplicate results counted"
+        },
+        {
+          "name": "sample_count",
+          "type": "integer",
+          "description": "samples counted in the computation"
+        },
+        {
+          "name": "positive_count",
+          "type": "integer",
+          "description": "positives counted (coliform computations)"
+        },
+        {
+          "name": "computed_value",
+          "type": "number",
+          "description": "90th percentile, LRAA, % positive, RAA or % below minimum"
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "mg/L | % | MPN/100mL"
+        },
+        {
+          "name": "threshold_value",
+          "type": "number",
+          "description": "MCL, AL, MRDL or treatment-technique threshold for the contaminant"
+        },
+        {
+          "name": "threshold_type",
+          "type": "string",
+          "description": "MCL | AL | MRDL | TT | none"
+        },
+        {
+          "name": "exceedance",
+          "type": "boolean",
+          "description": "derived: true when computed_value crosses the threshold"
+        },
+        {
+          "name": "computation_note",
+          "type": "string",
+          "description": "required traceability text, e.g. '62 valid first-draw results sorted ascending; rank = round(0.9 × 62) = 56th value'"
+        },
+        {
+          "name": "input_result_ids",
+          "type": "list[string]",
+          "description": "every LabResult id used in the computation"
+        },
+        {
+          "name": "monitoring_status",
+          "type": "string",
+          "description": "complete | shortfall; shortfall feeds the MON violation path"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "preliminary | final"
+        },
+        {
+          "name": "state_report_due_date",
+          "type": "string",
+          "description": "derived due date of the associated state report (e.g. LCR within 10 days of period end)"
+        },
+        {
+          "name": "computed_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Exceedance",
+      "role": "A threshold crossing plus the dated obligations it triggers; the bridge between an analytical finding and the notices, assessments and violations it forces.",
+      "visibility": "direct",
+      "lifecycle": "Created only by compute_compliance_determination or immediately by an acute E. coli result; obligations are completed by issue_public_notice/certify_public_notice, complete_coliform_assessment, resolve_sanitary_defect and submit_compliance_report; record_violation attaches a violation_id; resolve_violation moves it returned_to_compliance then closed. Never deleted.",
+      "fields": [
+        {
+          "name": "exceedance_id",
+          "type": "string",
+          "description": "PK, EXC-<year>-####"
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "rule the exceedance belongs to"
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "contaminant that crossed the threshold"
+        },
+        {
+          "name": "exceedance_type",
+          "type": "string",
+          "description": "action_level | mcl | mrdl | treatment_technique | monitoring | reporting"
+        },
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "FK to the ComplianceDetermination that produced it"
+        },
+        {
+          "name": "period_begin_date",
+          "type": "string",
+          "description": "compliance period begin"
+        },
+        {
+          "name": "period_end_date",
+          "type": "string",
+          "description": "compliance period end"
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "FK to SamplingSite for site-specific crossings, null for system-wide"
+        },
+        {
+          "name": "detected_date",
+          "type": "string",
+          "description": "period end or sample date that fixed the detection"
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "measured or computed value"
+        },
+        {
+          "name": "threshold_value",
+          "type": "number",
+          "description": "crossed threshold"
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "mg/L | % | MPN/100mL"
+        },
+        {
+          "name": "health_based",
+          "type": "boolean",
+          "description": "derived from ReferenceData.contaminants"
+        },
+        {
+          "name": "acute",
+          "type": "boolean",
+          "description": "derived; acute findings drive Tier 1 notice and 24-hour state notification"
+        },
+        {
+          "name": "pn_tier",
+          "type": "string",
+          "description": "1 | 2 | 3 derived from ReferenceData.public_notice_tiers"
+        },
+        {
+          "name": "obligations",
+          "type": "list[dict]",
+          "description": "{obligation_id, obligation_type, description, due_date, statutory_basis, status: open|completed|overdue, completed_date}"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | obligations_in_progress | returned_to_compliance | closed"
+        },
+        {
+          "name": "violation_id",
+          "type": "string",
+          "description": "FK to the Violation recorded against it, null until record_violation links one"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        }
+      ]
+    },
+    {
+      "name": "ColiformAssessment",
+      "role": "RTCR Level 1 / Level 2 assessment that discharges the 30-day assessment obligation after a coliform or E. coli MCL violation, and the sanitary defects it identifies.",
+      "visibility": "direct",
+      "lifecycle": "Created by complete_coliform_assessment against a trigger exceedance (assessment_type validated against the 12-month trigger history); its sanitary defects are closed individually by resolve_sanitary_defect; read back in check_compliance assessment_status.",
+      "fields": [
+        {
+          "name": "assessment_id",
+          "type": "string",
+          "description": "PK, ASM-<year>-####"
+        },
+        {
+          "name": "assessment_type",
+          "type": "string",
+          "description": "level_1 | level_2"
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "RTCR"
+        },
+        {
+          "name": "trigger_exceedance_id",
+          "type": "string",
+          "description": "FK to the exceedance that triggered the assessment"
+        },
+        {
+          "name": "trigger_reason",
+          "type": "string",
+          "description": "total_coliform_mcl | e_coli_mcl | failure_to_take_repeats"
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "trigger detected_date + 30 days"
+        },
+        {
+          "name": "conducted_date",
+          "type": "string",
+          "description": "date the assessment was conducted; must be on or before due_date"
+        },
+        {
+          "name": "conducted_by",
+          "type": "string",
+          "description": "Level 1: system personnel; Level 2: state or state-approved third party"
+        },
+        {
+          "name": "conductor_qualification",
+          "type": "string",
+          "description": "qualification evidence for the conductor"
+        },
+        {
+          "name": "findings_summary",
+          "type": "string",
+          "description": "required narrative of findings"
+        },
+        {
+          "name": "sanitary_defects",
+          "type": "list[dict]",
+          "description": "{defect_id, description, location, defect_type: cross_connection|storage_tank_intrusion|treatment_deficiency|pressure_loss|main_break|monitoring_deficiency|sampling_site_problem|other, significant, corrective_action_plan, due_date, completed_date, status, verification_note}"
+        },
+        {
+          "name": "submitted_to_state_date",
+          "type": "string",
+          "description": "date the assessment was submitted; must be on or before due_date"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "due | completed | submitted | closed"
+        }
+      ]
+    },
+    {
+      "name": "Violation",
+      "role": "SDWIS-shaped violation register driving the public-notice clocks, the compliance gate and the Consumer Confidence Report violation summary.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_violation (self-identified or state-issued) or automatically by compute_compliance_determination (MON shortfall), record_lab_result (acute E. coli MCL), issue_public_notice/certify_public_notice (PN), resolve_sanitary_defect (uncorrected significant deficiency), deliver_consumer_confidence_report (late CCR) and submit_compliance_report (late report); advanced to pn_pending/corrective_action_pending as its obligations complete; resolve_violation sets returned_to_compliance and then closed.",
+      "fields": [
+        {
+          "name": "violation_id",
+          "type": "string",
+          "description": "PK, VIO-<year>-####"
+        },
+        {
+          "name": "sdwis_violation_id",
+          "type": "string",
+          "description": "state-assigned SDWIS id, nullable"
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "rule violated"
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "contaminant, nullable for TT/PN violations"
+        },
+        {
+          "name": "violation_type_code",
+          "type": "string",
+          "description": "MCL | MRDL | TT | MON | RPT | PN | OTH | CCR (SDWIS VIOLATION_TYPE_CODE)"
+        },
+        {
+          "name": "violation_category",
+          "type": "string",
+          "description": "health_based | monitoring_reporting | other"
+        },
+        {
+          "name": "health_based",
+          "type": "boolean",
+          "description": "derived from the type and contaminant unless overridden"
+        },
+        {
+          "name": "acute",
+          "type": "boolean",
+          "description": "derived; acute violations require 24-hour notice"
+        },
+        {
+          "name": "pn_tier",
+          "type": "string",
+          "description": "1 | 2 | 3 derived from ReferenceData.public_notice_tiers"
+        },
+        {
+          "name": "compliance_period_begin_date",
+          "type": "string",
+          "description": "SDWIS COMPLIANCE_PERIOD_BEGIN_DATE"
+        },
+        {
+          "name": "compliance_period_end_date",
+          "type": "string",
+          "description": "SDWIS COMPLIANCE_PERIOD_END_DATE"
+        },
+        {
+          "name": "violation_begin_date",
+          "type": "string",
+          "description": "date the violation began"
+        },
+        {
+          "name": "detected_date",
+          "type": "string",
+          "description": "date the violation was detected"
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "self_identified | state_issued"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "required narrative"
+        },
+        {
+          "name": "exceedance_id",
+          "type": "string",
+          "description": "FK to the exceedance it arose from, nullable for state-issued findings"
+        },
+        {
+          "name": "pn_required",
+          "type": "boolean",
+          "description": "derived from the tier table"
+        },
+        {
+          "name": "pn_due_date",
+          "type": "string",
+          "description": "derived: Tier 1 +24 h, Tier 2 +30 days, Tier 3 +12 months from detection"
+        },
+        {
+          "name": "pn_completed_date",
+          "type": "string",
+          "description": "date the last required notice was issued"
+        },
+        {
+          "name": "pn_notice_ids",
+          "type": "list[string]",
+          "description": "derived list of PublicNotice ids issued against the violation"
+        },
+        {
+          "name": "return_to_compliance_date",
+          "type": "string",
+          "description": "set by resolve_violation"
+        },
+        {
+          "name": "resolution_note",
+          "type": "string",
+          "description": "set by resolve_violation"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | pn_pending | corrective_action_pending | returned_to_compliance | closed"
+        }
+      ]
+    },
+    {
+      "name": "PublicNotice",
+      "role": "Notice ledger for Tier 1/2/3 notices and lead public education, with the certification and repeat clocks required by the Public Notification Rule.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_public_notice against a violation or exceedance (repeat notices for the same violation increment repeat_count); certification recorded by certify_public_notice within 10 days; closed when the linked violation is closed; late issuance sets pn_late and raises a PN violation.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "PK, PN-<year>-####"
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "tier_1 | tier_2 | tier_3 | lead_public_education"
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "1 | 2 | 3, null for lead public education"
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "rule the notice answers"
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "contaminant the notice is about"
+        },
+        {
+          "name": "violation_id",
+          "type": "string",
+          "description": "FK to Violation; at least one of violation_id/exceedance_id is required"
+        },
+        {
+          "name": "exceedance_id",
+          "type": "string",
+          "description": "FK to Exceedance; at least one of violation_id/exceedance_id is required"
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "date the notice was issued"
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "person who issued the notice"
+        },
+        {
+          "name": "delivery_methods",
+          "type": "list[string]",
+          "description": "non-empty subset of ReferenceData.delivery_methods"
+        },
+        {
+          "name": "languages",
+          "type": "list[string]",
+          "description": "languages the notice was issued in; defaults to [\"en\"], required-language rule §141.205"
+        },
+        {
+          "name": "content",
+          "type": "dict",
+          "description": "{headline, situation, health_effects, actions_taken, what_customers_should_do, for_more_information, required_language_included} — all required"
+        },
+        {
+          "name": "state_notified_date",
+          "type": "string",
+          "description": "date the primacy agency was notified (within 24 h for Tier 1)"
+        },
+        {
+          "name": "certification_due_date",
+          "type": "string",
+          "description": "issued_date + 10 days (§141.31(d))"
+        },
+        {
+          "name": "certification_submitted_date",
+          "type": "string",
+          "description": "set by certify_public_notice"
+        },
+        {
+          "name": "certification_method",
+          "type": "string",
+          "description": "state_e_reporting_portal | email | mail"
+        },
+        {
+          "name": "repeat_due_date",
+          "type": "string",
+          "description": "next three-month repeat while the violation persists"
+        },
+        {
+          "name": "repeat_count",
+          "type": "integer",
+          "description": "number of repeat notices issued"
+        },
+        {
+          "name": "last_repeat_date",
+          "type": "string",
+          "description": "date of the most recent repeat"
+        },
+        {
+          "name": "pn_late",
+          "type": "boolean",
+          "description": "derived: true when issued after the statutory window"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued | certified | closed | late"
+        }
+      ]
+    },
+    {
+      "name": "ServiceLine",
+      "role": "Lead service line inventory and customer-notification ledger (LCRR), supplying the Tier 1 sample sites and the annual inventory/notification obligations.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_service_lines; reclassified by record_service_line_material on evidence (which creates the 30-day identification-notice obligation when a line becomes lead); its notification ledger is written by notify_service_line_customer; totals feed the DeskProfile inventory summary and the check_compliance inventory completeness check.",
+      "fields": [
+        {
+          "name": "service_line_id",
+          "type": "string",
+          "description": "PK, SL-######"
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "read-only shared billing key"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "read-only shared field-services key"
+        },
+        {
+          "name": "address_line1",
+          "type": "string",
+          "description": "premise address"
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "city"
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "postal code"
+        },
+        {
+          "name": "occupancy_type",
+          "type": "string",
+          "description": "residential | commercial | school | childcare_facility | other"
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "premise owner/occupant of record"
+        },
+        {
+          "name": "utility_side_material_code",
+          "type": "string",
+          "description": "LEAD | GALV | COPPER | PLASTIC | OTHER | UNK"
+        },
+        {
+          "name": "customer_side_material_code",
+          "type": "string",
+          "description": "LEAD | GALV | COPPER | PLASTIC | OTHER | UNK"
+        },
+        {
+          "name": "lsl_status",
+          "type": "string",
+          "description": "lead | galvanized_requiring_replacement | non_lead | lead_status_unknown"
+        },
+        {
+          "name": "evidence_source",
+          "type": "string",
+          "description": "records_review | visual_inspection | excavated | tap_sample_results | statistical_prediction | customer_report; required to leave lead_status_unknown"
+        },
+        {
+          "name": "evidence_date",
+          "type": "string",
+          "description": "date the evidence was obtained"
+        },
+        {
+          "name": "verified_by",
+          "type": "string",
+          "description": "person who verified the classification"
+        },
+        {
+          "name": "replacement_required",
+          "type": "boolean",
+          "description": "true for lead/GRR lines under the replacement programme"
+        },
+        {
+          "name": "replacement_scheduled_date",
+          "type": "string",
+          "description": "planned replacement date, drives the replacement-planned notice"
+        },
+        {
+          "name": "replacement_completed_date",
+          "type": "string",
+          "description": "date replacement was completed; moves the line to lead_replaced"
+        },
+        {
+          "name": "replacement_method",
+          "type": "string",
+          "description": "full | partial"
+        },
+        {
+          "name": "notification",
+          "type": "dict",
+          "description": "{identification_notice_date, last_annual_notice_date, disturbance_notice_dates[], replacement_notice_date} LCRR notification ledger"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | lead_replaced"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 local timestamp"
+        }
+      ]
+    },
+    {
+      "name": "ConsumerConfidenceReport",
+      "role": "Annual CCR built from the year's final results, with the July 1 delivery and October 1 certification clocks.",
+      "visibility": "direct",
+      "lifecycle": "Generated by generate_consumer_confidence_report from a closed calendar year of final results; delivered by deliver_consumer_confidence_report (which also records certification); its status is surfaced in DeskProfile.ccr_status and check_compliance; late delivery or certification raises a Tier 3 violation.",
+      "fields": [
+        {
+          "name": "ccr_id",
+          "type": "string",
+          "description": "PK, CCR-<report_year>"
+        },
+        {
+          "name": "pws_id",
+          "type": "string",
+          "description": "the system the report covers"
+        },
+        {
+          "name": "report_year",
+          "type": "integer",
+          "description": "calendar year the report covers"
+        },
+        {
+          "name": "delivery_due_date",
+          "type": "string",
+          "description": "July 1 of report_year + 1 (§141.152)"
+        },
+        {
+          "name": "certification_due_date",
+          "type": "string",
+          "description": "October 1 of report_year + 1 (§141.155)"
+        },
+        {
+          "name": "detected_contaminants",
+          "type": "list[dict]",
+          "description": "{contaminant_code, contaminant_name, rule_code, range_low, range_high, unit, mcl, mclg, mrdl, al, typical_source, violation_flag, health_effects} built from the year's final lab results"
+        },
+        {
+          "name": "violations_summary",
+          "type": "list[dict]",
+          "description": "the year's violations"
+        },
+        {
+          "name": "special_statements",
+          "type": "dict",
+          "description": "{lead_statement, arsenic_statement, nitrate_statement, fluoride_statement} mandatory language §141.154"
+        },
+        {
+          "name": "delivery_methods",
+          "type": "list[string]",
+          "description": "how the report was delivered"
+        },
+        {
+          "name": "delivered_date",
+          "type": "string",
+          "description": "date delivered to customers"
+        },
+        {
+          "name": "posted_online_date",
+          "type": "string",
+          "description": "date posted online"
+        },
+        {
+          "name": "certification_submitted_date",
+          "type": "string",
+          "description": "date certified to the state and EPA"
+        },
+        {
+          "name": "certified_to",
+          "type": "list[string]",
+          "description": "recipients of the certification"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "not_started | generated | delivered | certified"
+        }
+      ]
+    },
+    {
+      "name": "StateReport",
+      "role": "Periodic report filed with the primacy agency (coliform monthly summary, DBP quarterly results, LCR period report, SWTR monthly operational report, annual inventory update) and the on-time/late record that raises RPT violations.",
+      "visibility": "direct",
+      "lifecycle": "A required report exists as a derived 'due' obligation surfaced by check_compliance; submit_compliance_report creates the stored row and marks it submitted_on_time or submitted_late; late submission raises an RPT violation with a Tier 3 notice obligation.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "PK, RPT-<year>-####"
+        },
+        {
+          "name": "report_type",
+          "type": "string",
+          "description": "coliform_monthly_summary | dbp_quarterly_results | lcr_monitoring_period_report | swtr_monthly_operational_report | service_line_inventory_update"
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "rule the report belongs to"
+        },
+        {
+          "name": "period_begin_date",
+          "type": "string",
+          "description": "reporting period begin"
+        },
+        {
+          "name": "period_end_date",
+          "type": "string",
+          "description": "reporting period end"
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "from ReferenceData.state_reporting_requirements (10 days after period/month end, or Oct 16 for the inventory update)"
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "date the report was filed"
+        },
+        {
+          "name": "submission_method",
+          "type": "string",
+          "description": "state_e_reporting_portal | email | mail"
+        },
+        {
+          "name": "acknowledgement_reference",
+          "type": "string",
+          "description": "portal/agency acknowledgement reference"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "due | submitted_on_time | submitted_late"
+        }
+      ]
+    },
+    {
+      "name": "ReferenceData",
+      "role": "The coded tables the rule engine reads: contaminant thresholds and tiers, population-band monitoring requirements, obligation windows, violation types, certified laboratories, operators, analytical methods, invalidation reasons, delivery methods, sample types and state-reporting requirements.",
+      "visibility": "direct",
+      "lifecycle": "Read-only, shipped with the environment; read by get_reference_data and consulted internally by validation and derivation in the write tools.",
+      "fields": [
+        {
+          "name": "contaminants",
+          "type": "list[dict]",
+          "description": "20 rows: contaminant_code, name, rule_code, mcl/mrdl/action_level, mclg, acute, health_based, pn_tier (TC, EC, PB, CU, TTHM, HAA5, CL2F, NO3, NO2, AS, F, TURB, RA226_228, GA, U, ATZ, TCE, PCE, 2,4-D, GLY)"
+        },
+        {
+          "name": "monitoring_requirements",
+          "type": "list[dict]",
+          "description": "population-band rows: rule_code, contaminant codes, population band, frequency, required count/site count (e.g. RTCR 130,001–220,000 → 170 routine coliform samples/month; LCR >100,000 → 100 sites/6 months; DBPR 100,001–500,000 → 4 sites quarterly)"
+        },
+        {
+          "name": "obligation_rules",
+          "type": "list[dict]",
+          "description": "18 rows: trigger, obligation_type, window, statutory_basis (repeats 24 h, assessments 30 days, defect correction 90 days, lead public education 60 days, WQP plan 6 months, LCR/DBPR/coliform/SWTR reports 10 days, 24-hour state notification, PN tiers 24 h/30 days/1 year, PN repeat 3 months, PN certification 10 days, CCR July 1 / Oct 1, LCRR 30-day/24-hour/annual notifications, 3-year sanitary survey)"
+        },
+        {
+          "name": "public_notice_tiers",
+          "type": "list[dict]",
+          "description": "15 rows mapping contaminant/violation to tier and window (E. coli MCL → 1/24 h; total coliform MCL, TTHM/HAA5 LRAA, MRDL, lead/copper TT, failed assessment, uncorrected significant deficiency, SWTR residual TT, turbidity TT → 2/30 days; MON, RPT, incomplete CCR, failure to provide PN → 3/1 year)"
+        },
+        {
+          "name": "violation_types",
+          "type": "list[dict]",
+          "description": "MCL, MRDL, TT, MON, RPT, PN, OTH, CCR with their SDWIS category"
+        },
+        {
+          "name": "laboratories",
+          "type": "list[dict]",
+          "description": "lab_id, name, certification_number, certification_expires_on, accredited_analytes, turnaround_days (LAB-PA-014, LAB-PA-027, LAB-PA-031, LAB-PA-042)"
+        },
+        {
+          "name": "operators",
+          "type": "list[dict]",
+          "description": "operator_id, name, class, certification_number, expires_on (OP-101…OP-106, including near-term expiries)"
+        },
+        {
+          "name": "analytical_methods",
+          "type": "list[dict]",
+          "description": "12 rows: method_code, technique, analytes, unit"
+        },
+        {
+          "name": "invalidation_reasons",
+          "type": "list[dict]",
+          "description": "container_broken, holding_time_exceeded, lab_qc_failure, temperature_exceeded, protocol_deviation, sampling_error, sample_not_analyzed, duplicate_not_required"
+        },
+        {
+          "name": "delivery_methods",
+          "type": "list[dict]",
+          "description": "10 accepted notice/CCR delivery methods"
+        },
+        {
+          "name": "sample_types",
+          "type": "list[dict]",
+          "description": "9 sample types and whether they count for compliance"
+        },
+        {
+          "name": "state_reporting_requirements",
+          "type": "list[dict]",
+          "description": "5 rows: report_type, rule_code, frequency, due offset"
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated-obligation inventory across monitoring, sampling, laboratory, reporting, public notice, assessment, corrective action, certification, CCR, service-line notification and sanitary-survey categories.",
+      "visibility": "direct",
+      "lifecycle": "Never stored; recomputed by list_deadlines and check_compliance from exceedance obligations, repeat windows, assessment/defect due dates, violation PN clocks, report due dates and the fixed CCR/survey/inventory calendar.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "derived stable id, e.g. DL-RTCR-REPEAT-047102"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "monitoring | sampling | laboratory | reporting | public_notice | assessment | corrective_action | certification | ccr | service_line_notification | sanitary_survey"
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "rule the deadline belongs to"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "human label"
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "statutory or derived due date"
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "computed from the environment clock; negative when overdue"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | due_soon | overdue | completed"
+        },
+        {
+          "name": "related_entity_type",
+          "type": "string",
+          "description": "the record type the deadline hangs off"
+        },
+        {
+          "name": "related_entity_id",
+          "type": "string",
+          "description": "id of that record"
+        },
+        {
+          "name": "statutory_basis",
+          "type": "string",
+          "description": "CFR citation"
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "high | medium | low"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Discover the clock, the PWS identity and population, and the derived period/CCR/survey/inventory state that every other tool's windows and thresholds are interpreted against.",
+      "behavior": "Takes no input. Returns the single DeskProfile record. `today` and all derived sub-objects (current_periods with required/valid counts and days_remaining, ccr_status, sanitary_survey, service_line_inventory totals) are computed from the environment clock at call time and are never stored. Cannot fail.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "DWCD-01",
+            "utility_name": "Riverton Water Department",
+            "pws_id": "PA1460055",
+            "pws_name": "Riverton Water Dept — Cedar Creek Surface Water Treatment Plant",
+            "system_type_code": "CWS",
+            "primary_source_type": "SW",
+            "source_water": "Cedar Creek / Riverton Reservoir",
+            "population_served": 151800,
+            "service_connections": 60000,
+            "today": "2026-05-20",
+            "timezone": "America/New_York",
+            "primacy_agency": {
+              "agency_code": "PA",
+              "name": "Pennsylvania Department of Environmental Protection",
+              "program": "Safe Drinking Water Program",
+              "epa_region": "EPA Region 3",
+              "e_reporting_portal": "PA DEP Drinking Water Electronic Reporting (DWER)"
+            },
+            "operator_in_charge": {
+              "name": "D. Whitfield",
+              "certification_number": "PA-DEP-DS-44812",
+              "class": "Class A — Surface Water Treatment",
+              "expires_on": "2027-03-31"
+            },
+            "current_periods": [
+              {
+                "rule_code": "RTCR",
+                "period_begin_date": "2026-05-01",
+                "period_end_date": "2026-05-31",
+                "required_sample_count": 170,
+                "valid_sample_count": 112,
+                "days_remaining": 11
+              },
+              {
+                "rule_code": "LCR",
+                "period_begin_date": "2026-01-01",
+                "period_end_date": "2026-06-30",
+                "required_sample_count": 100,
+                "valid_sample_count": 62
+              },
+              {
+                "rule_code": "DBPR",
+                "period_begin_date": "2026-04-01",
+                "period_end_date": "2026-06-30",
+                "required_site_count": 4,
+                "valid_sample_count": 3
+              }
+            ],
+            "ccr_status": {
+              "ccr_id": "CCR-2025",
+              "report_year": 2025,
+              "delivery_due_date": "2026-07-01",
+              "certification_due_date": "2026-10-01",
+              "status": "generated",
+              "delivered_date": null
+            },
+            "sanitary_survey": {
+              "last_survey_date": "2024-09-18",
+              "next_survey_due_date": "2027-09-18",
+              "outstanding_significant_deficiencies": 0
+            },
+            "service_line_inventory": {
+              "as_of_date": "2026-04-16",
+              "total_service_lines": 60000,
+              "lead": 1184,
+              "galvanized_requiring_replacement": 642,
+              "non_lead": 54931,
+              "lead_status_unknown": 3243,
+              "annual_inventory_update_due": "2026-10-16",
+              "annual_notice_cycle_last_completed": "2025-09-25"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover every coded value the desk validates against — contaminant thresholds and tiers, monitoring requirements, obligation windows, violation types, certified laboratories, operators, analytical methods, invalidation reasons, delivery methods, sample types and state-reporting requirements — before calling a write tool.",
+      "behavior": "With `table` omitted, returns all reference tables; with `table` supplied, returns only that table. Unknown table names are refused with UNKNOWN_REFERENCE_TABLE and no state change. Read-only.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "one of contaminants, monitoring_requirements, obligation_rules, public_notice_tiers, violation_types, laboratories, operators, analytical_methods, invalidation_reasons, delivery_methods, sample_types, state_reporting_requirements",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "laboratories",
+            "rows": [
+              {
+                "lab_id": "LAB-PA-014",
+                "name": "Keystone Environmental Laboratories",
+                "certification_number": "68-0142",
+                "certification_expires_on": "2027-04-30",
+                "accredited_analytes": [
+                  "TC",
+                  "EC",
+                  "PB",
+                  "CU",
+                  "TTHM",
+                  "HAA5",
+                  "NO3"
+                ],
+                "turnaround_days": 5
+              },
+              {
+                "lab_id": "LAB-PA-042",
+                "name": "Susquehanna Microbiology",
+                "certification_number": "68-0425",
+                "certification_expires_on": "2026-08-31",
+                "accredited_analytes": [
+                  "TC",
+                  "EC"
+                ],
+                "turnaround_days": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_REFERENCE_TABLE",
+              "message": "No reference table named 'labs' exists.",
+              "details": [
+                {
+                  "field": "table",
+                  "value": "labs",
+                  "constraint": "one of the 12 published reference tables"
+                }
+              ],
+              "remedy": "Call get_reference_data without table to list the available tables.",
+              "request_id": "req_5c91aa02fe"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_monitoring_status",
+      "goal": "The per-rule period worklist: how many samples are required, valid, scheduled and in transit, what is positive, what repeat windows are open and what deadlines are next, with the sample list for drill-down.",
+      "behavior": "Resolves the period from the supplied dates or from the rule's current open period at `as_of_date`. Returns required/valid/scheduled/in-transit/invalidated counts, days remaining, sites used, positives and percent positive, the current MCL projection, open repeat windows with hours remaining, the latest determination for the period, the next deadlines, and — unless include_samples is false — the period's samples with their results summary. Unknown rule codes are refused with RULE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "RTCR | LCR | DBPR | SWTR | NITRATE; omit for all rules",
+          "default": null
+        },
+        {
+          "name": "period_begin_date",
+          "type": "string",
+          "description": "compliance period begin; omit to use the current period",
+          "default": null
+        },
+        {
+          "name": "period_end_date",
+          "type": "string",
+          "description": "compliance period end; omit to use the current period",
+          "default": null
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "date the status is computed for; defaults to the desk clock date",
+          "default": null
+        },
+        {
+          "name": "include_samples",
+          "type": "boolean",
+          "description": "include the sample list in the response",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rule_code": "RTCR",
+            "contaminant_group": "total_coliform_e_coli",
+            "period_begin_date": "2026-05-01",
+            "period_end_date": "2026-05-31",
+            "as_of_date": "2026-05-20",
+            "days_remaining": 11,
+            "required_sample_count": 170,
+            "valid_sample_count": 112,
+            "scheduled_not_collected": 21,
+            "in_transit_or_at_lab": 9,
+            "invalidated_count": 2,
+            "monitoring_status": "in_progress",
+            "sites_used_this_period": 112,
+            "positive_samples": 1,
+            "percent_positive_to_date": 0.89,
+            "mcl_projection": {
+              "method": "coliform_monthly_percent_positive",
+              "positives": 1,
+              "samples_counted": 112,
+              "threshold_percent": 5.0,
+              "projected_violation": false,
+              "note": "40 CFR 141.859: with ≥40 routine samples per month, the MCL is violated when routine+repeat positives exceed 5%."
+            },
+            "open_repeat_windows": [
+              {
+                "sample_id": "SC-2026-047102",
+                "trigger_result_id": "LR-2026-118390",
+                "due_by": "2026-05-20T14:30:00-04:00",
+                "hours_remaining": 6,
+                "repeats_created": 3,
+                "status": "open"
+              }
+            ],
+            "current_determination": null,
+            "next_deadlines": [
+              {
+                "title": "RTCR monthly monitoring period ends",
+                "due_date": "2026-05-31",
+                "statutory_basis": "40 CFR 141.854"
+              },
+              {
+                "title": "Coliform monthly summary report due to PA DEP",
+                "due_date": "2026-06-10",
+                "statutory_basis": "40 CFR 141.860"
+              }
+            ],
+            "samples": [
+              {
+                "sample_id": "SC-2026-047118",
+                "site_id": "SS-0042",
+                "site_code": "RT-0042",
+                "site_name": "Maple Ave & 3rd St hydrant",
+                "sample_type": "routine",
+                "purpose": "routine_monitoring",
+                "collection_date": "2026-05-20",
+                "status": "received_by_lab",
+                "results_summary": "pending",
+                "positives": 0
+              },
+              {
+                "sample_id": "SC-2026-047102",
+                "site_id": "SS-0131",
+                "site_code": "RT-0131",
+                "site_name": "Chestnut St standpipe",
+                "sample_type": "routine",
+                "purpose": "routine_monitoring",
+                "collection_date": "2026-05-19",
+                "status": "resulted",
+                "results_summary": "TC Present (23 MPN/100mL), EC Absent",
+                "positives": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RULE_NOT_FOUND",
+              "message": "Rule code 'TCR' is not monitored by this desk.",
+              "details": [
+                {
+                  "field": "rule_code",
+                  "value": "TCR",
+                  "constraint": "RTCR | LCR | DBPR | SWTR | NITRATE"
+                }
+              ],
+              "remedy": "Call get_reference_data with table=monitoring_requirements to see the supported rules.",
+              "request_id": "req_1144de90ab"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sampling_sites",
+      "goal": "Find the site ids and codes needed to plan samples, set tiers or schedule repeats, filtered by rule, type, purpose or status.",
+      "behavior": "Returns a paginated roster of SamplingSite records with derived last_sampled_date and samples_collected_ytd. Filtering by rule_code matches sites whose monitoring_purposes serve that rule. No state change.",
+      "parameters": [
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "restrict to sites serving this rule",
+          "default": null
+        },
+        {
+          "name": "site_type",
+          "type": "string",
+          "description": "restrict to a site type",
+          "default": null
+        },
+        {
+          "name": "monitoring_purpose",
+          "type": "string",
+          "description": "restrict to sites serving this analysis",
+          "default": null
+        },
+        {
+          "name": "lcr_tier",
+          "type": "string",
+          "description": "restrict to an LCR tier",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "restrict to pending_state_approval | active | inactive",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "page size",
+          "default": 50
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "site_id": "SS-0042",
+                "site_code": "RT-0042",
+                "site_name": "Maple Ave & 3rd St hydrant",
+                "site_type": "distribution",
+                "monitoring_purposes": [
+                  "total_coliform",
+                  "e_coli",
+                  "chlorine_residual"
+                ],
+                "coliform_rotation_group": "A",
+                "lcr_tier": null,
+                "service_line_id": null,
+                "service_address_id": null,
+                "meter_id": null,
+                "status": "active",
+                "state_approval_date": "2021-07-14",
+                "last_sampled_date": "2026-05-20",
+                "samples_collected_ytd": 5
+              },
+              {
+                "site_id": "SS-0131",
+                "site_code": "LCR-0131",
+                "site_name": "1247 Birch Ln kitchen tap",
+                "site_type": "residential_tap",
+                "monitoring_purposes": [
+                  "lead",
+                  "copper"
+                ],
+                "coliform_rotation_group": null,
+                "lcr_tier": "1",
+                "service_line_id": "SL-000123",
+                "service_address_id": "SA-4471",
+                "meter_id": "MTR-887123",
+                "status": "active",
+                "state_approval_date": "2021-07-14",
+                "last_sampled_date": "2026-03-04",
+                "samples_collected_ytd": 1
+              }
+            ],
+            "page": {
+              "limit": 50,
+              "offset": 0,
+              "total": 214,
+              "has_more": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_sampling_site",
+      "goal": "Add a sampling point (new subdivision, school, re-read point, LCR tap) to the state-approved roster so samples and repeats can be planned against it.",
+      "behavior": "Validates the unique site_code, coordinate ranges and — when service_line_id is supplied — that the service line exists. Creates the site as pending_state_approval unless state_approval_reference is supplied, in which case it is created active with state_approval_date set to the desk clock date. Pending sites cannot host compliance samples. Returns the created record.",
+      "parameters": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "state-assigned unique code",
+          "default": null
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "human label",
+          "default": null
+        },
+        {
+          "name": "site_type",
+          "type": "string",
+          "description": "SDWIS sample-point classification",
+          "default": null
+        },
+        {
+          "name": "monitoring_purposes",
+          "type": "list[string]",
+          "description": "non-empty analyses the site will serve",
+          "default": null
+        },
+        {
+          "name": "address_line1",
+          "type": "string",
+          "description": "street address",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "city",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "two-letter state",
+          "default": null
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "postal code",
+          "default": null
+        },
+        {
+          "name": "latitude",
+          "type": "number",
+          "description": "-90..90",
+          "default": null
+        },
+        {
+          "name": "longitude",
+          "type": "number",
+          "description": "-180..180",
+          "default": null
+        },
+        {
+          "name": "premise_contact_name",
+          "type": "string",
+          "description": "contact for arranging first-draw taps",
+          "default": null
+        },
+        {
+          "name": "premise_contact_phone",
+          "type": "string",
+          "description": "contact phone",
+          "default": null
+        },
+        {
+          "name": "service_line_id",
+          "type": "string",
+          "description": "FK to ServiceLine, required for LCR sites",
+          "default": null
+        },
+        {
+          "name": "state_approval_reference",
+          "type": "string",
+          "description": "state approval document reference; supplying it activates the site immediately",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "SS-0215",
+            "site_code": "RT-0215",
+            "site_name": "New Cedar Ridge subdivision tap",
+            "site_type": "distribution",
+            "monitoring_purposes": [
+              "total_coliform",
+              "e_coli",
+              "chlorine_residual"
+            ],
+            "coliform_rotation_group": null,
+            "lcr_tier": null,
+            "service_line_id": null,
+            "service_address_id": null,
+            "meter_id": null,
+            "address_line1": "18 Cedar Ridge Rd",
+            "city": "Riverton",
+            "state": "PA",
+            "postal_code": "17801",
+            "latitude": 40.8662,
+            "longitude": -76.7955,
+            "premise_contact_name": null,
+            "premise_contact_phone": null,
+            "status": "pending_state_approval",
+            "state_approval_date": null,
+            "last_sampled_date": null,
+            "samples_collected_ytd": 0,
+            "created_at": "2026-05-20T09:12:00-04:00",
+            "updated_at": "2026-05-20T09:12:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SITE_CODE_DUPLICATE",
+              "message": "Site code RT-0042 is already assigned to SS-0042.",
+              "details": [
+                {
+                  "field": "site_code",
+                  "value": "RT-0042",
+                  "constraint": "unique"
+                }
+              ],
+              "remedy": "Choose a new state-assigned site code.",
+              "request_id": "req_77c0e5a1b2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_sampling_site",
+      "goal": "Amend the roster — change tier, purposes, rotation group, cadence, name or active/inactive status — as the state-approved monitoring plan changes.",
+      "behavior": "Applies only the supplied fields. Setting lcr_tier to 1 requires a linked service line classified lead or galvanized_requiring_replacement. Setting status to active requires a state approval reference and stamps state_approval_date with the desk clock date; deactivated sites keep their history but can no longer receive new samples. Returns the updated record.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "the site to amend",
+          "default": null
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "new label",
+          "default": null
+        },
+        {
+          "name": "monitoring_purposes",
+          "type": "list[string]",
+          "description": "replacement list of analyses",
+          "default": null
+        },
+        {
+          "name": "coliform_rotation_group",
+          "type": "string",
+          "description": "A-D, or null to clear",
+          "default": null
+        },
+        {
+          "name": "lcr_tier",
+          "type": "string",
+          "description": "1 | 2 | 3, or null to clear",
+          "default": null
+        },
+        {
+          "name": "routine_frequency",
+          "type": "string",
+          "description": "monthly | quarterly | as_scheduled",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending_state_approval | active | inactive",
+          "default": null
+        },
+        {
+          "name": "state_approval_reference",
+          "type": "string",
+          "description": "state approval document, required to activate",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "internal note recorded with the amendment",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "SS-0215",
+            "site_code": "RT-0215",
+            "site_name": "New Cedar Ridge subdivision tap",
+            "site_type": "distribution",
+            "monitoring_purposes": [
+              "total_coliform",
+              "e_coli",
+              "chlorine_residual"
+            ],
+            "coliform_rotation_group": "B",
+            "lcr_tier": null,
+            "routine_frequency": "monthly",
+            "service_line_id": null,
+            "status": "active",
+            "state_approval_date": "2026-05-20",
+            "last_sampled_date": null,
+            "samples_collected_ytd": 0,
+            "updated_at": "2026-05-20T10:40:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TIER1_REQUIRES_LEAD_SERVICE_LINE",
+              "message": "Site SS-0215 cannot be Tier 1: its service line SL-000900 is classified non_lead.",
+              "details": [
+                {
+                  "field": "lcr_tier",
+                  "value": "1",
+                  "constraint": "requires service line lsl_status in (lead, galvanized_requiring_replacement)"
+                }
+              ],
+              "remedy": "Reclassify the service line with record_service_line_material or select a different tier.",
+              "request_id": "req_03ab77c1de"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_sample_collection",
+      "goal": "Plan a routine or pre-planned sample at an approved site so it appears in the period's worklist and can later be collected.",
+      "behavior": "Validates that the site exists and is active, that the rule is applicable to the site's monitoring purposes, that the assigned collector is a certified operator on the roster whose certification has not expired, and that the target period is open. Enforces at most one routine coliform sample per site per calendar month without a state waiver. Creates the sample in planned status and returns it together with its position in the period ('sample 113 of 170 for 2026-05').",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "the site to sample",
+          "default": null
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "rule the sample serves",
+          "default": null
+        },
+        {
+          "name": "analysis_suite",
+          "type": "list[string]",
+          "description": "contaminant codes to request",
+          "default": null
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "routine | repeat | confirmation | follow_up | split | duplicate | source_water | quality_control | special",
+          "default": "routine"
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "routine_monitoring | repeat_after_positive | confirmation | al_followup | wqp_monitoring | assessment_followup | ccr_data",
+          "default": "routine_monitoring"
+        },
+        {
+          "name": "planned_collection_date",
+          "type": "string",
+          "description": "intended collection date",
+          "default": null
+        },
+        {
+          "name": "planned_time_window",
+          "type": "string",
+          "description": "intended local time window",
+          "default": null
+        },
+        {
+          "name": "assigned_collector",
+          "type": "string",
+          "description": "operator id from the roster",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "planning note",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_id": "SC-2026-047123",
+            "site_id": "SS-0215",
+            "rule_code": "RTCR",
+            "analysis_suite": [
+              "TC",
+              "EC",
+              "CL2F"
+            ],
+            "sample_type": "routine",
+            "purpose": "routine_monitoring",
+            "status": "planned",
+            "planned_collection_date": "2026-05-22",
+            "planned_time_window": "08:00-11:00",
+            "assigned_collector": "OP-103",
+            "period_position": "sample 113 of 170 for 2026-05",
+            "due_by": null,
+            "created_at": "2026-05-20T10:52:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_SITE_SAMPLE",
+              "message": "Site SS-0131 already has a routine total-coliform sample in the 2026-05 calendar month (SC-2026-047102).",
+              "details": [
+                {
+                  "field": "site_id",
+                  "value": "SS-0131",
+                  "constraint": "one routine coliform sample per site per calendar month without a state waiver"
+                }
+              ],
+              "remedy": "Rotate to another site in the same rotation group or obtain a state waiver.",
+              "request_id": "req_9f31c0d7aa"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sample_collection",
+      "goal": "Record the physical collection of a planned sample so it enters the laboratory chain and the period count.",
+      "behavior": "Moves planned → collected, then to in_transit or received_by_lab when shipped_date/lab_received_datetime are supplied. Validates collector certification at collection time, requires date/time with the sample's rule, and computes holding_time_deadline (collection datetime + 30 h for coliform). Refuses if the sample is not in planned state or if the computed deadline is already in the past at the desk clock. Returns the updated sample.",
+      "parameters": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "the planned sample",
+          "default": null
+        },
+        {
+          "name": "collection_date",
+          "type": "string",
+          "description": "local collection date",
+          "default": null
+        },
+        {
+          "name": "collection_time",
+          "type": "string",
+          "description": "local collection time",
+          "default": null
+        },
+        {
+          "name": "collected_by",
+          "type": "string",
+          "description": "operator id",
+          "default": null
+        },
+        {
+          "name": "collector_certification_number",
+          "type": "string",
+          "description": "operator certification number validated against the roster",
+          "default": null
+        },
+        {
+          "name": "field_measurements",
+          "type": "dict",
+          "description": "{chlorine_residual_mg_l, ph, water_temperature_c, ambient_temperature_c}",
+          "default": null
+        },
+        {
+          "name": "shipped_date",
+          "type": "string",
+          "description": "date shipped to the laboratory",
+          "default": null
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "receiving laboratory",
+          "default": null
+        },
+        {
+          "name": "lab_received_datetime",
+          "type": "string",
+          "description": "ISO-8601 laboratory receipt time",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "collection note",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_id": "SC-2026-047123",
+            "site_id": "SS-0215",
+            "rule_code": "RTCR",
+            "status": "received_by_lab",
+            "collection_date": "2026-05-22",
+            "collection_time": "09:40",
+            "collected_by": "OP-103",
+            "collector_certification_number": "PA-DEP-DS-46710",
+            "holding_time_deadline": "2026-05-23T15:40:00-04:00",
+            "shipped_date": "2026-05-22",
+            "lab_id": "LAB-PA-014",
+            "lab_received_datetime": "2026-05-22T14:05:00-04:00",
+            "field_measurements": {
+              "chlorine_residual_mg_l": 0.72,
+              "ph": 7.6,
+              "water_temperature_c": 14.1,
+              "ambient_temperature_c": 19.8
+            },
+            "updated_at": "2026-05-22T14:05:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COLLECTOR_CERTIFICATION_EXPIRED",
+              "message": "Operator OP-102 (M. Ruiz) certification PA-DEP-DS-50119 expired 2026-06-15 and cannot be used for collections after that date.",
+              "details": [
+                {
+                  "field": "collected_by",
+                  "value": "OP-102",
+                  "constraint": "certification current at collection time"
+                }
+              ],
+              "remedy": "Assign a collector with a current certification, e.g. OP-101 or OP-103.",
+              "request_id": "req_1d0e4b77c9"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_lab_result",
+      "goal": "Ingest one or a batch of contract-laboratory results, mark the samples resulted, and open the obligations the results trigger (repeat sampling, acute MCL path, quarter/period tallies, residual shortfalls).",
+      "behavior": "Validates the laboratory's certification for each analyte/method, validates the unit for the contaminant, rejects a duplicate analyte on the same sample, and enforces the 30-hour coliform window against lab_received_datetime. Requires each sample to be in collected/in_transit/received_by_lab. On success it stores the LabResult rows, sets the samples resulted, derives compliance_flags, and applies side effects: a Present total-coliform result opens a 24-hour repeat-sampling obligation; a Present E. coli result opens an acute MCL exceedance with Tier 1 public notice, 24-hour state notification, repeat sampling and a Level 1 assessment obligation (detected_date + 30 days); TTHM/HAA5 results update the quarterly tallies; Pb/Cu results feed the LCR period tally; a free-chlorine field/tap result below 0.2 mg/L increments the minimum-residual below-minimum tally. Returns the created results, each sample's new status and the side-effect block.",
+      "parameters": [
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "reporting laboratory",
+          "default": null
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "date the desk received the report",
+          "default": null
+        },
+        {
+          "name": "results",
+          "type": "list[dict]",
+          "description": "each item: {sample_id | lab_sample_number, contaminant_code, analytical_method_code, result_value, result_text, unit, qualifier, method_detection_limit, reporting_level, analysis_date, result_status, amendment_reason}",
+          "default": null
+        },
+        {
+          "name": "lab_report_reference",
+          "type": "string",
+          "description": "laboratory report/accession reference for the batch",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": {
+              "result_id": "LR-2026-118442",
+              "sample_id": "SC-2026-047118",
+              "lab_id": "LAB-PA-042",
+              "lab_sample_number": "RIV-26-11842",
+              "contaminant_code": "EC",
+              "analytical_method_code": "SM_9223B",
+              "result_text": "Present",
+              "result_value": 1,
+              "unit": "MPN/100mL",
+              "qualifier": "detected",
+              "analysis_date": "2026-05-20",
+              "received_date": "2026-05-20",
+              "result_status": "final",
+              "compliance_flags": [
+                "acute_mcl_trigger",
+                "triggers_repeat_sampling"
+              ]
+            },
+            "sample_status": "resulted",
+            "side_effects": {
+              "repeat_sampling_required": true,
+              "repeat_sample_due_by": "2026-05-21T09:15:00-04:00",
+              "deadline_hours": 24,
+              "state_notification_required_by": "2026-05-21",
+              "exceedance_created": {
+                "exceedance_id": "EXC-2026-0011",
+                "rule_code": "RTCR",
+                "contaminant_code": "EC",
+                "exceedance_type": "mcl",
+                "acute": true,
+                "health_based": true,
+                "pn_tier": "1",
+                "detected_date": "2026-05-20",
+                "value": 1,
+                "unit": "MPN/100mL",
+                "status": "open"
+              },
+              "obligations": [
+                {
+                  "obligation_type": "repeat_sampling",
+                  "due_date": "2026-05-21",
+                  "statutory_basis": "40 CFR 141.857",
+                  "status": "open"
+                },
+                {
+                  "obligation_type": "state_notification_24h",
+                  "due_date": "2026-05-21",
+                  "statutory_basis": "40 CFR 141.31(d)",
+                  "status": "open"
+                },
+                {
+                  "obligation_type": "public_notice_tier_1",
+                  "due_date": "2026-05-21",
+                  "statutory_basis": "40 CFR 141.202",
+                  "status": "open"
+                },
+                {
+                  "obligation_type": "coliform_assessment_level_1",
+                  "due_date": "2026-06-19",
+                  "statutory_basis": "40 CFR 141.858(b)",
+                  "status": "open"
+                }
+              ],
+              "assessment_type_required": "level_1",
+              "violation_id": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOLDING_TIME_EXCEEDED",
+              "message": "Total coliform sample SC-2026-047090 was received by the laboratory 41 hours after collection; the 30-hour analysis window required by 40 CFR 141.854 was exceeded and the result cannot be used for compliance.",
+              "details": [
+                {
+                  "field": "lab_received_datetime",
+                  "value": "2026-05-18T21:40:00-04:00",
+                  "constraint": "collection_datetime + 30 hours"
+                }
+              ],
+              "remedy": "Invalidate the sample with reason_code=holding_time_exceeded and collect a replacement routine sample within the 2026-05 monitoring period.",
+              "request_id": "req_8f14c2a7d0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_collections",
+      "goal": "Discover sample ids, statuses, results summaries and compliance flags for review, determination inputs and problem follow-up.",
+      "behavior": "Returns a paginated list of samples with their results summary and positives count. Filters by rule, sample type, status, site, collection date range and positives only. No state change.",
+      "parameters": [
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "restrict to a rule",
+          "default": null
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "restrict to a sample type",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "restrict to a lifecycle status",
+          "default": null
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "restrict to a site",
+          "default": null
+        },
+        {
+          "name": "collection_date_from",
+          "type": "string",
+          "description": "earliest collection date",
+          "default": null
+        },
+        {
+          "name": "collection_date_to",
+          "type": "string",
+          "description": "latest collection date",
+          "default": null
+        },
+        {
+          "name": "positive_only",
+          "type": "boolean",
+          "description": "return only samples with a positive coliform/E. coli result",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "page size",
+          "default": 50
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "sample_id": "SC-2026-047102",
+                "site_id": "SS-0131",
+                "site_code": "RT-0131",
+                "rule_code": "RTCR",
+                "sample_type": "routine",
+                "purpose": "routine_monitoring",
+                "status": "resulted",
+                "collection_date": "2026-05-19",
+                "collection_time": "09:15",
+                "lab_id": "LAB-PA-042",
+                "results_summary": "TC Present (23 MPN/100mL), EC Absent",
+                "positives": 1,
+                "compliance_flags": [
+                  "triggers_repeat_sampling"
+                ],
+                "trigger_sample_id": null
+              },
+              {
+                "sample_id": "SC-2026-047123",
+                "site_id": "SS-0215",
+                "site_code": "RT-0215",
+                "rule_code": "RTCR",
+                "sample_type": "routine",
+                "purpose": "routine_monitoring",
+                "status": "received_by_lab",
+                "collection_date": "2026-05-22",
+                "collection_time": "09:40",
+                "lab_id": "LAB-PA-014",
+                "results_summary": "pending",
+                "positives": 0,
+                "compliance_flags": [],
+                "trigger_sample_id": null
+              }
+            ],
+            "page": {
+              "limit": 50,
+              "offset": 0,
+              "total": 3496,
+              "has_more": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "invalidate_sample",
+      "goal": "Void a sample that cannot be used for compliance (broken container, holding time, lab QC failure, protocol deviation) and record the shortfall it leaves in the period.",
+      "behavior": "Sets the sample terminal — cancelled when it was still planned and nothing was collected, invalidated when it had been collected — records the invalidation block with reason, note and invalidator, and excludes the sample from every required/valid count and from all future determinations (an invalidated positive sample leaves its repeat obligation open and its quarter/period tally reduced). A state approval reference is required when the sample carries a positive coliform or E. coli result, or when a final result is being voided. Returns the updated sample and the period shortfall flag.",
+      "parameters": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "the sample to void",
+          "default": null
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "one of ReferenceData.invalidation_reasons",
+          "default": null
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "narrative justification recorded in the audit block",
+          "default": null
+        },
+        {
+          "name": "state_approval_reference",
+          "type": "string",
+          "description": "required when voiding a positive-result or final-resulted sample",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_id": "SC-2026-047090",
+            "site_id": "SS-0067",
+            "rule_code": "RTCR",
+            "status": "invalidated",
+            "invalidation": {
+              "reason_code": "holding_time_exceeded",
+              "reason_note": "Lab receipt 41 h after collection.",
+              "invalidated_by": "D. Whitfield",
+              "invalidated_at": "2026-05-20T11:20:00-04:00",
+              "state_approval_reference": null
+            },
+            "counted_for_compliance": false,
+            "period_shortfall": {
+              "rule_code": "RTCR",
+              "period_end_date": "2026-05-31",
+              "required_sample_count": 170,
+              "valid_sample_count": 111,
+              "shortfall": 59
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_APPROVAL_REQUIRED",
+              "message": "Sample SC-2026-047102 carries a final positive total-coliform result; voiding it requires a state approval reference.",
+              "details": [
+                {
+                  "field": "state_approval_reference",
+                  "value": null,
+                  "constraint": "required for positive or final-resulted samples"
+                }
+              ],
+              "remedy": "Obtain PA DEP concurrence and resubmit with the approval reference.",
+              "request_id": "req_44b1a08cc2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_repeat_samples",
+      "goal": "Discharge the 24-hour repeat-sampling obligation created by a positive routine coliform sample by creating the same-site plus upstream and downstream repeats.",
+      "behavior": "Validates that the trigger sample exists, is a routine coliform sample with a Present result, and has no repeats yet. Creates the same-site repeat, one repeat at an active site within five service connections upstream and one downstream (overridable when upstream_site_id/downstream_site_id are supplied), each in planned status with due_by defaulting to the trigger notification time + 24 h. Refuses when the trigger is not positive, when repeats already exist, or when fewer than three suitable nearby sites are available and no overrides are given.",
+      "parameters": [
+        {
+          "name": "trigger_sample_id",
+          "type": "string",
+          "description": "the positive routine sample",
+          "default": null
+        },
+        {
+          "name": "upstream_site_id",
+          "type": "string",
+          "description": "override the upstream repeat site",
+          "default": null
+        },
+        {
+          "name": "downstream_site_id",
+          "type": "string",
+          "description": "override the downstream repeat site",
+          "default": null
+        },
+        {
+          "name": "due_by",
+          "type": "string",
+          "description": "ISO-8601 deadline for the repeats; defaults to the trigger notification time + 24 h",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "trigger_sample_id": "SC-2026-047102",
+            "due_by": "2026-05-20T14:30:00-04:00",
+            "repeats": [
+              {
+                "sample_id": "SC-2026-047103",
+                "site_id": "SS-0131",
+                "position": "same_site",
+                "status": "planned"
+              },
+              {
+                "sample_id": "SC-2026-047104",
+                "site_id": "SS-0129",
+                "position": "upstream",
+                "status": "planned"
+              },
+              {
+                "sample_id": "SC-2026-047105",
+                "site_id": "SS-0134",
+                "position": "downstream",
+                "status": "planned"
+              }
+            ],
+            "obligation_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REPEATS_ALREADY_SCHEDULED",
+              "message": "Repeat samples already exist for trigger sample SC-2026-047102 (SC-2026-047103, SC-2026-047104, SC-2026-047105).",
+              "details": [
+                {
+                  "field": "trigger_sample_id",
+                  "value": "SC-2026-047102"
+                }
+              ],
+              "remedy": "Record results for the existing repeat samples, or invalidate them before rescheduling.",
+              "request_id": "req_2b77e1c934"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_compliance_determination",
+      "goal": "Run the period computation for a rule and open the exceedances, obligations and monitoring-shortfall violations it produces; the only routine source of exceedances.",
+      "behavior": "Counts only final, non-invalidated, non-split/duplicate results. Supports ninety_percentile (rank = round(0.9 × n) on ascending values), locational_running_annual_average (mean of the last four quarters per site), coliform_monthly_percent_positive (MCL above 5 % when ≥40 routine samples, otherwise two or more positives), e_coli_mcl, disinfectant_running_annual_average, minimum_residual_percent_below and monitoring_completeness. A final determination requires the period to have closed; allow_partial=true stores a preliminary determination instead. On an exceedance it creates the exceedance with its dated obligations (lead AL: 60-day public education, WQP plan, Tier 2 notice and the 10-day state report; LRAA/MRDL/residual: Tier 2 notice) and, when the period closed short of the required count, creates a MON violation with a Tier 3 notice due one year later. Returns the determination, the exceedance created and the monitoring violation created. Simulation LRAA contract: four consecutive completed calendar quarters, ending at the last completed quarter by default; explicit bounds cover four full quarters. Quarter means have equal weight. Missing usable quarterly data at any represented site returns INSUFFICIENT_SAMPLES unless a complete site is explicitly selected. Determination IDs include both complete boundaries; same-period legacy final records remain protected.",
+      "parameters": [
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "rule to compute",
+          "default": null
+        },
+        {
+          "name": "period_begin_date",
+          "type": "string",
+          "description": "compliance period begin",
+          "default": null
+        },
+        {
+          "name": "period_end_date",
+          "type": "string",
+          "description": "compliance period end",
+          "default": null
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "restrict the computation to one contaminant",
+          "default": null
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "restrict to one site (site-specific LRAA/AL)",
+          "default": null
+        },
+        {
+          "name": "allow_partial",
+          "type": "boolean",
+          "description": "store a preliminary determination for an open period",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination": {
+              "determination_id": "CD-2026H1-LCR-PB",
+              "rule_code": "LCR",
+              "determination_type": "ninety_percentile",
+              "contaminant_code": "PB",
+              "period_begin_date": "2026-01-01",
+              "period_end_date": "2026-06-30",
+              "site_id": null,
+              "required_sample_count": 100,
+              "valid_sample_count": 62,
+              "sample_count": 62,
+              "computed_value": 0.021,
+              "unit": "mg/L",
+              "threshold_value": 0.015,
+              "threshold_type": "action_level",
+              "exceedance": true,
+              "computation_note": "62 valid first-draw results sorted ascending; rank = round(0.9 × 62) = 56th value; result 0.021 mg/L exceeds the lead action level of 0.015 mg/L",
+              "input_result_ids": [
+                "LR-2026-114401",
+                "LR-2026-114402"
+              ],
+              "status": "preliminary",
+              "monitoring_status": "shortfall",
+              "state_report_due_date": "2026-07-10",
+              "note": "period is open; this is a preview computed with allow_partial=true and will be recomputed at period end"
+            },
+            "exceedance_created": {
+              "exceedance_id": "EXC-2026-0031",
+              "exceedance_type": "action_level",
+              "contaminant_code": "PB",
+              "health_based": true,
+              "acute": false,
+              "pn_tier": "2",
+              "detected_date": "2026-06-30",
+              "obligations": [
+                {
+                  "obligation_type": "lead_public_education",
+                  "due_date": "2026-08-29",
+                  "statutory_basis": "40 CFR 141.85(a)(1)",
+                  "status": "open"
+                },
+                {
+                  "obligation_type": "public_notice_tier_2",
+                  "due_date": "2026-07-30",
+                  "statutory_basis": "40 CFR 141.203",
+                  "status": "open"
+                },
+                {
+                  "obligation_type": "wqp_monitoring_plan",
+                  "due_date": "2026-12-30",
+                  "statutory_basis": "40 CFR 141.87",
+                  "status": "open"
+                },
+                {
+                  "obligation_type": "state_report",
+                  "due_date": "2026-07-10",
+                  "statutory_basis": "40 CFR 141.90",
+                  "status": "open"
+                }
+              ]
+            },
+            "monitoring_violation_created": {
+              "violation_id": "VIO-2026-0006",
+              "violation_type_code": "MON",
+              "violation_category": "monitoring_reporting",
+              "pn_tier": "3",
+              "pn_due_date": "2027-06-30",
+              "compliance_period_begin_date": "2026-01-01",
+              "compliance_period_end_date": "2026-06-30"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_FINAL_DETERMINATION",
+              "message": "A final LCR lead determination already exists for 2026-01-01..2026-06-30 (CD-2026H1-LCR-PB).",
+              "details": [
+                {
+                  "field": "period_end_date",
+                  "value": "2026-06-30",
+                  "constraint": "one final determination per rule/period/contaminant/site"
+                }
+              ],
+              "remedy": "Recompute only if new amended results are ingested, or compute a different period.",
+              "request_id": "req_c1a90f33b8"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exceedances",
+      "goal": "Get the open exceedance register with each exceedance's dated obligations and days remaining, so notices, assessments and follow-up sampling can be driven.",
+      "behavior": "Returns a paginated list of exceedances with their obligation lists, days remaining per obligation and linked violation id. Filters by rule, contaminant, type, status and detection date range. No state change.",
+      "parameters": [
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "restrict to a rule",
+          "default": null
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "restrict to a contaminant",
+          "default": null
+        },
+        {
+          "name": "exceedance_type",
+          "type": "string",
+          "description": "action_level | mcl | mrdl | treatment_technique | monitoring | reporting",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | obligations_in_progress | returned_to_compliance | closed",
+          "default": null
+        },
+        {
+          "name": "detected_from",
+          "type": "string",
+          "description": "earliest detected_date",
+          "default": null
+        },
+        {
+          "name": "detected_to",
+          "type": "string",
+          "description": "latest detected_date",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "page size",
+          "default": 50
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "exceedance_id": "EXC-2026-0011",
+                "rule_code": "RTCR",
+                "contaminant_code": "EC",
+                "exceedance_type": "mcl",
+                "determination_id": "CD-2026-05-RTCR",
+                "period_begin_date": "2026-05-01",
+                "period_end_date": "2026-05-31",
+                "site_id": "SS-0131",
+                "detected_date": "2026-05-20",
+                "value": 1,
+                "threshold_value": 0,
+                "unit": "MPN/100mL",
+                "health_based": true,
+                "acute": true,
+                "pn_tier": "1",
+                "status": "open",
+                "violation_id": "VIO-2026-0007",
+                "obligations": [
+                  {
+                    "obligation_id": "OBL-EXC-0011-1",
+                    "obligation_type": "repeat_sampling",
+                    "description": "Three repeat samples within 24 hours",
+                    "due_date": "2026-05-21",
+                    "statutory_basis": "40 CFR 141.857",
+                    "status": "open",
+                    "days_remaining": 0,
+                    "completed_date": null
+                  },
+                  {
+                    "obligation_id": "OBL-EXC-0011-4",
+                    "obligation_type": "coliform_assessment_level_1",
+                    "description": "Complete and submit a Level 1 assessment",
+                    "due_date": "2026-06-19",
+                    "statutory_basis": "40 CFR 141.858(b)",
+                    "status": "open",
+                    "days_remaining": 30,
+                    "completed_date": null
+                  }
+                ]
+              }
+            ],
+            "page": {
+              "limit": 50,
+              "offset": 0,
+              "total": 4,
+              "has_more": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_coliform_assessment",
+      "goal": "Discharge the 30-day Level 1/Level 2 assessment obligation after a coliform or E. coli MCL violation, recording findings and the sanitary defects that must be corrected.",
+      "behavior": "Validates that the trigger exceedance exists, that it is an RTCR MCL exceedance, and that no assessment is already recorded for it. Determines the required assessment type from the 12-month trigger history: a Level 1 is required by a first MCL violation or repeat-monitoring failure; a Level 2 by a second within 12 months, an MCL within 12 months of a Level 1, or a state order — a mismatching assessment_type is refused, and Level 2 requires a state or state-approved conductor. Creates the assessment with due_date = trigger detected_date + 30 days, assigns every sanitary defect a due_date of conducted_date + 90 days (or the supplied date), marks the exceedance's assessment obligation complete (moving the exceedance to obligations_in_progress or returned_to_compliance) and flags the assessment overdue — raising a TT violation with a Tier 2 notice — when conducted/submitted after the due date. Returns the assessment with its defects.",
+      "parameters": [
+        {
+          "name": "trigger_exceedance_id",
+          "type": "string",
+          "description": "the MCL exceedance that triggered the assessment",
+          "default": null
+        },
+        {
+          "name": "assessment_type",
+          "type": "string",
+          "description": "level_1 | level_2, validated against the 12-month history",
+          "default": null
+        },
+        {
+          "name": "conducted_date",
+          "type": "string",
+          "description": "date the assessment was conducted",
+          "default": null
+        },
+        {
+          "name": "conducted_by",
+          "type": "string",
+          "description": "conductor name",
+          "default": null
+        },
+        {
+          "name": "conductor_qualification",
+          "type": "string",
+          "description": "qualification evidence; Level 2 requires state or state-approved personnel",
+          "default": null
+        },
+        {
+          "name": "findings_summary",
+          "type": "string",
+          "description": "required findings narrative",
+          "default": null
+        },
+        {
+          "name": "sanitary_defects",
+          "type": "list[dict]",
+          "description": "each: {description, location, defect_type, significant, corrective_action_plan, due_date}",
+          "default": null
+        },
+        {
+          "name": "submitted_to_state_date",
+          "type": "string",
+          "description": "date the assessment was submitted to the primacy agency",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment_id": "ASM-2026-0003",
+            "assessment_type": "level_1",
+            "rule_code": "RTCR",
+            "trigger_exceedance_id": "EXC-2026-0011",
+            "trigger_reason": "e_coli_mcl",
+            "due_date": "2026-06-19",
+            "conducted_date": "2026-06-02",
+            "conducted_by": "D. Whitfield",
+            "conductor_qualification": "PA-DEP Class A",
+            "findings_summary": "Insufficient chlorine residual at the Chestnut St standpipe; storage mixing short-circuiting suspected.",
+            "sanitary_defects": [
+              {
+                "defect_id": "DEF-2026-0007",
+                "description": "Low residual in the Chestnut St standpipe",
+                "location": "SS-0131",
+                "defect_type": "treatment_deficiency",
+                "significant": true,
+                "corrective_action_plan": "Increase booster dosing and flush the standpipe weekly",
+                "due_date": "2026-08-31",
+                "completed_date": null,
+                "status": "open",
+                "verification_note": null
+              }
+            ],
+            "submitted_to_state_date": "2026-06-03",
+            "status": "submitted",
+            "exceedance_status": "obligations_in_progress"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONDUCTOR_NOT_QUALIFIED_FOR_LEVEL_2",
+              "message": "A Level 2 assessment must be conducted by the state or a state-approved third party; 'D. Whitfield' is system personnel.",
+              "details": [
+                {
+                  "field": "conducted_by",
+                  "value": "D. Whitfield",
+                  "constraint": "state or state-approved third party for level_2"
+                }
+              ],
+              "remedy": "Schedule the Level 2 with PA DEP or an approved contractor and resubmit.",
+              "request_id": "req_6e2a17ff40"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_sanitary_defect",
+      "goal": "Close out a corrective action found by a coliform assessment, and register the treatment-technique violation when the correction runs past its due date.",
+      "behavior": "Validates that the defect exists and is not already resolved. Records the correction description, completed date, verification note and evidence reference, marks the defect corrected, and — when completed after its due date or when a significant defect is closed without a corrective action plan — opens a TT violation (uncorrected significant deficiency) with a Tier 2 public notice obligation. When this was the last open defect on the assessment the assessment moves to closed. Returns the defect record.",
+      "parameters": [
+        {
+          "name": "defect_id",
+          "type": "string",
+          "description": "the sanitary defect to close",
+          "default": null
+        },
+        {
+          "name": "correction_description",
+          "type": "string",
+          "description": "what was done to correct the defect",
+          "default": null
+        },
+        {
+          "name": "completed_date",
+          "type": "string",
+          "description": "date the correction was completed",
+          "default": null
+        },
+        {
+          "name": "verification_note",
+          "type": "string",
+          "description": "verification of the correction",
+          "default": null
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "photo/report/portal reference evidencing the correction",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "defect_id": "DEF-2026-0007",
+            "assessment_id": "ASM-2026-0003",
+            "description": "Low residual in the Chestnut St standpipe",
+            "location": "SS-0131",
+            "defect_type": "treatment_deficiency",
+            "significant": true,
+            "corrective_action_plan": "Increase booster dosing and flush the standpipe weekly",
+            "due_date": "2026-08-31",
+            "completed_date": "2026-08-24",
+            "status": "corrected",
+            "verification_note": "Two consecutive weeks above 0.5 mg/L residual.",
+            "violation_created": null,
+            "assessment_status": "closed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEFECT_ALREADY_RESOLVED",
+              "message": "Sanitary defect DEF-2026-0007 was already corrected on 2026-08-24.",
+              "details": [
+                {
+                  "field": "defect_id",
+                  "value": "DEF-2026-0007"
+                }
+              ],
+              "remedy": "No action needed; open a new defect on the assessment if the condition recurs.",
+              "request_id": "req_a0d3fe7215"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_violation",
+      "goal": "Register a violation in the SDWIS-shaped register — self-identified or issued by the state — and derive its category, health-based/acute flags, PN tier and notice deadline.",
+      "behavior": "Requires a valid violation type, a rule, compliance period begin/end and detected dates. Derives violation_category, health_based, acute and pn_tier from ReferenceData unless explicitly overridden (an override tier is validated against the tier table). Computes pn_due_date (Tier 1 +24 h, Tier 2 +30 days, Tier 3 +12 months) and the three-month repeat due date. When exceedance_id is supplied the violation is linked and the exceedance's obligation list is extended with the PN obligations. Creates the violation in open status, or pn_pending when pn_required is true. Returns the violation.",
+      "parameters": [
+        {
+          "name": "violation_type_code",
+          "type": "string",
+          "description": "MCL | MRDL | TT | MON | RPT | PN | OTH | CCR",
+          "default": null
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "rule violated",
+          "default": null
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "contaminant, omit for TT/PN violations",
+          "default": null
+        },
+        {
+          "name": "compliance_period_begin_date",
+          "type": "string",
+          "description": "SDWIS compliance period begin",
+          "default": null
+        },
+        {
+          "name": "compliance_period_end_date",
+          "type": "string",
+          "description": "SDWIS compliance period end",
+          "default": null
+        },
+        {
+          "name": "violation_begin_date",
+          "type": "string",
+          "description": "date the violation began",
+          "default": null
+        },
+        {
+          "name": "detected_date",
+          "type": "string",
+          "description": "date the violation was detected",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "self_identified | state_issued",
+          "default": "self_identified"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "required narrative",
+          "default": null
+        },
+        {
+          "name": "health_based",
+          "type": "boolean",
+          "description": "override the derived health-based flag",
+          "default": null
+        },
+        {
+          "name": "acute",
+          "type": "string",
+          "description": "override the derived acute flag",
+          "default": null
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "override the derived PN tier (validated against the tier table)",
+          "default": null
+        },
+        {
+          "name": "exceedance_id",
+          "type": "string",
+          "description": "link the violation to the exceedance that produced it",
+          "default": null
+        },
+        {
+          "name": "sdwis_violation_id",
+          "type": "string",
+          "description": "state-assigned SDWIS id, when already issued",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "violation_id": "VIO-2026-0007",
+            "sdwis_violation_id": null,
+            "rule_code": "RTCR",
+            "contaminant_code": "EC",
+            "violation_type_code": "MCL",
+            "violation_category": "health_based",
+            "health_based": true,
+            "acute": true,
+            "pn_tier": "1",
+            "compliance_period_begin_date": "2026-05-01",
+            "compliance_period_end_date": "2026-05-31",
+            "violation_begin_date": "2026-05-20",
+            "detected_date": "2026-05-20",
+            "source": "self_identified",
+            "description": "E. coli present in routine sample SC-2026-047118.",
+            "exceedance_id": "EXC-2026-0011",
+            "pn_required": true,
+            "pn_due_date": "2026-05-21",
+            "pn_completed_date": null,
+            "pn_notice_ids": [],
+            "repeat_due_date": "2026-08-21",
+            "status": "pn_pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXCEEDANCE_NOT_FOUND",
+              "message": "Exceedance EXC-2026-0099 does not exist.",
+              "details": [
+                {
+                  "field": "exceedance_id",
+                  "value": "EXC-2026-0099"
+                }
+              ],
+              "remedy": "Call list_exceedances to obtain a valid exceedance id, or omit exceedance_id for a state-issued finding.",
+              "request_id": "req_5b77c9e011"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_violations",
+      "goal": "The violation register for the compliance gate, public-notice work and the Consumer Confidence Report violation summary.",
+      "behavior": "Returns a paginated list of violations with PN status and resolution dates. Filters by rule, violation type, health-based flag, status and detection date range. No state change.",
+      "parameters": [
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "restrict to a rule",
+          "default": null
+        },
+        {
+          "name": "violation_type_code",
+          "type": "string",
+          "description": "restrict to a violation type",
+          "default": null
+        },
+        {
+          "name": "health_based",
+          "type": "boolean",
+          "description": "restrict to health-based or non-health-based violations",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | pn_pending | corrective_action_pending | returned_to_compliance | closed",
+          "default": null
+        },
+        {
+          "name": "detected_from",
+          "type": "string",
+          "description": "earliest detected_date",
+          "default": null
+        },
+        {
+          "name": "detected_to",
+          "type": "string",
+          "description": "latest detected_date",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "page size",
+          "default": 50
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "violation_id": "VIO-2026-0007",
+                "sdwis_violation_id": null,
+                "rule_code": "RTCR",
+                "contaminant_code": "EC",
+                "violation_type_code": "MCL",
+                "violation_category": "health_based",
+                "health_based": true,
+                "acute": true,
+                "pn_tier": "1",
+                "compliance_period_begin_date": "2026-05-01",
+                "compliance_period_end_date": "2026-05-31",
+                "violation_begin_date": "2026-05-20",
+                "detected_date": "2026-05-20",
+                "source": "self_identified",
+                "exceedance_id": "EXC-2026-0011",
+                "pn_required": true,
+                "pn_due_date": "2026-05-21",
+                "pn_completed_date": null,
+                "pn_notice_ids": [],
+                "return_to_compliance_date": null,
+                "status": "pn_pending"
+              }
+            ],
+            "page": {
+              "limit": 50,
+              "offset": 0,
+              "total": 9,
+              "has_more": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_violation",
+      "goal": "Return a violation to compliance and close it once its public notice, missed-monitoring and corrective-action obligations are discharged.",
+      "behavior": "Refuses while any PN obligation is open or, for a MON violation, while the period's required monitoring is still incomplete; refuses a return_to_compliance_date earlier than the violation's detected_date. First call records return_to_compliance_date and resolution_note and sets status returned_to_compliance, moves the linked exceedance to returned_to_compliance, and sets the violation's certified notices to closed; a second call on a violation already returned to compliance with no open obligations sets closed and moves the linked exceedance to closed. Returns the updated violation.",
+      "parameters": [
+        {
+          "name": "violation_id",
+          "type": "string",
+          "description": "the violation to resolve",
+          "default": null
+        },
+        {
+          "name": "return_to_compliance_date",
+          "type": "string",
+          "description": "date the system returned to compliance",
+          "default": null
+        },
+        {
+          "name": "resolution_note",
+          "type": "string",
+          "description": "required resolution narrative",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "violation_id": "VIO-2026-0007",
+            "status": "returned_to_compliance",
+            "return_to_compliance_date": "2026-06-20",
+            "resolution_note": "Tier 1 notice issued and certified; repeat samples absent; Level 1 assessment submitted; residual restored.",
+            "pn_completed_date": "2026-05-20",
+            "pn_notice_ids": [
+              "PN-2026-0002"
+            ],
+            "exceedance_id": "EXC-2026-0011",
+            "exceedance_status": "returned_to_compliance"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OPEN_OBLIGATIONS",
+              "message": "Violation VIO-2026-0007 still has 1 open obligation (coliform_assessment_level_1 due 2026-06-19).",
+              "details": [
+                {
+                  "field": "violation_id",
+                  "value": "VIO-2026-0007",
+                  "constraint": "no open obligations"
+                }
+              ],
+              "remedy": "Complete the assessment with complete_coliform_assessment before resolving.",
+              "request_id": "req_2cc91d7e58"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_public_notice",
+      "goal": "Discharge a public-notice obligation — Tier 1/2/3 or lead public education — with the required content, delivery methods and languages, and set the certification and repeat clocks.",
+      "behavior": "Requires at least one of violation_id/exceedance_id, validates the tier against the violation or exceedance (a mismatch is refused), requires the full content object and at least one delivery method, and validates the languages. Computes certification_due_date = issued_date + 10 days and repeat_due_date = issued_date + 3 months for tiered notices while the violation persists; issuing another notice of the same tier against the same violation increments repeat_count and sets last_repeat_date. For lead_public_education it enforces the 60-day window from the end of the monitoring period. Issuing after the statutory window sets pn_late and the notice status late, raises a PN violation, and sets the violation to pn_pending or, when all PN obligations are satisfied but corrective actions remain, corrective_action_pending. Returns the notice.",
+      "parameters": [
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "tier_1 | tier_2 | tier_3 | lead_public_education",
+          "default": null
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "1 | 2 | 3; must match the violation or exceedance tier",
+          "default": null
+        },
+        {
+          "name": "violation_id",
+          "type": "string",
+          "description": "the violation being noticed",
+          "default": null
+        },
+        {
+          "name": "exceedance_id",
+          "type": "string",
+          "description": "the exceedance being noticed",
+          "default": null
+        },
+        {
+          "name": "contaminant_code",
+          "type": "string",
+          "description": "contaminant the notice is about",
+          "default": null
+        },
+        {
+          "name": "content",
+          "type": "dict",
+          "description": "{headline, situation, health_effects, actions_taken, what_customers_should_do, for_more_information, required_language_included}",
+          "default": null
+        },
+        {
+          "name": "delivery_methods",
+          "type": "list[string]",
+          "description": "non-empty subset of ReferenceData.delivery_methods",
+          "default": null
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "date the notice is issued",
+          "default": null
+        },
+        {
+          "name": "languages",
+          "type": "list[string]",
+          "description": "languages used; defaults to en",
+          "default": [
+            "en"
+          ]
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "person issuing the notice",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "PN-2026-0004",
+            "notice_type": "tier_2",
+            "tier": "2",
+            "rule_code": "LCR",
+            "contaminant_code": "PB",
+            "violation_id": "VIO-2026-0005",
+            "exceedance_id": "EXC-2026-0031",
+            "issued_date": "2026-07-28",
+            "issued_by": "D. Whitfield",
+            "delivery_methods": [
+              "newspaper",
+              "direct_mail",
+              "bill_insert",
+              "website"
+            ],
+            "languages": [
+              "en",
+              "es"
+            ],
+            "content": {
+              "headline": "IMPORTANT INFORMATION ABOUT LEAD IN YOUR DRINKING WATER",
+              "situation": "Riverton Water Department found elevated lead levels at customer taps during the January–June 2026 monitoring period.",
+              "health_effects": "Lead can cause serious health problems, especially for pregnant women and young children…",
+              "actions_taken": "Corrosion control treatment, water quality parameter monitoring and a lead service line replacement program are being implemented.",
+              "what_customers_should_do": "Run your water before use, use cold water for drinking and cooking…",
+              "for_more_information": "Riverton Water Department, (555) 555-0134, water@rivertonpa.gov",
+              "required_language_included": true
+            },
+            "state_notified_date": "2026-07-28",
+            "certification_due_date": "2026-08-07",
+            "certification_submitted_date": null,
+            "repeat_due_date": "2026-10-28",
+            "repeat_count": 0,
+            "pn_late": false,
+            "status": "issued"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TIER_MISMATCH",
+              "message": "Violation VIO-2026-0007 is Tier 1 (E. coli MCL); a tier_2 notice cannot be issued against it.",
+              "details": [
+                {
+                  "field": "tier",
+                  "value": "2",
+                  "constraint": "must equal the violation's derived pn_tier 1"
+                }
+              ],
+              "remedy": "Issue a tier_1 notice within 24 hours of detection.",
+              "request_id": "req_b71f0c3390"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "certify_public_notice",
+      "goal": "Submit the 10-day certification of an issued notice to the primacy agency and clear that PN obligation.",
+      "behavior": "Requires a notice that has been issued and not yet certified. Records certification_date, certification_method and the recipient, sets status certified, clears the PN obligation on the linked violation or exceedance and, when no PN obligations remain but corrective actions or assessments are still open, sets the violation to corrective_action_pending. A certification submitted after certification_due_date raises a PN violation and marks the notice late. Returns the notice.",
+      "parameters": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "the issued notice",
+          "default": null
+        },
+        {
+          "name": "certification_date",
+          "type": "string",
+          "description": "date the certification was submitted",
+          "default": null
+        },
+        {
+          "name": "certification_method",
+          "type": "string",
+          "description": "state_e_reporting_portal | email | mail",
+          "default": null
+        },
+        {
+          "name": "submitted_to",
+          "type": "list[string]",
+          "description": "recipients of the certification (defaults to the primacy agency)",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "PN-2026-0004",
+            "status": "certified",
+            "certification_due_date": "2026-08-07",
+            "certification_submitted_date": "2026-08-04",
+            "certification_method": "state_e_reporting_portal",
+            "submitted_to": [
+              "Pennsylvania Department of Environmental Protection"
+            ],
+            "pn_late": false,
+            "violation_status": "corrective_action_pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CERTIFICATION_ALREADY_RECORDED",
+              "message": "Notice PN-2026-0004 was already certified on 2026-08-04.",
+              "details": [
+                {
+                  "field": "notice_id",
+                  "value": "PN-2026-0004"
+                }
+              ],
+              "remedy": "No further certification is required for this notice.",
+              "request_id": "req_0f5c8aa213"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_public_notices",
+      "goal": "The notice ledger with certification and repeat status, used to find outstanding notice windows and to check by violation.",
+      "behavior": "Returns a paginated list of notices with certification and repeat status and days remaining. Filters by notice type, tier, violation, status and issuance date range. No state change.",
+      "parameters": [
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "tier_1 | tier_2 | tier_3 | lead_public_education",
+          "default": null
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "restrict to a tier",
+          "default": null
+        },
+        {
+          "name": "violation_id",
+          "type": "string",
+          "description": "restrict to a violation",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued | certified | closed | late",
+          "default": null
+        },
+        {
+          "name": "issued_from",
+          "type": "string",
+          "description": "earliest issued_date",
+          "default": null
+        },
+        {
+          "name": "issued_to",
+          "type": "string",
+          "description": "latest issued_date",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "page size",
+          "default": 50
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "notice_id": "PN-2026-0004",
+                "notice_type": "tier_2",
+                "tier": "2",
+                "rule_code": "LCR",
+                "contaminant_code": "PB",
+                "violation_id": "VIO-2026-0005",
+                "exceedance_id": "EXC-2026-0031",
+                "issued_date": "2026-07-28",
+                "issued_by": "D. Whitfield",
+                "delivery_methods": [
+                  "newspaper",
+                  "direct_mail",
+                  "bill_insert",
+                  "website"
+                ],
+                "languages": [
+                  "en",
+                  "es"
+                ],
+                "certification_due_date": "2026-08-07",
+                "certification_submitted_date": "2026-08-04",
+                "certification_method": "state_e_reporting_portal",
+                "repeat_due_date": "2026-10-28",
+                "repeat_count": 0,
+                "last_repeat_date": null,
+                "pn_late": false,
+                "status": "certified"
+              }
+            ],
+            "page": {
+              "limit": 50,
+              "offset": 0,
+              "total": 4,
+              "has_more": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_lines",
+      "goal": "LCR inventory discovery: identify lead, galvanized-requiring-replacement and unknown lines and the premises still owing a customer notification.",
+      "behavior": "Returns a paginated service-line list plus material-class totals. Filters by LCRR status, occupancy type and postal code; notification_due=true returns only lines whose identification, annual, disturbance or replacement notice obligations are outstanding at the desk clock. No state change.",
+      "parameters": [
+        {
+          "name": "lsl_status",
+          "type": "string",
+          "description": "lead | galvanized_requiring_replacement | non_lead | lead_status_unknown",
+          "default": null
+        },
+        {
+          "name": "occupancy_type",
+          "type": "string",
+          "description": "residential | commercial | school | childcare_facility | other",
+          "default": null
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "restrict to a postal code",
+          "default": null
+        },
+        {
+          "name": "notification_due",
+          "type": "boolean",
+          "description": "return only lines with an outstanding notification obligation",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "page size",
+          "default": 50
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "service_line_id": "SL-000123",
+                "service_address_id": "SA-4471",
+                "meter_id": "MTR-887123",
+                "address_line1": "1247 Birch Ln",
+                "city": "Riverton",
+                "postal_code": "17801",
+                "occupancy_type": "residential",
+                "customer_name": "R. Alvarez",
+                "utility_side_material_code": "LEAD",
+                "customer_side_material_code": "COPPER",
+                "lsl_status": "lead",
+                "evidence_source": "visual_inspection",
+                "evidence_date": "2026-04-02",
+                "verified_by": "D. Whitfield",
+                "replacement_required": true,
+                "replacement_scheduled_date": "2026-09-15",
+                "replacement_completed_date": null,
+                "notification": {
+                  "identification_notice_date": "2026-04-28",
+                  "last_annual_notice_date": null,
+                  "disturbance_notice_dates": [],
+                  "replacement_notice_date": null
+                },
+                "status": "active",
+                "notification_due": true
+              }
+            ],
+            "totals": {
+              "lead": 1184,
+              "galvanized_requiring_replacement": 642,
+              "non_lead": 54931,
+              "lead_status_unknown": 3243
+            },
+            "page": {
+              "limit": 50,
+              "offset": 0,
+              "total": 60000,
+              "has_more": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_service_line_material",
+      "goal": "Reclassify a service line on evidence so the LCRR inventory stays accurate, and open the customer-notification duty the new classification creates.",
+      "behavior": "Updates the utility- and customer-side material codes and the derived lsl_status. Leaving lead_status_unknown requires a non-prediction evidence source with evidence_date and verified_by. A new lead or galvanized_requiring_replacement classification sets replacement_required and opens a 30-day identification-notice obligation. Supplying replacement_completed_date records the replacement method, sets replacement_completed_date and moves the line to lead_replaced, opening a replacement-completed notice. Invalid state transitions are refused. Returns the updated line with its new notification obligation.",
+      "parameters": [
+        {
+          "name": "service_line_id",
+          "type": "string",
+          "description": "the line to reclassify",
+          "default": null
+        },
+        {
+          "name": "utility_side_material_code",
+          "type": "string",
+          "description": "LEAD | GALV | COPPER | PLASTIC | OTHER | UNK",
+          "default": null
+        },
+        {
+          "name": "customer_side_material_code",
+          "type": "string",
+          "description": "LEAD | GALV | COPPER | PLASTIC | OTHER | UNK",
+          "default": null
+        },
+        {
+          "name": "lsl_status",
+          "type": "string",
+          "description": "lead | galvanized_requiring_replacement | non_lead | lead_status_unknown",
+          "default": null
+        },
+        {
+          "name": "evidence_source",
+          "type": "string",
+          "description": "records_review | visual_inspection | excavated | tap_sample_results | statistical_prediction | customer_report",
+          "default": null
+        },
+        {
+          "name": "evidence_date",
+          "type": "string",
+          "description": "date the evidence was obtained",
+          "default": null
+        },
+        {
+          "name": "verified_by",
+          "type": "string",
+          "description": "person verifying the classification",
+          "default": null
+        },
+        {
+          "name": "replacement_scheduled_date",
+          "type": "string",
+          "description": "planned replacement date",
+          "default": null
+        },
+        {
+          "name": "replacement_completed_date",
+          "type": "string",
+          "description": "completion date; moves the line to lead_replaced",
+          "default": null
+        },
+        {
+          "name": "replacement_method",
+          "type": "string",
+          "description": "full | partial",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "evidence note",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_line_id": "SL-000456",
+            "utility_side_material_code": "LEAD",
+            "customer_side_material_code": "GALV",
+            "lsl_status": "lead",
+            "evidence_source": "excavated",
+            "evidence_date": "2026-05-12",
+            "verified_by": "D. Whitfield",
+            "replacement_required": true,
+            "replacement_scheduled_date": null,
+            "replacement_completed_date": null,
+            "status": "active",
+            "notification": {
+              "identification_notice_date": null,
+              "last_annual_notice_date": null,
+              "disturbance_notice_dates": [],
+              "replacement_notice_date": null
+            },
+            "notification_obligation": {
+              "notification_type": "identification_notice",
+              "due_date": "2026-06-11",
+              "statutory_basis": "LCRR identification notice within 30 days",
+              "status": "open"
+            },
+            "updated_at": "2026-05-20T13:05:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVIDENCE_SOURCE_REQUIRED",
+              "message": "Service line SL-000908 cannot move from lead_status_unknown to non_lead without a non-prediction evidence source.",
+              "details": [
+                {
+                  "field": "evidence_source",
+                  "value": "statistical_prediction",
+                  "constraint": "records_review | visual_inspection | excavated | tap_sample_results | customer_report"
+                }
+              ],
+              "remedy": "Perform a records review or visual inspection and resubmit with that evidence source and date.",
+              "request_id": "req_dd18b5720c"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "notify_service_line_customer",
+      "goal": "Discharge LCRR customer-notification duties — identification, annual, unknown-status, disturbance, replacement planned/completed — and update the inventory notification ledger.",
+      "behavior": "Validates the notification window: identification notices must fall within 30 days of the classification date, disturbance notices within 24 hours of the disturbance_date supplied, and annual notices once per calendar year per premise; a replacement-planned notice requires a scheduled replacement date. Records the notification date, method and language on the ledger and refuses with NOTIFICATION_WINDOW_MISSED when the window has passed and NOTIFICATION_ALREADY_RECORDED_THIS_CYCLE for a duplicate annual notice. Returns the updated ledger entry.",
+      "parameters": [
+        {
+          "name": "service_line_id",
+          "type": "string",
+          "description": "the line being notified about",
+          "default": null
+        },
+        {
+          "name": "notification_type",
+          "type": "string",
+          "description": "identification_notice | annual_lsl_notice | unknown_status_notice | disturbance_notice_24h | replacement_planned_notice | replacement_completed_notice",
+          "default": null
+        },
+        {
+          "name": "notification_date",
+          "type": "string",
+          "description": "date the customer was notified",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "delivery method",
+          "default": null
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "language used",
+          "default": "en"
+        },
+        {
+          "name": "disturbance_date",
+          "type": "string",
+          "description": "date of the disturbance, required for disturbance notices",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "notification note",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_line_id": "SL-000456",
+            "notification_type": "identification_notice",
+            "notification_date": "2026-05-18",
+            "method": "direct_mail",
+            "language": "en",
+            "notification": {
+              "identification_notice_date": "2026-05-18",
+              "last_annual_notice_date": null,
+              "disturbance_notice_dates": [],
+              "replacement_notice_date": null
+            },
+            "obligation_status": "completed",
+            "next_annual_notice_due": "2026-12-31"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTIFICATION_WINDOW_MISSED",
+              "message": "Service line SL-000456 was classified lead on 2026-05-12; the identification notice was due 2026-06-11 but is dated 2026-06-20.",
+              "details": [
+                {
+                  "field": "notification_date",
+                  "value": "2026-06-20",
+                  "constraint": "classification_date + 30 days"
+                }
+              ],
+              "remedy": "Send the notice immediately and record the late notification; the miss is reported in the inventory compliance check.",
+              "request_id": "req_71aa6b4f22"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_consumer_confidence_report",
+      "goal": "Build the annual Consumer Confidence Report detected-contaminant table, violation summary and mandatory statements from a closed calendar year of final results.",
+      "behavior": "Assembles the year's final, non-invalidated results into contaminant rows with ranges, MCL/MCLG/MRDL/AL, typical source and violation flag, collects the year's violations and adds the mandatory special statements. Refuses for a report year that is not closed or has no monitoring data, and for a year already generated. Stores the CCR in generated status with delivery due July 1 and certification due October 1 of year + 1. Returns the CCR.",
+      "parameters": [
+        {
+          "name": "report_year",
+          "type": "integer",
+          "description": "the calendar year the report covers",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ccr_id": "CCR-2025",
+            "pws_id": "PA1460055",
+            "report_year": 2025,
+            "delivery_due_date": "2026-07-01",
+            "certification_due_date": "2026-10-01",
+            "detected_contaminants": [
+              {
+                "contaminant_code": "PB",
+                "contaminant_name": "Lead",
+                "rule_code": "LCR",
+                "range_low": 0.0,
+                "range_high": 0.019,
+                "unit": "mg/L",
+                "mcl": null,
+                "mclg": 0,
+                "mrdl": null,
+                "al": 0.015,
+                "typical_source": "Corrosion of household plumbing systems",
+                "violation_flag": true,
+                "health_effects": "Infants and children who drink water containing lead in excess of the action level could experience delays in their physical or mental development."
+              }
+            ],
+            "violations_summary": [
+              {
+                "violation_id": "VIO-2025-0003",
+                "violation_type_code": "MCL",
+                "contaminant_code": "TTHM"
+              }
+            ],
+            "special_statements": {
+              "lead_statement": "If present, elevated levels of lead can cause serious health problems…",
+              "arsenic_statement": "…",
+              "nitrate_statement": "…",
+              "fluoride_statement": "…"
+            },
+            "status": "generated"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CCR_ALREADY_GENERATED",
+              "message": "A CCR for report year 2025 already exists (CCR-2025).",
+              "details": [
+                {
+                  "field": "report_year",
+                  "value": 2025
+                }
+              ],
+              "remedy": "Deliver the existing report or regenerate for a different year.",
+              "request_id": "req_a9137bd6c5"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "deliver_consumer_confidence_report",
+      "goal": "Deliver the CCR to customers by July 1, set the October 1 certification clock, and record the certification to the state and EPA.",
+      "behavior": "Requires a generated CCR and at least one delivery method; records delivery methods, delivered date and posted-online date and moves the CCR to delivered. A delivered date after July 1 raises a Tier 3 violation and notifies the state. Supplying certification_submitted_date records the certification to the listed recipients and moves the CCR to certified; a certification after October 1 raises a Tier 3 violation. Returns the updated CCR.",
+      "parameters": [
+        {
+          "name": "ccr_id",
+          "type": "string",
+          "description": "the generated report",
+          "default": null
+        },
+        {
+          "name": "delivery_methods",
+          "type": "list[string]",
+          "description": "non-empty delivery methods",
+          "default": null
+        },
+        {
+          "name": "delivered_date",
+          "type": "string",
+          "description": "date delivered to customers",
+          "default": null
+        },
+        {
+          "name": "posted_online_date",
+          "type": "string",
+          "description": "date posted online",
+          "default": null
+        },
+        {
+          "name": "copies_available_upon_request",
+          "type": "boolean",
+          "description": "whether paper copies are available on request",
+          "default": true
+        },
+        {
+          "name": "certification_submitted_date",
+          "type": "string",
+          "description": "date the certification was filed",
+          "default": null
+        },
+        {
+          "name": "certified_to",
+          "type": "list[string]",
+          "description": "certification recipients; defaults to the primacy agency and EPA Region 3",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ccr_id": "CCR-2025",
+            "status": "certified",
+            "delivery_methods": [
+              "bill_insert",
+              "website",
+              "public_meeting"
+            ],
+            "delivered_date": "2026-06-24",
+            "posted_online_date": "2026-06-24",
+            "copies_available_upon_request": true,
+            "certification_submitted_date": "2026-09-28",
+            "certified_to": [
+              "Pennsylvania Department of Environmental Protection",
+              "EPA Region 3"
+            ],
+            "violation_created": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CCR_NOT_GENERATED",
+              "message": "CCR-2026 has not been generated and cannot be delivered.",
+              "details": [
+                {
+                  "field": "ccr_id",
+                  "value": "CCR-2026",
+                  "constraint": "status must be generated"
+                }
+              ],
+              "remedy": "Call generate_consumer_confidence_report for report_year 2025 first.",
+              "request_id": "req_38cf10a6d1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_compliance_report",
+      "goal": "File a periodic report with the primacy agency, compute its due date from reference data, and register the RPT violation when it is late.",
+      "behavior": "Validates the report type against ReferenceData.state_reporting_requirements, requires a period that has closed and does not overlap an already-submitted report of the same type, and computes due_date from the reference data (10 days after period/month end, or October 16 for the annual inventory update). Creates the report as submitted_on_time or submitted_late; a late submission raises an RPT violation with a Tier 3 public-notice obligation and extends the linked exceedance's obligations when the report answers an exceedance. Returns the report.",
+      "parameters": [
+        {
+          "name": "report_type",
+          "type": "string",
+          "description": "coliform_monthly_summary | dbp_quarterly_results | lcr_monitoring_period_report | swtr_monthly_operational_report | service_line_inventory_update",
+          "default": null
+        },
+        {
+          "name": "period_begin_date",
+          "type": "string",
+          "description": "reporting period begin",
+          "default": null
+        },
+        {
+          "name": "period_end_date",
+          "type": "string",
+          "description": "reporting period end",
+          "default": null
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "date the report is filed",
+          "default": null
+        },
+        {
+          "name": "submission_method",
+          "type": "string",
+          "description": "state_e_reporting_portal | email | mail",
+          "default": null
+        },
+        {
+          "name": "attachment_reference",
+          "type": "string",
+          "description": "attachment or portal reference",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "submission note",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "RPT-2026-0004",
+            "report_type": "coliform_monthly_summary",
+            "rule_code": "RTCR",
+            "period_begin_date": "2026-05-01",
+            "period_end_date": "2026-05-31",
+            "due_date": "2026-06-10",
+            "submitted_date": "2026-06-08",
+            "submission_method": "state_e_reporting_portal",
+            "acknowledgement_reference": "DWER-2026-004118",
+            "status": "submitted_on_time",
+            "violation_created": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERIOD_NOT_CLOSED",
+              "message": "The 2026-05-01..2026-05-31 RTCR period has not ended as of the desk clock date.",
+              "details": [
+                {
+                  "field": "period_end_date",
+                  "value": "2026-05-31",
+                  "constraint": "period_end_date must be on or before the desk clock date"
+                }
+              ],
+              "remedy": "File the summary after the monitoring period closes.",
+              "request_id": "req_0af2b7c84e"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The dated obligation inventory across every category, used to work the compliance calendar before items become overdue.",
+      "behavior": "Recomputes deadlines from exceedance obligations, open repeat windows, assessment and defect due dates, violation PN clocks, state-report due dates, CCR delivery/certification and the fixed service-line notification, inventory update and sanitary-survey calendar. Filters by category, rule, status and due_before, with days_remaining computed from the desk clock. No state change.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "monitoring | sampling | laboratory | reporting | public_notice | assessment | corrective_action | certification | ccr | service_line_notification | sanitary_survey",
+          "default": null
+        },
+        {
+          "name": "rule_code",
+          "type": "string",
+          "description": "restrict to a rule",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | due_soon | overdue | completed",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "only deadlines due on or before this date",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "page size",
+          "default": 50
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "page offset",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "deadline_id": "DL-RTCR-REPEAT-047102",
+                "category": "sampling",
+                "rule_code": "RTCR",
+                "title": "Repeat samples for SC-2026-047102",
+                "due_date": "2026-05-20",
+                "days_remaining": 0,
+                "status": "overdue",
+                "related_entity_type": "sample_collection",
+                "related_entity_id": "SC-2026-047102",
+                "statutory_basis": "40 CFR 141.857",
+                "priority": "high"
+              },
+              {
+                "deadline_id": "DL-PN-T1-EXC-0011",
+                "category": "public_notice",
+                "rule_code": "RTCR",
+                "title": "Tier 1 public notice (E. coli MCL)",
+                "due_date": "2026-05-21",
+                "days_remaining": 1,
+                "status": "open",
+                "related_entity_type": "exceedance",
+                "related_entity_id": "EXC-2026-0011",
+                "statutory_basis": "40 CFR 141.202",
+                "priority": "high"
+              },
+              {
+                "deadline_id": "DL-CCR-2025-DELIVER",
+                "category": "ccr",
+                "rule_code": "OTH",
+                "title": "Deliver CCR-2025 to customers",
+                "due_date": "2026-07-01",
+                "days_remaining": 42,
+                "status": "open",
+                "related_entity_type": "consumer_confidence_report",
+                "related_entity_id": "CCR-2025",
+                "statutory_basis": "40 CFR 141.152",
+                "priority": "medium"
+              }
+            ],
+            "page": {
+              "limit": 50,
+              "offset": 0,
+              "total": 23,
+              "has_more": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "The compliance gate and audit: overall status plus open violations, open exceedances, overdue and near-term items, monitoring shortfalls, unreported reports, assessment, CCR and inventory status and a row-per-check result list.",
+      "behavior": "Evaluates the whole desk state as of as_of_date: overall_status is non_compliant when any health-based violation is open or overdue, at_risk when shortfalls, overdue or near-term items exist, otherwise compliant. Returns open violations, open exceedances with obligation counts and next obligation, overdue items, items due within 7 and within 30 days, monitoring shortfalls with risk rating, unreported state reports, assessment status with open significant defects, service-line inventory notification completeness, CCR status with days remaining, and the checks list. Read-only.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "date the gate is evaluated for; defaults to the desk clock date",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of_date": "2026-05-20",
+            "overall_status": "at_risk",
+            "open_violations": [
+              {
+                "violation_id": "VIO-2026-0007",
+                "violation_type_code": "MCL",
+                "contaminant_code": "EC",
+                "health_based": true,
+                "acute": true,
+                "pn_tier": "1",
+                "compliance_period_begin_date": "2026-05-01",
+                "compliance_period_end_date": "2026-05-31",
+                "detected_date": "2026-05-20",
+                "pn_required": true,
+                "pn_due_date": "2026-05-21",
+                "status": "pn_pending"
+              }
+            ],
+            "open_exceedances": [
+              {
+                "exceedance_id": "EXC-2026-0011",
+                "contaminant_code": "EC",
+                "exceedance_type": "mcl",
+                "obligations_open": 4,
+                "next_obligation": {
+                  "obligation_type": "repeat_sampling",
+                  "due_date": "2026-05-21"
+                }
+              }
+            ],
+            "overdue_items": [
+              {
+                "deadline_id": "DL-RTCR-REPEAT-047102",
+                "category": "sampling",
+                "title": "Repeat samples for SC-2026-047102",
+                "due_date": "2026-05-20",
+                "status": "overdue",
+                "statutory_basis": "40 CFR 141.857"
+              }
+            ],
+            "due_within_7_days": [
+              {
+                "deadline_id": "DL-PN-T1-EXC-0011",
+                "category": "public_notice",
+                "title": "Tier 1 public notice (E. coli MCL)",
+                "due_date": "2026-05-21"
+              },
+              {
+                "deadline_id": "DL-STATE-NOTIFY-EXC-0011",
+                "category": "reporting",
+                "title": "24-hour notification to PA DEP",
+                "due_date": "2026-05-21"
+              }
+            ],
+            "due_within_30_days": [
+              {
+                "deadline_id": "DL-ASM-2026-0003",
+                "category": "assessment",
+                "title": "Level 1 assessment submission",
+                "due_date": "2026-06-19"
+              }
+            ],
+            "monitoring_shortfalls": [
+              {
+                "rule_code": "RTCR",
+                "period_end_date": "2026-05-31",
+                "required_sample_count": 170,
+                "valid_sample_count": 112,
+                "shortfall": 58,
+                "days_remaining": 11,
+                "risk": "high"
+              },
+              {
+                "rule_code": "LCR",
+                "period_end_date": "2026-06-30",
+                "required_sample_count": 100,
+                "valid_sample_count": 62,
+                "shortfall": 38,
+                "days_remaining": 41,
+                "risk": "medium"
+              }
+            ],
+            "unreported_state_reports": [
+              {
+                "report_type": "lcr_monitoring_period_report",
+                "period_end_date": "2026-06-30",
+                "due_date": "2026-07-10",
+                "status": "due"
+              }
+            ],
+            "assessment_status": [
+              {
+                "assessment_id": "ASM-2026-0003",
+                "assessment_type": "level_1",
+                "due_date": "2026-06-19",
+                "status": "due",
+                "significant_defects_open": 0
+              }
+            ],
+            "service_line_inventory": {
+              "annual_update_due": "2026-10-16",
+              "notification_completeness_percent": 81.4,
+              "premises_without_annual_notice": 347
+            },
+            "ccr_status": {
+              "ccr_id": "CCR-2025",
+              "delivery_due_date": "2026-07-01",
+              "status": "generated",
+              "days_remaining": 42,
+              "certification_due_date": "2026-10-01"
+            },
+            "checks": [
+              {
+                "check_code": "RTCR_MONITORING_COMPLETE",
+                "status": "fail",
+                "detail": "112 of 170 routine coliform samples collected for 2026-05"
+              },
+              {
+                "check_code": "RTCR_REPEAT_SAMPLES_TAKEN",
+                "status": "fail",
+                "detail": "3 repeat samples due 2026-05-20T14:30:00-04:00 are not yet collected"
+              },
+              {
+                "check_code": "LCR_SITE_TIER_SELECTION",
+                "status": "pass",
+                "detail": "62 of 62 period samples collected at Tier 1/Tier 2 sites"
+              },
+              {
+                "check_code": "PN_WINDOWS_MET",
+                "status": "fail",
+                "detail": "Tier 1 notice for VIO-2026-0007 due 2026-05-21"
+              },
+              {
+                "check_code": "LAB_CERTIFICATION_CURRENT",
+                "status": "pass",
+                "detail": "all contract labs certified through 2026-08-31 or later"
+              },
+              {
+                "check_code": "OPERATOR_CERTIFICATION_CURRENT",
+                "status": "warn",
+                "detail": "OP-106 (R. Lindqvist) certification expires 2026-05-31"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

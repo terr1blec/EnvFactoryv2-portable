@@ -1,0 +1,2595 @@
+{
+  "name": "PlaidOpenBankingDesk",
+  "description": "An operations desk for a single consumer fintech reproducing the Plaid financial-data (open banking) API object model. It manages consumer-permissioned Items that connect a User's external bank accounts at third-party institutions via Link sessions, reads account/balance/transaction/identity/auth data, verifies account ownership via micro-deposits, and runs the Item lifecycle (product activation, refresh, re-authentication, consent expiry, unlink) against a dated-obligation inventory.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Singleton seed holding fintech identity, product set, policy windows, and the clock.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once; read by get_desk_profile; drives all deadline computations and Link token expiration defaults.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Unique identifier of the fintech desk."
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Name of the fintech ('Acme Financial')."
+        },
+        {
+          "name": "base_products",
+          "type": "list[string]",
+          "description": "Products available: auth, balance, transactions, identity."
+        },
+        {
+          "name": "link_token_expiration_minutes",
+          "type": "integer",
+          "description": "Default Link token expiration in minutes (default 240, max 43200)."
+        },
+        {
+          "name": "micro_deposit_verification_hours",
+          "type": "integer",
+          "description": "Verification window in hours (default 2)."
+        },
+        {
+          "name": "micro_deposit_max_attempts",
+          "type": "integer",
+          "description": "Max verification attempts (default 3)."
+        },
+        {
+          "name": "balance_staleness_hours",
+          "type": "integer",
+          "description": "Balance staleness threshold in hours (default 24)."
+        },
+        {
+          "name": "sync_staleness_days",
+          "type": "integer",
+          "description": "Transaction sync staleness threshold in days (default 1)."
+        },
+        {
+          "name": "login_required_reauth_days",
+          "type": "integer",
+          "description": "Re-auth window for login_required items in days (default 7)."
+        },
+        {
+          "name": "consent_notice_days",
+          "type": "integer",
+          "description": "Days before consent expiry to fire PENDING_EXPIRATION (default 7)."
+        },
+        {
+          "name": "consent_duration_days",
+          "type": "integer",
+          "description": "Consent duration in days from item creation (default 180)."
+        },
+        {
+          "name": "webhook_base_url",
+          "type": "string",
+          "description": "Base URL for webhooks."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Current desk clock time (ISO-8601 UTC)."
+        },
+        {
+          "name": "business_day_calendar",
+          "type": "list[string]",
+          "description": "Business day calendar."
+        },
+        {
+          "name": "update_type_default",
+          "type": "string",
+          "description": "Default update type ('background')."
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "role": "The fintech end-user whose external accounts are connected via Items.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_user; listed/read by list_users/get_user; updated on Item creation/unlink.",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Unique uuid of the user."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Full name of the user."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address of the user."
+        },
+        {
+          "name": "phone_number_masked",
+          "type": "string",
+          "description": "Masked phone number of the user."
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "Country code of the user."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | inactive."
+        },
+        {
+          "name": "item_ids",
+          "type": "list[string]",
+          "description": "IDs of items belonging to this user."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "LinkSession",
+      "role": "One Link session; expiry gates exchange of public token for access token.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_link_token; completed/expired/cancelled via simulate_link_completion; consumed by exchange_public_token.",
+      "fields": [
+        {
+          "name": "link_session_id",
+          "type": "string",
+          "description": "Unique identifier in format lnk_sess_..."
+        },
+        {
+          "name": "link_token_id",
+          "type": "string",
+          "description": "Internal ID of the link token."
+        },
+        {
+          "name": "link_token",
+          "type": "string",
+          "description": "Masked link token value."
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "User this session belongs to."
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Optionally pre-selected institution; null until chosen in Link."
+        },
+        {
+          "name": "products",
+          "type": "list[string]",
+          "description": "Requested products for Link."
+        },
+        {
+          "name": "country_codes",
+          "type": "list[string]",
+          "description": "Supported country codes."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Language ('en')."
+        },
+        {
+          "name": "redirect_uri",
+          "type": "string",
+          "description": "Where to redirect after Link."
+        },
+        {
+          "name": "webhook",
+          "type": "string",
+          "description": "Webhook URL."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "created | completed | expired | cancelled."
+        },
+        {
+          "name": "public_token",
+          "type": "string",
+          "description": "One-time token produced when session is completed."
+        },
+        {
+          "name": "selected_account_ids",
+          "type": "list[string]",
+          "description": "Account IDs user selected in Link."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "expiration",
+          "type": "string",
+          "description": "ISO-8601 UTC expiry datetime."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC when session completed."
+        }
+      ]
+    },
+    {
+      "name": "Item",
+      "role": "The connection to one institution; central state machine for the aggregation platform.",
+      "visibility": "direct",
+      "lifecycle": "Created by exchange_public_token; read/updated by get_item/list_items/update_item_webhook/rotate_access_token/reauthenticate_item; terminal via remove_item; errors and consent set by processed webhook events.",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Unique item identifier in format Dwgl..."
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Owner user."
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Connected institution."
+        },
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Masked bearer token; rotated by rotate_access_token."
+        },
+        {
+          "name": "billed_products",
+          "type": "list[string]",
+          "description": "Products activated (billed) after institution data received."
+        },
+        {
+          "name": "available_products",
+          "type": "list[string]",
+          "description": "Products available but not yet billed."
+        },
+        {
+          "name": "update_type",
+          "type": "string",
+          "description": "background | user_present."
+        },
+        {
+          "name": "webhook",
+          "type": "string",
+          "description": "Webhook URL for this item."
+        },
+        {
+          "name": "error",
+          "type": "dict",
+          "description": "Nullable error object {error_type, error_code, error_message, status, display_message}."
+        },
+        {
+          "name": "consent_expiration_time",
+          "type": "string",
+          "description": "ISO-8601 UTC; defaults to creation + consent_duration_days."
+        },
+        {
+          "name": "account_ids",
+          "type": "list[string]",
+          "description": "IDs of accounts on this item."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | login_required | consent_expiring | removed."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "role": "An account at the connected institution, with balances and auth state.",
+      "visibility": "direct",
+      "lifecycle": "Created on Item creation / NEW_ACCOUNTS_AVAILABLE event; read via accounts_get/get_balance/auth_get; ownership verified via initiate_auth_verification/verify_micro_deposits.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Unique account identifier."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Owning item."
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Owning user."
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Institution."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Account name."
+        },
+        {
+          "name": "official_name",
+          "type": "string",
+          "description": "Official account name."
+        },
+        {
+          "name": "mask",
+          "type": "string",
+          "description": "4-digit account mask."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "depository | loan | investment | credit | brokerage | other."
+        },
+        {
+          "name": "subtype",
+          "type": "string",
+          "description": "checking, savings, etc."
+        },
+        {
+          "name": "iso_currency_code",
+          "type": "string",
+          "description": "ISO currency code (USD)."
+        },
+        {
+          "name": "unofficial_currency_code",
+          "type": "string",
+          "description": "Unofficial currency code or null."
+        },
+        {
+          "name": "balances",
+          "type": "dict",
+          "description": "Balances {available, current, limit}."
+        },
+        {
+          "name": "persistent_account_id",
+          "type": "string",
+          "description": "Stable account identifier across re-link."
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "Nullable verification status."
+        },
+        {
+          "name": "ownership_verified",
+          "type": "boolean",
+          "description": "True after successful micro-deposit verification."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "AuthVerification",
+      "role": "Micro-deposit account-ownership verification of one account.",
+      "visibility": "direct",
+      "lifecycle": "Created by initiate_auth_verification; advanced/expired via verify_micro_deposits and clock; terminal success (verified) or failure (verification_failed / verification_expired).",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Unique verification identifier."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Owning item."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account being verified."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "verification_pending | verification_expired | verified | verification_failed."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "'microdeposits'."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "ISO-8601 UTC when deposits were sent."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO-8601 UTC; sent_at + micro_deposit_verification_hours."
+        },
+        {
+          "name": "deposit_amounts",
+          "type": "list[string]",
+          "description": "Two string deposit amounts."
+        },
+        {
+          "name": "attempts_remaining",
+          "type": "integer",
+          "description": "Remaining attempts (default 3); decremented on wrong amounts."
+        },
+        {
+          "name": "confirmation_payload_id",
+          "type": "string",
+          "description": "Payload ID for confirmation."
+        }
+      ]
+    },
+    {
+      "name": "Transaction",
+      "role": "One posted/authorized transaction, delivered and updated through cursor sync.",
+      "visibility": "direct",
+      "lifecycle": "Produced by transactions_sync (added/modified/removed); updated via later syncs; synced_at reflects last sync.",
+      "fields": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "Unique transaction ID."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Owning item."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Owning user."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Transaction name."
+        },
+        {
+          "name": "merchant_name",
+          "type": "string",
+          "description": "Merchant name."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Signed USD float."
+        },
+        {
+          "name": "iso_currency_code",
+          "type": "string",
+          "description": "ISO currency code."
+        },
+        {
+          "name": "unofficial_currency_code",
+          "type": "string",
+          "description": "Unofficial currency code or null."
+        },
+        {
+          "name": "category",
+          "type": "list[string]",
+          "description": "Category path array."
+        },
+        {
+          "name": "category_id",
+          "type": "string",
+          "description": "Category ID."
+        },
+        {
+          "name": "personal_finance_category",
+          "type": "dict",
+          "description": "Personal finance category {primary, detailed, confidence_level}."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "YYYY-MM-DD."
+        },
+        {
+          "name": "datetime",
+          "type": "string",
+          "description": "ISO-8601 or null."
+        },
+        {
+          "name": "authorized_date",
+          "type": "string",
+          "description": "YYYY-MM-DD or null."
+        },
+        {
+          "name": "authorized_datetime",
+          "type": "string",
+          "description": "ISO-8601 or null."
+        },
+        {
+          "name": "check_number",
+          "type": "string",
+          "description": "Check number or null."
+        },
+        {
+          "name": "pending",
+          "type": "boolean",
+          "description": "Whether transaction is pending."
+        },
+        {
+          "name": "pending_transaction_id",
+          "type": "string",
+          "description": "ID of pending transaction or null."
+        },
+        {
+          "name": "transaction_code",
+          "type": "string",
+          "description": "Nullable transaction code."
+        },
+        {
+          "name": "transaction_type",
+          "type": "string",
+          "description": "place | digital | special | transfer."
+        },
+        {
+          "name": "location",
+          "type": "dict",
+          "description": "Location object."
+        },
+        {
+          "name": "payment_meta",
+          "type": "dict",
+          "description": "Payment metadata."
+        },
+        {
+          "name": "account_owner",
+          "type": "string",
+          "description": "Nullable account owner."
+        },
+        {
+          "name": "sync_state",
+          "type": "string",
+          "description": "added | modified | removed."
+        },
+        {
+          "name": "synced_at",
+          "type": "string",
+          "description": "ISO-8601 UTC last sync."
+        }
+      ]
+    },
+    {
+      "name": "IdentityRecord",
+      "role": "PII returned for an account.",
+      "visibility": "direct",
+      "lifecycle": "Created/produced via get_identity.",
+      "fields": [
+        {
+          "name": "identity_id",
+          "type": "string",
+          "description": "Unique identity ID."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Owning item."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Owning account."
+        },
+        {
+          "name": "names",
+          "type": "list[string]",
+          "description": "Names array."
+        },
+        {
+          "name": "emails",
+          "type": "list[dict]",
+          "description": "Emails {data, primary, type}."
+        },
+        {
+          "name": "phone_numbers",
+          "type": "list[dict]",
+          "description": "Phone numbers {data, primary, type}."
+        },
+        {
+          "name": "addresses",
+          "type": "list[dict]",
+          "description": "Addresses {data:{street,city,region,postal_code,country}, primary}."
+        },
+        {
+          "name": "dob",
+          "type": "string",
+          "description": "Date of birth."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "WebhookEvent",
+      "role": "Inbound Plaid/bank event that advances Item state.",
+      "visibility": "direct",
+      "lifecycle": "Produced by advance_desk_clock; listed by list_webhook_events; applied by process_webhook_event.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Unique event ID."
+        },
+        {
+          "name": "webhook_type",
+          "type": "string",
+          "description": "TRANSACTIONS | ITEM | BALANCE | AUTH | ..."
+        },
+        {
+          "name": "webhook_code",
+          "type": "string",
+          "description": "SYNC_UPDATES_AVAILABLE | ITEM_LOGIN_REQUIRED | ..."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Owning item."
+        },
+        {
+          "name": "event_body",
+          "type": "dict",
+          "description": "JSON payload (transaction_syncs, account_ids, etc.)."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 UTC received timestamp."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | acknowledged | processed."
+        },
+        {
+          "name": "processed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC when processed."
+        },
+        {
+          "name": "error_ref",
+          "type": "string",
+          "description": "Nullable related error code."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated-obligation inventory, never stored, computed on demand against today.",
+      "visibility": "indirect",
+      "lifecycle": "Computed by list_deadlines and consumed by check_compliance; reflects DeskProfile policy windows.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Synthetic identifier."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "link_token_expiry | micro_deposit_verification | balance_refresh_due | transactions_sync_due | login_required_reauth | consent_expiry | consent_notice."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "item | link_session | verification | account."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "ID of subject."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "ISO-8601 UTC basis timestamp."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "ISO-8601 UTC due timestamp."
+        },
+        {
+          "name": "days_remaining",
+          "type": "float",
+          "description": "Fractional days remaining from today."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming | due | overdue."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens if the deadline lapses."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Origin of the deadline."
+        }
+      ]
+    },
+    {
+      "name": "Institution",
+      "role": "Reference bank offered in Link.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data; read by list_institutions/get_institution.",
+      "fields": [
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Unique institution ID (ins_...)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Institution name."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Institution URL."
+        },
+        {
+          "name": "country_codes",
+          "type": "list[string]",
+          "description": "Country codes."
+        },
+        {
+          "name": "products",
+          "type": "list[string]",
+          "description": "Supported products."
+        },
+        {
+          "name": "routing_numbers",
+          "type": "list[string]",
+          "description": "Routing numbers."
+        },
+        {
+          "name": "oauth",
+          "type": "boolean",
+          "description": "Whether OAuth is supported."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "withdrawn | live."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Shipped controlled vocabularies.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data; read by get_reference_data.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the table."
+        },
+        {
+          "name": "entries",
+          "type": "list",
+          "description": "Entries of the table."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Read desk configuration and current clock. Inputs are none; the result drives all Link token defaults, policy windows, and deadline computations.",
+      "behavior": "Returns the DeskProfile with all policy windows and today's date. No state change. Invalid input: none (no params).",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "acme_financial",
+            "company_name": "Acme Financial",
+            "base_products": [
+              "auth",
+              "balance",
+              "transactions",
+              "identity"
+            ],
+            "link_token_expiration_minutes": 240,
+            "micro_deposit_verification_hours": 2,
+            "micro_deposit_max_attempts": 3,
+            "balance_staleness_hours": 24,
+            "sync_staleness_days": 1,
+            "login_required_reauth_days": 7,
+            "consent_notice_days": 7,
+            "consent_duration_days": 180,
+            "webhook_base_url": "https://acme.example.com/plaid/hooks",
+            "today": "2026-06-25T00:00:00Z",
+            "business_day_calendar": [
+              "MON",
+              "TUE",
+              "WED",
+              "THU",
+              "FRI"
+            ],
+            "update_type_default": "background",
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_REQUEST",
+            "error_code": "INVALID_REQUEST",
+            "error_message": "Invalid request",
+            "display_message": null,
+            "suggested_action": "Check the request",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read shipped controlled vocabularies (products, account_types, error_codes, verification_status, countries, etc.). Inputs: table name. Consumed by operators to validate inputs and understand state enums.",
+      "behavior": "Returns the requested table and its entries. No state change. Invalid input (unknown table) returns a REFUSAL with the Plaid error envelope.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the reference table to fetch (products, account_types, account_subtypes, transaction_type, transaction_code, transaction_category, personal_finance_category, webhook_types, webhook_codes, error_types, error_codes, verification_status, countries).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "products",
+            "entries": [
+              "auth",
+              "balance",
+              "transactions",
+              "identity",
+              "investments",
+              "liabilities",
+              "income_verification",
+              "asset_report",
+              "transfer",
+              "signal"
+            ],
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "Unknown table",
+            "display_message": null,
+            "suggested_action": "Provide a valid table name",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_institutions",
+      "goal": "Find a bank available for Link. Inputs: country_codes, products, pagination. The result yields an institution_id consumed by create_link_token / simulate_link_completion.",
+      "behavior": "Returns institutions matching the filters with pagination. No state change. Invalid input: returns a REFUSAL envelope.",
+      "parameters": [
+        {
+          "name": "country_codes",
+          "type": "list[string]",
+          "description": "Filter institutions by country codes. Empty list means no filter.",
+          "default": null
+        },
+        {
+          "name": "products",
+          "type": "list[string]",
+          "description": "Filter institutions supporting at least these products. Empty list means no filter.",
+          "default": null
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Offset for pagination.",
+          "default": 0
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of results to return.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "institutions": [
+              {
+                "institution_id": "ins_109508",
+                "name": "Plaid Checking",
+                "url": "https://plaid.com",
+                "country_codes": [
+                  "US"
+                ],
+                "products": [
+                  "auth",
+                  "balance",
+                  "transactions",
+                  "identity"
+                ],
+                "routing_numbers": [
+                  "011401533"
+                ],
+                "oauth": false,
+                "status": "live"
+              }
+            ],
+            "total_instances": 1,
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_REQUEST",
+            "error_code": "INVALID_REQUEST",
+            "error_message": "Invalid request",
+            "display_message": null,
+            "suggested_action": "Check the request",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_institution",
+      "goal": "Get a single institution detail. Inputs: institution_id, from list_institutions or an item. Consumed for reference.",
+      "behavior": "Returns the requested institution. No state change. Invalid institution_id returns a REFUSAL envelope.",
+      "parameters": [
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "ID of the institution to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "institution_id": "ins_109508",
+            "name": "Plaid Checking",
+            "url": "https://plaid.com",
+            "country_codes": [
+              "US"
+            ],
+            "products": [
+              "auth",
+              "balance",
+              "transactions",
+              "identity"
+            ],
+            "routing_numbers": [
+              "011401533"
+            ],
+            "oauth": false,
+            "status": "live",
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "Institution not found",
+            "display_message": null,
+            "suggested_action": "Check the institution_id",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_users",
+      "goal": "Operator queue of users. Inputs: status, query, cursor. The result yields a user_id consumed by create_link_token and get_user.",
+      "behavior": "Returns users matching filters with pagination. No state change.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by user status (active, inactive).",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search by name or email substring.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor from a prior call.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "users": [
+              {
+                "user_id": "u_cd33a1b2",
+                "full_name": "John Doe",
+                "email": "john@example.com",
+                "phone_number_masked": "+1 •••• 1234",
+                "country_code": "US",
+                "status": "active",
+                "item_ids": [
+                  "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ"
+                ],
+                "created_at": "2026-06-25T00:00:00Z",
+                "updated_at": "2026-06-25T00:00:00Z"
+              }
+            ],
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_REQUEST",
+            "error_code": "INVALID_REQUEST",
+            "error_message": "Invalid request",
+            "display_message": null,
+            "suggested_action": "Check the request",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_user",
+      "goal": "Read a user plus item summaries. Inputs: user_id, from list_users. Consumed for the operator's view and downstream operations.",
+      "behavior": "Returns the user with their items array. No state change. Invalid user_id returns a REFUSAL envelope.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "ID of the user to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "user": {
+              "user_id": "u_cd33a1b2",
+              "full_name": "John Doe",
+              "email": "john@example.com",
+              "phone_number_masked": "+1 •••• 1234",
+              "country_code": "US",
+              "status": "active",
+              "item_ids": [
+                "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ"
+              ],
+              "created_at": "2026-06-25T00:00:00Z",
+              "updated_at": "2026-06-25T00:00:00Z"
+            },
+            "items": [
+              {
+                "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+                "institution_id": "ins_109508",
+                "status": "active",
+                "billed_products": [
+                  "auth",
+                  "transactions"
+                ],
+                "available_products": [
+                  "balance",
+                  "identity"
+                ],
+                "consent_expiration_time": "2026-12-24T00:00:00Z"
+              }
+            ],
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "User not found",
+            "display_message": null,
+            "suggested_action": "Check the user_id",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_user",
+      "goal": "Onboard a consumer. Inputs: identity details. The result yields a user_id consumed by create_link_token.",
+      "behavior": "Creates a User with status active and empty item_ids. Returns the created user. Invalid input (missing required fields) returns a REFUSAL envelope.",
+      "parameters": [
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Full name of the user.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email of the user.",
+          "default": null
+        },
+        {
+          "name": "phone_number_masked",
+          "type": "string",
+          "description": "Masked phone number.",
+          "default": null
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "Country code of the user.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "user_id": "u_cd33a1b2",
+            "full_name": "John Doe",
+            "email": "john@example.com",
+            "phone_number_masked": "+1 •••• 1234",
+            "country_code": "US",
+            "status": "active",
+            "item_ids": [],
+            "created_at": "2026-06-25T00:00:00Z",
+            "updated_at": "2026-06-25T00:00:00Z",
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "Missing required fields",
+            "display_message": null,
+            "suggested_action": "Provide full_name, email, phone_number_masked, country_code",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_link_token",
+      "goal": "Create a Link session for a user to connect a bank. Inputs: user_id (from create_user/list_users), products (from DeskProfile.base_products), institution_id (optional pre-selection). The result yields link_session_id consumed by simulate_link_completion.",
+      "behavior": "Creates a LinkSession with status created and expiration = today + expiration_minutes (default from DeskProfile, capped at 43200). Returns the link_token, expiration, link_session_id. Invalid input (unknown user, missing products, expiration beyond cap) returns a REFUSAL envelope.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "ID of the user the token is for.",
+          "default": null
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client name shown in Link.",
+          "default": "Acme Financial"
+        },
+        {
+          "name": "products",
+          "type": "list[string]",
+          "description": "Products requested for Link (must be a subset of DeskProfile.base_products).",
+          "default": null
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Language of the Link session.",
+          "default": "en"
+        },
+        {
+          "name": "country_codes",
+          "type": "list[string]",
+          "description": "Allowed country codes.",
+          "default": [
+            "US"
+          ]
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Optional pre-selected institution; if null, institution is chosen during Link.",
+          "default": null
+        },
+        {
+          "name": "webhook",
+          "type": "string",
+          "description": "Webhook URL for this session.",
+          "default": null
+        },
+        {
+          "name": "redirect_uri",
+          "type": "string",
+          "description": "Redirect URI for Link.",
+          "default": null
+        },
+        {
+          "name": "expiration_minutes",
+          "type": "integer",
+          "description": "Expiration in minutes; defaults to DeskProfile.link_token_expiration_minutes; capped at 43200.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "expiration": "2026-06-25T04:00:00Z",
+            "link_token": "link-sandbox-8c49c185-381a-4e9f-b81e-8855e1adef93",
+            "link_session_id": "lnk_sess_9f2e31c0",
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "Expiration exceeds maximum",
+            "display_message": null,
+            "suggested_action": "Reduce expiration_minutes below the cap",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "simulate_link_completion",
+      "goal": "Simulate the user finishing Link, selecting accounts. Inputs: link_session_id (from create_link_token), accounts_selected, outcome. On success produces a one-time public_token consumed by exchange_public_token. On credentials_error the session can be retried.",
+      "behavior": "On success: selects the institution (from pre-selection or catalogue), creates Accounts with balances, sets status=completed, produces a one-time public_token. Refusals: unknown session → INVALID_INPUT; expired session → EXPIRED_LINK_TOKEN; timed_out → session status=cancelled with EXPIRED_LINK_TOKEN on subsequent exchange. On credentials_error the session status remains created and the operator may call simulate_link_completion again.",
+      "parameters": [
+        {
+          "name": "link_session_id",
+          "type": "string",
+          "description": "ID of the Link session.",
+          "default": null
+        },
+        {
+          "name": "accounts_selected",
+          "type": "list[dict]",
+          "description": "List of {name, selected, type, subtype} for user's accounts. Selected accounts become Accounts; unselected are dropped.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "success | credentials_error | timed_out.",
+          "default": "success"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "link_session_id": "lnk_sess_9f2e31c0",
+            "public_token": "public-sandbox-9f2e31c0-91b1-40ba-95ec-00c8ef42c7d9",
+            "status": "completed",
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "EXPIRED_LINK_TOKEN",
+            "error_message": "Link token has expired",
+            "display_message": null,
+            "suggested_action": "Create a new link token",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "exchange_public_token",
+      "goal": "Swap the public token for an access token and create the Item, activating its products. Inputs: public_token from simulate_link_completion. The result yields item_id consumed by get_item, accounts_get, etc.",
+      "behavior": "Consumes the public token once. Creates an Item with status active, update_type from DeskProfile default, consent_expiration_time = today + consent_duration_days, billed_products set to the products the institution returns data for (defaulting to those requested), available_products computed. Creates the selected accounts (from the Link session). Returns masked access_token and item_id. Refusals: unknown/consumed token → INVALID_PUBLIC_TOKEN; expired token → EXPIRED_PUBLIC_TOKEN; if an underlying item has login_required → ITEM_LOGIN_REQUIRED.",
+      "parameters": [
+        {
+          "name": "public_token",
+          "type": "string",
+          "description": "One-time public token from a completed Link session.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "access_token": "access-sandbox-b00d5f3f-9f3a-4f1e-8ac1-7b96d0c3e8e2",
+            "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_PUBLIC_TOKEN",
+            "error_message": "The public token is invalid",
+            "display_message": null,
+            "suggested_action": "Complete a Link session to get a valid public token",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_item",
+      "goal": "Read item detail including error and consent. Inputs: item_id (from exchange_public_token / list_items). The result is consumed for operator monitoring and state decisions.",
+      "behavior": "Returns the item with its billed/available products, consent_expiration_time, error, and webhook. Invalid or removed item returns a REFUSAL with ITEM_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item": {
+              "available_products": [
+                "balance",
+                "identity",
+                "transactions"
+              ],
+              "billed_products": [
+                "auth",
+                "transactions"
+              ],
+              "consent_expiration_time": "2026-12-24T00:00:00Z",
+              "created_at": "2026-06-25T00:00:00Z",
+              "error": null,
+              "institution_id": "ins_109508",
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "update_type": "background",
+              "webhook": "https://acme.example.com/plaid/hooks"
+            },
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "ITEM_NOT_FOUND",
+            "error_message": "Item not found",
+            "display_message": null,
+            "suggested_action": "Check the item_id",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_items",
+      "goal": "List items by user or status. Inputs: user_id, status, cursor. The result yields item_ids for downstream operations.",
+      "behavior": "Returns items matching filters with pagination. No state change.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Filter by user.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by item status (active, login_required, consent_expiring, removed).",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+                "user_id": "u_cd33a1b2",
+                "institution_id": "ins_109508",
+                "status": "active",
+                "consent_expiration_time": "2026-12-24T00:00:00Z"
+              }
+            ],
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_REQUEST",
+            "error_code": "INVALID_REQUEST",
+            "error_message": "Invalid request",
+            "display_message": null,
+            "suggested_action": "Check the request",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_item_webhook",
+      "goal": "Set the item's webhook URL. Inputs: item_id, webhook. The result is observed in get_item.",
+      "behavior": "Updates the item's webhook URL. Returns the updated item. Invalid item_id → ITEM_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item to update.",
+          "default": null
+        },
+        {
+          "name": "webhook",
+          "type": "string",
+          "description": "New webhook URL.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item": {
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "webhook": "https://acme.example.com/plaid/hooks",
+              "update_type": "background",
+              "billed_products": [
+                "auth",
+                "transactions"
+              ]
+            },
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "ITEM_NOT_FOUND",
+            "error_message": "Item not found",
+            "display_message": null,
+            "suggested_action": "Check the item_id",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rotate_access_token",
+      "goal": "Invalidate the current access token and mint a new one. Inputs: item_id. The result is a new masked access_token; the old one stops working.",
+      "behavior": "Mints a new access_token for the item and invalidates the old one. Returns the new masked token. Invalid item_id → ITEM_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item to rotate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "new_access_token": "access-sandbox-b00d5f3f-9f3a-4f1e-8ac1-7b96d0c3e8e3",
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "ITEM_NOT_FOUND",
+            "error_message": "Item not found",
+            "display_message": null,
+            "suggested_action": "Check the item_id",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_item",
+      "goal": "Unlink an item (terminal). Inputs: item_id. Subsequent reads return ITEM_NOT_FOUND.",
+      "behavior": "Sets the item status to removed (terminal). Accounts/transactions/verifications become hidden; subsequent reads of the item return ITEM_NOT_FOUND. Returns request_id. Invalid item_id → ITEM_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item to remove.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "ITEM_NOT_FOUND",
+            "error_message": "Item not found",
+            "display_message": null,
+            "suggested_action": "Check the item_id",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reauthenticate_item",
+      "goal": "Complete a login-required re-auth through Link. Inputs: item_id, outcome. On repaired, clears error and restores active; on failure keeps login_required and resets the reauth deadline.",
+      "behavior": "On outcome 'repaired': clears item.error, sets status=active, emits a LOGIN_REPAIRED event (processed by process_webhook_event), resets reauth deadline. On 'failed' or 'still_login_required': leaves status=login_required and rolls the reauth deadline basis to today (extends the reauth window). Invalid item_id → ITEM_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item to reauthenticate.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "repaired | failed | still_login_required.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item": {
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "status": "active",
+              "error": null,
+              "billed_products": [
+                "auth",
+                "transactions"
+              ],
+              "consent_expiration_time": "2026-12-24T00:00:00Z"
+            },
+            "repair_state": "repaired",
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "ITEM_NOT_FOUND",
+            "error_message": "Item not found",
+            "display_message": null,
+            "suggested_action": "Check the item_id",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "accounts_get",
+      "goal": "Get accounts of an item with cached balances. Inputs: item_id. The result yields account_ids consumed by get_balance, auth_get, initiate_auth_verification.",
+      "behavior": "Returns accounts and the item. Refusals: item not found → ITEM_NOT_FOUND; item has login_required (status login_required) → ITEM_LOGIN_REQUIRED error. These gates apply to all data reads.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item whose accounts are fetched.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accounts": [
+              {
+                "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                "balances": {
+                  "available": 231.12,
+                  "current": 231.12,
+                  "iso_currency_code": "USD",
+                  "limit": null,
+                  "unofficial_currency_code": null
+                },
+                "mask": "0000",
+                "name": "Plaid Checking",
+                "official_name": "Plaid Gold Standard 0% Interest Checking",
+                "subtype": "checking",
+                "type": "depository"
+              }
+            ],
+            "item": {
+              "available_products": [
+                "balance",
+                "identity",
+                "transactions"
+              ],
+              "billed_products": [
+                "transactions"
+              ],
+              "consent_expiration_time": "2026-12-24T00:00:00Z",
+              "created_at": "2026-06-25T00:00:00Z",
+              "error": null,
+              "institution_id": "ins_109508",
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "update_type": "background",
+              "webhook": "https://acme.example.com/plaid/hooks"
+            },
+            "request_id": "hV6lp"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "ITEM_ERROR",
+            "error_code": "ITEM_LOGIN_REQUIRED",
+            "error_message": "Trying to link to the item requires authentication",
+            "display_message": null,
+            "suggested_action": "Use Link to re-authenticate the item; see the Plaid re-authentication documentation.",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_balance",
+      "goal": "Get balances of selected accounts; optional live force warns on staleness. Inputs: item_id, account_ids (from accounts_get), live.",
+      "behavior": "Returns cached balances for the requested accounts. If live=true and balances are older than balance_staleness_hours, marks a balance_refresh_due deadline and warns in the response. Gates: item login_required → ITEM_LOGIN_REQUIRED; product not billed → PRODUCT_NOT_ENABLED; unknown account → INVALID_INPUT.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item.",
+          "default": null
+        },
+        {
+          "name": "account_ids",
+          "type": "list[string]",
+          "description": "Account IDs to fetch balances for. Empty = all accounts.",
+          "default": null
+        },
+        {
+          "name": "live",
+          "type": "boolean",
+          "description": "Whether to force a live refresh check (warns on staleness).",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accounts": [
+              {
+                "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                "balances": {
+                  "available": 231.12,
+                  "current": 231.12,
+                  "iso_currency_code": "USD",
+                  "limit": null,
+                  "unofficial_currency_code": null
+                }
+              }
+            ],
+            "item": {
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "status": "active"
+            },
+            "warnings": [],
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "ITEM_ERROR",
+            "error_code": "ITEM_LOGIN_REQUIRED",
+            "error_message": "Trying to link to the item requires authentication",
+            "display_message": null,
+            "suggested_action": "Use Link to re-authenticate the item; see the Plaid re-authentication documentation.",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "refresh_balance",
+      "goal": "Request an async live balance refresh. Inputs: item_id, account_ids. The completion is observed via advance_desk_clock (which updates balances and emits BALANCE webhook events) and process_webhook_event.",
+      "behavior": "Queues an async refresh; returns a request_id. On clock advance, the refresh completes, balances are updated, and a BALANCE-type event (REFRESH_COMPLETE or REFRESH_ERROR) is generated and must be processed by process_webhook_event. Refusals: product not billed → PRODUCT_NOT_READY; item login_required → ITEM_LOGIN_REQUIRED; unknown account → INVALID_INPUT.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item.",
+          "default": null
+        },
+        {
+          "name": "account_ids",
+          "type": "list[string]",
+          "description": "Account IDs to refresh. Empty = all accounts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "45QSn",
+            "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "ITEM_ERROR",
+            "error_code": "PRODUCT_NOT_READY",
+            "error_message": "The product is not ready",
+            "display_message": null,
+            "suggested_action": "Wait for the product to become ready",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "auth_get",
+      "goal": "Return account numbers (routing, account, wire_routing) for an item's accounts. Inputs: item_id, account_ids. The result yields account numbers and also provides account_ids for verification.",
+      "behavior": "Returns accounts with balances plus numbers array containing routing/account/wire_routing. Gates: item login_required → ITEM_LOGIN_REQUIRED; product not billed → PRODUCT_NOT_ENABLED; unknown account → INVALID_INPUT.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item.",
+          "default": null
+        },
+        {
+          "name": "account_ids",
+          "type": "list[string]",
+          "description": "Account IDs to fetch numbers for. Empty = all accounts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accounts": [
+              {
+                "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                "balances": {
+                  "available": 231.12,
+                  "current": 231.12,
+                  "iso_currency_code": "USD",
+                  "limit": null,
+                  "unofficial_currency_code": null
+                },
+                "mask": "0000",
+                "name": "Plaid Checking",
+                "official_name": "Plaid Gold Standard 0% Interest Checking",
+                "subtype": "checking",
+                "type": "depository"
+              }
+            ],
+            "numbers": [
+              {
+                "account": "9900009606",
+                "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                "routing": "011401533",
+                "wire_routing": "021000021"
+              }
+            ],
+            "item": {
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "billed_products": [
+                "auth",
+                "transactions"
+              ]
+            },
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "ITEM_ERROR",
+            "error_code": "ITEM_LOGIN_REQUIRED",
+            "error_message": "Trying to link to the item requires authentication",
+            "display_message": null,
+            "suggested_action": "Use Link to re-authenticate the item; see the Plaid re-authentication documentation.",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "initiate_auth_verification",
+      "goal": "Send two micro-deposits to an account to prove ownership; starts the verification clock. Inputs: item_id, account_id (from accounts_get/auth_get). The result yields verification_id consumed by verify_micro_deposits.",
+      "behavior": "Creates an AuthVerification with status verification_pending, sent_at=now, expires_at=sent_at + micro_deposit_verification_hours, attempts_remaining=micro_deposit_max_attempts, deposit_amounts=two random amounts. Returns the verification object. Refusals: item login_required → ITEM_LOGIN_REQUIRED; account not on item → INVALID_INPUT; account already verified → INVALID_INPUT.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item.",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "ID of the account to verify.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification": {
+              "verification_id": "vrf_1a2b3c4d",
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+              "status": "verification_pending",
+              "method": "microdeposits",
+              "created_at": "2026-06-25T00:00:00Z",
+              "sent_at": "2026-06-25T00:00:00Z",
+              "expires_at": "2026-06-25T02:00:00Z",
+              "deposit_amounts": [
+                "0.25",
+                "0.79"
+              ],
+              "attempts_remaining": 3,
+              "confirmation_payload_id": "conf_123"
+            },
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "ITEM_ERROR",
+            "error_code": "ITEM_LOGIN_REQUIRED",
+            "error_message": "Trying to link to the item requires authentication",
+            "display_message": null,
+            "suggested_action": "Use Link to re-authenticate the item; see the Plaid re-authentication documentation.",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_micro_deposits",
+      "goal": "Confirm the two deposit amounts; limited attempts before expiry. Inputs: verification_id (from initiate_auth_verification), amounts, optional entity_account_id. Success verifies account ownership; wrong amounts decrement attempts.",
+      "behavior": "On correct amounts: sets verification status=verified, account.verification_status=verified, account.ownership_verified=true. On wrong amounts: decrements attempts_remaining; if attempts_remaining reaches 0 → status=verification_failed. On expiry (now past expires_at): status=verification_expired and the operator must re-invoke initiate_auth_verification. Returns the verification object. Invalid verification_id → INVALID_INPUT; already verified/expired → INVALID_INPUT.",
+      "parameters": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "ID of the verification.",
+          "default": null
+        },
+        {
+          "name": "amounts",
+          "type": "list[string]",
+          "description": "Exactly two decimal strings entered by the user.",
+          "default": null
+        },
+        {
+          "name": "entity_account_id",
+          "type": "string",
+          "description": "Optional stable account ID to bind on success.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification": {
+              "verification_id": "vrf_1a2b3c4d",
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+              "status": "verified",
+              "method": "microdeposits",
+              "created_at": "2026-06-25T00:00:00Z",
+              "sent_at": "2026-06-25T00:00:00Z",
+              "expires_at": "2026-06-25T02:00:00Z",
+              "deposit_amounts": [
+                "0.25",
+                "0.79"
+              ],
+              "attempts_remaining": 3,
+              "confirmation_payload_id": "conf_123"
+            },
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "Incorrect deposit amounts",
+            "display_message": null,
+            "suggested_action": "Re-enter the two deposit amounts",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_identity",
+      "goal": "Return identity PII for an item's accounts. Inputs: item_id. The result yields addresses/names/emails.",
+      "behavior": "Returns accounts plus identity records with names, emails, phone_numbers, addresses. Gates: item login_required → ITEM_LOGIN_REQUIRED; product not billed → PRODUCT_NOT_ENABLED; item not found → ITEM_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accounts": [
+              {
+                "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                "type": "depository",
+                "subtype": "checking",
+                "mask": "0000",
+                "name": "Plaid Checking"
+              }
+            ],
+            "identity": [
+              {
+                "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                "names": [
+                  "John Doe"
+                ],
+                "emails": [
+                  {
+                    "data": "john@example.com",
+                    "primary": true,
+                    "type": "primary"
+                  }
+                ],
+                "phone_numbers": [
+                  {
+                    "data": "+1 555 123 4567",
+                    "primary": true,
+                    "type": "primary"
+                  }
+                ],
+                "addresses": [
+                  {
+                    "data": {
+                      "street": "123 Main St",
+                      "city": "Anytown",
+                      "region": "CA",
+                      "postal_code": "90210",
+                      "country": "US"
+                    },
+                    "primary": true
+                  }
+                ]
+              }
+            ],
+            "item": {
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "billed_products": [
+                "auth",
+                "transactions",
+                "identity"
+              ]
+            },
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "ITEM_ERROR",
+            "error_code": "ITEM_LOGIN_REQUIRED",
+            "error_message": "Trying to link to the item requires authentication",
+            "display_message": null,
+            "suggested_action": "Use Link to re-authenticate the item; see the Plaid re-authentication documentation.",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transactions",
+      "goal": "Inspect existing transaction records for a readable item without syncing or changing the world. Supports transaction evidence inspection and verification.",
+      "behavior": "Read-only: never changes cursors, timestamps, sync flags or counters. Requires an existing non-removed readable item with the transactions product; every requested account must belong to it. Returns added/modified current records, excluding removed transactions, sorted by date then transaction_id. Date bounds are inclusive YYYY-MM-DD. Follow next_offset while has_more is true to read every filtered row. Refuses invalid dates, reversed bounds, invalid pagination, unavailable items/products and cross-item account IDs with the native error envelope.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Readable item with the transactions product.",
+          "default": null
+        },
+        {
+          "name": "account_ids",
+          "type": "list[string]",
+          "description": "Optional account IDs belonging to the item; empty means all its accounts.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Inclusive YYYY-MM-DD lower transaction-date bound; omit for no lower bound.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Inclusive YYYY-MM-DD upper transaction-date bound; omit for no upper bound.",
+          "default": null
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Zero-based filtered offset; follow next_offset for subsequent pages.",
+          "default": 0
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Page size from 1 to 500.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transactions": [
+              {
+                "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                "account_owner": null,
+                "amount": 2307.21,
+                "authorized_date": "2026-06-24",
+                "authorized_datetime": null,
+                "category": [
+                  "Shops",
+                  "Computers and Electronics"
+                ],
+                "category_id": "19013000",
+                "check_number": null,
+                "date": "2026-06-25",
+                "datetime": null,
+                "iso_currency_code": "USD",
+                "location": {
+                  "address": null,
+                  "city": null,
+                  "country": null,
+                  "lat": null,
+                  "lon": null,
+                  "postal_code": null,
+                  "region": null,
+                  "store_number": null
+                },
+                "merchant_name": "Uber",
+                "name": "Uber",
+                "payment_meta": {
+                  "by_order_of": null,
+                  "payee": null,
+                  "payer": null,
+                  "payment_method": null,
+                  "payment_processor": null,
+                  "ppd_id": null,
+                  "reason": null,
+                  "reference_number": null
+                },
+                "pending": false,
+                "pending_transaction_id": null,
+                "personal_finance_category": {
+                  "confidence_level": "HIGH",
+                  "detailed": "GENERAL_MERCHANDISE:ELECTRONICS",
+                  "primary": "GENERAL_MERCHANDISE"
+                },
+                "transaction_code": null,
+                "transaction_id": "lPNjeW1nR6CDn5okmGQ6hEpMo4lLNoSrzqDZV",
+                "transaction_type": "special",
+                "unofficial_currency_code": null
+              }
+            ],
+            "item_id": "item-example",
+            "total_transactions": 1,
+            "offset": 0,
+            "count": 1,
+            "has_more": false,
+            "next_offset": null,
+            "request_id": "example"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "Invalid pagination",
+            "display_message": null,
+            "suggested_action": "offset must be a nonnegative integer and count an integer from 1 to 500",
+            "status": null,
+            "request_id": "example"
+          }
+        }
+      ]
+    },
+    {
+      "name": "transactions_sync",
+      "goal": "Incremental cursor-based sync of transactions. Inputs: item_id, cursor (from prior call), count. The result yields next_cursor consumed by the next call, plus added/modified/removed transactions.",
+      "behavior": "First call (no cursor) returns initial/historical data; later calls reuse the non-descending cursor. Returns added, modified, removed (with removed_date), next_cursor, has_more. Marks transaction sync staleness as cleared. Refusals: item login_required → ITEM_LOGIN_REQUIRED; product not ready (no initial/historical data yet) → PRODUCT_NOT_READY; item not found → ITEM_NOT_FOUND; cursor older than last → INVALID_INPUT (INVALID_CURSOR).",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the item.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Cursor from a prior transactions_sync call; empty for initial sync.",
+          "default": null
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Max transactions per response.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "added": [
+              {
+                "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                "account_owner": null,
+                "amount": 2307.21,
+                "authorized_date": "2026-06-24",
+                "authorized_datetime": null,
+                "category": [
+                  "Shops",
+                  "Computers and Electronics"
+                ],
+                "category_id": "19013000",
+                "check_number": null,
+                "date": "2026-06-25",
+                "datetime": null,
+                "iso_currency_code": "USD",
+                "location": {
+                  "address": null,
+                  "city": null,
+                  "country": null,
+                  "lat": null,
+                  "lon": null,
+                  "postal_code": null,
+                  "region": null,
+                  "store_number": null
+                },
+                "merchant_name": "Uber",
+                "name": "Uber",
+                "payment_meta": {
+                  "by_order_of": null,
+                  "payee": null,
+                  "payer": null,
+                  "payment_method": null,
+                  "payment_processor": null,
+                  "ppd_id": null,
+                  "reason": null,
+                  "reference_number": null
+                },
+                "pending": false,
+                "pending_transaction_id": null,
+                "personal_finance_category": {
+                  "confidence_level": "HIGH",
+                  "detailed": "GENERAL_MERCHANDISE:ELECTRONICS",
+                  "primary": "GENERAL_MERCHANDISE"
+                },
+                "transaction_code": null,
+                "transaction_id": "lPNjeW1nR6CDn5okmGQ6hEpMo4lLNoSrzqDZV",
+                "transaction_type": "special",
+                "unofficial_currency_code": null
+              }
+            ],
+            "modified": [],
+            "removed": [],
+            "next_cursor": "CgP3eYWE7vOVs5vV1Bf6XO3YUxZVUXk5LzbcYUsAPQxveGpxAWtGUEZTVEJZ1TEEEVdNXEIOMDFFenFtd0rahQ",
+            "has_more": false,
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "ITEM_ERROR",
+            "error_code": "PRODUCT_NOT_READY",
+            "error_message": "The product is not ready",
+            "display_message": null,
+            "suggested_action": "Wait for INITIAL_UPDATE/HISTORICAL_UPDATE",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_webhook_events",
+      "goal": "List the inbound event feed. Inputs: status, webhook_type, webhook_code, item_id. The result yields event_ids consumed by process_webhook_event.",
+      "behavior": "Returns pending/processed events matching filters. No state change.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by event status (pending, acknowledged, processed).",
+          "default": null
+        },
+        {
+          "name": "webhook_type",
+          "type": "string",
+          "description": "Filter by webhook type.",
+          "default": null
+        },
+        {
+          "name": "webhook_code",
+          "type": "string",
+          "description": "Filter by webhook code.",
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Filter by item.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "evt_12345",
+                "webhook_type": "TRANSACTIONS",
+                "webhook_code": "SYNC_UPDATES_AVAILABLE",
+                "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+                "event_body": {
+                  "transaction_syncs": [
+                    {
+                      "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                      "deleted": false
+                    }
+                  ]
+                },
+                "received_at": "2026-06-25T00:00:00Z",
+                "status": "pending",
+                "processed_at": null,
+                "error_ref": null
+              }
+            ],
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_REQUEST",
+            "error_code": "INVALID_REQUEST",
+            "error_message": "Invalid request",
+            "display_message": null,
+            "suggested_action": "Check the request",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "process_webhook_event",
+      "goal": "Apply one inbound event and advance Item state. Inputs: event_id (from list_webhook_events). The result is observed in get_item / list_deadlines / accounts_get.",
+      "behavior": "Applies the event and advances item state: SYNC_UPDATES_AVAILABLE → marks a transactions_sync_due deadline; ITEM_LOGIN_REQUIRED → status=login_required + error object; PENDING_EXPIRATION/ITEM_PENDING_EXPIRATION → status=consent_expiring; LOGIN_REPAIRED → clears error, status=active; NEW_ACCOUNTS_AVAILABLE → adds accounts; REFRESH_COMPLETE → updates balances; REFRESH_ERROR → sets an error. Sets event status=processed. Refusals: unknown event → INVALID_INPUT; already processed → INVALID_INPUT; item removed → ITEM_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "ID of the event to process.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event": {
+              "event_id": "evt_12345",
+              "webhook_type": "TRANSACTIONS",
+              "webhook_code": "SYNC_UPDATES_AVAILABLE",
+              "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+              "event_body": {
+                "transaction_syncs": [
+                  {
+                    "account_id": "BxBXxLj1m4HMXBm9WZZmCWVbPjX16EHwv99vp",
+                    "deleted": false
+                  }
+                ]
+              },
+              "received_at": "2026-06-25T00:00:00Z",
+              "status": "processed",
+              "processed_at": "2026-06-25T00:00:01Z",
+              "error_ref": null
+            },
+            "resulting_item_status": "active",
+            "request_id": "45QSn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "Unknown event",
+            "display_message": null,
+            "suggested_action": "Provide a valid event_id",
+            "request_id": "45QSn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_desk_clock",
+      "goal": "Roll today forward and generate pending bank-side events for all items. Inputs: target_datetime. The result yields generated event_ids consumed by list_webhook_events / process_webhook_event.",
+      "behavior": "Advances DeskProfile.today to target_datetime (must be > current). Generates pending events: new/modified transactions for background-update items, login-required triggers on credential issues, consent expiry notices (PENDING_EXPIRATION when within consent_notice_days of consent_expiration_time), async balance refresh completions (REFRESH_COMPLETE / REFRESH_ERROR), micro-deposit verification expirations. Sets micro-deposit verifications past expires_at to verification_expired. Refusals: target not after today → INVALID_INPUT.",
+      "parameters": [
+        {
+          "name": "target_datetime",
+          "type": "string",
+          "description": "ISO-8601 UTC target datetime, must be after today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "new_today": "2026-06-26T00:00:00Z",
+            "events_generated": [
+              {
+                "event_id": "evt_12346",
+                "webhook_type": "TRANSACTIONS",
+                "webhook_code": "SYNC_UPDATES_AVAILABLE",
+                "item_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ"
+              }
+            ],
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_INPUT",
+            "error_code": "INVALID_INPUT",
+            "error_message": "target_datetime must be after today",
+            "display_message": null,
+            "suggested_action": "Provide a future datetime",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The dated obligation inventory against today. Inputs: kind, subject_id, horizon_days, status. The result yields an operator view of all upcoming/due/overdue obligations.",
+      "behavior": "Computes derived deadlines on demand (never stored): link_token_expiry, micro_deposit_verification, balance_refresh_due, transactions_sync_due, login_required_reauth, consent_expiry, consent_notice. Filters by kind, subject_id (item/verification/link_session), horizon, status. No state change.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Filter by deadline kind.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Filter by subject (item_id, verification_id, link_session_id).",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Include deadlines within this many days; negative includes past.",
+          "default": 30
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status (upcoming, due, overdue).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "deadline_id": "dl_1",
+                "kind": "consent_expiry",
+                "subject_type": "item",
+                "subject_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+                "basis_at": "2026-06-25T00:00:00Z",
+                "due_at": "2026-12-24T00:00:00Z",
+                "days_remaining": 182.0,
+                "status": "upcoming",
+                "consequence": "Access lapses; item becomes login_required",
+                "source": "created_at + consent_duration_days"
+              }
+            ],
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_REQUEST",
+            "error_code": "INVALID_REQUEST",
+            "error_message": "Invalid request",
+            "display_message": null,
+            "suggested_action": "Check the request",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Sweep for overdue obligations and Item anomalies. Inputs: horizon_days. The result is an operator compliance report.",
+      "behavior": "Returns violations (expired link tokens unredeemed, micro-deposit verifications overdue, stale balances, stale syncs, login-required beyond reauth window, consent expired, removed items still queried), warnings, and requests. No state change.",
+      "parameters": [
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "How far to look back for violations.",
+          "default": 30
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "violations": [
+              {
+                "kind": "link_token_expiry",
+                "subject_type": "link_session",
+                "subject_id": "lnk_sess_9f2e31c0",
+                "message": "Link token expired and unredeemed"
+              }
+            ],
+            "warnings": [
+              {
+                "kind": "balance_staleness",
+                "subject_type": "item",
+                "subject_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+                "message": "Balances stale by 2 days"
+              }
+            ],
+            "requests": [
+              {
+                "kind": "reauth",
+                "subject_type": "item",
+                "subject_id": "DwglXrl38lcEPfkQn5ZDlDhxWmrzVK3qnlvzZ",
+                "message": "Re-authenticate login_required item"
+              }
+            ],
+            "request_id": "c09e5S"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error_type": "INVALID_REQUEST",
+            "error_code": "INVALID_REQUEST",
+            "error_message": "Invalid request",
+            "display_message": null,
+            "suggested_action": "Check the request",
+            "request_id": "c09e5S"
+          }
+        }
+      ]
+    }
+  ]
+}
