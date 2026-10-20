@@ -2,24 +2,22 @@
 
 from __future__ import annotations
 
-import copy
-import importlib
-import json
 import logging
 import os
 from typing import Any
 
-from src.eval.bfcl_v3.checkers.executable_backend_config import (
-    CLASS_FILE_PATH_MAPPING,
-    STATELESS_CLASSES,
-)
-from src.eval.bfcl_v3.constants import BFCL_EVAL_NAME
+from src.eval.bfcl_v3.bfcl_reward import _call_string
+from src.eval.bfcl_v3.checkers.multi_turn_utils import execute_multi_turn_func_call
+from src.eval.bfcl_v3.constants import BFCL_EVAL_NAME, MAXIMUM_STEP_LIMIT
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
 
 class BfclEnvironment:
+    # Upstream force-quits an entry after this many executed steps in one user turn.
+    max_steps_per_user_turn = MAXIMUM_STEP_LIMIT
+
     def __init__(self, metadata: dict) -> None:
         if metadata.get("eval_name") != BFCL_EVAL_NAME:
             raise ValueError(f"Expected a {BFCL_EVAL_NAME} eval sample, got {metadata.get('eval_name')}")
@@ -33,61 +31,26 @@ class BfclEnvironment:
         self.tool_schemas = [{"type": "function", "function": dict(doc)} for doc in self.function_docs]
         self.tools = {doc.get("name") for doc in self.function_docs if doc.get("name")}
         self.long_context = "long_context" in str(metadata.get("bfcl_category") or "") or "composite" in str(metadata.get("bfcl_category") or "")
-
-        self._tool_to_class = dict(metadata.get("bfcl_tool_to_class") or {})
-        if not self._tool_to_class:
-            self._tool_to_class = {
-                doc["name"]: class_name
-                for class_name in self.class_names
-                for doc in docs_by_class.get(class_name, [])
-                if doc.get("name")
-            }
-        self._class_types = {}
-        for class_name in self.class_names:
-            module = importlib.import_module(CLASS_FILE_PATH_MAPPING[class_name])
-            self._class_types[class_name] = getattr(module, class_name)
         self._instances: dict[str, Any] = {}
 
-    def _get_instance(self, class_name: str) -> Any:
-        if class_name not in self._instances:
-            instance = self._class_types[class_name]()
-            if class_name not in STATELESS_CLASSES:
-                instance._load_scenario(copy.deepcopy(self.initial_config.get(class_name, {})), long_context=self.long_context)
-            self._instances[class_name] = instance
-        return self._instances[class_name]
-
-    def call(self, name: str, arguments: dict | str) -> str:
-        class_name = self._tool_to_class.get(name)
-        if class_name is None:
-            return f"Unknown function '{name}'. Available tools: {sorted(self.tools)}"
-        if isinstance(arguments, str):
-            try:
-                arguments = json.loads(arguments)
-            except (json.JSONDecodeError, TypeError) as e:
-                return f"Invalid JSON in arguments for '{name}': {e}"
-        try:
-            method = getattr(self._get_instance(class_name), name, None)
-            if method is None:
-                return f"Unknown function '{name}' for environment {class_name}."
-            result = method(**arguments)
-            return json.dumps(result, ensure_ascii=False) if isinstance(result, dict) else str(result)
-        except Exception as e:
-            return f"Error when executing tool {name}: {e}"
-
     def call_tools(self, tool_calls: list, tools: set[str], session_id: str) -> list[str]:
-        """Execute tool calls; mirrors the train-side call_tools name."""
+        """Execute tool calls exactly as the grader replays them.
+
+        Upstream executes any public method of the involved classes, including a
+        held-out one, and returns its error text; it does not filter by the
+        advertised tool list.
+        """
         results = []
         for tool_call in tool_calls:
-            name = tool_call.name
-            if name not in tools:
-                results.append(f"Unknown function '{name}'. Available tools: {sorted(tools)}")
-                continue
             try:
-                arguments = json.loads(tool_call.arguments)
-            except (json.JSONDecodeError, TypeError) as e:
-                results.append(f"Invalid JSON in arguments for '{name}': {e}")
+                call = _call_string(tool_call.name, tool_call.arguments)
+            except (TypeError, ValueError) as e:
+                results.append(f"Error during execution: {e}")
                 continue
-            results.append(self.call(name, arguments))
+            [result], _ = execute_multi_turn_func_call(
+                [call], self.initial_config, self.class_names, self._instances, long_context=self.long_context
+            )
+            results.append(result)
         return results
 
     def take_user_turn(self, metadata: dict) -> list[dict] | None:

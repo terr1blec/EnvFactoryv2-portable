@@ -7,10 +7,7 @@ import logging
 import os
 from typing import Any
 
-from src.eval.bfcl_v3.checkers.multi_turn_checker import (
-    multi_turn_checker,
-    multi_turn_irrelevance_checker,
-)
+from src.eval.bfcl_v3.checkers.multi_turn_checker import multi_turn_checker
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -82,15 +79,19 @@ def grade_multi_turn(metadata: dict, index=None) -> dict:
 
     try:
         model_turns = _model_turns_from_messages(messages, metadata.get("tool_calls"))
-        model_turns = model_turns[: len(gt_turns)] + [[] for _ in range(max(0, len(gt_turns) - len(model_turns)))]
+    except Exception as e:
+        logger.warning(f"bfcl multi-turn checker failed for sample {index}: {e}")
+        return dict(_ZERO_REWARD)
+    # Upstream fails a force-terminated entry outright (multi_turn:force_terminated):
+    # a rollout that did not reach every user turn cannot pass on empty later turns.
+    if metadata.get("force_terminated") or len(model_turns) != len(gt_turns):
+        return _reward(False)
+    try:
         decoded = [[step] for step in model_turns]
         result = multi_turn_checker(decoded, gt_turns, test_entry, category, "toolagent")
     except Exception as e:
         logger.warning(f"bfcl multi-turn checker failed for sample {index}: {e}")
         return dict(_ZERO_REWARD)
-
-    if ("miss_func" in category or "miss_param" in category) and not multi_turn_irrelevance_checker(decoded, gt_turns).get("valid"):
-        return _reward(False)
     return _reward(bool(result.get("valid")))
 
 

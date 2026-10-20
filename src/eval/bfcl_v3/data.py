@@ -17,7 +17,7 @@ from src.eval.bfcl_v3.constants import (
     DEFAULT_EVAL_RATIO,
     DEFAULT_EVAL_SAMPLES,
     DEFAULT_EVAL_SEED,
-    SYSTEM_PROMPT,
+    LANGUAGE_HINT,
     TASK_FILE_NAMES,
 )
 
@@ -103,7 +103,11 @@ def _entry_to_row(
     docs_by_class_initial: dict[str, list[dict]] = {}
     flat_docs: list[dict] = []
     for class_name in involved:
-        docs = [d for d in (docs_by_class.get(class_name) or []) if d.get("name") not in held_out]
+        # Upstream adds the language hint after removing held-out docs, so only these carry it.
+        docs = [
+            {**d, "description": d.get("description", "") + LANGUAGE_HINT}
+            for d in (docs_by_class.get(class_name) or []) if d.get("name") not in held_out
+        ]
         docs_by_class_initial[class_name] = docs
         flat_docs.extend(docs)
 
@@ -118,13 +122,12 @@ def _entry_to_row(
                     docs.append(dict(docs_by_name[name]))
                 else:
                     logger.warning(f"BFCL v3 {category}/{entry.get('id')}: no doc for held-out function {name}")
-            announcement = json.dumps(docs, ensure_ascii=False) + "\n" + ANNOUNCEMENT
-            user_turns.append([{"role": "user", "content": announcement}])
+            user_turns.append([{"role": "user", "content": ANNOUNCEMENT.format(functions=docs)}])
             holdout[str(i)] = docs
         else:
             user_turns.append([dict(m) for m in (question[i] or [])])
 
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}] + [dict(m) for m in (question[0] if question else [])]
+    messages = [dict(m) for m in (question[0] if question else [])]
     metadata: dict[str, Any] = {
         "eval_name": BFCL_EVAL_NAME,
         "bfcl_category": category,
@@ -137,12 +140,6 @@ def _entry_to_row(
         "bfcl_holdout_turns": holdout,
         "bfcl_function_docs": flat_docs,
         "bfcl_function_docs_by_class": docs_by_class_initial,
-        "bfcl_tool_to_class": {
-            doc["name"]: class_name
-            for class_name in involved
-            for doc in (docs_by_class.get(class_name) or [])
-            if doc.get("name")
-        },
     }
     label = {"bfcl_category": category, "bfcl_entry_id": entry.get("id"), "ground_truth": ground_truth}
     return messages, label, metadata

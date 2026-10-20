@@ -633,3 +633,36 @@ def test_training_preserves_full_observations_within_the_token_context_budget(ad
         assert documentation in sample.response
     else:
         assert len(sample.tokens) == context_limit
+
+
+@pytest.mark.parametrize("limit, expected_steps, force_terminated", [(2, 3, True), (3, 3, False)])
+def test_per_user_turn_step_limit_force_terminates_the_task(adapter, monkeypatch, limit, expected_steps, force_terminated):
+    """BFCL force-quits an entry once one user turn executes more than its step limit."""
+    from src.eval import backend
+
+    executed = []
+    turns = [[{"role": "user", "content": "next"}]]
+    manager = SimpleNamespace(tool_schemas=[], tools={"step"}, max_steps_per_user_turn=limit,
+                              call_tools=lambda *args: executed.append(1) or ["ok"],
+                              take_user_turn=lambda metadata: turns.pop(0) if turns else None,
+                              close_all=lambda: {})
+    monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
+    parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="step", arguments="{}")] if text == "step" else [],
+                             is_tool_call_attempt=lambda text: False, tool_call_end_token="step",
+                             tool_response_start_token="<tool_response>")
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
+    # Three steps in the first user turn, then a reply, then the second turn's reply.
+    responses = iter(["step", "step", "step", "done", "done"])
+
+    async def post(*args, **kwargs):
+        text = next(responses)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    config = args(False)
+    config.eval_max_interaction_turns = 10
+    sample = asyncio.run(adapter.generate(config, Sample({}), {}, evaluation=True))
+    assert len(executed) == expected_steps
+    assert bool(sample.metadata.get("force_terminated")) is force_terminated
+    assert sample.status == (Sample.Status.TRUNCATED if force_terminated else Sample.Status.COMPLETED)
