@@ -77,6 +77,7 @@ def compute_tool_reward_fcn(
     state_weight: float = 0.5,
     success_bonus: float = 0.0,
     tool_format: str = "qwen3",
+    length_tolerance_ratio: float = 0.0,
     **kwargs,
 ) -> dict:
     """Compute reward for tool agent loop using function-based method."""
@@ -91,6 +92,7 @@ def compute_tool_reward_fcn(
             trace_weight=trace_weight,
             state_weight=state_weight,
             tool_format=tool_format,
+            length_tolerance_ratio=length_tolerance_ratio,
             **kwargs,
         )
         return _reward(
@@ -114,6 +116,7 @@ def compute_tool_reward_fcn(
                                if key in extra_info},
                 "trace_weight": trace_weight, "state_weight": state_weight,
                 "success_bonus": success_bonus, "tool_format": tool_format,
+                "length_tolerance_ratio": length_tolerance_ratio,
                 **kwargs,
             })
         grade_fcn = compile_grade_fcn_cache(code, _grade_timeout())
@@ -133,7 +136,7 @@ def compute_tool_reward_fcn(
         gt_calls = to_JSON(ground_truth)
         sol_calls, n_fail = parse_tool_calls(solution_str, tool_format)
         penalty = calculate_penalty(
-            len(sol_calls), len(gt_calls) if isinstance(gt_calls, list) else 0, n_fail
+            len(sol_calls), len(gt_calls) if isinstance(gt_calls, list) else 0, n_fail, length_tolerance_ratio
         )
 
         return _reward(

@@ -100,6 +100,7 @@ def compute_tool_reward_rule(
     trace_weight: float = 0.5,
     state_weight: float = 0.5,
     tool_format: str = "qwen3",
+    length_tolerance_ratio: float = 0.0,
     **kwargs,
 ) -> dict:
     """Compute reward for tool agent loop using rule-based method."""
@@ -120,7 +121,7 @@ def compute_tool_reward_rule(
             ground_truth=extra_info.get("final_state", {}),
             initial_state=extra_info.get("initial_state", {}),
         )
-        penalty = calculate_penalty(len(sol_calls), len(gt_calls), fail_count)
+        penalty = calculate_penalty(len(sol_calls), len(gt_calls), fail_count, length_tolerance_ratio)
 
         score = max(0.0, trace_weight * trace_score + state_weight * state_score - penalty)
         return {

@@ -21,6 +21,7 @@ DEFAULT_TOOL_FORMAT = "qwen3_coder"
 DEFAULT_TRACE_WEIGHT = 0.5
 DEFAULT_STATE_WEIGHT = 0.5
 DEFAULT_SUCCESS_BONUS = 0.3
+DEFAULT_LENGTH_TOLERANCE_RATIO = 0.0
 
 _ZERO_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0, "grader_error": 0.0}
 
@@ -82,6 +83,7 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         "trace_weight": float(_cfg(args, "reward_trace_weight", DEFAULT_TRACE_WEIGHT)),
         "state_weight": float(_cfg(args, "reward_state_weight", DEFAULT_STATE_WEIGHT)),
         "success_bonus": float(_cfg(args, "reward_success_bonus", DEFAULT_SUCCESS_BONUS)),
+        "length_tolerance_ratio": float(_cfg(args, "reward_length_tolerance_ratio", DEFAULT_LENGTH_TOLERANCE_RATIO)),
         **kwargs,
     }
 

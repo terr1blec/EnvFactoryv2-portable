@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from src.rewards import tool_reward_fcn as reward
+from src.rewards.penalty import calculate_penalty
 
 
 GRADE = '''CONSTRAINTS = []
@@ -32,6 +33,26 @@ def test_threaded_worker_matches_main_thread_reward_and_is_independent_of_cwd(mo
     assert result == expected
     assert result["graded"] == result["success"] == 1.0
     assert result["score"] == 1.3
+
+
+def test_length_tolerance_ratio_frees_calls_in_proportion_to_the_reference():
+    assert calculate_penalty(20, 15, 0) == pytest.approx(0.15)
+    assert calculate_penalty(22, 15, 0, 0.5) == 0.0
+    assert calculate_penalty(25, 15, 0, 0.5) == pytest.approx(0.15)
+    assert calculate_penalty(5, 2, 0, 0.5) == pytest.approx(0.05)
+    assert calculate_penalty(60, 15, 0, 0.5) == 0.5
+
+
+@pytest.mark.parametrize("ratio, score", [(0.0, 1.2), (0.5, 1.3)])
+def test_threaded_worker_applies_the_length_tolerance_ratio(ratio, score):
+    call = "<tool_call><function=test_add><parameter=amount>2</parameter></function></tool_call>"
+    ground_truth = json.dumps([{"name": "test_add", "arguments": {"amount": 2}}] * 8)
+    arguments = ("tool_agent", call * 12, ground_truth, payload())
+    options = dict(tool_format="qwen3_coder", success_bonus=0.3, length_tolerance_ratio=ratio)
+    direct = reward.compute_tool_reward_fcn(*arguments, **options)
+    threaded = asyncio.run(asyncio.to_thread(reward.compute_tool_reward_fcn, *arguments, **options))
+    assert threaded == direct
+    assert threaded["score"] == pytest.approx(score)
 
 
 def test_reward_runtime_does_not_import_generation_or_gpu_dependencies():
