@@ -79,16 +79,10 @@ def grade_multi_turn(metadata: dict, index=None) -> dict:
 
     try:
         model_turns = _model_turns_from_messages(messages, metadata.get("tool_calls"))
-    except Exception as e:
-        logger.warning(f"bfcl multi-turn checker failed for sample {index}: {e}")
-        return dict(_ZERO_REWARD)
-    # Upstream fails a force-terminated entry outright (multi_turn:force_terminated):
-    # a rollout that did not reach every user turn cannot pass on empty later turns.
-    if metadata.get("force_terminated") or len(model_turns) != len(gt_turns):
-        return _reward(False)
-    try:
-        decoded = [[step] for step in model_turns]
-        result = multi_turn_checker(decoded, gt_turns, test_entry, category, "toolagent")
+        # Upstream's multi_turn:force_terminated: a rollout that missed a user turn fails.
+        if len(model_turns) != len(gt_turns):
+            return _reward(False)
+        result = multi_turn_checker([[step] for step in model_turns], gt_turns, test_entry, category, "toolagent")
     except Exception as e:
         logger.warning(f"bfcl multi-turn checker failed for sample {index}: {e}")
         return dict(_ZERO_REWARD)

@@ -198,8 +198,7 @@ class Server:
         normalize = self.runtime["strip_none_values"]
         initial = normalize(info.get("initial_state", {}))
         info["assertions"] = [normalize(assertion) for assertion in info.get("assertions", [])]
-        # Upstream builds the world from a deep copy; Pydantic shares nested
-        # containers, so in-place tool edits would also rewrite `initial`.
+        # Pydantic can share nested containers; upstream likewise grades against a deep copy of the initial state.
         world = self.runtime["WorldState"](**copy.deepcopy(initial))
         world.meta.allowed_services = self.runtime["compute_allowed_services"](
             initial, info["assertions"], info.get("zapier_tools", []),
@@ -251,9 +250,7 @@ class Server:
         rubric_errors = []
 
         def score(function: str) -> float:
-            # Upstream verifiers' Rubric scores a raising reward function 0.0 and
-            # keeps the task in the denominator; one bad assertion is not an
-            # evaluator outage.
+            # As verifiers' Rubric does, a raising reward function scores 0.0 and the task stays graded.
             try:
                 return float(self.runtime[function](grading_state))
             except Exception as exc:

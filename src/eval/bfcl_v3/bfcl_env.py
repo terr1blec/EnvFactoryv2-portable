@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-import logging
-import os
 from typing import Any
 
 from src.eval.bfcl_v3.bfcl_reward import _call_string
 from src.eval.bfcl_v3.checkers.multi_turn_utils import execute_multi_turn_func_call
 from src.eval.bfcl_v3.constants import BFCL_EVAL_NAME, MAXIMUM_STEP_LIMIT
-
-logger = logging.getLogger(__name__)
-logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
 
 class BfclEnvironment:
@@ -27,9 +22,9 @@ class BfclEnvironment:
         self._user_turn_index = 0
 
         docs_by_class = dict(metadata.get("bfcl_function_docs_by_class") or {})
-        self.function_docs = [doc for class_name in self.class_names for doc in docs_by_class.get(class_name, [])]
-        self.tool_schemas = [{"type": "function", "function": dict(doc)} for doc in self.function_docs]
-        self.tools = {doc.get("name") for doc in self.function_docs if doc.get("name")}
+        docs = [doc for class_name in self.class_names for doc in docs_by_class.get(class_name, [])]
+        self.tool_schemas = [{"type": "function", "function": dict(doc)} for doc in docs]
+        self.tools = {doc.get("name") for doc in docs if doc.get("name")}
         self.long_context = "long_context" in str(metadata.get("bfcl_category") or "") or "composite" in str(metadata.get("bfcl_category") or "")
         self._instances: dict[str, Any] = {}
 
@@ -59,12 +54,11 @@ class BfclEnvironment:
         if not isinstance(user_turns, list) or not user_turns:
             return None
         self._user_turn_index += 1
+        # The schema only types the parser's argument coercion; the rendered prompt keeps its tool list.
         for doc in self.holdout_turns.get(str(self._user_turn_index)) or []:
             schema = {"type": "function", "function": dict(doc)}
             if schema not in self.tool_schemas:
                 self.tool_schemas.append(schema)
-            if doc.get("name"):
-                self.tools.add(doc["name"])
         return user_turns.pop(0)
 
     def close_all(self) -> dict[str, dict]:

@@ -635,9 +635,9 @@ def test_training_preserves_full_observations_within_the_token_context_budget(ad
         assert len(sample.tokens) == context_limit
 
 
-@pytest.mark.parametrize("limit, expected_steps, force_terminated", [(2, 3, True), (3, 3, False)])
-def test_per_user_turn_step_limit_force_terminates_the_task(adapter, monkeypatch, limit, expected_steps, force_terminated):
-    """BFCL force-quits an entry once one user turn executes more than its step limit."""
+@pytest.mark.parametrize("limit, user_turns, status", [(2, 1, "TRUNCATED"), (3, 2, "COMPLETED")])
+def test_per_user_turn_step_limit_ends_the_rollout(adapter, monkeypatch, limit, user_turns, status):
+    """BFCL force-quits an entry once one user turn executes more than its step limit; later turns never run."""
     from src.eval import backend
 
     executed = []
@@ -663,6 +663,6 @@ def test_per_user_turn_step_limit_force_terminates_the_task(adapter, monkeypatch
     config = args(False)
     config.eval_max_interaction_turns = 10
     sample = asyncio.run(adapter.generate(config, Sample({}), {}, evaluation=True))
-    assert len(executed) == expected_steps
-    assert bool(sample.metadata.get("force_terminated")) is force_terminated
-    assert sample.status == (Sample.Status.TRUNCATED if force_terminated else Sample.Status.COMPLETED)
+    assert len(executed) == 3
+    assert sum(message["role"] == "user" for message in sample.metadata["messages"]) == user_turns
+    assert sample.status == getattr(Sample.Status, status)

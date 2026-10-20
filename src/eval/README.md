@@ -114,12 +114,14 @@ records failure states as the reference.
 
 The prompt follows upstream's Qwen FC handler: no added system prompt, the
 Python 3 hint on the initially available function docs, and held-out functions
-announced in a user message with upstream's prompting template. Unlike upstream,
-which re-renders the prompt every step, an announced function is not added to the
-tool list already rendered in the prompt. Live calls run through the grader's
+announced in a user message with upstream's prompting template. As upstream, an
+announced function appears only in that message; the rendered tool list does not
+change. Unlike upstream's handler, which hard-codes Qwen3's JSON tool-call template,
+the prompt uses the model's own chat template. Live calls run through the grader's
 executor. A user turn may execute at most 20 steps (upstream's
-`MAXIMUM_STEP_LIMIT`); exceeding it, or ending before the last user turn, fails
-the task. `eval_max_interaction_turns` still caps the whole conversation, so
+`MAXIMUM_STEP_LIMIT`); exceeding it ends the rollout. As upstream, a rollout that
+misses a later user turn fails, and one stopped on its last turn is graded as it
+stands. `eval_max_interaction_turns` still caps the whole conversation, so
 raise it above 50 for BFCL. The score is the mean over all selected tasks, which
 equals the mean of the four category scores when every category is complete.
 BFCL is kept for historical comparisons; AutomationBench is the default.

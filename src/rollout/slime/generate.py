@@ -333,7 +333,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Validate the sample and normalise every field the rollout reads
     metadata = to_JSON(sample.metadata, force_return_dict=True)
     sample.metadata = metadata
-    for name in ("failure_reason", "reward_error", "eval_error", "force_terminated"):
+    for name in ("failure_reason", "reward_error", "eval_error"):
         metadata.pop(name, None)
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
     tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
@@ -455,7 +455,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         "num_content_after_tool_call": 0,
         "num_hallucinated_tool_responses": 0,
     }
-    # A benchmark may cap executed steps per user turn; exceeding it fails the task (BFCL's force_quit).
+    # A benchmark may cap executed steps per user turn; exceeding it ends the rollout (BFCL's force_quit).
     step_limit = getattr(eval_manager, "max_steps_per_user_turn", None)
     user_turn_steps = 0
 
@@ -470,8 +470,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
             # Check the remaining context and response budgets.
             remaining_context = max_context_len - len(sample.tokens)
-            # Training shares one response budget per trajectory (effective_response_length counts only
-            # trainable tokens). Benchmarks bound each model call instead, as upstream harnesses do.
+            # Training shares one budget of trainable tokens per trajectory; benchmarks bound each call, as upstream does.
             remaining_response = max_response_len if evaluation else max_response_len - sample.effective_response_length
             if remaining_context <= 0 or remaining_response <= 0:
                 sample.status = Sample.Status.TRUNCATED
@@ -603,7 +602,6 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 sample.status = Sample.Status.TRUNCATED
                 break
             if step_limit is not None and user_turn_steps > step_limit:
-                metadata["force_terminated"] = True
                 sample.status = Sample.Status.TRUNCATED
                 break
     finally:

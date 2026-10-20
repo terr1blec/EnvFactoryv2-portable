@@ -65,7 +65,8 @@ def test_rows_cover_all_four_categories(rows):
         "multi_turn_base", "multi_turn_miss_func", "multi_turn_miss_param", "multi_turn_long_context"}
     messages, _, metadata = rows[0]
     assert messages[0]["role"] == "user"  # Qwen's FC handler adds no system prompt.
-    assert all(doc["description"].endswith("Python 3 syntax.") for doc in metadata["bfcl_function_docs"])
+    docs = [doc for class_docs in metadata["bfcl_function_docs_by_class"].values() for doc in class_docs]
+    assert docs and all(doc["description"].endswith("Python 3 syntax.") for doc in docs)
 
 
 def test_ground_truth_replays_without_errors_and_passes(rows):
@@ -106,11 +107,14 @@ def test_extra_call_in_an_empty_ground_truth_turn_is_not_penalized(rows):
     assert grade_multi_turn(graded)["score"] == 1.0
 
 
-def test_force_terminated_or_unfinished_rollouts_fail(rows):
-    messages, _, metadata = rows[0]
-    graded, _ = _replay(messages, metadata, metadata["bfcl_ground_truth_turns"])
-    assert grade_multi_turn({**graded, "force_terminated": True})["score"] == 0.0
+def test_rollouts_that_miss_a_user_turn_fail(rows):
+    """Upstream's force_terminated rule: missing turns fail; a stop on the last turn is graded as usual."""
+    messages, _, metadata = next(r for r in rows if len(r[2]["bfcl_ground_truth_turns"]) > 1 and r[2]["bfcl_ground_truth_turns"][-1])
     gt = metadata["bfcl_ground_truth_turns"]
     unfinished, _ = _replay(messages, metadata, gt[:-1])
     unfinished["bfcl_ground_truth_turns"] = gt
-    assert grade_multi_turn(unfinished)["score"] == 0.0
+    assert grade_multi_turn(unfinished) == {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 1.0}
+    # Stopped right after the last turn's tool results, with no final reply.
+    stopped, _ = _replay(messages, metadata, gt)
+    stopped["messages"], stopped["tool_calls"] = stopped["messages"][:-1], stopped["tool_calls"][:-1]
+    assert grade_multi_turn(stopped)["score"] == 1.0

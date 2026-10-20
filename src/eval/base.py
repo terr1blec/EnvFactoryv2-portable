@@ -21,6 +21,7 @@ class EvalBackend(Protocol):
 class EvalManager(Protocol):
     tool_schemas: list[dict[str, Any]]
     tools: set[str]
+    # Optional `max_steps_per_user_turn: int`: executing more steps in one user turn ends the rollout.
 
     def call_tools(self, tool_calls: list, tools: set[str], session_id: str) -> list[str]:
         """Execute tool calls; blocking, runs on the tool worker pool."""

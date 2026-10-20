@@ -100,16 +100,14 @@ def _entry_to_row(
 
     held_out = {str(n) for names in missed.values() if isinstance(names, (list, tuple)) for n in names}
 
-    docs_by_class_initial: dict[str, list[dict]] = {}
-    flat_docs: list[dict] = []
-    for class_name in involved:
-        # Upstream adds the language hint after removing held-out docs, so only these carry it.
-        docs = [
+    # Upstream adds the language hint after removing held-out docs, so only these carry it.
+    docs_by_class_initial = {
+        class_name: [
             {**d, "description": d.get("description", "") + LANGUAGE_HINT}
             for d in (docs_by_class.get(class_name) or []) if d.get("name") not in held_out
         ]
-        docs_by_class_initial[class_name] = docs
-        flat_docs.extend(docs)
+        for class_name in involved
+    }
 
     user_turns: list[list[dict]] = []
     holdout: dict[str, list[dict]] = {}
@@ -138,7 +136,6 @@ def _entry_to_row(
         "bfcl_ground_truth_turns": ground_truth,
         "user_turns": user_turns,
         "bfcl_holdout_turns": holdout,
-        "bfcl_function_docs": flat_docs,
         "bfcl_function_docs_by_class": docs_by_class_initial,
     }
     label = {"bfcl_category": category, "bfcl_entry_id": entry.get("id"), "ground_truth": ground_truth}
