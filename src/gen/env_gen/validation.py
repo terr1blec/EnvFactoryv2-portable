@@ -178,42 +178,7 @@ def regression_opening(manager: ToolManager, regression: dict) -> dict:
     return opening
 
 
-def witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str) -> str:
-    """Feedback when the witness cannot hold on the published source, or "" (checked before any revision)."""
-    try:
-        _witness_spec(regression)
-        if action == "repair":
-            repair_scope(env, baseline, regression)
-    except ValueError as exc:
-        return str(exc)
-    with TemporaryDirectory(prefix="toolagent-witness-") as temporary:
-        staging = Path(temporary)
-        path = staging / "baseline.py"
-        path.write_bytes(baseline)
-        manager = _manager(folder, env, path, staging, "witness")
-        try:
-            try:
-                opening = regression_opening(manager, regression)
-            except Exception as exc:
-                return (f"The regression initial_state is not a valid state of the published environment: "
-                        f"{type(exc).__name__}: {exc}. Return the decision with a schema-valid initial_state, "
-                        "or {} to use the default worlds.")
-            try:
-                if action == "extend":
-                    tools = public_contract(manager, env)["tools"]
-                    missing = [call["tool"] for call in regression["calls"] if call["tool"] not in tools
-                               and manager.resolve_server(call["tool"]) == env]
-                    if not missing:
-                        return "An extension witness must exercise the missing tool, not just an existing defect"
-                result = _witness(manager, regression, opening)
-            except Exception as exc:
-                return f"The regression witness cannot run on the published environment: {type(exc).__name__}: {exc}"
-            return _baseline_witness_problem(regression, result, action)
-        finally:
-            manager.shutdown()
-
-
-def _witness_spec(regression: dict):
+def witness_spec(regression: dict):
     """Check the declarative shape even when an extension's new calls cannot run yet."""
     calls, assertions = regression.get("calls"), regression.get("assertions")
     if not isinstance(calls, list) or not 1 <= len(calls) <= 20:
@@ -239,6 +204,8 @@ def _witness_spec(regression: dict):
 
 
 def _baseline_witness_problem(regression: dict, result: dict, action: str) -> str:
+    if action == "repair" and result.get("constructor_error"):
+        return "" # The validated opening cannot initialize; the candidate must run all assertions.
     observations = [{"assertion": item, "observed": actual} for item, actual
                     in zip(regression["assertions"], result["observed"])]
     if any(item.get("preserve") and not passed for item, passed in zip(regression["assertions"], result["assertions"])):
@@ -252,8 +219,8 @@ def _baseline_witness_problem(regression: dict, result: dict, action: str) -> st
     return ""
 
 
-def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dict:
-    _witness_spec(regression)
+def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, repair_env: str | None = None) -> dict:
+    witness_spec(regression)
     calls, assertions = regression.get("calls"), regression.get("assertions")
     state = deepcopy(initial_state)
     clients, results, opened = {}, [], {}
@@ -265,7 +232,14 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dic
                 raise ValueError("Regression may not use Author tools")
             if env not in clients:
                 client = f"{env}-evo-{uuid4().hex}"
-                manager.get_or_create_client(client, state[env])
+                try:
+                    manager.get_or_create_client(client, deepcopy(state[env]))
+                except Exception as exc:
+                    if env != repair_env:
+                        raise
+                    return {"passed": False, "assertions": [], "observed": [], "results": results,
+                            "opened": opened, "constructor_error": {
+                                "environment": env, "type": type(exc).__name__, "message": str(exc)}}
                 clients[env] = client
                 # Constructors may fill empty collections; validate_candidate compares both sides' worlds
                 opened[env] = manager.get_config(client)
@@ -579,7 +553,7 @@ def _reference_calls(trajectory: list) -> list[tuple[str, dict]]:
 
 
 def decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict, writers: frozenset = frozenset()) -> str:
-    """Feedback when the decomposition cannot apply to the published source and this batch, or "" (before revision)."""
+    """Feedback when the decomposition cannot apply to the published source and this batch, or ""."""
     try:
         return _decompose_problem(folder, env, baseline, spec, writers)
     except Exception as exc: # A batch that cannot be checked rejects the decision instead of failing evolution
@@ -734,6 +708,8 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         report["checks"]["runtime"] = "passed"
         stage = "regression"
         if decision.action == "decompose":
+            if problem := decompose_problem(folder, env, baseline, decision.decompose, writers):
+                raise ValueError(problem)
             report["decomposition"] = decomposition(before, after, env, folder, decision.decompose, writers)
             report["checks"]["regression"] = "passed"
         elif decision.action in ("repair", "extend"):
@@ -745,9 +721,16 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                     after.validate_state(name, deepcopy(state))
                 except Exception as exc:
                     raise ValueError(f"candidate regression opening is invalid for {name}: {exc}") from exc
-            before_result = _witness(before, decision.regression, opening)
+            before_result = _witness(before, decision.regression, opening,
+                                     repair_env=env if decision.action == "repair" else None)
             after_result = _witness(after, decision.regression, opening)
-            if after_result.pop("opened") != before_result.pop("opened"):
+            before_opened, after_opened = before_result.pop("opened"), after_result.pop("opened")
+            # A failed constructor has no initialized world to compare. Its candidate must
+            # preserve the canonical input instead; successful baseline constructors may fill defaults.
+            if before_result.get("constructor_error"):
+                before_opened[env] = opening[env]
+                after_opened = {name: after_opened[name] for name in before_opened}
+            if after_opened != before_opened:
                 raise ValueError("Candidate constructor changes the regression opening")
             report["regression"] = {"baseline": before_result, "candidate": after_result}
             if problem := _baseline_witness_problem(decision.regression, before_result, decision.action):

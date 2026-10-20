@@ -21,10 +21,9 @@ from src.gen.evidence import last_payload
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.provenance import run_id, utc_now
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
-from .checks import declared_writers
 from .evidence import build_evidence, cited_tools, environment_context, reference_evidence, tool_refusals
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
-from .validation import baseline_findings, decompose_problem, revision_scope, validate_candidate, witness_problem
+from .validation import baseline_findings, revision_scope, validate_candidate, witness_spec
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +214,11 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
             raise ModelOutputValidationError("Evidence must reference existing original batch artifacts")
     if decision.action in WITNESSED and not isinstance(decision.regression, dict):
         raise ModelOutputValidationError("Repair and extend require a declarative regression witness")
+    if decision.action in WITNESSED:
+        try:
+            witness_spec(decision.regression)
+        except ValueError as exc:
+            raise ModelOutputValidationError(str(exc)) from exc
     if decision.action == "repair":
         try:
             revision_scope(decision.environment, (folder / "envs" / f"{decision.environment}.py").read_bytes(), decision)
@@ -276,14 +280,6 @@ class EnvEvolution:
                                              f"choose one of its allowed actions: {[*available, 'unchanged']}")
         if decision.regression and decision.regression.get("initial_state") == "saved":
             decision.regression["initial_state"] = saved_world(folder)
-        source = (folder / "envs" / f"{decision.environment}.py").read_bytes() if decision.environment in environments else b""
-        if decision.action in WITNESSED and (problem := await asyncio.to_thread(
-                witness_problem, folder, decision.environment, source, decision.regression, decision.action)):
-            raise ModelOutputValidationError(problem)
-        if decision.action == "decompose" and (problem := await asyncio.to_thread(
-                decompose_problem, folder, decision.environment, source, decision.decompose,
-                declared_writers(environments[decision.environment]["sketch"]))):
-            raise ModelOutputValidationError(problem)
         return decision
 
     def _publish_revision(self, folder: Path, env: str, before: bytes, entry: dict, baseline_files: dict,

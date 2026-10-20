@@ -679,7 +679,7 @@ def test_unrelated_registry_change_during_revision_still_publishes(fixture, monk
     assert set(json.loads(fixture.registry.read_text())) >= {"Counter", "Other"}
 
 
-def test_an_invalid_witness_opening_is_returned_to_the_critic(fixture):
+def test_critique_defers_witness_execution_to_candidate_validation(fixture):
     gen = _bare(fixture.config)
     gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
@@ -696,7 +696,8 @@ def test_an_invalid_witness_opening_is_returned_to_the_critic(fixture):
     gen._run_stage = stage
     result = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
-    assert result.action == "repair" and len(prompts) == 2
+    assert result.action == "repair" and len(prompts) == 1
+    assert result.regression["initial_state"]["Counter"]["value"] == "not a number"
     gen.context_manager.close_session(context.id)
 
 
@@ -736,11 +737,6 @@ def test_only_extend_adds_tools_read_or_write(fixture, action, source, witness, 
     if passed:
         assert report["regression"]["baseline"]["passed"] is False
 
-
-@pytest.mark.parametrize("witness", [PARITY, RESET])
-def test_an_extension_witness_for_a_missing_tool_passes_the_baseline_preflight(fixture, witness):
-    from src.gen.env_gen.validation import witness_problem
-    assert witness_problem(fixture.folder, "Counter", SOURCE.encode(), witness, "extend") == ""
 
 
 def test_clarify_cannot_narrow_previously_valid_inputs(fixture):
@@ -1072,7 +1068,6 @@ def test_critique_retries_a_decomposition_unavailable_for_this_environment(fixtu
         return {"decision": raw if len(prompts) == 1 else {"action": "unchanged", "reason": "No supported repair"}}
 
     gen._run_stage = stage
-    monkeypatch.setattr(evo_module, "decompose_problem", lambda *_args: pytest.fail("unavailable decomposition was probed"))
     result = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": SOURCE, "sketch": fixture.sketch, "actions": ("repair",)}},
         ("decompose", "repair"), "complexity"))

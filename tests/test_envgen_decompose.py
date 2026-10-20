@@ -11,7 +11,7 @@ import pytest
 from src.gen import GenContextManager, GenLogger
 from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig
 from src.gen.env_gen.evolve import COMPLEXITY_ACTIONS, DEFECT_ACTIONS, EvolutionDecision, EvolveContext, parse_decision
-from src.gen.env_gen.validation import _manager, decompose_problem, validate_candidate, witness_problem
+from src.gen.env_gen.validation import _manager, decompose_problem, validate_candidate, _baseline_witness_problem, _witness
 from src.gen.query_gen.execute import replay_public_calls
 from src.tools.tool_manager import ToolManager
 
@@ -453,14 +453,18 @@ def test_revision_scope_preserves_class_import_bindings():
     assert out_of_scope(baseline, baseline + b"    import decimal\n", set()) == []
 
 
-def test_witness_problem_rejects_a_repair_witness_that_already_holds(world):
+def test_final_validation_rejects_a_repair_witness_that_already_holds(world):
     source = BEFORE.encode()
     shipped = {"scope": ["Orders.get_order"], "initial_state": WORLD, "calls": [GET_ORDER],
                "assertions": [{"target": "result", "call": 0, "path": "/shipment_status", "equals": "shipped"}]}
-    problem = witness_problem(world.folder, "Orders", source, shipped, "repair")
-    assert "must fail on the published environment" in problem and '"observed": "shipped"' in problem
-    delivered = {**shipped, "assertions": [{**shipped["assertions"][0], "equals": "delivered"}]}
-    assert witness_problem(world.folder, "Orders", source, delivered, "repair") == ""
+    manager = _manager(world.folder, "Orders", world.source_path, world.staging, "baseline_witness")
+    try:
+        problem = _baseline_witness_problem(shipped, _witness(manager, shipped, WORLD), "repair")
+        assert "must fail on the published environment" in problem and '\"observed\": \"shipped\"' in problem
+        delivered = {**shipped, "assertions": [{**shipped["assertions"][0], "equals": "delivered"}]}
+        assert _baseline_witness_problem(delivered, _witness(manager, delivered, WORLD), "repair") == ""
+    finally:
+        manager.shutdown()
 
 
 def test_correct_decompose_reaches_every_lost_value_through_the_resolver(referenced):
@@ -473,7 +477,7 @@ def test_correct_decompose_reaches_every_lost_value_through_the_resolver(referen
 
 def test_decompose_without_saved_references_has_nothing_to_check(world):
     report = _validate(world)
-    assert not report["passed"] and "No demonstrated saved-world decomposition" in report["reason"]
+    assert not report["passed"] and "No saved reference" in report["reason"]
 
 
 def test_a_candidate_that_keeps_the_embedded_record_is_rejected(referenced):
@@ -625,7 +629,7 @@ def test_related_id_lists_reconstruct_whole_records_in_order(tmp_path, monkeypat
                        decision=replace(w.decision, decompose=spec))
     assert report["passed"] is passes, report
     if mode == "empty":
-        assert "No demonstrated saved-world decomposition" in report["reason"], report
+        assert "No nonempty saved-world projection" in report["reason"], report
 
 
 def test_empty_opening_list_is_valid_when_the_final_world_demonstrates_recovery(tmp_path, monkeypatch):
@@ -757,7 +761,7 @@ def test_a_decomposed_list_resolves_every_returned_id_beyond_the_first_twenty(tm
     ("truncated", "multiplicity"), ("lost_duplicate", "multiplicity"),
     ("duplicate", "wrong field"), ("swapped_ids", "wrong field"),
     ("reordered", "wrong field"), ("over_limit", "recovery is incomplete"),
-    ("unprobed_target", "No demonstrated saved-world decomposition"),
+    ("unprobed_target", "No nonempty saved-world projection"),
 ])
 def test_every_list_record_and_declared_target_requires_recovery(tmp_path, monkeypatch, corruption, reason):
     from src.gen.env_gen import validation
@@ -819,7 +823,7 @@ def test_decompose_problem_names_the_reads_the_references_call(world):
     ({**ORDER_PROJECTION, "records": "/id"}, "must name objects or a list of objects"),
     ({**ORDER_PROJECTION, "fields": {"missing_status": "/status"}}, "observed keys"),
 ])
-def test_decompose_preflight_executes_the_real_projection_before_coding(referenced, projection, reason):
+def test_decomposition_check_executes_the_real_projection(referenced, projection, reason):
     spec = {**SPLIT, "tools": {"orders_get_order": projection}}
     problem = decompose_problem(referenced.folder, "Orders", BEFORE.encode(), spec)
     assert reason in problem, problem
@@ -885,11 +889,6 @@ def test_empty_related_collections_do_not_demonstrate_a_baseline_split(reference
     assert "No nonempty saved-world projection" in problem, problem
 
 
-def test_extension_preflight_requires_the_missing_capability_in_its_witness(referenced):
-    regression = {"initial_state": WORLD, "calls": [GET_ORDER],
-                  "assertions": [{"target": "result", "call": 0, "path": "/shipment_status", "equals": "delivered"}]}
-    problem = witness_problem(referenced.folder, "Orders", BEFORE.encode(), regression, "extend")
-    assert "extension witness must exercise the missing tool" in problem, problem
 
 
 @pytest.mark.parametrize("fact", ["open", "pending-review", "READY-2026", True, False, None, 1, 0, 1.5])

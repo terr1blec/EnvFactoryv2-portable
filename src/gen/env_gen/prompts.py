@@ -755,7 +755,11 @@ they must already pass before editing. For message repairs include preserved err
 and exact error code from the actual baseline response, plus the corrected explanatory content.
 At least one correction assertion must fail before editing, or baseline execution must violate an
 existing state invariant that the candidate restores; candidate assertions and world validity must
-all pass. A shared helper repair must cover its affected neighboring paths and relevant boundary
-or refusal behavior; omit auxiliary edits the witness does not support. A new write tool's witness
+all pass. A constructor exception on a schema- and domain-valid opening also demonstrates a repair:
+the candidate must initialize the same opening without changing it, then pass every assertion.
+Witness execution happens during candidate validation, not during critique; reproducing the reported
+constructor crash does not invalidate a repair proposal. A shared helper repair must cover its affected
+neighboring paths and relevant boundary or refusal behavior; omit auxiliary edits the witness does not
+support. A new write tool's witness
 asserts the state it changes and preserved failure atomicity where applicable. Never emit Python.
 """

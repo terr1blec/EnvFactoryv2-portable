@@ -101,6 +101,49 @@ def test_a_baseline_constructor_that_fills_empty_collections_still_admits_a_fix(
     assert report["passed"], report
 
 
+SERIAL_SOURCE = FIXED.replace("    value: int = 0", '    value: int = 0\n    serial: str = "451"').replace(
+    "self.config = CounterState(**(config or {}))",
+    "self.config = CounterState(**(config or {}))\n        self.serial = int(self.config.serial)",
+)
+SERIAL_FIXED = SERIAL_SOURCE.replace("int(self.config.serial)", 'int(self.config.serial.rsplit("-", 1)[-1])')
+
+
+def test_constructor_crash_is_baseline_evidence_for_a_repair(tmp_path):
+    # gen459_0010: the schema accepts an office-prefixed permit serial, but int(serial) crashes.
+    report = _validate(tmp_path, SERIAL_SOURCE, SERIAL_FIXED,
+                       initial={"Counter": {"serial": "CO-020-0451"}})
+    assert report["passed"], report
+    before = report["regression"]["baseline"]
+    assert before["constructor_error"] == {
+        "environment": "Counter", "type": "ValueError",
+        "message": "invalid literal for int() with base 10: 'CO-020-0451'",
+    }
+    assert report["regression"]["candidate"]["passed"] is True
+
+
+@pytest.mark.parametrize("change,reason", [
+    ('\n        self.config.value = 9', "constructor changes the regression opening"),
+    ('\n        if "-" in self.config.serial:\n            raise RuntimeError("still broken")', "still broken"),
+])
+def test_constructor_repair_must_preserve_the_opening_and_initialize(tmp_path, change, reason):
+    candidate = SERIAL_FIXED.replace('int(self.config.serial.rsplit("-", 1)[-1])',
+                                     'int(self.config.serial.rsplit("-", 1)[-1])' + change)
+    report = _validate(tmp_path, SERIAL_SOURCE, candidate, initial={"Counter": {"serial": "CO-020-0451"}})
+    assert not report["passed"] and reason in report["reason"], report
+
+
+def test_constructor_repair_still_needs_passing_tool_assertions(tmp_path):
+    report = _validate(tmp_path, SERIAL_SOURCE, SERIAL_FIXED,
+                       initial={"Counter": {"serial": "CO-020-0451"}}, expected=99)
+    assert not report["passed"] and "must fail before and pass after" in report["reason"], report
+
+
+def test_constructor_crash_does_not_make_a_schema_invalid_opening_valid(tmp_path):
+    report = _validate(tmp_path, SERIAL_SOURCE, SERIAL_FIXED,
+                       initial={"Counter": {"value": "invalid", "serial": "CO-020-0451"}})
+    assert not report["passed"] and "int_parsing" in report["reason"], report
+
+
 def test_mutating_tool_arguments_cannot_change_the_candidate_witness(tmp_path):
     baseline = SOURCE.replace("amount: int", "amount: dict").replace(
         "if amount < 0", "if amount.get('value', 0) < 0"
@@ -236,13 +279,12 @@ def test_world_invariant_repair_does_not_need_a_false_value_assertion(tmp_path):
     {"target": "result", "call": True, "path": "/value", "equals": 2},
     {"target": "result", "call": 0, "path": "value", "equals": 2},
 ])
-def test_extension_witness_shape_is_checked_before_new_code(tmp_path, assertion):
-    from src.gen.env_gen.validation import witness_problem
-    # Malformed declarations are rejected without trying to open a runtime or new tool.
-    problem = witness_problem(tmp_path, "Counter", SOURCE.encode(), {
-        "calls": [{"tool": "counter_get_parity", "arguments": {}}], "assertions": [assertion],
-    }, "extend")
-    assert problem.startswith("Regression assertion"), problem
+def test_extension_witness_shape_is_checked_without_a_runtime(assertion):
+    from src.gen.env_gen.validation import witness_spec
+    with pytest.raises(ValueError, match="Regression assertion"):
+        witness_spec({
+            "calls": [{"tool": "counter_get_parity", "arguments": {}}], "assertions": [assertion],
+        })
 
 
 def test_incomplete_frozen_runtime_is_closed_before_rejection(tmp_path, monkeypatch):
