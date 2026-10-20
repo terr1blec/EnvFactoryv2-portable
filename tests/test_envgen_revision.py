@@ -10,8 +10,9 @@ import pytest
 
 import src.gen.env_gen as module
 from src.gen import GenContextManager, GenLogger
-from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig
+from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig, EnvGenContext, EnvGenState
 from src.gen.env_gen.state import Verdict
+from src.utils.decorator import ModelOutputError
 
 
 class RevisionManager:
@@ -131,6 +132,97 @@ def test_exact_repair_preflight_rejects_a_same_named_class_binding(generator, tm
     result = revise(generator, tmp_path, source=baseline, scope={"AIRPORTS"}, scope_exact=True)
     assert result.admission["admitted"] is False
     assert "Other.AIRPORTS" in result.admission["reason"]
+
+
+def test_scope_bounce_keeps_original_witness_and_restoration_source_before_loading(generator, monkeypatch, tmp_path):
+    baseline = b"value = 'old'\nKEEP = 'untouched'\n"
+    wrong = b"value = 'new'\nKEEP = 'changed'\n"
+    fixed = b"value = 'new'\nKEEP = 'untouched'\n"
+    instruction = 'Correct value; witness: example_read returns {"value": "new"}.'
+    report = "The documented example_read response uses the corrected value and preserves KEEP."
+    prompts, loaded, checked = [], [], []
+    set_prompt = GenContextManager.set_prompt
+
+    def remember_prompt(manager, id, sub_id, new_prompt):
+        prompts.append(new_prompt)
+        set_prompt(manager, id, sub_id, new_prompt)
+
+    def load(_env, path, **_kwargs):
+        loaded.append(Path(path).read_bytes())
+
+    async def stage(_agent, *, context, **_kwargs):
+        assert context.revision_instruction == instruction
+        assert context.baseline_code.encode() == baseline
+        context.code_path.write_bytes(wrong if len(prompts) == 1 else fixed)
+
+    monkeypatch.setattr(GenContextManager, "set_prompt", remember_prompt)
+    monkeypatch.setattr(module, "validate_env_file", load)
+    monkeypatch.setattr(module, "run_checks", lambda *_: checked.append(True) or [])
+    generator._run_stage = stage
+    result = revise(generator, tmp_path, source=baseline, feedback=instruction, research_report=report,
+                    scope={"value"}, scope_exact=True)
+
+    assert result.admission["admitted"] and result.source == fixed
+    assert len(prompts) == 2 and all(instruction in prompt for prompt in prompts)
+    assert all(report in prompt and "supporting API and domain evidence" in prompt for prompt in prompts)
+    assert all("change or add these exact bindings: value" in prompt for prompt in prompts)
+    assert all("example_read" in prompt and "state schema stay fixed" in prompt for prompt in prompts)
+    assert "[Check]" in prompts[1] and "restore the original behavior of: KEEP" in prompts[1]
+    assert "-KEEP = 'untouched'" in prompts[1] and "+KEEP = 'changed'" in prompts[1]
+    # Only the corrected candidate reaches import, registration and runtime probes.
+    assert loaded == [fixed] and checked == [True]
+    assert len(RevisionManager.instances[0].registered) == 2
+
+
+def test_runtime_bounce_retains_original_revision_contract(generator, monkeypatch, tmp_path):
+    prompts = []
+    set_prompt = GenContextManager.set_prompt
+    findings = iter([["A rejected call changes state"], []])
+
+    def remember_prompt(manager, id, sub_id, new_prompt):
+        prompts.append(new_prompt)
+        set_prompt(manager, id, sub_id, new_prompt)
+
+    async def stage(_agent, *, context, build_prompt, **_kwargs):
+        assert "Original Revision Contract" in build_prompt()
+        context.code_path.write_text(f"value = 'revision{len(prompts)}'\n")
+
+    monkeypatch.setattr(GenContextManager, "set_prompt", remember_prompt)
+    monkeypatch.setattr(module, "run_checks", lambda *_: next(findings))
+    generator._run_stage = stage
+    result = revise(generator, tmp_path, scope={"value"}, scope_exact=True)
+
+    assert result.admission["admitted"]
+    assert len(prompts) == 2 and all("Fix the observable value." in prompt for prompt in prompts)
+    assert "[Check] A rejected call changes state" in prompts[1]
+    assert "-value = 'old'" in prompts[1]
+
+
+def test_fresh_session_restart_retains_the_full_revision_prompt_and_original_baseline(generator, tmp_path):
+    baseline = "value = 'old'\n"
+    context = EnvGenContext(
+        config=generator.config, id="restart", env_name="Example", state=EnvGenState.Coding,
+        code=baseline, baseline_code=baseline, scope={"value"}, scope_exact=True,
+        frozen_contract={"tools": {}, "state": []}, revision_instruction="Correct value using the original witness.",
+    )
+    generator._route_code_revision(context, "Correct this implementation defect.", judged=False)
+    prompts = []
+
+    async def stage(ctx):
+        prompts.append(generator.context_manager.get_prompt(ctx.id, "CodeAgent"))
+        assert ctx.baseline_code == baseline and ctx.code == baseline
+        if len(prompts) == 1:
+            ctx.code = "value = 'rejected draft'\n"
+            raise ModelOutputError("Rejected output")
+        return EnvGenState.Terminated
+
+    result = asyncio.run(generator._enter(stage, context, "CodeAgent"))
+    assert result == EnvGenState.Terminated
+    assert len(prompts) == 2 and all(context.revision_instruction in prompt for prompt in prompts)
+    assert "Correct this implementation defect." in prompts[0]
+    assert "Rejected output" in prompts[1]
+    assert context.baseline_code == baseline
+    context.code_path.unlink(missing_ok=True)
 
 
 def test_revision_factory_loads_only_critique_and_code_agents_without_a_tool_manager(generator, monkeypatch):

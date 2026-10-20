@@ -248,6 +248,7 @@ class EnvGenContext:
     scope: Optional[set] = None # Existing definitions a revision may change; None allows any
     scope_exact: bool = False # Repairs name exact changed/added bindings, including class qualification
     baseline_code: str = "" # The source a revision started from
+    revision_instruction: str = "" # Original revision goal and witness, retained through every correction
 
     # Judge
     judge_prompt: str = ""
@@ -672,6 +673,8 @@ class EnvGen(EnvEvolution, Gen):
         code_path = context.code_path
 
         def build_prompt() -> str:
+            if getattr(context, "revision_instruction", ""):
+                return self._code_revision_prompt(context, self._check_feedback(context.check_findings))
             return self._with_guidance(CODE_AGENT_USER_PROMPT.format(
                 research_report=context.research_report,
                 sketch=json.dumps(context.sketch, ensure_ascii=False, indent=2),
@@ -703,6 +706,25 @@ class EnvGen(EnvEvolution, Gen):
         # code_prev remains the last judged revision, not an invalid retry draft.
         # Rejudge's carried evidence must be compared against that exact revision.
         context.code = candidate_code
+        # Scope is an AST check, so an out-of-scope edit bounces before it is imported or run
+        if context.scope is not None:
+            try:
+                outside = out_of_scope(
+                    context.baseline_code.encode("utf-8"), candidate_code.encode("utf-8"), context.scope,
+                    exact=context.scope_exact,
+                )
+            except SyntaxError as exc:
+                raise ModelOutputValidationError(str(exc)) from exc
+            if outside:
+                finding = (f"This revision may only {self._allowed_revision_scope(context)}; "
+                           f"restore the original behavior of: {', '.join(outside[:8])}")
+                repeated = context.check_findings == [finding]
+                context.check_findings = [finding]
+                if repeated:
+                    raise RuntimeError(f"The revision kept its scope changes after a bounce: {finding}")
+                self.logger.logger.info("🔧 %s changed definitions outside its revision scope", env_name)
+                context.check_bounces += 1
+                return self._route_code_revision(context, self._check_feedback([finding]), judged=False)
         try:
             checked = validate_env_file(
                 env_name,
@@ -738,13 +760,6 @@ class EnvGen(EnvEvolution, Gen):
         findings = [finding for finding in findings if finding not in context.accepted_findings]
         drift = [] if context.frozen_contract is None else contract_drift(
             context.frozen_contract, public_contract(self.tool_manager, env_name), additive=context.additive)
-        if context.scope is not None and (outside := out_of_scope(
-                context.baseline_code.encode("utf-8"), context.code.encode("utf-8"), context.scope,
-                exact=context.scope_exact)):
-            allowed = ("change or add " + ", ".join(sorted(context.scope)) if context.scope_exact else
-                       "add new definitions" + (" or change " + ", ".join(sorted(context.scope)) if context.scope else ""))
-            drift.append(f"This revision may only {allowed}; "
-                         f"restore the original behavior of: {', '.join(outside[:8])}")
         findings += drift
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
@@ -775,6 +790,51 @@ class EnvGen(EnvEvolution, Gen):
     def _check_feedback(findings: List[str]) -> str:
         return "\n".join(f"[Check] {finding}" for finding in findings)
 
+    @staticmethod
+    def _allowed_revision_scope(context: EnvGenContext) -> str:
+        if context.scope is None:
+            return "make the changes the original revision instruction permits"
+        if context.scope_exact:
+            return "change or add these exact bindings: " + ", ".join(sorted(context.scope))
+        return "add new definitions" + (
+            " or change these existing bindings: " + ", ".join(sorted(context.scope)) if context.scope else "")
+
+    def _code_revision_prompt(self, context: EnvGenContext, feedback: str) -> str:
+        instruction = getattr(context, "revision_instruction", "")
+        if instruction and feedback.strip() == instruction.strip(): # The contract below already carries it
+            feedback = "Implement the original revision contract above."
+        prompt = CODE_REVISE_PROMPT.format(
+            code=context.code, design_guidelines=context.draft_guidelines, feedback=feedback,
+        )
+        if instruction:
+            tools = "New public tools are allowed." if context.additive else "Do not add public tools."
+            contract = (
+                "# Original Revision Contract\n"
+                "Keep this goal and its witness throughout every correction. Preservation of the frozen environment "
+                "takes precedence over fresh-environment cleanup rules: do not migrate its existing models, schema, or clocks.\n"
+                f"{instruction}\n\n"
+                "# Host-Enforced Scope\n"
+                f"You may only {self._allowed_revision_scope(context)}. "
+                f"Existing tool parameters and the state schema stay fixed. {tools}\n"
+            )
+            if context.research_report:
+                contract += (
+                    "\n# Existing Environment Research\n"
+                    "Use this saved report as supporting API and domain evidence. The original revision instruction, "
+                    "host scope, frozen tool parameters and state schema remain binding.\n"
+                    f"{context.research_report}\n"
+                )
+            diff = unified_text_diff(context.baseline_code, context.code, "frozen baseline", "current candidate")
+            if diff:
+                contract += (
+                    "\n\n# Changes From the Frozen Baseline\n"
+                    "The '-' lines are the original source. Use them to restore protected definitions; "
+                    "keep only changes permitted by the original instruction and host scope.\n```diff\n"
+                    f"{diff}\n```"
+                )
+            prompt = f"{contract}\n\n{prompt}"
+        return self._with_guidance(prompt)
+
     def _route_code_revision(
         self,
         context: EnvGenContext,
@@ -792,11 +852,7 @@ class EnvGen(EnvEvolution, Gen):
         self.context_manager.set_prompt(
             id=context.id,
             sub_id=self.code_agent.name,
-            new_prompt=self._with_guidance(CODE_REVISE_PROMPT.format(
-                code=context.code,
-                design_guidelines=context.draft_guidelines,
-                feedback=feedback,
-            )),
+            new_prompt=self._code_revision_prompt(context, feedback),
         )
         return EnvGenState.Coding
 
@@ -916,7 +972,8 @@ class EnvGen(EnvEvolution, Gen):
             research_report=research_report, sketch=deepcopy(sketch),
             guidelines=guidelines, code=original_code, code_prev=original_code,
             strict_checks=True, accepted_findings=list(accepted_findings or []), additive=additive,
-            scope=scope, scope_exact=scope_exact, baseline_code=original_code,
+            scope=None if scope is None else set(scope), scope_exact=scope_exact, baseline_code=original_code,
+            revision_instruction=feedback,
             state=EnvGenState.Coding,
         )
         error = None
@@ -1067,6 +1124,9 @@ class EnvGen(EnvEvolution, Gen):
             if coding and base_code: # A rejected candidate must not become the base of a revision
                 context.code_path.write_text(base_code, encoding="utf-8")
                 context.code = base_code
+                if stuck and getattr(context, "revision_instruction", ""): # Keep the base revision's open findings with the new error
+                    self._route_code_revision(context, "\n".join(filter(None, [
+                        self._check_feedback(context.check_findings), str(exc.__cause__ or exc)])), judged=False)
             elif stuck and context.code:
                 self._route_code_revision(context, str(exc.__cause__ or exc), judged=False)
             return await stage(context)

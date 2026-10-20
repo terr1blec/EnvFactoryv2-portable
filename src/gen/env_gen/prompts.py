@@ -390,6 +390,11 @@ CODE_AGENT_PROMPT = f"""# Role
 You are an expert Python developer implementing a tool-use environment as one Pydantic v2 state module and one tool class.
 
 # Authority
+For a scoped revision, its original revision instruction, frozen interface/schema and allowed
+bindings take precedence over the fresh-build schema rules below. Preserve existing schema,
+fixtures and unrelated definitions even when they use an older style. Apply style rules only to
+new permitted code; do not migrate the whole environment or fix unrelated baseline findings.
+
 1. The sketch defines the exact initial entities, fields, public tools, parameters, outputs, and behaviors. Implement each listed tool once and expose no additional `@tool`. An output that shows today's date computes it from `current_time`.
 2. The guidelines define cross-call invariants that every implementation and revision must preserve.
 3. The research report supplies grounded details only where the sketch is silent; it must not expand or contradict the sketch.
@@ -507,7 +512,7 @@ Preserve every cross-call invariant during the revision.
 {design_guidelines}
 
 # Improvement Feedback
-Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix. Address every listed item in this revision, and after each fix search the file for other occurrences of the same faulty pattern.
+Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix. Address every listed item in this revision, and after each fix search the file for other occurrences of the same faulty pattern; in a scoped revision, fix only occurrences inside its allowed bindings.
 {feedback}
 
 Start with an `edit_code` call: plan inside your edits, not in prose.
@@ -655,8 +660,15 @@ a defect those actions name below (an exception, a refusal that does not name th
 the real system supports that no tool performs); refusing invalid input while naming the valid values
 is no defect.
 
-earlier_rejections, when present, lists the newest rejected attempts on these environments with
-the validation reason: never resend a rejected change; fix its cause or choose unchanged.
+earlier_rejections, when present, lists rejected attempts on the same frozen source with the
+validation reason: fix the cause rather than resending the same unsupported change. A code fix
+and a different proposed split are not automatically invalid because another attempt failed.
+
+Prefer a demonstrated incorrect business behavior or missing workflow over a message improvement
+when both are supported. Message fixes remain useful, but do not call them harder environments.
+Qualification alone does not show a task is easy. For decompose, name the specific task decision
+and related fact in evidence.detail, not just a tool that happened to be called. Keep legitimate
+API shortcuts; choose unchanged when the proposed split conflicts with the intended real API.
 
 Actions:
 - repair: behavior is wrong. An exception raised inside environment code on a schema-valid state or
@@ -666,6 +678,8 @@ Actions:
   Tools, parameters and the state schema stay unchanged. Name only the definitions needed for this
   defect in regression.scope; the witness must exercise their public behavior. A missing airport
   vocabulary does not justify editing airline, container-weight or dangerous-goods tables too.
+  Ground domain values and rules in the supplied contract/research, not in a guessed expected
+  output. A lookup that merely returns a newly inserted constant is not a workflow witness.
 - clarify: documentation misleads callers (wrong units, formats, defaults, valid values).
   Change docstrings only; imports, annotations, schemas and executable behavior stay unchanged.
   Do not use clarify to change an input schema.
@@ -719,7 +733,8 @@ regression: for repair and extend only (null otherwise) {
   "initial_state": {"EnvironmentName": {...}},
   "calls": [{"tool": "environmentname_tool", "arguments": {...}}],
   "assertions": [{"target": "result", "call": 0, "path": "/field", "equals": value},
-                 {"target": "state", "path": "/EnvironmentName/field", "equals": value}]
+                 {"target": "state", "path": "/EnvironmentName/field", "equals": value,
+                  "preserve": true}]
 }
 For repair, regression also requires "scope": ["AIRPORTS"] or ["EnvironmentName.method"]. Use exact
 Python binding names from the supplied source, including the class name for methods. Name each
@@ -727,11 +742,19 @@ existing definition containing the defect and any new private helper the fix nee
 "EnvironmentName._helper"). The witness must demonstrate the corrected behavior of this defect;
 no changed or added binding outside scope is allowed. Do not include unrelated tables in one repair or broaden
 scope just to permit cleanup. Ordinary setup calls and reads of unchanged definitions are allowed.
-For extend, omit scope; its existing behavior is already frozen.
+For extend, omit scope; its existing behavior is already frozen. Exercise the missing operation
+in the sequence that motivated it, including existing records and relevant later changes; a
+fresh record alone does not prove a saved snapshot reader works after its source changes.
 Regression initial_state may be {} to use frozen default worlds, or "saved" for the batch's
-latest saved world (where its last phase started); prefer these to writing a state. Calls are ordinary public
+latest saved next/final world, or the seeded opening when there are no phases; prefer these to writing a state. Calls are ordinary public
 tools, never Author tools; an extend witness calls the new tool. Assertions use JSON pointers
 (empty path means the whole value), with exact intended values derived from the existing
-contract, not guessed desired outputs. The same witness must fail on the baseline and pass on the
-edited candidate; a new write tool's witness asserts the state it changes. Never emit Python.
+contract, not guessed desired outputs. Mark unchanged executable assertions with "preserve": true:
+they must already pass before editing. For message repairs include preserved error/success status
+and exact error code from the actual baseline response, plus the corrected explanatory content.
+At least one correction assertion must fail before editing, or baseline execution must violate an
+existing state invariant that the candidate restores; candidate assertions and world validity must
+all pass. A shared helper repair must cover its affected neighboring paths and relevant boundary
+or refusal behavior; omit auxiliary edits the witness does not support. A new write tool's witness
+asserts the state it changes and preserved failure atomicity where applicable. Never emit Python.
 """

@@ -21,6 +21,7 @@ from src.gen.evidence import last_payload
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.provenance import run_id, utc_now
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
+from .checks import declared_writers
 from .evidence import build_evidence, cited_tools, environment_context, reference_evidence, tool_refusals
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
 from .validation import baseline_findings, decompose_problem, revision_scope, validate_candidate, witness_problem
@@ -107,26 +108,8 @@ def clean_batch(folder: Path) -> bool:
     return (status.get("outcome") == "completed" or deadline) and all(phase.get("qualified") is True for phase in phases)
 
 
-def earlier_rejections(folder: Path, environments, limit: int = 3) -> dict[str, list[str]]:
-    """The newest rejected evolution attempts on these environments in sibling batches, with their reasons."""
-    found = {}
-    for path in folder.parent.glob("*/logs/EnvEvo/decision.json"):
-        batch = path.parents[2]
-        try:
-            decision = json.loads(path.read_text(encoding="utf-8"))
-            result = read_run_metadata(batch).get("evolution") or {}
-        except (OSError, ValueError, AttributeError):
-            continue
-        env = decision.get("environment") if isinstance(decision, dict) else None
-        if batch != folder and env in environments and result.get("outcome") == "rejected":
-            found.setdefault(env, []).append((path.stat().st_mtime, f"{decision.get('action')}: {str(result.get('reason'))[:400]}"))
-    return {env: [text for _, text in sorted(items, reverse=True)[:limit]] for env, items in found.items()}
-
-
-def decompose_failures(folder: Path, env: str, source: bytes) -> int:
-    """Rejected decompositions of this source in this run, from the existing batch records."""
-    current_run = read_run_metadata(folder).get("run_id") or run_id()
-    failures = 0
+def _rejected_attempts(folder: Path, sources: dict[str, bytes]):
+    """Read existing rejections once per scan, keeping only the same frozen source."""
     for path in folder.parent.glob("*/run.json"):
         batch = path.parent
         if batch == folder:
@@ -134,20 +117,48 @@ def decompose_failures(folder: Path, env: str, source: bytes) -> int:
         try:
             metadata = read_run_metadata(batch)
             result = metadata.get("evolution") or {}
-            if (metadata.get("run_id") != current_run or result.get("outcome") != "rejected"
-                    or result.get("action") != "decompose"):
+            if result.get("outcome") != "rejected":
                 continue
-            decision = json.loads((batch / "logs/EnvEvo/decision.json").read_text())
-            if decision.get("environment") == env and (batch / "envs" / f"{env}.py").read_bytes() == source:
-                failures += 1
+            decision = json.loads((batch / "logs/EnvEvo/decision.json").read_text(encoding="utf-8"))
+            env = decision.get("environment")
+            if not isinstance(env, str) or env not in sources or (batch / "envs" / f"{env}.py").read_bytes() != sources[env]:
+                continue
+            yield metadata, decision, result, path.stat().st_mtime
         except (OSError, ValueError, AttributeError):
             continue
-    return failures
+
+
+def earlier_rejections(folder: Path, environments, limit: int = 3, *,
+                       decision: EvolutionDecision | None = None) -> dict[str, list[str]]:
+    """Same-source failures, preferring the selected action and overlapping target bindings."""
+    def targets(value):
+        if value.get("action") == "decompose":
+            tools = (value.get("decompose") or {}).get("tools")
+            return set(tools) if isinstance(tools, dict) else set()
+        scope = (value.get("regression") or {}).get("scope")
+        return {name for name in scope if isinstance(name, str)} if isinstance(scope, list) else set()
+
+    sources = {env: (folder / "envs" / f"{env}.py").read_bytes() for env in environments}
+    selected = targets(asdict(decision)) if decision else set()
+    found = {}
+    for _metadata, prior, result, modified in _rejected_attempts(folder, sources):
+        rank = (bool(decision and prior.get("action") == decision.action), bool(selected & targets(prior)), modified)
+        text = f"{prior.get('action')}: {str(result.get('reason'))[:400]}"
+        found.setdefault(prior["environment"], []).append((rank, text))
+    return {env: [text for _, text in sorted(items, reverse=True)[:limit]] for env, items in found.items()}
+
+
+def decompose_failures(folder: Path, env: str, source: bytes) -> int:
+    """Rejected decompositions of this source in this run, from the existing batch records."""
+    current_run = read_run_metadata(folder).get("run_id") or run_id()
+    return sum(metadata.get("run_id") == current_run and result.get("action") == "decompose"
+               for metadata, _decision, result, _modified in _rejected_attempts(folder, {env: source}))
 
 
 def _validation_summary(report: dict) -> dict:
     """Keep execution evidence in the task log, rather than copy it into metadata."""
-    return {**{key: report[key] for key in ("passed", "checks", "reference_replays", "reason") if key in report},
+    return {**{key: report[key] for key in ("passed", "checks", "reference_replays", "failure_stage", "reason")
+               if key in report},
             "path": "logs/EnvEvo/validation.json"}
 
 
@@ -270,7 +281,8 @@ class EnvEvolution:
                 witness_problem, folder, decision.environment, source, decision.regression, decision.action)):
             raise ModelOutputValidationError(problem)
         if decision.action == "decompose" and (problem := await asyncio.to_thread(
-                decompose_problem, folder, decision.environment, source, decision.decompose)):
+                decompose_problem, folder, decision.environment, source, decision.decompose,
+                declared_writers(environments[decision.environment]["sketch"]))):
             raise ModelOutputValidationError(problem)
         return decision
 
@@ -362,7 +374,7 @@ class EnvEvolution:
         if not isinstance(guidelines, list) or not all(isinstance(item, str) for item in guidelines):
             guidelines = []
         feedback = SCOPES[decision.action] + "\n" + json.dumps(asdict(decision), ensure_ascii=False)
-        if rejected := earlier_rejections(folder, {env}).get(env):
+        if rejected := earlier_rejections(folder, {env}, decision=decision).get(env):
             feedback += "\nEarlier revisions of this environment were rejected; avoid their causes:\n" + "\n".join(
                 f"- {reason}" for reason in rejected)
         with TemporaryDirectory(prefix="toolagent-envevo-") as temporary:

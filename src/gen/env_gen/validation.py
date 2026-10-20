@@ -145,6 +145,7 @@ def _manager(folder: Path, target: str, target_path: Path, staging: Path, label:
     path.write_text(json.dumps({"environment_bindings": bindings}))
     manager = ToolManager(str(path), builtin_config_path="")
     if set(manager._servers) != set(bindings):
+        manager.shutdown()
         raise ValueError("Not all frozen environments loaded")
     return manager
 
@@ -179,11 +180,12 @@ def regression_opening(manager: ToolManager, regression: dict) -> dict:
 
 def witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str) -> str:
     """Feedback when the witness cannot hold on the published source, or "" (checked before any revision)."""
-    if action == "repair":
-        try:
+    try:
+        _witness_spec(regression)
+        if action == "repair":
             repair_scope(env, baseline, regression)
-        except ValueError as exc:
-            return str(exc)
+    except ValueError as exc:
+        return str(exc)
     with TemporaryDirectory(prefix="toolagent-witness-") as temporary:
         staging = Path(temporary)
         path = staging / "baseline.py"
@@ -196,36 +198,67 @@ def witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, a
                 return (f"The regression initial_state is not a valid state of the published environment: "
                         f"{type(exc).__name__}: {exc}. Return the decision with a schema-valid initial_state, "
                         "or {} to use the default worlds.")
-            # Extend witnesses call tools the baseline lacks; a repair witness runs here already
-            if action != "repair":
-                return ""
             try:
+                if action == "extend":
+                    tools = public_contract(manager, env)["tools"]
+                    missing = [call["tool"] for call in regression["calls"] if call["tool"] not in tools
+                               and manager.resolve_server(call["tool"]) == env]
+                    if not missing:
+                        return "An extension witness must exercise the missing tool, not just an existing defect"
                 result = _witness(manager, regression, opening)
             except Exception as exc:
                 return f"The regression witness cannot run on the published environment: {type(exc).__name__}: {exc}"
-            if not result["passed"]:
-                return ""
-            observed = json.dumps([{"assertion": item, "observed": value} for item, value
-                                   in zip(regression["assertions"], result["observed"])],
-                                  ensure_ascii=False, default=str)[:6000]
-            return (f"The repair witness must fail on the published environment, but it passes: {observed}. "
-                    "Assert the corrected behavior the published environment lacks, or choose another action.")
+            return _baseline_witness_problem(regression, result, action)
         finally:
             manager.shutdown()
 
 
-def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dict:
+def _witness_spec(regression: dict):
+    """Check the declarative shape even when an extension's new calls cannot run yet."""
     calls, assertions = regression.get("calls"), regression.get("assertions")
     if not isinstance(calls, list) or not 1 <= len(calls) <= 20:
         raise ValueError("Regression needs 1..20 public calls")
     if not isinstance(assertions, list) or not 1 <= len(assertions) <= 20:
         raise ValueError("Regression needs 1..20 intended assertions")
+    for call in calls:
+        if (not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not call["tool"]
+                or not isinstance(call.get("arguments"), dict)):
+            raise ValueError("Regression call needs a tool and object arguments")
+    for item in assertions:
+        if not isinstance(item, dict) or "equals" not in item:
+            raise ValueError("Regression assertion needs equals")
+        if "preserve" in item and type(item["preserve"]) is not bool:
+            raise ValueError("Regression assertion preserve must be a boolean")
+        if item.get("target") not in ("state", "result"):
+            raise ValueError("Regression assertion target must be result or state")
+        if item["target"] == "result" and (type(item.get("call")) is not int or not 0 <= item["call"] < len(calls)):
+            raise ValueError("Regression assertion has invalid call index")
+        pointer = item.get("path", "")
+        if not isinstance(pointer, str) or (pointer and not pointer.startswith("/")):
+            raise ValueError("Regression assertion requires a JSON pointer")
+
+
+def _baseline_witness_problem(regression: dict, result: dict, action: str) -> str:
+    observations = [{"assertion": item, "observed": actual} for item, actual
+                    in zip(regression["assertions"], result["observed"])]
+    if any(item.get("preserve") and not passed for item, passed in zip(regression["assertions"], result["assertions"])):
+        return ("A preserved assertion already fails on the published environment; use its actual contract: "
+                + json.dumps(observations, ensure_ascii=False, default=str)[:6000])
+    if not result.get("world_error") and all(passed for item, passed in zip(regression["assertions"], result["assertions"])
+                                             if not item.get("preserve")):
+        return (f"The {action} witness must fail on the published environment in corrected behavior, but it passes: "
+                + json.dumps(observations, ensure_ascii=False, default=str)[:6000]
+                + ". Assert the corrected behavior the published environment lacks, or choose another action.")
+    return ""
+
+
+def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dict:
+    _witness_spec(regression)
+    calls, assertions = regression.get("calls"), regression.get("assertions")
     state = deepcopy(initial_state)
     clients, results, opened = {}, [], {}
     try:
         for call in calls:
-            if not isinstance(call, dict) or not isinstance(call.get("arguments"), dict):
-                raise ValueError("Regression call needs a tool and object arguments")
             name = call.get("tool")
             env = manager.resolve_server(name)
             if env == AUTHOR_ENV:
@@ -254,20 +287,11 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dic
                 break
     passed, observed = [], []
     for item in assertions:
-        if not isinstance(item, dict) or "equals" not in item:
-            raise ValueError("Regression assertion needs equals")
         if item.get("target") == "state":
             value = state
-        elif item.get("target") == "result":
-            index = item.get("call")
-            if type(index) is not int or not 0 <= index < len(results):
-                raise ValueError("Regression assertion has invalid call index")
-            value = results[index]
         else:
-            raise ValueError("Regression assertion target must be result or state")
+            value = results[item["call"]]
         pointer = item.get("path", "")
-        if not isinstance(pointer, str) or (pointer and not pointer.startswith("/")):
-            raise ValueError("Regression assertion requires a JSON pointer")
         try:
             actual = resolve_pointer(value, pointer) if pointer else value
         except (KeyError, IndexError, TypeError, ValueError):
@@ -293,7 +317,7 @@ def _decode(result):
 
 
 def _values(value) -> set:
-    """Nonempty scalar leaves for bypass probes and known arguments; never a recovery proof."""
+    """Nonempty scalar leaves for known arguments; never a recovery proof."""
     if isinstance(value, dict):
         return set().union(*(_values(item) for item in value.values()))
     if isinstance(value, list):
@@ -306,26 +330,147 @@ def _id_named(key: str) -> bool:
     return key.lower() in ("id", "ids") or key.lower().endswith(("_id", "_ids")) or key.endswith(("Id", "Ids"))
 
 
-def _distinctive(item: str) -> bool:
-    """Values unlikely to coincide across records: free text, codes, amounts; not enums, flags or dates."""
-    value = json.loads(item)
-    if isinstance(value, str):
-        if re.match(r"\d{4}-\d{2}-\d{2}", value):
-            return False
-        return len(value) >= 12 or (len(value) >= 4 and any(not char.isalpha() for char in value))
-    return isinstance(value, float) and not value.is_integer() or abs(value) >= 100
+def _scalar(value) -> str | None:
+    """JSON of a string or integer that can identify a record; never a bool."""
+    return json.dumps(value) if isinstance(value, str) or type(value) is int else None
 
 
-def _anchored(result, anchors: set, lost: set) -> bool:
-    """A record that names the decomposed call's subject and still carries a value the decomposition hid."""
+def _pointer(key: str) -> str:
+    return "/" + key.replace("~", "~0").replace("/", "~1")
+
+
+def _parent_link(values: dict, parents: set) -> bool:
+    return any((_id_named(key) and item in parents) or (key, item) in parents
+               for key, value in values.items() if (item := _scalar(value)))
+
+
+def _exposed(result, anchors: set, facts: set, keyed: bool, parents: set, linked: bool) -> set:
+    """Same subject and named fact, including flags/nulls; unrelated equal scalar values prove no bypass."""
     if isinstance(result, list):
-        return any(_anchored(item, anchors, lost) for item in result)
+        return set().union(*(_exposed(item, anchors, facts, keyed, parents, linked) for item in result))
     if not isinstance(result, dict):
-        return False
-    own = {json.dumps(item) for item in result.values() if isinstance(item, (str, int, float)) and not isinstance(item, bool)}
-    if own & anchors and _values(result) & lost:
-        return True
-    return any(_anchored(item, anchors, lost) for item in result.values())
+        return set()
+    # An explicit primary id owns this record's fields; its foreign keys do not
+    identities = {item for key in (["id"] if "id" in result else filter(_id_named, result))
+                  if (item := _scalar(result[key]))}
+    linked = linked or _parent_link(result, parents)
+    shown = set()
+    if (identities & anchors if identities else keyed) and linked:
+        for pointer, expected in facts:
+            try:
+                value = read_pointer(result, pointer)
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            if json.dumps(value, sort_keys=True) == expected:
+                shown.add((pointer, expected))
+    # Pointers are relative to the identified record, never each arbitrary nested object.
+    return shown | set().union(*(_exposed(item, anchors, facts, False, parents, linked) for item in result.values()))
+
+
+def _projected_rows(result, name: str, projection: dict) -> list[dict]:
+    pointer = projection["records"]
+    try:
+        records = read_pointer(result, pointer)
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ValueError(f"{name} records pointer {json.dumps(pointer)} is absent; "
+                         f"observed result: {json.dumps(result, ensure_ascii=False)[:2000]}") from exc
+    rows = [records] if isinstance(records, dict) else records
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"{name} records pointer {json.dumps(pointer)} must name objects or a list of objects")
+    for row in rows:
+        if absent := sorted(set(projection["fields"]) - row.keys()):
+            raise ValueError(f"{name} projection names absent original fields {absent}; observed keys: {sorted(row)}")
+    return rows
+
+
+def _target_probes(calls: list, tools: dict, targets: set) -> list:
+    """The saved calls plus executable argument shapes for other declared shortcuts."""
+    probes = {json.dumps([name, args], sort_keys=True): (name, args) for name, args in calls if name in targets}
+    for name in sorted(targets):
+        params = tools[name].get("required") or []
+        for args in [args for _tool, args in calls] + [{}]:
+            if set(params) <= set(args):
+                values = {param: args[param] for param in params}
+                probes.setdefault(json.dumps([name, values], sort_keys=True), (name, values))
+    return list(probes.values())
+
+
+def _bypass(manager, env, state, name, arguments, original, spec, tools, calls, writers=frozenset(), current=None):
+    """Check accessible alternate reads for the selected record's specific field/value pairs."""
+    projection, resolver_id = spec["tools"][name], spec["resolver_id"]
+    base = resolver_id.rsplit("/", 1)[0] # The envelope around one record in the resolver's result
+    rows = _projected_rows(original, name, projection)
+    current_rows = read_pointer(current, projection["records"]) if current is not None else rows
+    current_rows = [current_rows] if isinstance(current_rows, dict) else current_rows
+    # A required selector the original result echoes (e.g. file_number) links the parent even without an _id name
+    selectors = {(key, _scalar(arguments[key])) for key in tools[name].get("required", [])
+                 if isinstance(original, dict) and key in arguments and key in original and not _id_named(key)
+                 and _scalar(arguments[key]) and json.dumps(original[key]) == json.dumps(arguments[key])}
+    argument_ids = {key: value for key, value in arguments.items() if _id_named(key)}
+    subjects = []
+    for row, updated in zip(rows, current_rows):
+        own = "id" if "id" in row else projection["id"] if projection["id"] in row else None
+        identities = ({own: row[own]} if own else {key: value for key, value in argument_ids.items()
+                                                   if row.get(key) == value}) or argument_ids
+        anchors = {item for value in identities.values() if (item := _scalar(value))}
+        parent_ids = argument_ids or {key: value for key, value in row.items()
+                                      if _id_named(key) and key != projection["id"] and key not in projection["fields"]}
+        parents = ({item for value in parent_ids.values() if (item := _scalar(value))} | selectors) or anchors
+        # The parent's own record still showing a projected field under its name (not a nested namesake)
+        facts = {(_pointer(field), json.dumps(row[field], sort_keys=True))
+                 for field in projection["fields"] if not _id_named(field)}
+        if facts and anchors:
+            subjects.append((anchors, facts, parents))
+        # The related record's fields, bound to its own id rather than a parent's equal value
+        identity = updated.get(projection["id"])
+        related = identity if isinstance(identity, list) else [identity]
+        for field, pointer in projection["fields"].items():
+            relative = pointer[len(base):] if base and (pointer == base or pointer.startswith(base + "/")) else pointer
+            # Whole embedded records name their own ids before the candidate returns an id list
+            listed = isinstance(row[field], list) and (isinstance(identity, list) or (identity is None and not pointer))
+            for index, item in enumerate(row[field] if listed else [row[field]]):
+                key = related[index] if index < len(related) else None
+                try:
+                    if key is None and not pointer and isinstance(item, dict):
+                        key = read_pointer(item, resolver_id)
+                    record = read_pointer(item, base) if base and not pointer else item
+                except (KeyError, IndexError, TypeError, ValueError):
+                    continue
+                if relative:
+                    shown = {(relative, json.dumps(item, sort_keys=True))}
+                elif isinstance(record, dict):
+                    shown = {(_pointer(attribute), json.dumps(value, sort_keys=True))
+                             for attribute, value in record.items() if not _id_named(attribute)}
+                else:
+                    shown = set()
+                if _scalar(key) and shown:
+                    subjects.append(({_scalar(key)}, shown, parents))
+    if not subjects:
+        return
+    free = {other: contract for other, contract in tools.items()
+            if other not in {*spec["tools"], spec["resolver"]} and is_read_tool(other.split("_", 1)[-1], writers)}
+    probes = {(other, json.dumps(args, sort_keys=True)): args for other, args in calls if other in free}
+    for other, contract in free.items():
+        required = contract.get("required") or []
+        if set(required) <= set(arguments):
+            args = {param: arguments[param] for param in required}
+            probes.setdefault((other, json.dumps(args, sort_keys=True)), args)
+    for (other, _key), args in probes.items():
+        result = _decode(_read(manager, env, state, other, args))
+        ids = {json.dumps(value) for key, value in args.items() if _id_named(key)}
+        for anchors, facts, parents in subjects:
+            if shown := _exposed(result, anchors, facts, bool(ids & anchors), parents, _parent_link(args, parents)):
+                raise ValueError(f"{other}({json.dumps(args)}) still returns {sorted(shown)[:3]} "
+                                 f"for the subject of {name}; a solver skips the new hop. Decompose it too "
+                                 "or leave the environment unchanged")
+
+
+def _resolver_parameter(name: str, arguments: dict, resolver: str, required: list, properties: dict):
+    missing = [param for param in required if param not in arguments] or [
+        param for param in properties if param not in arguments and _id_named(param)]
+    if len(missing) != 1 or set(required) - set(arguments) - set(missing):
+        raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} already takes")
+    return missing[0], properties[missing[0]].get("type") == "array"
 
 
 def _read(manager: ToolManager, env: str, state: dict, name: str, arguments: dict):
@@ -357,11 +502,7 @@ def _recover(manager: ToolManager, env: str, state: dict, name: str, arguments: 
     if (not isinstance(expected, list) or not isinstance(rows, list) or len(expected) != len(rows)
             or not all(isinstance(row, dict) for row in [*expected, *rows])):
         raise ValueError(f"{name} changes the projected record collection or its multiplicity")
-    missing = [param for param in required if param not in arguments] or [
-        param for param in properties if param not in arguments and _id_named(param)]
-    if len(missing) != 1 or set(required) - set(arguments) - set(missing):
-        raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} already takes")
-    listed = properties[missing[0]].get("type") == "array"
+    parameter, listed = _resolver_parameter(name, arguments, resolver, required, properties)
     resolved, known = {}, _values(arguments)
     for original, row in zip(expected, rows):
         if any(field in row for field in projection["fields"]):
@@ -379,7 +520,7 @@ def _recover(manager: ToolManager, env: str, state: dict, name: str, arguments: 
                     raise ValueError(f"{name} needs more than {MAX_RESOLVED} resolver calls; recovery is incomplete")
                 raw = _read(manager, env, state, resolver,
                             {**{param: arguments[param] for param in required if param in arguments},
-                             missing[0]: [item] if listed else item})
+                             parameter: [item] if listed else item})
                 if is_tool_error(raw):
                     raise ValueError(f"{resolver} does not reach the record {key} returned by {name}")
                 result = _decode(raw)
@@ -437,15 +578,15 @@ def _reference_calls(trajectory: list) -> list[tuple[str, dict]]:
     return list(calls.values())
 
 
-def decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict) -> str:
+def decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict, writers: frozenset = frozenset()) -> str:
     """Feedback when the decomposition cannot apply to the published source and this batch, or "" (before revision)."""
     try:
-        return _decompose_problem(folder, env, baseline, spec)
+        return _decompose_problem(folder, env, baseline, spec, writers)
     except Exception as exc: # A batch that cannot be checked rejects the decision instead of failing evolution
         return f"The decomposition cannot be checked on this batch: {type(exc).__name__}: {exc}"
 
 
-def _decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict) -> str:
+def _decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict, writers: frozenset) -> str:
     with TemporaryDirectory(prefix="toolagent-decompose-") as temporary:
         staging = Path(temporary)
         path = staging / "baseline.py"
@@ -453,26 +594,56 @@ def _decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict) -> s
         manager = _manager(folder, env, path, staging, "decompose")
         try:
             tools = public_contract(manager, env)["tools"]
+            reads = sorted(name for name in tools if is_read_tool(name.split("_", 1)[-1], writers))
+            if not set(spec["tools"]) <= set(reads):
+                return f"Decompose tools must be existing read tools of {env}: {reads}"
+            if spec["resolver"] in tools and spec["resolver"] not in reads:
+                return f"The resolver must be a read tool; {spec['resolver']} writes"
+            runs = _reference_runs(folder)
+            called = sorted({name for _opening, _final, trajectory in runs
+                             for name, _arguments in _reference_calls(trajectory) if name in reads})
+            if not set(spec["tools"]) & set(called):
+                return (f"No saved reference in this batch calls {spec['tools']}, so nothing shows what they hand over. "
+                        f"The references call these read tools of {env}: {called}")
+            checked = set()
+            for opening, final, trajectory in runs:
+                if env not in opening:
+                    continue
+                calls = _reference_calls(trajectory)
+                for state in (opening, final):
+                    for name, arguments in _target_probes(calls, tools, set(spec["tools"])):
+                        raw = _read(manager, env, state, name, arguments)
+                        if is_tool_error(raw):
+                            continue
+                        old, projection = _decode(raw), spec["tools"][name]
+                        rows = _projected_rows(old, name, projection)
+                        if not any(row[field] not in ([], {}) for row in rows for field in projection["fields"]):
+                            continue
+                        checked.add(name)
+                        if resolver := tools.get(spec["resolver"]):
+                            required, properties = resolver.get("required") or [], resolver.get("properties") or {}
+                            _resolver_parameter(name, arguments, spec["resolver"], required, properties)
+                            # Only ids the baseline already returns are joined here; new ones are checked on the candidate
+                            if all(row.get(projection["id"]) is not None for row in rows):
+                                projected = deepcopy(old)
+                                for row in _projected_rows(projected, name, projection):
+                                    for field in projection["fields"]:
+                                        del row[field]
+                                _recover(manager, env, state, name, arguments, old, projected, projection,
+                                         spec["resolver"], spec["resolver_id"], required, properties)
+                        _bypass(manager, env, state, name, arguments, old, spec, tools, calls, writers)
+            if missing := set(spec["tools"]) - checked:
+                return f"No nonempty saved-world projection for tools: {sorted(missing)}"
+            return ""
         finally:
             manager.shutdown()
-    reads = sorted(name for name in tools if is_read_tool(name.split("_", 1)[-1]))
-    if not set(spec["tools"]) <= set(reads):
-        return f"Decompose tools must be existing read tools of {env}: {reads}"
-    if spec["resolver"] in tools and spec["resolver"] not in reads:
-        return f"The resolver must be a read tool; {spec['resolver']} writes"
-    called = sorted({name for _opening, _final, trajectory in _reference_runs(folder)
-                     for name, _arguments in _reference_calls(trajectory) if name in reads})
-    if not set(spec["tools"]) & set(called):
-        return (f"No saved reference in this batch calls {spec['tools']}, so nothing shows what they hand over. "
-                f"The references call these read tools of {env}: {called}")
-    return ""
 
 
 def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Path, spec: dict, writers: frozenset) -> dict:
     """Re-run the references' calls to the decomposed tools on their opening and final worlds, before and after.
 
     Reconstruct each old result under explicit record/field projections, preserving every other field.
-    Alternate reads are also probed for distinctive-value bypasses; this is separate from recovery.
+    Alternate reads are also probed for subject-bound selected facts; this is separate from recovery.
     """
     targets, resolver = set(spec["tools"]), spec["resolver"]
     tools = public_contract(after, env)["tools"]
@@ -480,53 +651,26 @@ def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Pat
         raise ValueError(f"The resolver {resolver} must be a read tool of the candidate")
     required = tools[resolver].get("required") or []
     properties = tools[resolver].get("properties") or {}
-    # Reads a solver could use instead: any without required arguments, or keyed like the decomposed call
-    free = [name for name in tools if name not in targets | {resolver} and is_read_tool(name.split("_", 1)[-1], writers)]
     report, checked = {"calls": 0, "lost": 0}, set()
     for opening, final, trajectory in _reference_runs(folder):
         calls = _reference_calls(trajectory)
         if env not in opening:
             continue
-        # A listed shortcut may not occur in the trace. Probe it with the saved target arguments or
-        # no arguments, just as bypass checks do, instead of silently exempting it from reconstruction.
-        probes = {json.dumps([name, args], sort_keys=True): (name, args) for name, args in calls if name in targets}
-        for name in sorted(targets):
-            params = tools[name].get("required") or []
-            for args in [args for _tool, args in calls] + [{}]:
-                if set(params) <= set(args):
-                    values = {param: args[param] for param in params}
-                    probes.setdefault(json.dumps([name, values], sort_keys=True), (name, values))
         for state in (opening, final):
-            for name, arguments in probes.values():
+            for name, arguments in _target_probes(calls, tools, targets):
                 shown, now = _read(before, env, state, name, arguments), _read(after, env, state, name, arguments)
                 if is_tool_error(shown):
                     continue
                 if is_tool_error(now):
                     raise ValueError(f"{name}({json.dumps(arguments)}) succeeds before and fails after")
                 old, new = _decode(shown), _decode(now)
-                lost = _values(old) - _values(new)
                 report["calls"] += 1
                 if not _recover(after, env, state, name, arguments, old, new, spec["tools"][name], resolver,
                                 spec["resolver_id"], required, properties):
                     continue
                 checked.add(name)
                 report["lost"] += 1
-                # The call's subject is its id-like arguments; filters such as status="open" name no record
-                anchors = {json.dumps(value) for key, value in arguments.items()
-                           if isinstance(value, str) and any(char.isdigit() for char in value)
-                           or isinstance(value, int) and not isinstance(value, bool) and _id_named(key)}
-                hidden = {item for item in lost if _distinctive(item)}
-                others = [(other, args) for other, args in calls if other in free]
-                others += [(other, {}) for other in free if not tools[other].get("required")]
-                others += [(other, {param: arguments[param] for param in tools[other]["required"]}) for other in free
-                           if tools[other].get("required") and set(tools[other]["required"]) <= set(arguments)]
-                for other, args in others:
-                    result = _decode(_read(after, env, state, other, args))
-                    keyed = bool({json.dumps(value) for value in args.values()} & anchors)
-                    if hidden and ((keyed and _values(result) & hidden) or _anchored(result, anchors, hidden)):
-                        raise ValueError(f"{other}({json.dumps(args)}) still returns {sorted(_values(result) & hidden)[:3]} "
-                                         f"for the subject of {name}; a solver skips the new hop. Decompose it too "
-                                         "or leave the environment unchanged")
+                _bypass(after, env, state, name, arguments, old, spec, tools, calls, writers, current=new)
     if targets - checked:
         raise ValueError(f"No demonstrated saved-world decomposition for tools: {sorted(targets - checked)}")
     return report
@@ -536,12 +680,13 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                        accepted: list[str]) -> dict:
     """A required incomplete check is a rejection, never an empty pass; ``accepted`` are baseline findings."""
     report = {"passed": False, "checks": {}, "reference_replays": 0, "baseline_findings": list(accepted)}
-    managers = []
+    managers, stage = [], "admission"
     try:
         if not candidate.admission.get("admitted"):
             admission = candidate.admission
             raise ValueError(f"EnvGen did not admit the candidate ({admission.get('outcome')}): "
                              f"{admission.get('reason') or '; '.join(admission.get('check_findings') or [])}")
+        stage = "interface"
         if candidate.env_name != env or candidate.source == baseline:
             raise ValueError("Candidate has the wrong name or unchanged source")
         ast.parse(candidate.source.decode("utf-8"))
@@ -581,11 +726,13 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             report["repair_scope"] = sorted(scope)
             report["changed_definitions"] = sorted(set(changed_definitions(baseline, candidate.source)) | set(added_definitions))
         report["checks"]["interface"] = "passed"
+        stage = "runtime"
         validate_authoring_compatibility(after, env)
         # Only findings the baseline did not already have block the edit.
         if new := [item for item in run_checks(after, env, writers) if item not in accepted]:
             raise ValueError("; ".join(new))
         report["checks"]["runtime"] = "passed"
+        stage = "regression"
         if decision.action == "decompose":
             report["decomposition"] = decomposition(before, after, env, folder, decision.decompose, writers)
             report["checks"]["regression"] = "passed"
@@ -603,8 +750,14 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             if after_result.pop("opened") != before_result.pop("opened"):
                 raise ValueError("Candidate constructor changes the regression opening")
             report["regression"] = {"baseline": before_result, "candidate": after_result}
-            if before_result["passed"] or not after_result["passed"]:
+            if problem := _baseline_witness_problem(decision.regression, before_result, decision.action):
+                raise ValueError(problem)
+            if not after_result["passed"]:
                 raise ValueError(f"{decision.action.capitalize()} witness must fail before and pass after")
+            if decision.action == "extend" and not any(
+                    call["tool"] in added and not is_tool_error(json.dumps(result) if not isinstance(result, str) else result)
+                    for call, result in zip(decision.regression["calls"], after_result["results"])):
+                raise ValueError("Extension witness must successfully exercise an added tool")
             report["checks"]["regression"] = "passed"
         if (folder / "lifecycle.json").is_file():
             sample = load_query_sample(folder)
@@ -612,23 +765,28 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             fuse_limit = metadata.get("configs", {}).get("QueryGenConfig", {}).get("max_repeated_results", 3)
             if type(fuse_limit) is not int or fuse_limit < 1:
                 raise ValueError("Saved reference has an invalid replay fuse limit")
+            stage = "references"
             for scenario in sample["scenarios"]:
                 for turn in scenario["turns"]:
                     task = turn.get("best_task") or {}
                     reference = task.get("reference") or {}
                     if task.get("validity_status") != "valid" or not reference.get("trajectory"):
                         continue
-                    initial = turn["init_state"]
-                    error = replay_public_calls(after, initial, list(initial), f"evo-{uuid4().hex}",
-                                                reference["trajectory"], reference["final_state"], fuse_limit,
-                                                ignore_results=targets)
-                    if error:
+                    initial, trajectory, final = turn["init_state"], reference["trajectory"], reference["final_state"]
+                    if error := replay_public_calls(after, initial, list(initial), f"evo-{uuid4().hex}", trajectory,
+                                                    final, fuse_limit, ignore_results=targets):
+                        # Drift the frozen baseline shares is not the candidate's
+                        if drift := replay_public_calls(before, initial, list(initial), f"evo-baseline-{uuid4().hex}",
+                                                        trajectory, final, fuse_limit):
+                            stage = "baseline_references"
+                            raise ValueError(f"Saved reference does not reproduce on the frozen baseline: {drift}")
                         raise ValueError(f"Saved reference changed: {error}")
                     report["reference_replays"] += 1
         report["checks"]["references"] = "passed" if report["reference_replays"] else "skipped"
         report["passed"] = True
     except Exception as exc:
         report["reason"] = f"{type(exc).__name__}: {exc}"
+        report["failure_stage"] = stage
     finally:
         for manager in managers:
             manager.shutdown()

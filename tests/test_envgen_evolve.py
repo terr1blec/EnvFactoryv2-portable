@@ -737,6 +737,12 @@ def test_only_extend_adds_tools_read_or_write(fixture, action, source, witness, 
         assert report["regression"]["baseline"]["passed"] is False
 
 
+@pytest.mark.parametrize("witness", [PARITY, RESET])
+def test_an_extension_witness_for_a_missing_tool_passes_the_baseline_preflight(fixture, witness):
+    from src.gen.env_gen.validation import witness_problem
+    assert witness_problem(fixture.folder, "Counter", SOURCE.encode(), witness, "extend") == ""
+
+
 def test_clarify_cannot_narrow_previously_valid_inputs(fixture):
     staging = fixture.tmp / "staging"
     staging.mkdir()
@@ -927,6 +933,44 @@ def test_two_rejected_decompositions_skip_further_revision_for_this_source(fixtu
 def test_decompose_budget_resets_for_a_new_run_or_source(fixture, prior_run, source):
     _prior_decompose_failures(fixture, prior_run=prior_run, source=source)
     assert evo_module.decompose_failures(fixture.folder, "Counter", SOURCE.encode()) == 0
+
+
+def test_rejection_feedback_uses_the_frozen_source_and_prefers_the_selected_defect(fixture):
+    def rejected(name, action, scope, reason, source=SOURCE):
+        batch = fixture.folder.parent / name
+        (batch / "envs").mkdir(parents=True)
+        (batch / "envs/Counter.py").write_text(source)
+        (batch / "logs/EnvEvo").mkdir(parents=True)
+        (batch / "logs/EnvEvo/decision.json").write_text(json.dumps({
+            "action": action, "environment": "Counter", "regression": {"scope": scope}}))
+        (batch / "run.json").write_text(json.dumps({"evolution": {
+            "outcome": "rejected", "action": action, "reason": reason}}))
+
+    rejected("a_selected", "repair", ["Counter.add"], "same defect")
+    rejected("b_other_binding", "repair", ["Counter.get"], "different defect")
+    rejected("c_other_action", "extend", [], "different action")
+    rejected("d_old_source", "repair", ["Counter.add"], "outdated failure", source=FIXED)
+    feedback = evo_module.earlier_rejections(fixture.folder, {"Counter"}, decision=fixture.decision)
+    assert feedback == {"Counter": ["repair: same defect", "repair: different defect", "extend: different action"]}
+
+
+def test_rejection_feedback_ignores_incomplete_or_malformed_history(fixture):
+    batch = fixture.folder.parent / "incomplete"
+    (batch / "logs/EnvEvo").mkdir(parents=True)
+    (batch / "logs/EnvEvo/decision.json").write_text('{"environment": "Counter", "action": "repair"}')
+    (batch / "run.json").write_text('{"evolution": {"outcome": "rejected"}}')
+    corrupt = fixture.folder.parent / "corrupt"
+    corrupt.mkdir()
+    (corrupt / "run.json").write_text('{"evolution":')
+    assert evo_module.earlier_rejections(fixture.folder, {"Counter"}) == {}
+
+
+def test_validation_summary_keeps_failure_stage_without_execution_evidence():
+    summary = evo_module._validation_summary({"passed": False, "checks": {"references": "skipped"},
+        "reference_replays": 1, "failure_stage": "references", "reason": "candidate differs",
+        "results": ["large execution evidence"]})
+    assert summary["reference_replays"] == 1 and summary["failure_stage"] == "references"
+    assert "results" not in summary
 
 
 def test_exhausted_decomposition_does_not_block_a_repair(fixture, monkeypatch):

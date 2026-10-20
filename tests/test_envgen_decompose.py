@@ -106,7 +106,7 @@ GET_SHIPMENT = {"tool": "orders_get_shipment", "arguments": {"shipment_id": "s1"
 ADD_NOTE = {"tool": "orders_add_note", "arguments": {"order_id": "o1", "note": "call customer"}}
 ORDER_PROJECTION = {"records": "", "id": "shipment_id",
                     "fields": {"shipment_status": "/status", "shipment_tracking": "/tracking"}}
-LIST_PROJECTION = {"records": "/data", "id": "shipment_id", "fields": {"tracking": "/tracking"}}
+LIST_PROJECTION = {"records": "/data", "id": "shipment_id", "fields": {"shipment_tracking": "/tracking"}}
 SPLIT = {"tools": {"orders_get_order": ORDER_PROJECTION}, "resolver": "orders_get_shipment", "resolver_id": "/id"}
 SKETCH = {"name": "Orders", "tools": [
     {"name": "get_order", "behavior": "read-only; returns the order"},
@@ -699,7 +699,7 @@ LIST_ORDERS = '''
         Returns:
             Every order.
         """
-        return {"data": [{"id": order.id, "tracking": %s} for order in self.config.orders]}
+        return {"data": [{"id": order.id, "shipment_tracking": %s} for order in self.config.orders]}
 '''
 TRACKING = "next(item.tracking for item in self.config.shipments if item.id == order.shipment_id)"
 
@@ -814,6 +814,242 @@ def test_decompose_problem_names_the_reads_the_references_call(world):
     assert "No saved reference in this batch calls" in problem
 
 
+@pytest.mark.parametrize("projection,reason", [
+    ({**ORDER_PROJECTION, "records": "/medical_reports"}, 'records pointer "/medical_reports" is absent'),
+    ({**ORDER_PROJECTION, "records": "/id"}, "must name objects or a list of objects"),
+    ({**ORDER_PROJECTION, "fields": {"missing_status": "/status"}}, "observed keys"),
+])
+def test_decompose_preflight_executes_the_real_projection_before_coding(referenced, projection, reason):
+    spec = {**SPLIT, "tools": {"orders_get_order": projection}}
+    problem = decompose_problem(referenced.folder, "Orders", BEFORE.encode(), spec)
+    assert reason in problem, problem
+
+
+def test_existing_resolver_does_not_require_its_new_id_to_be_public_already(referenced):
+    resolver = AFTER_READS[AFTER_READS.index("    @tool\n    def get_shipment"):]
+    baseline = _source(BEFORE_READS + resolver)
+    # The frozen order stores shipment_id, but the old public get_order does not show it.
+    assert decompose_problem(referenced.folder, "Orders", baseline, SPLIT) == ""
+
+
+def test_existing_resolver_requires_available_parent_context(referenced):
+    resolver = AFTER_READS[AFTER_READS.index("    @tool\n    def get_shipment"):]
+    resolver = resolver.replace("shipment_id: str)", "shipment_id: str, tenant_id: str)").replace(
+        "shipment_id: Shipment identifier.", "shipment_id: Shipment identifier.\n            tenant_id: Tenant identifier.")
+    problem = decompose_problem(referenced.folder, "Orders", _source(BEFORE_READS + resolver), SPLIT)
+    assert "plus only arguments orders_get_order already takes" in problem, problem
+
+
+def test_existing_resolver_is_executed_when_the_related_id_is_already_public(referenced):
+    resolver = AFTER_READS[AFTER_READS.index("    @tool\n    def get_shipment"):]
+    before = BEFORE_READS.replace('"id": order.id, "note"', '"id": order.id, "shipment_id": order.shipment_id, "note"')
+    source = _source(before + resolver)
+    assert decompose_problem(referenced.folder, "Orders", source, SPLIT) == ""
+    wrong = source.replace(b'"id": shipment.id, "status"', b'"id": "wrong-record", "status"')
+    assert "wrong record identity" in decompose_problem(referenced.folder, "Orders", wrong, SPLIT)
+
+
+def test_known_baseline_bypass_is_reported_before_coding(referenced):
+    source = _source(BEFORE_READS + LIST_ORDERS % TRACKING)
+    problem = decompose_problem(referenced.folder, "Orders", source, SPLIT)
+    assert "orders_list_orders" in problem and "skips the new hop" in problem, problem
+
+
+def test_source_fact_keeps_its_parent_identity_when_a_foreign_id_is_already_public(referenced):
+    before = BEFORE_READS.replace('"id": order.id, "note"', '"id": order.id, "shipment_id": order.shipment_id, "note"')
+    baseline = _source(before + LIST_ORDERS % TRACKING)
+    candidate = _source(AFTER_READS + LIST_ORDERS % TRACKING)
+    problem = decompose_problem(referenced.folder, "Orders", baseline, SPLIT)
+    assert "orders_list_orders" in problem and "skips the new hop" in problem, problem
+    report = validate_candidate(referenced.folder, "Orders", baseline,
+                                replace(referenced.candidate, source=candidate), referenced.decision,
+                                referenced.staging, [])
+    assert not report["passed"] and "skips the new hop" in report["reason"], report
+
+
+def test_parent_only_renamed_alias_without_related_identity_is_unproven(referenced):
+    # A renamed alias (tracking for shipment_tracking) is a known coverage limit: equal text proves no meaning
+    alternate = (LIST_ORDERS % TRACKING).replace('"shipment_tracking":', '"tracking":')
+    baseline, candidate = _source(BEFORE_READS + alternate), _source(AFTER_READS + alternate)
+    assert decompose_problem(referenced.folder, "Orders", baseline, SPLIT) == ""
+    report = validate_candidate(referenced.folder, "Orders", baseline,
+                                replace(referenced.candidate, source=candidate), referenced.decision,
+                                referenced.staging, [])
+    assert report["passed"], report
+
+
+def test_empty_related_collections_do_not_demonstrate_a_baseline_split(referenced):
+    reads = BEFORE_READS.replace('"shipment_status": shipment.status if shipment else None', '"shipment_status": []')
+    reads = reads.replace('"shipment_tracking": shipment.tracking if shipment else None', '"shipment_tracking": []')
+    problem = decompose_problem(referenced.folder, "Orders", _source(reads), SPLIT)
+    assert "No nonempty saved-world projection" in problem, problem
+
+
+def test_extension_preflight_requires_the_missing_capability_in_its_witness(referenced):
+    regression = {"initial_state": WORLD, "calls": [GET_ORDER],
+                  "assertions": [{"target": "result", "call": 0, "path": "/shipment_status", "equals": "delivered"}]}
+    problem = witness_problem(referenced.folder, "Orders", BEFORE.encode(), regression, "extend")
+    assert "extension witness must exercise the missing tool" in problem, problem
+
+
+@pytest.mark.parametrize("fact", ["open", "pending-review", "READY-2026", True, False, None, 1, 0, 1.5])
+@pytest.mark.parametrize("entity,field,bypasses", [
+    ("o1", "shipment_status", True), ("o2", "shipment_status", False), ("o1", "status", False),
+])
+def test_bypass_requires_the_selected_subject_and_fact(tmp_path, monkeypatch, fact, entity, field, bypasses):
+    from copy import deepcopy
+    alternate = '''
+    @tool
+    def list_order_summary(self) -> dict:
+        """Read an independent order summary."""
+        return {"data": [{"id": %r, %r: %r}]}
+''' % (entity, field, fact)
+    before = BEFORE.replace("from typing import List", "from typing import Any, List").replace("status: str", "status: Any")
+    after = AFTER.replace("from typing import List", "from typing import Any, List").replace("status: str", "status: Any")
+    before = before.replace("TOOL_CLASS = Orders", alternate + "\nTOOL_CLASS = Orders")
+    after = after.replace("TOOL_CLASS = Orders", alternate + "\nTOOL_CLASS = Orders")
+    state = deepcopy(WORLD)
+    state["Orders"]["shipments"][0]["status"] = fact
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", state)
+    w = _build(tmp_path, reference=True)
+    report = _validate(w, candidate=replace(w.candidate, source=after.encode()))
+    assert report["passed"] is not bypasses, report
+    if bypasses:
+        assert "skips the new hop" in report["reason"], report
+
+
+@pytest.mark.parametrize("step,blocks", [(4, True), (2, False)])
+def test_baseline_reference_drift_is_not_attributed_to_the_candidate(referenced, step, blocks):
+    # Step 4 is add_note's compared result; step 2 is the decomposed get_order result, ignored on replay
+    task_path = referenced.folder / "phase_0" / "task.json"
+    task = json.loads(task_path.read_text())
+    task["best_task"]["reference"]["trajectory"][step]["tools"][0]["result"] = '{"id": "invented"}'
+    task_path.write_text(json.dumps(task))
+    report = _validate(referenced)
+    if not blocks:
+        assert report["passed"] and report["reference_replays"] == 1, report
+        return
+    assert not report["passed"] and report["failure_stage"] == "baseline_references", report
+    assert "does not reproduce on the frozen baseline" in report["reason"]
+    assert report["reference_replays"] == 0
+
+
+@pytest.mark.parametrize("entity,passed", [("o1", True), ("s1", True)])
+def test_nested_related_status_uses_its_own_entity_identity(tmp_path, monkeypatch, entity, passed):
+    from copy import deepcopy
+    parent_summary = '''
+    @tool
+    def list_parent_summary(self) -> dict:
+        """Read the parent's independent status."""
+        return {"data": [{"id": %r, "shipment_id": "s1", "status": False}]}
+''' % entity
+    nested = BEFORE_READS[:BEFORE_READS.index('        return {"id": order.id, "note"')] + (
+        '        return {"id": order.id, "note": order.note, "shipment": shipment.model_dump() if shipment else None}\n')
+    before = (HEADER % ("", nested + parent_summary, "note")).replace("status: str", "status: bool")
+    after = (HEADER % ("", AFTER_READS + parent_summary, "note")).replace("status: str", "status: bool")
+    state = deepcopy(WORLD)
+    state["Orders"]["shipments"][0]["status"] = False
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", state)
+    w = _build(tmp_path, reference=True)
+    decision = replace(w.decision, decompose={**SPLIT, "tools": {"orders_get_order": {
+        **ORDER_PROJECTION, "fields": {"shipment": ""}}}})
+    report = _validate(w, candidate=replace(w.candidate, source=after.encode()), decision=decision)
+    assert report["passed"] is passed, report
+    if not passed:
+        assert "skips the new hop" in report["reason"]
+
+
+def test_whole_embedded_records_also_have_known_bypasses_before_coding(referenced):
+    # gen454_0007: get_claim.medical_reports[] and list_medical_reports.reports[] wrap the same records
+    reads = BEFORE_READS[:BEFORE_READS.index('        return {"id": order.id, "note"')] + (
+        '        return {"id": order.id, "shipments": [shipment.model_dump()] if shipment else []}\n')
+    alternate = '''
+    @tool
+    def list_shipments(self) -> dict:
+        """Read the same shipment records under an independent collection wrapper."""
+        return {"reports": [{**shipment.model_dump(), "order_id": "o1"} for shipment in self.config.shipments]}
+'''
+    spec = {**SPLIT, "tools": {"orders_get_order": {
+        "records": "", "id": "shipment_ids", "fields": {"shipments": ""}}}}
+    problem = decompose_problem(referenced.folder, "Orders", _source(reads + alternate), spec)
+    assert "orders_list_shipments" in problem and "skips the new hop" in problem, problem
+
+
+@pytest.mark.parametrize("fact", ["open", True, None, 1])
+@pytest.mark.parametrize("parent_link,bypasses", [("unlinked", False), ("result", True), ("argument", True)])
+def test_related_roster_is_an_alternative_hop_unless_it_links_the_parent(tmp_path, monkeypatch, fact, parent_link, bypasses):
+    from copy import deepcopy
+    alternate = '''
+    @tool
+    def list_shipment_summary(self) -> dict:
+        """Read shipment statuses without parent embedding."""
+        return {"data": [{"id": "s1", "status": %r%s}]}
+''' % (fact, ', "order_id": "o1"' if parent_link == "result" else "")
+    if parent_link == "argument":
+        alternate = alternate.replace("list_shipment_summary(self)", "list_shipment_summary(self, order_id: str)").replace(
+            '"""Read shipment statuses without parent embedding."""',
+            '"""Read statuses for an order.\n\n        Args:\n            order_id: Parent order identifier.\n        """')
+    before = BEFORE.replace("from typing import List", "from typing import Any, List").replace("status: str", "status: Any")
+    after = AFTER.replace("from typing import List", "from typing import Any, List").replace("status: str", "status: Any")
+    before = before.replace("TOOL_CLASS = Orders", alternate + "\nTOOL_CLASS = Orders")
+    after = after.replace("TOOL_CLASS = Orders", alternate + "\nTOOL_CLASS = Orders")
+    state = deepcopy(WORLD)
+    state["Orders"]["shipments"][0]["status"] = fact
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", state)
+    w = _build(tmp_path, reference=True)
+    report = _validate(w, candidate=replace(w.candidate, source=after.encode()))
+    assert report["passed"] is not bypasses, report
+    if bypasses:
+        assert "list_shipment_summary" in report["reason"] and "skips the new hop" in report["reason"]
+
+
+@pytest.mark.parametrize("pointer,resolver_id,good,bad", [
+    ("/destination/city", "/id", {"destination": {"city": "Boston"}}, {"origin": {"city": "Boston"}}),
+    ("/data/destination/city", "/data/id", {"destination": {"city": "Boston"}}, {"origin": {"city": "Boston"}}),
+    ("/destination~1city", "/id", {"destination/city": "Boston"}, {"origin/city": "Boston"}),
+    ("/a~0b/c~1d", "/id", {"a~b": {"c/d": "Boston"}}, {"other": {"c/d": "Boston"}}),
+])
+@pytest.mark.parametrize("bypasses", [True, False])
+def test_related_fact_keeps_its_full_path_and_resolver_envelope(monkeypatch, pointer, resolver_id, good, bad, bypasses):
+    from src.gen.env_gen import validation
+    result = {"id": "s1", "order_id": "o1", **(good if bypasses else bad)}
+    if resolver_id.startswith("/data/"):
+        result = {"data": result}
+    monkeypatch.setattr(validation, "_read", lambda *_args: json.dumps(result))
+    spec = {"tools": {"orders_get_order": {"records": "", "id": "shipment_id",
+                                          "fields": {"shipment_destination_city": pointer}}},
+            "resolver": "orders_get_shipment", "resolver_id": resolver_id}
+    tools = {"orders_get_order": {"required": ["order_id"]}, "orders_list_summary": {"required": []}}
+    args = (None, "Orders", {}, "orders_get_order", {"order_id": "o1"},
+            {"id": "o1", "shipment_destination_city": "Boston"}, spec, tools, [])
+    if bypasses:
+        with pytest.raises(ValueError, match="skips the new hop"):
+            validation._bypass(*args, current={"id": "o1", "shipment_id": "s1"})
+    else:
+        validation._bypass(*args, current={"id": "o1", "shipment_id": "s1"})
+
+
+@pytest.mark.parametrize("parent_link", [False, True])
+def test_required_non_id_selector_preserves_the_parent_lookup(monkeypatch, parent_link):
+    from src.gen.env_gen import validation
+    debtor = {"debtor_id": "D-1", "name": "Acme"}
+    shown = {**debtor, **({"file_number": "F-1"} if parent_link else {})}
+    monkeypatch.setattr(validation, "_read", lambda *_args: json.dumps({"data": [shown]}))
+    spec = {"tools": {"desk_get_filing": {"records": "/debtors", "id": "debtor_id", "fields": {"name": "/name"}}},
+            "resolver": "desk_get_debtor", "resolver_id": "/debtor_id"}
+    tools = {"desk_get_filing": {"required": ["file_number"]}, "desk_list_debtors": {"required": []}}
+    args = (None, "Desk", {}, "desk_get_filing", {"file_number": "F-1"},
+            {"file_number": "F-1", "debtors": [debtor]}, spec, tools, [])
+    if parent_link:
+        with pytest.raises(ValueError, match="skips the new hop"):
+            validation._bypass(*args)
+    else:
+        validation._bypass(*args)
+
+
 def test_an_environment_is_decomposed_once_per_run(referenced):
     from src.utils.provenance import run_id
     judge = referenced.config.judge_folder / "Orders.json"
@@ -902,6 +1138,8 @@ def test_a_timed_out_batch_is_not_critiqued(world):
 def test_the_critique_sees_earlier_rejections_on_its_environments(world):
     other = world.folder.parent / "earlier_batch"
     (other / "logs" / "EnvEvo").mkdir(parents=True)
+    (other / "envs").mkdir()
+    (other / "envs" / "Orders.py").write_text(BEFORE)
     (other / "logs" / "EnvEvo" / "decision.json").write_text(json.dumps({"action": "decompose", "environment": "Orders"}))
     (other / "run.json").write_text(json.dumps({"evolution": {"outcome": "rejected", "reason": "KeyError: 'shipment'"}}))
     gen = _bare(world.config)

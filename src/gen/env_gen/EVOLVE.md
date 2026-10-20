@@ -61,16 +61,19 @@ evolves against `ENVIRONMENT_CONFIG_PATH` when set (the launchers point it at an
 
 | Action | When | What may change | Witness |
 |---|---|---|---|
-| repair | wrong behavior on schema-valid input | tool bodies | fails before, passes after |
+| repair | wrong behavior on schema-valid input | exact declared tool/helper/constant bindings; no schema change | fails before, passes after |
 | clarify | misleading documentation | docstrings only; imports, annotations, schemas and executable code stay unchanged (AST-checked) | none |
 | extend | tasks need state no tool reads, or a step the real system supports that no tool performs | new read or write tools over existing state fields | fails before, passes after (calls the new tool) |
 | request | a whole system is missing | nothing; recorded as `requested` for `run_envgen.py --requests` | none |
 | decompose | every phase qualified and read tools embed a related record the reference used | those tools return the record's id, through definitions no other tool reaches; a resolver read tool may be added | explicit field projections checked on the saved worlds (below) |
 
-**Decompose** turns a one-hop lookup (A→C) into a reference hop (A→B, B→C). Tasks built on the
-evolved environment then have to follow the reference. Validation re-runs every call the batch's
-saved references made to the decomposed tools, on each reference's opening and final world, on the
-baseline and the candidate:
+**Decompose** replaces embedded related data with a reference hop (A→B, B→C); whether later
+tasks need the hop is a separate measurement. Before coding, a preflight (`decompose_problem`) runs
+the saved target reads on the baseline: the records pointer and fields must exist with nonempty
+data, an existing resolver must take the right arguments (and reconstruct ids the baseline already
+returns), and known bypasses must be absent. Failures return the observed keys or results to the
+critique as a retry. Final validation re-runs the batch's saved references made to the decomposed
+tools, on each reference's opening and final world, on the baseline and the candidate:
 - **Lost.** Every named tool must demonstrate a split on a successful saved-world probe. Projected
   fields disappear from each result object; leaving a named shortcut unchanged cannot exempt it
   from bypass checks. Uncalled tools are probed with saved arguments or no arguments when supported.
@@ -83,9 +86,13 @@ baseline and the candidate:
   Related ID lists resolve in their original order, including duplicates; each projected field
   reconstructs a list. Empty lists are checked but cannot alone demonstrate a split.
   Every required record is checked; more than 200 distinct resolutions per call rejects as incomplete.
-- **No bypass.** No other read tool, called as the reference called it, without arguments, or with
-  the tool's own arguments, still returns a lost distinctive value (free text, codes, amounts) for
-  the same subject (DrinkingWater `list_sample_collections`). Name such tools in `tools` too.
+- **Known bypasses.** Other reads (called with saved arguments, no arguments, or the target's
+  required arguments) must not return a projected fact for the same subject: the parent's field
+  under its name, or the related record's field under that record's id. Statuses, booleans, nulls
+  and small numbers count; an equal value on an unrelated record does not. The shortcut must link
+  the parent through its arguments or the same result record; a roster of related records without
+  that link is an alternative lookup, not a bypass. Name demonstrated shortcuts in `tools` too, or
+  choose unchanged when a split would remove legitimate API behavior.
 - An environment is decomposed at most once per run (`run_id` in its evolution history).
 - Parameters, write tools and the state schema never change, so saved worlds stay valid.
 - Saved references replay with result comparison skipped for the decomposed tool only, which must
@@ -125,8 +132,9 @@ are outside this bounded contract.
 The tool map replaces the former name list; old decision shapes are rejected, with no legacy branch.
 
 Exact reconstruction establishes preservation on the probed worlds, not general semantic identity
-when records are indistinguishable in every observed field. The existing bypass heuristic still
-misses some decisive statuses/flags and does not prove a necessary hop; that remains separate work.
+when records are indistinguishable in every observed field. Bypass checks see only executed
+arguments and observable field/record identity: renamed or computed equivalents go undetected, and
+no check proves every solver needs the hop.
 
 Write-side splits were left out on purpose: changed parameters would break every saved
 reference's replay. So were new business rules: they change outcomes of old trajectories.
@@ -140,11 +148,20 @@ reference's replay. So were new business rules: they change outcomes of old traj
   class decorators and definitions outside their allowed scope. New helpers and fresh import
   bindings are allowed; rebinding an existing name is not a new definition. Clarify uses the
   same interface check as repair and cannot narrow input acceptance through annotations.
+- **Revision feedback.** Every CodeAgent prompt (first, bounce or fresh-session restart) carries
+  the original instruction and witness, the host scope, the research report and a diff against the
+  frozen baseline, plus the latest findings or error. Scope is AST-checked before a candidate is
+  imported or run.
 - **Witness.** Repair and extend: the declarative regression runs on both sources from the same
-  opening (default worlds, the batch's latest saved world `"saved"`, or a written state). A repair
-  witness is first run on the baseline, so one that already passes goes back to the critique.
-  Decompose: the reference-derived checks above, with the tools and resolver checked before revision.
-- **References.** Every saved valid reference must replay. A checker crash rejects the edit.
+  opening (default worlds, the batch's latest saved world `"saved"`, or a written state). Before
+  any revision, the witness runs on the baseline: assertions marked `"preserve": true` must already
+  pass, and at least one other assertion must fail, unless the baseline run leaves an invalid world.
+  The candidate must pass every assertion and world check, and an extension must successfully call
+  a tool it added. Decompose uses the reference-derived checks above.
+- **References.** Every saved valid reference must replay on the candidate. When one does not, the
+  baseline replays it too, so drift the frozen source already shows is reported as
+  `failure_stage: baseline_references` rather than blamed on the candidate. No usable references
+  means `skipped`. A checker crash rejects the edit; the evidence stays in `validation.json`.
 - **Publication.** A commit holds an exclusive `flock` on `envs/` and writes a receipt holding every
   replaced file's previous bytes. A receipt left by a crash is restored by the next commit (under the
   lock it can only be a dead committer's) or the next run_gen start. In run_gen, lifecycles on other
@@ -159,5 +176,6 @@ reference's replay. So were new business rules: they change outcomes of old traj
   receipt; dry runs and rejected changes add no published history. This is a change record, not an
   archive of source versions: historical tasks retain their frozen `tasks/<batch>/envs/` code.
   Rejections stay in their batch (`run.json` `evolution`, `logs/EnvEvo/decision.json`);
-  the critique sees the newest three on its environments (`earlier_rejections`) and the revise agent
-  those on the environment it edits, so a rejected change is not resent.
+  the critique sees the newest three on the same frozen source (`earlier_rejections`), and the
+  revise agent sees those of the same action and overlapping tools/bindings first. The same reader
+  counts the decomposition failure cap.

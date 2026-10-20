@@ -47,7 +47,7 @@ def validate_state(state):
 '''
 
 
-def _validate(tmp_path, baseline, revised, *, initial=None, expected=2, arguments=None):
+def _validate(tmp_path, baseline, revised, *, initial=None, expected=2, arguments=None, assertions=None):
     folder = tmp_path / "task"
     (folder / "envs").mkdir(parents=True)
     (folder / "envs" / "Counter.py").write_text(baseline)
@@ -65,7 +65,7 @@ def _validate(tmp_path, baseline, revised, *, initial=None, expected=2, argument
         "scope": sorted(set(changed_definitions(baseline.encode(), revised.encode())) | {"Counter.add"}),
         "initial_state": initial or {},
         "calls": [{"tool": "counter_add", "arguments": arguments if arguments is not None else {"amount": 2}}],
-        "assertions": [{"target": "result", "call": 0, "path": "/value", "equals": expected}],
+        "assertions": assertions or [{"target": "result", "call": 0, "path": "/value", "equals": expected}],
     })
     accepted = baseline_findings(folder, "Counter", baseline.encode(), candidate.sketch, staging)
     return validate_candidate(folder, "Counter", baseline.encode(), candidate, decision, staging, accepted)
@@ -187,3 +187,72 @@ def test_absent_key_satisfies_a_null_assertion():
         assert _witness(manager, regression, {"Env": {}})["assertions"] == [False, True]
     finally:
         validation.unopenable_world = validation_unopenable
+
+
+def test_a_mistaken_preserved_error_code_cannot_manufacture_a_repair(tmp_path):
+    baseline = SOURCE.replace('return {"error": "negative amount"}',
+                              'return {"error": {"code": "NEGATIVEAMOUNT", "message": "negative amount"}}')
+    candidate = baseline.replace('"negative amount"', '"amount must be nonnegative"')
+    assertions = [
+        {"target": "result", "call": 0, "path": "/error/code", "equals": "NEGATIVE_AMOUNT", "preserve": True},
+        {"target": "result", "call": 0, "path": "/error/message", "equals": "amount must be nonnegative"},
+    ]
+    report = _validate(tmp_path, baseline, candidate, arguments={"amount": -1}, assertions=assertions)
+    assert not report["passed"] and "preserved assertion already fails" in report["reason"], report
+    assert "NEGATIVEAMOUNT" in report["reason"]
+    assert report["failure_stage"] == "regression"
+
+
+def test_a_message_repair_preserves_the_observed_error_code(tmp_path):
+    baseline = SOURCE.replace('return {"error": "negative amount"}',
+                              'return {"error": {"code": "NEGATIVEAMOUNT", "message": "negative amount"}}')
+    candidate = baseline.replace('"negative amount"', '"amount must be nonnegative"')
+    assertions = [
+        {"target": "result", "call": 0, "path": "/error/code", "equals": "NEGATIVEAMOUNT", "preserve": True},
+        {"target": "result", "call": 0, "path": "/error/message", "equals": "amount must be nonnegative"},
+    ]
+    report = _validate(tmp_path, baseline, candidate, arguments={"amount": -1}, assertions=assertions)
+    assert report["passed"], report
+
+
+def test_preservation_alone_does_not_demonstrate_a_corrected_behavior(tmp_path):
+    report = _validate(tmp_path, SOURCE, FIXED, assertions=[
+        {"target": "result", "call": 0, "path": "/error", "equals": None, "preserve": True},
+    ])
+    assert not report["passed"] and "corrected behavior" in report["reason"], report
+
+
+def test_world_invariant_repair_does_not_need_a_false_value_assertion(tmp_path):
+    baseline = FIXED.replace('        return {"value": self.config.value}', INVALID_WRITE) + DOMAIN_HOOK
+    candidate = FIXED + DOMAIN_HOOK
+    report = _validate(tmp_path, baseline, candidate, assertions=[
+        {"target": "result", "call": 0, "path": "/value", "equals": 2, "preserve": True},
+    ])
+    assert report["passed"], report
+
+
+@pytest.mark.parametrize("assertion", [
+    {"target": "result", "call": 0, "path": "/value", "equals": 2, "preserve": "true"},
+    {"target": "result", "call": True, "path": "/value", "equals": 2},
+    {"target": "result", "call": 0, "path": "value", "equals": 2},
+])
+def test_extension_witness_shape_is_checked_before_new_code(tmp_path, assertion):
+    from src.gen.env_gen.validation import witness_problem
+    # Malformed declarations are rejected without trying to open a runtime or new tool.
+    problem = witness_problem(tmp_path, "Counter", SOURCE.encode(), {
+        "calls": [{"tool": "counter_get_parity", "arguments": {}}], "assertions": [assertion],
+    }, "extend")
+    assert problem.startswith("Regression assertion"), problem
+
+
+def test_incomplete_frozen_runtime_is_closed_before_rejection(tmp_path, monkeypatch):
+    from src.gen.env_gen import validation
+    source = tmp_path / "Counter.py"
+    source.write_text(SOURCE)
+    (tmp_path / "run.json").write_text(json.dumps({"environment_bindings": {"Counter": {"path": "Counter.py"}}}))
+    closed = []
+    monkeypatch.setattr(validation, "ToolManager", lambda *_args, **_kwargs: SimpleNamespace(
+        _servers={}, shutdown=lambda: closed.append(True)))
+    with pytest.raises(ValueError, match="Not all frozen environments loaded"):
+        validation._manager(tmp_path, "Counter", source, tmp_path, "incomplete")
+    assert closed == [True]
