@@ -487,7 +487,7 @@ def test_load_phases_derives_ids_and_requires_monotonic_envs(tmp_path):
         planning_envs=["A", "B"],
     )
     phases = generator._load_phases(chain, [
-        {"at": "2026-08-22T09:00:00", "event": "A arrives.", "situation": "Nothing is processed yet.", "envs": ["A"]},
+        {"at": "2026-08-22T09:00:00", "event": "A arrives.", "situation": "Nothing is processed yet.", "envs": ["A", "B"]},
         {"at": "2026-08-23T09:00:00", "event": "B responds.", "situation": "Nothing is processed yet.", "envs": ["A", "B"]},
     ])
     generator._validate_ladder(phases, start_time=phases[0].event.scheduled_at)
@@ -507,6 +507,52 @@ def test_load_phases_derives_ids_and_requires_monotonic_envs(tmp_path):
             generator._load_phases(chain, invalid),
             start_time=invalid[0]["at"],
         )
+
+
+@pytest.mark.parametrize("scope, cap, opening, accepted", [
+    (["A", "B"], 8, ["A"], False),
+    (["A", "B"], 8, ["A", "B"], True),
+    (["A", "B", "C"], 8, ["A", "B", "C"], True),
+    (["A", "B", "C", "D"], 8, ["A", "B", "C", "D"], True),
+    (["A"], 8, ["A"], True),
+    (["A", "B"], 1, ["A"], True),
+])
+def test_opening_plan_requires_two_envs_when_scope_and_cap_allow(tmp_path, scope, cap, opening, accepted):
+    generator = object.__new__(ScenGen)
+    generator.config = ScenGenConfig(log_folder=tmp_path / "scenario", max_lifecycle_envs=cap)
+    generator.tool_manager = SimpleNamespace(servers=scope)
+    chain = QueryGenContext(config=QueryGenConfig(save_folder=tmp_path / "query"),
+                            id="chain", planning_envs=scope)
+    raw = [{"at": "2026-08-22T09:00:00Z", "event": "New records arrive.",
+            "situation": "Records need reconciliation across the supplied systems.", "envs": opening}]
+    if not accepted:
+        with pytest.raises(AssertionError, match="opening phase must use at least 2"):
+            generator._load_phases(chain, raw)
+    else:
+        phases = generator._load_phases(chain, raw)
+        generator._validate_ladder(phases, start_time=raw[0]["at"])
+        assert phases[0].envs == opening
+
+
+@pytest.mark.parametrize("added, accepted", [([], True), (["C"], True), (["C", "D"], False)])
+def test_later_plan_can_reuse_envs_or_add_one_but_not_two(tmp_path, added, accepted):
+    generator = object.__new__(ScenGen)
+    generator.config = ScenGenConfig(log_folder=tmp_path / "scenario")
+    generator.tool_manager = SimpleNamespace(servers=["A", "B", "C", "D"])
+    chain = QueryGenContext(config=QueryGenConfig(save_folder=tmp_path / "query"),
+                            id="chain", planning_envs=["A", "B", "C", "D"])
+    phases = generator._load_phases(chain, [
+        {"at": "2026-08-22T09:00:00Z", "event": "New records arrive.",
+         "situation": "A supplies evidence for work in B.", "envs": ["A", "B"]},
+        {"at": "2026-08-23T09:00:00Z", "event": "A correction arrives.",
+         "situation": "The new correction needs different handling.", "envs": ["A", "B", *added]},
+    ])
+    if not accepted:
+        with pytest.raises(AssertionError, match="at most one new environment"):
+            generator._validate_ladder(phases, start_time=phases[0].event.scheduled_at)
+    else:
+        generator._validate_ladder(phases, start_time=phases[0].event.scheduled_at)
+        assert phases[1].envs == ["A", "B", *added]
 
 
 def test_fixed_plan_rejects_environment_outside_preselected_scope(tmp_path):

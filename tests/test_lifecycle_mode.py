@@ -189,7 +189,7 @@ async def test_plan_sets_cumulative_boundary_events(tmp_path, monkeypatch):
     generator.context_manager = GenContextManager()
     generator.plan_agent = SimpleNamespace(name="PlanAgent")
     generator.tool_manager = FakeToolManager()
-    generator.tool_manager.servers = ["EnvA", "EnvB"]
+    generator.tool_manager.servers = ["EnvA", "EnvB", "EnvC"]
     generator.query_gen = SimpleNamespace(task_folder=lambda chain: tmp_path)
     captured = {}
 
@@ -205,25 +205,25 @@ async def test_plan_sets_cumulative_boundary_events(tmp_path, monkeypatch):
                 "phases": [
                     {
                         "at": "2026-08-30T09:00:00",
-                        "envs": ["EnvA"],
+                        "envs": ["EnvA", "EnvB"],
                         "event": "Research can begin.",
                         "situation": "Nothing is processed yet.",
                     },
                     {
                         "at": "2026-08-31T09:00:00",
-                        "envs": ["EnvA"],
+                        "envs": ["EnvA", "EnvB"],
                         "event": "The shortlist is ready.",
                         "situation": "Nothing is processed yet.",
                     },
                     {
                         "at": "2026-09-01T09:00:00",
-                        "envs": ["EnvA", "EnvB"],
+                        "envs": ["EnvA", "EnvB", "EnvC"],
                         "event": "The ordered sample arrives.",
                         "situation": "Nothing is processed yet.",
                     },
                     {
                         "at": "2026-09-02T09:00:00",
-                        "envs": ["EnvA", "EnvB"],
+                        "envs": ["EnvA", "EnvB", "EnvC"],
                         "event": "The received sample is ready for review.",
                         "situation": "Nothing is processed yet.",
                     },
@@ -235,14 +235,14 @@ async def test_plan_sets_cumulative_boundary_events(tmp_path, monkeypatch):
     generator.log = MethodType(fake_log, generator)
     monkeypatch.setattr(
         "src.gen.scen_gen.load_sketches_from_config",
-        lambda *_args, **_kwargs: "EnvA, EnvB",
+        lambda *_args, **_kwargs: "EnvA, EnvB, EnvC",
     )
 
     chain = QueryGenContext(
         config=QueryGenConfig(save_folder=tmp_path / "query"),
         id="chain",
         persona="A careful operator.",
-        planning_envs=["EnvA", "EnvB"],
+        planning_envs=["EnvA", "EnvB", "EnvC"],
     )
     await generator._plan_scenario(chain, context=ScenGenContext(config=generator.config, id="batch"))
 
@@ -251,18 +251,29 @@ async def test_plan_sets_cumulative_boundary_events(tmp_path, monkeypatch):
     assert [phase.id for phase in scenario.phases] == [
         "phase_1", "phase_2", "phase_3", "phase_4",
     ]
-    assert chain.envs == ["EnvA", "EnvB"]
+    assert chain.envs == ["EnvA", "EnvB", "EnvC"]
     assert "Design a realistic persona and lifecycle" in captured["prompt"]
     assert chain.persona == "An operator ordering a sample."
     assert "# Available Boundary Events" not in captured["prompt"]
 
 
 def test_plan_instructions_follow_the_configured_caps(tmp_path):
-    for max_phases, max_envs, rule in ((3, 5, "Prefer one phase"), (1, 2, "Use exactly one phase")):
+    for max_phases, max_envs, rule in (
+        (3, 5, "Add a later phase only"), (1, 2, "Use exactly one phase"),
+        (3, 1, "Add a later phase only"), (1, 1, "Use exactly one phase"),
+    ):
         config = ScenGenConfig(log_folder=tmp_path / "a", max_phases=max_phases, max_lifecycle_envs=max_envs)
         prompt = get_plan_agent_instructions(SimpleNamespace(context=SimpleNamespace(config=config)), None)
         assert f"Use 1-{max_phases} phases and at most {max_envs} distinct environments overall" in prompt
         assert rule in prompt
+        plan = json.loads(prompt.split("<plan>\n", 1)[1].split("</plan>", 1)[0])
+        phases = plan["phases"]
+        assert len(phases) == (1 if max_phases == 1 else 2)
+        assert len(phases[0]["envs"]) == min(2, max_envs)
+        assert len({env for phase in phases for env in phase["envs"]}) <= max_envs
+        if len(phases) > 1:
+            assert set(phases[0]["envs"]) <= set(phases[1]["envs"])
+            assert len(set(phases[1]["envs"]) - set(phases[0]["envs"])) <= 1
 
 
 # ---------------------------------------------------------------------------

@@ -39,6 +39,13 @@ environment bindings, so library updates do not change previous tasks. Historica
 registry snapshots belong in dated documentation archives. An ecosystem is a shared
 setting with independent operator roles; a lifecycle need not use every member.
 
+Plan normally builds each phase's core work around 2–3 complementary systems. A new Plan
+must open at least two environments when its supplied scope and lifecycle cap allow two;
+one remains valid for a single-system scope or cap of one. Phase `envs` is cumulative:
+later phases may retain the same set or add at most one system. Their new events should
+change the operational focus and make cross-system contributions explicit, rather than
+adding unused systems. Actual multi-environment use still needs validation from generated traces.
+
 | Override | Purpose |
 |---|---|
 | `ECOSYSTEM_NAME` | Select an existing registry entry |

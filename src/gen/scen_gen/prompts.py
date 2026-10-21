@@ -123,8 +123,18 @@ tasks, goals, answers, tool sequences, or success criteria.
    - Ground every complication in the supplied tool capabilities and describe it in business
      terms without record ids. Do not invent a defect the setting would not plausibly have or
      restate the event.
-5. `envs` is the complete active environment set for that phase. It must be non-empty and
-   monotonically grow: each later phase includes every earlier environment and may add more.
+5. Normally build each phase's core work around 2-3 complementary supplied environments.
+   - The opening phase must include at least two environments when the supplied scope and
+     lifecycle cap permit two. Use one only when that scope or cap permits just one. More than
+     three is allowed when the business situation genuinely needs them, within the lifecycle cap.
+   - In `situation`, explain each core system's concrete contribution and the public information
+     handoff or coordinated action that makes it relevant. A system may supply evidence without
+     being mutated. Mere background membership or a redundant lookup is not a contribution.
+     Ground handoffs in supported tools and records; do not invent integration or operator authority.
+   - `envs` is the cumulative available set, not a requirement to repeat work in every old system.
+     Each later phase retains every earlier environment and may add zero or one new environment
+     when its new event needs that capability. Do not add systems merely to make adjacent lists differ.
+     Later phases still normally focus on 2-3 systems, even if their cumulative set is larger.
 6. A later phase may freely initialize a newly added environment. Any part of its event or
    situation affecting an existing environment must fit that environment's supplied
    later-event change scope: a collection outside that scope (a catalog or reference table
@@ -162,23 +172,26 @@ PLAN_SCOPE_GUIDELINE_SCOPED = """9. Plan strictly within the preselected environ
 
 PLAN_PHASE_RULE_SINGLE = """2. Use exactly one phase: the lifecycle is a single user turn."""
 
-PLAN_PHASE_RULE_MULTI = """2. Prefer one phase. Add a later phase only for a genuinely new external fact after the
-   preceding user turn, not merely for another timestamp or tool. Keep later events on that
-   thread, not unrelated news from other systems in the ecosystem."""
+PLAN_PHASE_RULE_MULTI = """2. Add a later phase only for a genuinely new external fact after the preceding user
+   turn, not merely for another timestamp or tool. Adjacent phases should have a different
+   operational focus on the same business thread: the new fact changes the decision, remaining
+   work, or which systems supply evidence and receive actions. The environment set may stay
+   unchanged; avoid repeating the same situation with renamed records or padding the ladder
+   with unrelated news from other systems."""
 
-PLAN_PHASE_SCHEMA_SINGLE = """[{"at": "2026-08-04T13:00:00Z",
+PLAN_PHASE_SCHEMA_SINGLE = """[{{"at": "2026-08-04T13:00:00Z",
   "event": "An external fact that creates useful work without performing it.",
-  "situation": "Records already updated, work still undone, and the complications that make it need judgment.",
-  "envs": ["EnvName"]}]"""
+  "situation": "Records already updated, work still undone, and how the core systems contribute and hand off public information.",
+  "envs": {opening_envs}}}]"""
 
-PLAN_PHASE_SCHEMA_SCOPED = """[{"at": "2026-08-04T13:00:00Z",
+PLAN_PHASE_SCHEMA_SCOPED = """[{{"at": "2026-08-04T13:00:00Z",
   "event": "An external fact that creates useful work without performing it.",
-  "situation": "Records already updated, work still undone, and the complications that make it need judgment.",
-  "envs": ["EnvName"]},
- {"at": "2026-08-06T13:00:00Z",
+  "situation": "Records already updated, work still undone, and how the core systems contribute and hand off public information.",
+  "envs": {opening_envs}}},
+ {{"at": "2026-08-06T13:00:00Z",
   "event": "A new external fact following the prior completed turn.",
-  "situation": "What this fact changed, what remains undone, and its complications.",
-  "envs": ["EnvName", "AnotherEnv"]}]"""
+  "situation": "What this new fact changed, the different operational focus, and why an optional new system is needed.",
+  "envs": {later_envs}}}]"""
 
 PLAN_AGENT_USER_PROMPT = """# Environment Capability
 {sketches}

@@ -223,12 +223,17 @@ def get_plan_agent_instructions(context: RunContextWrapper, agent: Agent) -> str
     """Plan only within supplied ecosystem capabilities."""
     config = context.context.config
     single = config.max_phases == 1 # A two-phase example made single-phase plans retry
+    example_envs = ["EnvName", "AnotherEnv", "ThirdEnv"][:config.max_lifecycle_envs]
+    phase_schema = (PLAN_PHASE_SCHEMA_SINGLE if single else PLAN_PHASE_SCHEMA_SCOPED).format(
+        opening_envs=json.dumps(example_envs[:2]),
+        later_envs=json.dumps(example_envs),
+    )
     return PLAN_AGENT_PROMPT.format(
         max_envs=config.max_lifecycle_envs,
         max_phases=config.max_phases,
         phase_rule=PLAN_PHASE_RULE_SINGLE if single else PLAN_PHASE_RULE_MULTI,
         scope_guideline=PLAN_SCOPE_GUIDELINE_SCOPED,
-        phase_schema=PLAN_PHASE_SCHEMA_SINGLE if single else PLAN_PHASE_SCHEMA_SCOPED,
+        phase_schema=phase_schema,
     )
 
 
@@ -323,6 +328,11 @@ class ScenGen(Gen):
                 f"Phase '{item.id}' names environment(s) outside its preselected "
                 f"capability scope: {outside}."
             )
+        minimum = min(2, len(chain.planning_envs), self.config.max_lifecycle_envs)
+        assert len(phases[0].envs) >= minimum, (
+            f"The opening phase must use at least {minimum} supplied environments; normally choose "
+            "2-3 with a concrete information handoff or coordinated business action."
+        )
         return phases
 
     def _validate_ladder(
@@ -343,6 +353,11 @@ class ScenGen(Gen):
                 assert previous <= current, (
                     f"Phase '{item.id}' removes environments "
                     f"{sorted(previous - current)}; phase envs must grow monotonically."
+                )
+                added = current - previous
+                assert len(added) <= 1, (
+                    f"Phase '{item.id}' introduces {len(added)} environments {sorted(added)}; "
+                    "a later phase may introduce at most one new environment, or reuse the existing set."
                 )
         for item in phases[1:]:
             claim = _PRIOR_WORK.search(f"{item.event.description} {item.event.situation}")
@@ -427,7 +442,9 @@ class ScenGen(Gen):
                 prompt += (
                     f"\n\nThis lifecycle is scheduled to use {target}. Choose a plausible "
                     "persona with the operator responsibilities for this environment, and "
-                    "include it in the first phase. Select other systems only when natural."
+                    "include it in the first phase's core work. Choose complementary supplied systems "
+                    "with concrete information handoffs or coordinated actions, following the phase "
+                    "scope rules; do not leave companion systems as unused background."
                 )
                 if prior := read_prior_storylines(self.batch_folder.parent, target, self.batch_folder):
                     prompt += (
