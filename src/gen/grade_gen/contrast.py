@@ -341,7 +341,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 }, ensure_ascii=False, indent=2)
 
     def set_refused(check_id: str, refused: bool) -> None:
-        # The latest failed attempt decides: a redo the environment accepts clears the exemption
+        # Retain the latest refusal as diagnostics; it never waives negative coverage.
         listed = task.construction.setdefault("env_refused_checks", [])
         if refused and check_id not in listed:
             listed.append(check_id)

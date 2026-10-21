@@ -1,10 +1,12 @@
-"""Host helpers injected verbatim into every grade module: standard library only, total, never raise.
+"""Host helpers injected verbatim into every grade module: standard library only.
 
 Graders call these instead of re-implementing decoding, tool-success detection, record lookup
-and state diffs. Private names carry a `_gg_` prefix to avoid collisions.
+and state comparisons. Ordinary missing evidence fails; invalid helper configuration raises.
+Private names carry a `_gg_` prefix to avoid collisions.
 """
 import datetime as _gg_dt
 import json as _gg_json
+import math as _gg_math
 
 
 def _gg_decode(value):
@@ -69,18 +71,64 @@ def table(state, name, env=None):
     return _GGTable()
 
 
+def _gg_same(left, right):
+    """JSON equality: numbers may differ in representation, but Boolean values are not numbers."""
+    if type(left) in (int, float) and type(right) in (int, float):
+        return all(type(value) is int or _gg_math.isfinite(value) for value in (left, right)) and left == right
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_gg_same(left[key], right[key]) for key in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_gg_same(a, b) for a, b in zip(left, right))
+    return (left is None or type(left) in (bool, str)) and left == right
+
+
+def same_records(actual, expected, fields):
+    """Exact unordered multiset of record dictionaries projected onto explicit fields.
+
+    Pass lists/tuples of rows, already selected to the requested scope. Extra, missing and
+    duplicate rows count; unlisted fields and row order do not. Every selected field must exist.
+    Business-specific filtering, normalization and range checks belong in the caller.
+    """
+    if (not isinstance(fields, (list, tuple)) or not fields
+            or any(not isinstance(field, str) or not field for field in fields)
+            or len(set(fields)) != len(fields)):
+        raise ValueError("same_records fields must be nonempty unique field names")
+    if not isinstance(actual, (list, tuple)) or not isinstance(expected, (list, tuple)):
+        return False
+    if len(actual) != len(expected):
+        return False
+    projected = []
+    for rows in (actual, expected):
+        if any(not isinstance(row, dict) or any(field not in row for field in fields) for row in rows):
+            return False
+        projected.append([{field: row[field] for field in fields} for row in rows])
+    remaining = projected[1]
+    for row in projected[0]:
+        match = next((index for index, candidate in enumerate(remaining) if _gg_same(row, candidate)), None)
+        if match is None:
+            return False
+        remaining.pop(match)
+    return True
+
+
 def delta(initial, final, name, env=None):
-    """{"added": {id: record}, "removed": {id: record}, "changed": {id: {field: (old, new)}}}."""
+    """{"added": {id: record}, "removed": {id: record}, "changed": {id: {field: (old, new)}}}.
+
+    Field-presence changes are retained even for missing versus null: the pair is (None, None).
+    """
     before, after = table(initial, name, env), table(final, name, env)
     changed = {}
     for key in before.keys() & after.keys():
         old, new = before[key], after[key]
-        if old == new:
+        if _gg_same(old, new):
             continue
         if isinstance(old, dict) and isinstance(new, dict):
             changed[key] = {
                 field: (old.get(field), new.get(field))
-                for field in set(old) | set(new) if old.get(field) != new.get(field)
+                for field in set(old) | set(new)
+                if field not in old or field not in new or not _gg_same(old[field], new[field])
             }
         else:
             changed[key] = {"": (old, new)}

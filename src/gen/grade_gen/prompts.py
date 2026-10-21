@@ -9,7 +9,8 @@ EDIT_TAG = "edits"
 TRAJECTORY_CONTRACT = """# Trajectory Format
 evaluate() receives the attempt's tool use only, a flat list of tool events in execution order:
 {"call_id": int, "name": str, "arguments": object, "result": value, "ok": bool}
-- ok is the host's verdict on whether the call succeeded; a failed call changed nothing.
+- ok is the host's verdict on whether the call succeeded. An executed call may mutate state
+  before returning an error; ok=False does not prove that nothing changed.
 - arguments is the call's argument object (text that is not a JSON object appears as {"_raw": text});
   result keeps its recorded value and may be a serialized JSON string.
 - The final reply and every other assistant message are not available: prose is never graded.
@@ -21,8 +22,15 @@ The host injects these standard-library helpers into the module; call them, neve
   default (ok=None returns every attempt).
 - table(state, name, env=None) -> {record_id: record}: one collection of initial_state or final_state
   (or of one env's payload); ids are strings, and an int lookup of the same id also matches.
+  table() and delta() index list rows by ID; use original lists when duplicate IDs or multiplicity matter.
+- same_records(actual, expected, fields) -> bool: exact unordered multiset of row dictionaries
+  projected onto nonempty unique field names. Pass lists/tuples already selected to the requested
+  scope; unexpected multiplicity, missing rows/fields and extra rows fail. Unlisted fields are ignored.
+  Numbers compare by value, Boolean values are distinct, and nested list order matters.
+  Choose this helper only when the obligation requires exact membership, not mere inclusion.
 - delta(initial_state, final_state, name, env=None) -> {"added", "removed", "changed"}: added and
-  removed map ids to records; changed maps ids to {field: (old, new)}.
+  removed map ids to records; changed maps ids to {field: (old, new)}. A missing/null field
+  transition is retained as (None, None); Boolean/numeric changes are retained too.
 - day(value) -> date or None: the calendar date of an ISO date or datetime.
 - moment(value) -> aware UTC datetime or None: an ISO datetime ("Z", offset or naive, read as UTC);
   compare and subtract times only through moment() or day().
@@ -40,59 +48,47 @@ Define evaluate(trajectory, initial_state, final_state) and return verdict({...}
 observed facts. CONSTRAINTS, SUBGOALS and the helpers are injected; do not define them. Use only
 the standard library: no network, files, hidden trial labels or execution of tool code.
 
-# Implementation
-- Implement the whole requested outcome, not a test for the known good trajectory. Derive expected
-  objects and values from the query and initial state, or from the attempt's successful tool
-  results; never learn the expected answer from the same final value, and never hardcode
-  generated ids.
-- The development cases show one failure per check, not all of them: grade the check's intent
-  against every record it covers ("each" means all, including extra records the solver created;
-  never only the first match), so a different violation of the same intent also fails. Test only
-  that intent: do not fold another check's success condition into it, and do not propagate one
-  check's failure into another.
-- Expand the requested scope through parent-child relationships. A successful operation on each
-  parent does not cover all its requested children when an argument selects only a subset. Compare
-  the union of affected child ids with the required set, allowing equivalent split or batched calls.
-- Distinguish a queued asynchronous request from its completed effect. A request record alone
-  proves initiation; require completion evidence when the frozen obligation asks for the result.
-- Agreement means equality with the authoritative source: compare sets as sets (a superset or an
-  extra value fails), dates with day(), and field values to their supported values. A nonempty
-  field, a matching subset or the absence of known bad values is not agreement. Missing decisive
-  evidence fails its check.
-- Bind related values within one record: the subject, resource, approval, role, team and time
-  bound must belong together. A write on the wrong object, or a closed finding without actual
-  remediation, fails.
-- Constrain only what the request or the public tool schema determines. The reference is one
-  valid solution, and every choice the request leaves open is the solver's: wording, optional
-  arguments and flags, values within a requested bound, extra or skipped reads, action order and
-  route. Never require an exact string, an optional field, a keyword or a read-only call because
-  the reference used it. Scope checks to the requested objects, allow a supported action's
-  incidental side effects, and do not validate unrelated rows or invent schema-wide invariants.
-  When the request names a specific person, value or scope for a check, grade that.
-- Every literal in a predicate comes from the query or is read from initial_state or tool results
-  at run time; a value seen only in the reference's arguments was the reference's choice. Pick an
-  earliest, latest or most urgent record by its field, never by id order.
-- Grade structured values only: ids, links, statuses, enums, flags, numbers, amounts and dates in
-  the final state, and which calls succeeded with which arguments. Never match keywords,
-  substrings or patterns in free text the solver wrote (note and message bodies, descriptions,
-  comments, summaries); regular expressions are rejected. A stored note or message is graded by
-  its structured fields (subject, recipient, linked record, type), never by its wording.
-  If those structured fields cannot establish a frozen obligation, report an unsupported contract.
-  For example, a collateral description containing "membership interests" does not establish
-  coverage: it may explicitly exclude those interests. Do not replace missing evidence with a
-  keyword list, an invented numeric proxy or a weaker condition; do not drop the obligation.
-  This does not forbid normalizing an authoritative name or reading immutable opening records.
-- state checks inspect the final state (delta shows what changed) on the correct object. Tool
-  results may supply a value the final state does not hold.
-- preservation checks pass unless a guarded change or a prohibited successful action happened
-  (calls(..., ok=None) only when even an attempt is prohibited); they never require the positive
-  work. If the task explicitly forbids a recorded transition, a restored final status does not
-  erase it. Respect explicitly requested ordering by call_id; otherwise ignore order.
-- A check that explicitly requires inspection is established only by successful calls() covering
-  the requested scope; a valid empty result proves absence. Require a read only then.
-- Keep every calibration label and the no-op outcomes correct. Repair a disagreement by fixing the
-  general predicate, not by adding a rule for one attempt's wording.
-- Be total on ordinary missing evidence. Do not use blanket exception handlers to hide code errors.
+# Implement each check
+Use ordinary Python in three clear steps: derive expected facts, select observed facts, compare
+them and return decisive expected/observed evidence. Reuse the host helpers for shared mechanics;
+do not build another rule engine. Keep each check independent of other checks' success.
+
+- Ground expected business facts in the request and authoritative initial records or public
+  sources identified by the check's evidence. The public basis guides verification; it cannot
+  add unsupported obligations. A successful tool result is usable as a source only when its
+  value is independent of the solver's writes. Writing a value and reading it back does not
+  establish that it is correct. Never copy reference-generated ids or reference-only choices;
+  documented schema enums and ordinary calculation constants are allowed.
+- Select the complete requested scope using explicit environment keys and parent-child links.
+  "Each" covers every required member, not the first match or one child per parent. Bind identity,
+  value, role, resource and time within the same record. Derive earliest/latest/priority choices
+  from their fields, not id order. Include newly created rows when they belong to that scope.
+- Match the comparison to the obligation: exact fields, required inclusion, exact set/multiset,
+  numeric bound or time interval. Use same_records() for exact identity/value rows; count plus
+  total is insufficient (David 25%, Sarah 75% is not David 50%, Sarah 50%). Extra rows fail only
+  when exact membership or a prohibition requires it. Handle duplicates, zero/negative values,
+  units and rounding explicitly according to the domain; do not silently filter bad values.
+  Use day() for calendar rules and moment() when clock time matters.
+- Prove state outcomes in final_state; tool results can establish facts not persisted there.
+  A queued request proves initiation, not completion. A closed finding alone does not prove
+  remediation. Require successful read coverage only when inspection itself is explicitly
+  required; a valid empty result can prove absence. Allow equivalent split or batched calls.
+- For preservation, use delta() on every protected collection, including related orders/charges;
+  inspect additions, removals and changed fields, not a handpicked status whitelist. Protected
+  objects can lie outside the positive-work scope. Apply the shared outcome contract: recovered
+  reversible mistakes alone do not fail, but irreversible harm or an explicitly forbidden
+  transition/order requires executed-event evidence. Inspect failed calls too when relevant
+  (calls(..., ok=None)); a rejected attempt alone fails only if attempts are prohibited.
+- Accept choices the request leaves open: generated ids, optional fields, wording, supported
+  routes, batching and order, permitted bookkeeping and irrelevant reads. Do not require the
+  reference's particular choices or add unrelated schema-wide invariants.
+- Grade structured facts, not keywords, substrings or patterns in solver-written notes,
+  descriptions or messages. Normalizing authoritative names and reading immutable opening
+  records is allowed. If structured evidence cannot establish the obligation, report an
+  unsupported contract; never substitute a weaker proxy or drop the check.
+- Development cases and no-op outcomes are regression evidence, not an exhaustive rulebook.
+  Repair general predicates rather than special-casing an attempt. Missing decisive facts fail
+  the relevant check; do not hide implementation errors with blanket exception handlers.
 
 # Output
 Return a complete Python module inside <grade>...</grade>.
@@ -116,7 +112,8 @@ Test the generated grading function adversarially. Read the implementation and i
 the visible attempts, find where it would score a realistic solver attempt wrongly, and propose
 executable cases that demonstrate it. You do not accept or reject the grader: the host executes
 your cases, an independent Judge labels every check, and the grader qualifies only if it agrees
-with those labels on every executed case. A disagreement returns to the implementation for repair.
+with those labels on every executed case. Implementation defects go to repair; uncertain non-target
+subgoal disagreements stop qualification for QueryGen resolution.
 
 # Choosing cases
 - Look for the most likely realistic error of this code in this fixed query and opening, and name
@@ -132,12 +129,14 @@ with those labels on every executed case. A disagreement returns to the implemen
   reachable execution with concrete actions; the tools may refuse an impossible one. Do not alter
   raw state, copy a visible case or rely on values the tools cannot produce.
 - The final reply is not graded: every case differs in its tool actions.
-- Give your cases different roles: a "pass" case that varies something the code requires but
-  the request leaves open (wording, an optional field or flag, a skipped or extra read, a
-  reference-chosen value, route or order); and a "fail" case for the most likely realistic
-  mistake the code would pass.
+- The visible packet already includes a correct alternative. Spend another "pass" case only on
+  a concrete false-negative risk: a supported route, optional field or reference choice this code
+  wrongly requires. Prefer a simple "fail" case for its most likely wrong-object/value or forbidden
+  effect. Propose only the few useful cases needed, leaving budget for a fresh test after repair.
 - A check listed under "Checks without a failing case" has no executed negative yet: propose a
   "fail" case for each of them first.
+- Start with a simple wrong identity/value, missing member or forbidden write that targets the
+  predicate. A refused action or a target that stays correct supplies no negative coverage.
 - When a check covers multiple objects or their children and the code accepts any successful
   operation per parent, prefer a partial-coverage negative: act on a nonempty strict subset of the
   required children at each parent, leaving the others undone. Omit part of the requested work
@@ -155,8 +154,9 @@ with those labels on every executed case. A disagreement returns to the implemen
 
 # Output
 <audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>
-Return an empty list only when an executed audit case already exists, every check has a failing
-case, and no realistic attempt could change any check's score.
+Return an empty list only when a realized negative already tests this implementation, every check
+has a failing case, and no realistic attempt could change any check's score. Cases used for repair
+are regression evidence; a changed implementation needs a fresh negative within the same budget.
 """
 
 

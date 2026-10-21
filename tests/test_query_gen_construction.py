@@ -1184,11 +1184,18 @@ def evaluate(trajectory, initial_state, final_state):
 
 
 def test_executed_audit_catches_semantic_false_pass_then_rechecks_repair():
+    from src.utils.hashing import sha256_text
+
     context = _audit_test_context()
     gen = _test_grade_gen(context)
     weak = 'final_state["Env"]["done"]'
     correct = 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'
     gen._implement_grade = AsyncMock(side_effect=[_test_grader(context, weak), _test_grader(context, correct)])
+    first_probe = deepcopy(context.audit_case_runner.return_value)
+    fresh_probe = deepcopy(first_probe)
+    fresh_probe["final_state"]["Env"]["version"] = "998.0.0"
+    fresh_probe["state_diff"] = "done=True, version=998.0.0"
+    context.audit_case_runner.side_effect = [first_probe, fresh_probe]
     prompts = []
 
     async def audit_stage(*args, **kwargs):
@@ -1199,18 +1206,23 @@ def test_executed_audit_catches_semantic_false_pass_then_rechecks_repair():
             ]}}
         assert not context.validation_findings # The host repaired the mismatch without an Audit relay.
         assert context.grade_reports["audit_1"].success is False
-        return {"audit": {"accepted": True, "feedback": [], "challenges": []}}
+        return {"audit": {"challenges": [
+            {"check_id": "finish", "expect": "fail", "instruction": "Publish a different wrong version after repair."},
+        ]}}
 
     gen._run_stage.side_effect = audit_stage
     asyncio.run(gen._generate(context))
 
     assert context.trustworthy and gen._implement_grade.await_count == 2
-    assert context.audit_case_runner.await_count == 1 # Probe is retained across repair
+    assert context.audit_case_runner.await_count == 2 # Retained regression plus a distinct final-source negative
     assert len(prompts) == 2
     assert '"trial_id": "audit_1"' in gen._implement_grade.await_args.kwargs["feedback"]["feedback"][0]["evidence"]
     assert context.grade_reports["reference"].success
     assert context.grade_reports["alternative"].success
     assert not context.grade_reports["audit_1"].success
+    assert not context.grade_reports["audit_2"].success
+    assert context.audit_trials[0]["audit_grade_fcn_sha256"] != sha256_text(context.grade_fcn)
+    assert context.audit_trials[1]["audit_grade_fcn_sha256"] == sha256_text(context.grade_fcn)
     assert "999.0.0" in prompts[1]
 
 
@@ -1233,9 +1245,15 @@ def test_executed_disagreement_uses_remaining_repair_before_failing():
 
 def test_invalid_audit_case_is_recorded_and_review_continues():
     context = _audit_test_context()
-    context.audit_case_runner.return_value["judge_decision"] = None # No usable Judge verdict
+    negative = deepcopy(context.audit_case_runner.return_value)
+    invalid = deepcopy(negative)
+    invalid["judge_decision"] = None # No usable Judge verdict
+    positive = deepcopy(context.trials[2])
+    positive["trajectory"][0]["arguments"] = {"batch": True} # A distinct supported execution
+    context.audit_case_runner.side_effect = [invalid, negative, positive]
     gen = _test_grade_gen(context)
-    gen._implement_grade = AsyncMock(return_value=_test_grader(context, 'final_state["Env"]["done"]'))
+    correct = 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context, correct))
     gen._run_stage.side_effect = [
         {"audit": {"accepted": True, "feedback": [], "challenges": [
             {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."},
@@ -1246,9 +1264,11 @@ def test_invalid_audit_case_is_recorded_and_review_continues():
         ]}},
     ]
     asyncio.run(gen._generate(context))
-    assert not context.audit_trials and len(context.audit_rejections) == 3
+    assert len(context.audit_trials) == 2 and len(context.audit_rejections) == 1
     assert context.audit_rejections[0]["kind"] == "audit_case_invalid"
     assert context.trustworthy and gen._run_stage.await_count == 2
+    assert context.audit_case_runner.await_count == 3 and gen._implement_grade.await_count == 1
+    assert not context.grade_reports["audit_2"].success and context.grade_reports["audit_3"].success
 
 
 def test_audit_cannot_accept_on_rejected_cases_only():
@@ -1262,9 +1282,9 @@ def test_audit_cannot_accept_on_rejected_cases_only():
         ]}},
         {"audit": {"accepted": True, "feedback": []}},
     ]
-    with pytest.raises(AssertionError, match="No audit case has been admitted"):
+    with pytest.raises(AssertionError, match="No realized negative tests this implementation"):
         asyncio.run(gen._generate(context))
-    assert not context.trustworthy
+    assert not context.trustworthy and not context.audit_trials and len(context.audit_rejections) == 1
 
 
 @pytest.mark.parametrize("failure", ["duplicate", "no_probe"])
@@ -1277,19 +1297,22 @@ def test_audit_gates_fail_closed_without_extra_repairs(failure):
         {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."},
     ]}
     if failure == "duplicate":
-        # A duplicate spends the budget without becoming evidence; Audit then rejects
+        # A duplicate spends the budget without becoming evidence; exhaustion cannot qualify.
         context.audit_case_runner.return_value = deepcopy(context.trials[1])
         gen._run_stage.side_effect = [{"audit": first}] * 3
-        asyncio.run(gen._generate(context))
+        with pytest.raises(ValueError, match="fresh admitted negative Audit"):
+            asyncio.run(gen._generate(context))
         assert "duplicates a development case" in context.audit_rejections[0]["problem"]
-        assert len(context.audit_rejections) == 3 and not context.audit_trials and context.trustworthy
+        assert len(context.audit_rejections) == 3 and not context.audit_trials and not context.trustworthy
+        assert gen._implement_grade.await_count == 1 and context.audit_case_runner.await_count == 3
         return
     first["challenges"] = []
-    error, message = AssertionError, "No audit case has been admitted"
+    error, message = AssertionError, "No realized negative tests this implementation"
     gen._run_stage.side_effect = [{"audit": first}, {"audit": {"accepted": True, "feedback": []}}]
     with pytest.raises(error, match=message):
         asyncio.run(gen._generate(context))
     assert not context.trustworthy and gen._implement_grade.await_count == 1
+    context.audit_case_runner.assert_not_awaited()
 
 
 def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence(monkeypatch):
@@ -1640,7 +1663,7 @@ def evaluate(trajectory, initial_state, final_state):
     assert "_missing_helper" not in code and len(prompts) == 2
 
 
-def test_negative_cases_gate_their_targets_and_every_constraint_while_positives_gate_every_check():
+def test_cases_gate_every_check_and_negative_non_target_subgoals_are_label_disputes():
     from src.gen.grade_gen.grade import GradeReport
     from src.gen.grade_gen.state import _check_mismatches
 
@@ -1648,16 +1671,25 @@ def test_negative_cases_gate_their_targets_and_every_constraint_while_positives_
     labels = {"finish": False, "report": True}
     negative = {"judge_decision": False, "check_results": labels, "target_check_ids": ["finish"]}
     positive = {"judge_decision": True, "check_results": {"finish": True, "report": True}}
-    assert _check_mismatches(negative, report, "near_miss") == []
-    assert {f["check_id"] for f in _check_mismatches(positive, report, "alt")} == {"finish", "report"}
+    mismatch = _check_mismatches(negative, report, "near_miss")
+    assert [(f["check_id"], f["kind"], f["expected"], f["actual"]) for f in mismatch] == [
+        ("report", "label_dispute", True, False),
+    ]
+    assert {(f["check_id"], f["kind"]) for f in _check_mismatches(positive, report, "alt")} == {
+        ("finish", "check_mismatch"), ("report", "check_mismatch"),
+    }
     wrong_target = GradeReport(subgoals=[{"id": "finish", "passed": True}, {"id": "report", "passed": True}])
-    assert [f["check_id"] for f in _check_mismatches(negative, wrong_target, "near_miss")] == ["finish"]
+    assert [(f["check_id"], f["kind"]) for f in _check_mismatches(negative, wrong_target, "near_miss")] == [
+        ("finish", "check_mismatch"),
+    ]
     # A constraint the grader fails zeroes the reward, so a negative's non-target constraint label still gates
     report = GradeReport(constraints=[{"id": "preserve", "passed": False}],
                          subgoals=[{"id": "finish", "passed": False}, {"id": "report", "passed": False}])
     negative = {"judge_decision": False, "target_check_ids": ["finish"],
                 "check_results": {"preserve": True, "finish": False, "report": True}}
-    assert [f["check_id"] for f in _check_mismatches(negative, report, "near_miss")] == ["preserve"]
+    assert [(f["check_id"], f["kind"]) for f in _check_mismatches(negative, report, "near_miss")] == [
+        ("preserve", "check_mismatch"), ("report", "label_dispute"),
+    ]
 
 
 def test_authoring_bounds_check_count_and_report_checks_but_stored_specs_load():

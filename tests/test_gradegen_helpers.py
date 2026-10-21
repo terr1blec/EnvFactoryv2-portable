@@ -123,20 +123,20 @@ def test_coverage_needs_an_executed_judged_negative_per_check():
         "check_results": {"c0": True, "c1": False}, "trajectory": [],
     }]
     assert uncovered_checks(context) == ["c0"]
-    # A mistake the environment itself refused cannot be executed, so that check needs no negative
+    # A refused mistake says nothing about other reachable violations of the check.
     context.env_refused_checks = ["c0"]
-    assert uncovered_checks(context) == []
+    assert uncovered_checks(context) == ["c0"]
 
 
-def test_a_check_the_judge_kept_under_audit_attack_needs_no_negative():
+def test_a_check_the_judge_kept_under_audit_attack_still_needs_a_negative():
     context = _context("state", "state")
     # audit_1 failed another check but the Judge kept the targeted one passing
     context.audit_rejections = [{"kind": "audit_case_invalid", "check_id": "c0", "check_held": True},
                                 {"kind": "audit_case_invalid", "check_id": "c1", "check_held": False}]
-    assert uncovered_checks(context) == ["c1"]
+    assert uncovered_checks(context) == ["c0", "c1"]
     context.audit_trials = [{"id": "audit_2", "audit_expect": "fail", "judge_decision": True,
                              "target_check_ids": ["c1"], "check_results": {"c0": True, "c1": True}}]
-    assert uncovered_checks(context) == []
+    assert uncovered_checks(context) == ["c0", "c1"]
 
 
 def test_helpers_accept_list_pairs_and_missing_state():

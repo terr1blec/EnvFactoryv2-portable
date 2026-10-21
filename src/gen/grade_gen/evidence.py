@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
-from src.gen.grade_gen.state import select_evidence_envs
+from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION, select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.hashing import sha256_json, sha256_text
@@ -62,6 +62,8 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
     if (value.get("grade_status") != "successful" or value.get("grade_trustworthy") is not True
             or qualification.get("status") != "qualified"):
         return "untrusted"
+    if qualification.get("policy_version") != QUALIFICATION_POLICY_VERSION:
+        return "policy_mismatch"
     if not identity or identity != stored or qualification.get("input_sha256") != identity.get("digest"):
         # Name the drifted components, e.g. tools when an env changed after qualification
         current, saved = (identity or {}).get("component_hashes") or {}, stored.get("component_hashes") or {}
@@ -212,9 +214,32 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
         contrast_against=[grade_context.trials[0], *grade_context.audit_trials],
         expected=passing,
     )
-    # Use the same environment scope as the fixed GradeGen inputs.
+    # Public execution captures the full opening world. Never discard a changed environment
+    # merely because it was absent from the fixed GradeGen inputs: the Judge saw that state,
+    # while the grader would not. Harmless reads outside the scope keep their full trajectory.
     initial = grade_context.initial_state
-    case["final_state"] = {env: value for env, value in case["final_state"].items() if env in initial}
+    opening = context.current_turn.init_state
+    final = case.get("final_state")
+    if not isinstance(final, dict):
+        raise ValueError(f"{case_id} has no complete audit state capture.")
+    missing = sorted(set(opening) - set(final))
+    unexpected = sorted(set(final) - set(opening))
+    invalid = sorted(env for env in final if not isinstance(final[env], dict))
+    if missing or unexpected or invalid:
+        raise ValueError(
+            f"{case_id} has an invalid audit state capture: missing={missing}, "
+            f"unexpected={unexpected}, non_object={invalid}."
+        )
+    outside_changes = sorted(
+        env for env in opening if env not in initial
+        and sha256_json(opening[env]) != sha256_json(final[env])
+    )
+    if outside_changes:
+        raise ValueError(
+            f"{case_id} changed environments outside the fixed grader evidence scope: "
+            f"{outside_changes}; this case cannot be graded with the current inputs."
+        )
+    case["final_state"] = {env: final[env] for env in initial}
     case["state_diff"] = render_state_diff(initial, case["final_state"])
     return case
 
@@ -267,7 +292,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         noop_check_results=deepcopy(task.construction["noop_check_results"]),
         noop_evidence=task.construction.get("noop_evidence", ""),
         input_identity=deepcopy(task.construction["input_identity"]),
-        env_refused_checks=list(task.construction.get("env_refused_checks") or []),
         review={"accepted": task.validity_status == "valid"},
     )
     grade_context.audit_case_runner = partial(run_audit_case, gen, context, task, grade_context)
@@ -280,7 +304,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         task.grade_trustworthy = grade_context.trustworthy
         task.construction["audit_cases"] = deepcopy(grade_context.audit_trials)
         task.construction["audit_rejections"] = deepcopy(grade_context.audit_rejections)
-        task.construction["env_refused_checks"] = list(grade_context.env_refused_checks)
         task.construction["cases"] = deepcopy(grade_context.trials[1:])
         task.construction["grade_feedback"] = deepcopy(grade_context.grade_feedback)
         task.construction["grade_validation_findings"] = deepcopy(grade_context.validation_findings)

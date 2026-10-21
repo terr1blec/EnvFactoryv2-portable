@@ -12,7 +12,7 @@ from src.gen.grade_gen.prompts import (
     TRAJECTORY_CONTRACT,
 )
 from src.gen.grade_gen.state import render_json
-from src.gen.task_contract import OUTCOME_CONTRACT, check_phrase, render_checks
+from src.gen.task_contract import OUTCOME_CONTRACT, render_checks
 
 
 def shared_task_context(ctx) -> str:
@@ -41,8 +41,7 @@ def query_block(ctx) -> str:
     block += f"\n\n# Phase Boundary\n{ctx.phase_scope or 'No lifecycle phase boundary supplied.'}"
     block += f"\n\n# Checks\n{render_checks(ctx.spec)}"
     if ctx.evidence:
-        phrases = {check_id: check_phrase(item) for check_id, item in ctx.evidence.items()}
-        block += f"\n\n# Request Phrase per Check\n{render_json(phrases)}"
+        block += f"\n\n# Request and Public Basis per Check\n{render_json(ctx.evidence)}"
     block += (
         "\n\n# Expected Untouched-State Check Results\n"
         + render_json(ctx.noop_check_results)

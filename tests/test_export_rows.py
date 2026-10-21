@@ -8,6 +8,7 @@ import pytest
 
 from src.data import process_data
 from src.gen.evidence import current_time_note
+from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION
 from src.utils import data_root
 
 TASK = Path(__file__).resolve().parents[1] / "task" / "hr-onboarding-access-handoff_20261008_ab06595b"
@@ -68,7 +69,8 @@ TOOL_CLASS = Counter
     identity = candidate_input_identity(manager, opening=opening, query=query, spec=asdict(task.spec),
         evidence={}, tool_calls=[], history="No previous conversation.", opening_time=start, active_envs=["Counter"])
     task.construction["input_identity"] = identity
-    task.construction["qualification"] = {"status": "qualified", "input_sha256": identity["digest"],
+    task.construction["qualification"] = {"status": "qualified", "policy_version": QUALIFICATION_POLICY_VERSION,
+        "input_sha256": identity["digest"],
         "grade_fcn_sha256": sha256_text(code), "contract_sha256": sha256_json(asdict(task.spec)),
         "grade_spec_sha256": sha256_json(task.grade_spec), "evidence_sha256": qualification_evidence_digest(task)}
     turn = Turn(start_time=start, init_state=opening, final_state=final, next_state=final, best_task=task)
@@ -112,7 +114,8 @@ def test_rejections_name_the_failed_gate():
     sample = {"id": "L", "environment_config_path": "/x/task/folder/lifecycle.json"}
     reference = {"judge": {"decision": True}}
     trusted = {"grade_status": "successful", "grade_trustworthy": True, "validity_status": "valid", "reference": reference,
-               "covered": ["phase_2"], "construction": {"qualification": {"status": "qualified"},
+               "covered": ["phase_2"], "construction": {"qualification": {
+                   "status": "qualified", "policy_version": QUALIFICATION_POLICY_VERSION},
                                                         "input_identity": {"digest": "d", "component_hashes": {"tools": "old", "query": "q"}}}}
     current = {"digest": "e", "component_hashes": {"tools": "new", "query": "q"}}
     for turn, identity in (({}, None), ({"best_task": {}}, None),
@@ -141,6 +144,22 @@ def test_manifest_lists_files_filters_and_exclusions(tmp_path):
     assert manifest["filters"] == {"slime": {"turns_seen": 2}} and manifest["excluded"] == log.excluded
     assert manifest["files"][str(data)]["rows"] == 1 and manifest["files"][str(data)]["sha256"]
     assert manifest["files"][str(tmp_path / "none")]["sha256"] is None
+
+
+@pytest.mark.parametrize("policy_version", [None, QUALIFICATION_POLICY_VERSION - 1])
+def test_export_excludes_old_qualification_policy_without_rewriting_task(qualified_task, policy_version):
+    sample = process_data.load_query_sample(qualified_task)
+    task = sample["scenarios"][0]["turns"][0]["best_task"]
+    qualification = task["construction"]["qualification"]
+    if policy_version is None:
+        qualification.pop("policy_version")
+    else:
+        qualification["policy_version"] = policy_version
+    saved_files = {path: path.read_bytes() for path in qualified_task.rglob("*") if path.is_file()}
+    log = process_data.ExportLog()
+    assert process_data.convert_to_slime_format(sample, log=log) == []
+    assert log.counts["rejected_policy_mismatch"] == 1
+    assert all(path.read_bytes() == contents for path, contents in saved_files.items())
 
 
 def test_exported_rows_carry_clock_and_identity(qualified_task):
@@ -239,8 +258,8 @@ def test_legacy_reply_dependent_grader_is_excluded_without_changing_artifacts():
     log = process_data.ExportLog()
     rows = process_data.convert_to_slime_format(sample, log=log)
     assert not any(row["metadata"]["phase_id"] == "phase_1" for row in rows)
-    assert any(item["phase"] == "phase_1" and item["reason"].startswith("grade_replay_reference:")
-               and "onboarding_handoff_payload" in item["reason"] for item in log.excluded)
+    # Historical qualifications are excluded by policy before the export replay gate.
+    assert any(item["phase"] == "phase_1" and item["reason"] == "policy_mismatch" for item in log.excluded)
     assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in artifacts} == before
 
 

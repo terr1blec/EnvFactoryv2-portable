@@ -65,12 +65,19 @@ def test_other_malformed_packets_still_name_the_error(text):
         parse_audit(text, check_ids=CHECK_IDS, remaining=2)
 
 
-@pytest.mark.parametrize("trials, told", [([], True), ([{"id": "audit_1"}], False)])
-def test_first_audit_prompt_says_a_case_is_required(monkeypatch, trials, told):
+@pytest.mark.parametrize("revision, told", [(None, True), ("older", True), ("current", False)])
+def test_audit_requires_realized_negative_for_current_implementation(monkeypatch, revision, told):
     from types import MethodType, SimpleNamespace
 
     from src.gen import grade_gen
     from src.gen.grade_gen import GradeGen
+    from src.utils.hashing import sha256_text
+
+    source = "current"
+    trials = [] if revision is None else [{
+        "id": "audit_1", "judge_decision": False, "target_check_ids": ["finish"],
+        "check_results": {"finish": False}, "audit_grade_fcn_sha256": sha256_text(revision),
+    }]
 
     prompts = []
 
@@ -87,7 +94,7 @@ def test_first_audit_prompt_says_a_case_is_required(monkeypatch, trials, told):
     generator._run_stage = MethodType(run_stage, generator)
     context = SimpleNamespace(
         id="t", audit_case_runner=object(), audit_budget=3, audit_trials=trials, audit_rejections=[],
-        spec=SimpleNamespace(checks=[]), grade_fcn="",
+        spec=SimpleNamespace(checks=[]), grade_fcn=source,
     )
     call = GradeGen._audit_grade.__wrapped__(generator, context, None, sub_id="s")
     if told:

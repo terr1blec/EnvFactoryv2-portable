@@ -21,22 +21,29 @@ public execution and Backward Judge path from QueryGen.
    them, and `resume_gradegen.py` drops them from reused packets. Every case is visible: older
    packets' `heldout_*` cases count as visible evidence.
 2. **GradeAgent** writes Python implementing the requested outcomes. It sees the checks, the
-   request phrase per check, the reference, the alternative and the near-misses (tool use and
+   request quote and public basis per check, the reference, the alternative and the near-misses (tool use and
    state only). Graders read structured values only: final state and the tool calls. The
    final reply never reaches `evaluate()`, so there are no report checks (a stored packet with
    one is refused) and an edit that only changes the reply cannot be a negative. The host injects
    standard-library helpers ([helpers.py](helpers.py)) into every module: `calls` (decoded tool
-   events, successful only by default), `table`, `delta`, `day` and `verdict`. A module that
+   events, successful only by default), `table`, `same_records`, `delta`, `day`, `moment` and `verdict`. A module that
    redefines a helper or imports a text-matching module (`re`, `regex`, `fnmatch`, `difflib`) is
    rejected as an output-contract error.
+   Each check derives independently sourced expected facts, selects observed facts and compares
+   them. `same_records(rows, expected, fields)` compares an exact multiset of selected identity/value
+   rows without losing duplicates; scope, source selection, ranges and permitted variation remain
+   ordinary task-specific Python. Use inclusion instead when extras are permitted. `delta` retains
+   missing/null and Boolean/numeric changes; executed tool errors may also have changed state.
+   `table` indexes list rows by ID; compare original lists when duplicate IDs or multiplicity matter.
 3. **Deterministic validation** compiles the code, validates the fixed check contract,
    and runs it on the visible evidence and the no-op attempt. A module that fails to
    compile, breaks the contract or crashes on visible evidence is returned to GradeAgent
    as an output-contract retry in the same session; it spends no repair. Check and no-op
-   disagreements with the labels go to bounded repair. A positive case is compared on every check; a negative case on its target checks and every constraint (a failed
-   constraint zeroes the reward), because its other subgoal labels judge a perturbed execution
-   and are unreliable. A repair that breaks a previously matching result on the same case is
-   marked as a regression.
+   disagreements with the accepted labels go to bounded repair. Every check is compared on every
+   case, since every subgoal contributes to reward. A negative case's non-target subgoal disagreement
+   stops qualification with QueryGen-owned `label_dispute` feedback; it is not blindly repaired
+   toward an uncertain label. Automatic adjudication is not added. A repair that breaks a previously
+   matching result on the same case is marked as a regression.
 4. **AuditAgent** is an adversarial tester, not a reviewer with a veto. Once the code agrees
    with all visible evidence, it reads the implementation (without the injected helpers) and
    proposes executable challenges, each with `expect: fail` (a realistic wrong solution the code
@@ -44,16 +51,19 @@ public execution and Backward Judge path from QueryGen.
    `audit_expect`. The budget is three cases per task across all repairs, plus one for each check
    Contrast left without a near-miss (replacing the old rollout fallback). Audit is told which
    checks still lack an executed negative and covers those first; it is asked again until a case
-   is admitted and every check is covered, or the budget is spent; an empty answer while a check
-   is uncovered is an output-contract retry. Contrast executes the cases,
+   realizes a negative against the current implementation and every check is covered, or the budget
+   is spent. Empty answers without this evidence are output-contract retries. Contrast executes the cases,
    and replay and the Judge label them; the Judge labels decide each case's role. A case without
    complete labels, or one duplicating a development case, is recorded in `audit_rejections` and
-   spends budget. A disagreement on an executed case goes to repair like any visible one.
+   spends budget. The host records the bound grader hash in each Audit case. Old cases remain
+   regression evidence after repair; a changed grader needs a fresh negative within the same total
+   budget. Evidence for an identical bound source can be reused without another Audit call.
 5. **Final qualification** requires every check to have an executed, Judge-labeled negative
-   aimed at it (a near-miss or an Audit case), and agreement with every case. There is no
-   hidden split: the alternative is visible from the first implementation, so an over-strict
-   grader is repaired in the normal loop, and Audit's cases, written against the finished code,
-   are the unseen test.
+   aimed at it (a near-miss or an Audit case), full per-check agreement, and an admitted negative
+   against the final bound grader hash. Refused or unrealized attacks never waive coverage. Budget
+   exhaustion without sufficient evidence leaves the task unqualified. The supported alternative
+   is visible from the first implementation; a post-repair Audit is fresh to that version, not an
+   independent held-out benchmark or proof of semantic correctness.
 
 The configured implementation repair budget is three. Output-contract retries
 are a separate mechanism: producers keep their session, while auditors and judges
@@ -68,7 +78,13 @@ reply removed; `ok` is the host's success verdict (`src/utils/tool_result.is_too
 audit runner, and persists construction evidence. Contrast cases, `audit_cases`, grader reports, final feedback, validation findings
 and qualification identities are retained for review. Evidence digests protect the
 qualification record, including executed audit cases and the no-op rationale;
-`audit_rejections` keeps the invalid ones.
+`audit_rejections` retains rejection diagnostics, not the full rejected state captures.
+Error-returning calls retain their environment state in the fixed evidence scope. Audit captures
+must be complete; changed state outside that scope is rejected rather than silently removed.
+Unchanged outside state may be narrowed while retaining the full tool trajectory.
+
+Qualification records carry `policy_version`. Missing or older versions are excluded from trusted
+export until requalification; saved packets remain readable and are not automatically rewritten.
 
 Standalone callers must provide `GradeGenContext.audit_case_runner` using a verified
 public execution path; [resume_gradegen.py](../../../scripts/gen/resume_gradegen.py) does so

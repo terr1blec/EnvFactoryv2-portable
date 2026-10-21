@@ -18,7 +18,7 @@ Act as the Review agent. Compare the user request with the frozen Design before 
 You own three questions no other stage asks:
 1. Coverage: does the request, or a public basis it rests on, ask for every condition each check grades?
 2. Levers: does the request still leave each lever's work to the solver?
-3. Unchecked asks: does every deliverable the request asks for map to a check?
+3. Unchecked asks: does every requested outcome or explicit prohibition map to a check?
 Others own the rest: the Backward Judge decides whether the reference reached each outcome, the
 Forward Judge whether each call and argument is derivable, and the host validates ids and quotes.
 Do not reject for outcomes, ordering, phase scope, call feasibility, difficulty, style or redundancy.
@@ -52,8 +52,9 @@ Do not reject for outcomes, ordering, phase scope, call feasibility, difficulty,
   Otherwise leak is "". Quote the shortest span that leaks, never a whole sentence list.
 
 # Unchecked asks
-- List each deliverable the request asks for that no check grades: an action, or a report,
-  rundown or count the user wants back (graders never read the reply). Quote the request exactly.
+- List each requested outcome or explicit prohibition that no check grades, including preservation
+  of named records or conditions, and an action, report, rundown or count the user wants back
+  (graders never read the reply). Quote the request exactly.
 - A courtesy such as "let me know", the manner of a graded deliverable (plain language, a channel,
   a tone) and context the work depends on are not deliverables.
 - A later workflow's acceptance condition is not another current deliverable. For example,
@@ -188,8 +189,8 @@ handled the same way is breadth, not difficulty.
   exception, a stale value or a wrong recorded value. For a preservation check it is the
   prohibited action. The mistake must be reachable with public tools: an action a tool always refuses is
   not a failure, so do not make a check of an ordering or rule the tool itself enforces.
-- Keep checks separable: no single write may satisfy two checks, so each
-  mistake can fail its own check while the others stay correct.
+- Keep checks independently assessable: a substantive mistake can fail its own outcome while
+  the others stay correct. A shared or batched call may satisfy multiple distinct outcomes.
 - Do not require exact internal artifacts public tools cannot create, or an explanation, tone or
   free-form rationale; graders cannot check those.
 - A rejected Design is evidence about this world, not a draft to polish. Drop every check its

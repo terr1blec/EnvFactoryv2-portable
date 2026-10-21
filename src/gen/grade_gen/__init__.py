@@ -35,6 +35,7 @@ from src.gen.grade_gen.state import (
     audit_cases_used,
     development_trials,
     evaluate_trials,
+    has_final_audit,
     implementation_feedback,
     parse_audit,
     render_attempts,
@@ -48,6 +49,7 @@ from src.gen.grade_gen.state import (
     validate_contrast_unique,
 )
 from src.utils.decorator import provider_failure_kind, retry
+from src.utils.hashing import sha256_text
 
 
 @dataclass
@@ -89,7 +91,6 @@ class GradeGenContext:
     audit_trials: List[dict] = field(default_factory=list)
     audit_budget: int = MAX_AUDIT_CASES # grows by the checks Contrast left without a near-miss
     audit_rejections: List[dict] = field(default_factory=list) # executed cases without usable labels
-    env_refused_checks: List[str] = field(default_factory=list) # the environment refused their near-miss mistake
     # QueryGen supplies the existing disposable public execution / replay / Judge path.
     audit_case_runner: Optional[Callable[[dict, str], Awaitable[dict]]] = None
 
@@ -215,8 +216,8 @@ class GradeGen(Gen):
                 uncovered=render_json(uncovered) if uncovered else "None",
                 attempts=render_attempts(context),
                 remaining=remaining,
-                required="" if context.audit_trials else (
-                    " No audit case has been executed yet: an empty list is rejected, so propose at least one."
+                required="" if has_final_audit(context) else (
+                    " This implementation needs a fresh realized negative: propose at least one fail case."
                 ),
             )
 
@@ -229,15 +230,22 @@ class GradeGen(Gen):
             output_json[AUDIT_TAG], check_ids=check_ids, remaining=remaining,
         )
         # An empty answer would re-ask Audit forever while a check still lacks a negative
-        assert challenges or (context.audit_trials and not uncovered_ids), (
+        assert challenges or (has_final_audit(context) and not uncovered_ids), (
             f"Checks {uncovered_ids} still lack a failing case: propose a \"fail\" case for each."
-            if uncovered_ids else "No audit case has been admitted yet: propose at least one executable case."
+            if uncovered_ids else "No realized negative tests this implementation: propose at least one fail case."
         )
+        source_hash = sha256_text(context.grade_fcn)
         for challenge in challenges:
-            case_id, trial = f"audit_{audit_cases_used(context) + 1}", None
+            used_ids = {trial["id"] for trial in development_trials(context)}
+            used_ids.update(item.get("trial_id") for item in context.audit_rejections)
+            case_index = audit_cases_used(context) + 1
+            while f"audit_{case_index}" in used_ids:
+                case_index += 1
+            case_id, trial = f"audit_{case_index}", None
             try:
                 trial = await context.audit_case_runner(challenge, case_id)
-                trial.update(id=case_id, audit_instruction=challenge["instruction"], audit_expect=challenge["expect"])
+                trial.update(id=case_id, audit_instruction=challenge["instruction"], audit_expect=challenge["expect"],
+                             audit_grade_fcn_sha256=source_hash)
                 validate_contrast_labels(trial, set(check_ids))
                 validate_contrast_unique(trial, [*context.trials, *context.audit_trials])
             except ValueError as exc:
@@ -247,9 +255,7 @@ class GradeGen(Gen):
                 context.audit_rejections.append({
                     "kind": "audit_case_invalid", "trial_id": case_id,
                     "check_id": challenge["check_id"], "problem": str(exc),
-                    # The Judge kept the targeted check passing under an attempt to violate it
-                    "check_held": challenge["expect"] == "fail" and isinstance(trial, dict)
-                    and (trial.get("check_results") or {}).get(challenge["check_id"]) is True,
+                    "audit_grade_fcn_sha256": source_hash,
                 })
                 continue
             # An admitted case is scored on its Judge labels, whatever the challenge expected
@@ -283,6 +289,15 @@ class GradeGen(Gen):
         def blocking() -> list[dict]:
             return [finding for finding in context.validation_findings if finding["kind"] in BLOCKING_KINDS]
 
+        def check_label_disputes() -> None:
+            disputes = [finding for finding in context.validation_findings if finding["kind"] == "label_dispute"]
+            if disputes:
+                context.grade_feedback = {
+                    "accepted": False,
+                    "feedback": [{**finding, "owner": "query_gen"} for finding in disputes],
+                }
+                raise ValueError("Grade qualification needs QueryGen label adjudication for non-target subgoals")
+
         implementation_repairs = 0
         previous_blocking = None
         previous_results: dict = {}
@@ -294,17 +309,17 @@ class GradeGen(Gen):
                 evaluate_trials(context, grade_fcn)
             except Exception as exc:
                 raise RuntimeError(f"GradeGen trial evaluation infrastructure failure: {exc}") from exc
+            check_label_disputes()
 
-            # Audit tests code that agrees with all visible evidence, again until a case is admitted
-            # and every check has an executed negative
-            audited = False
+            # The shared budget never resets on repair. Only a realized negative against the
+            # current source counts as final Audit evidence; prior cases remain regression tests.
             while (not blocking() and audit_cases_used(context) < context.audit_budget
-                   and not (audited and context.audit_trials and not uncovered_checks(context))):
+                   and (not has_final_audit(context) or uncovered_checks(context))):
                 audit_sub_id = self._agent_sub_id(context, self.audit_agent)
                 self.context_manager.reset_session(context.id, audit_sub_id)
                 self.context_manager.clear_prompt_contract(context.id, audit_sub_id)
                 await self._audit_grade(context, grade_fcn, sub_id=audit_sub_id)
-                audited = True
+            check_label_disputes()
 
             for finding in context.validation_findings:
                 key = (finding.get("trial_id"), finding.get("check_id"))
@@ -322,6 +337,8 @@ class GradeGen(Gen):
                 uncovered = uncovered_checks(context)
                 if uncovered:
                     raise ValueError(f"Grade function lacks an executed negative for checks: {uncovered}")
+                if not has_final_audit(context):
+                    raise ValueError("Grade function lacks a fresh admitted negative Audit for its final implementation")
                 context.grade_feedback = {"accepted": True, "feedback": []}
                 context.trustworthy = True
                 self.logger.logger.info(

@@ -14,18 +14,19 @@ from src.gen.grade_gen.grade import (
 from src.gen.grade_gen.prompts import AUDIT_TAG
 from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
-from src.utils.tool_result import is_tool_error
+from src.utils.hashing import sha256_text
 from src.gen.task_contract import parse_task_spec, validate_evidence
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
 
 
-# Findings that block acceptance and go to a bounded repair; label disagreements carry expected/actual
-BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch"}
+# Non-target label disputes block qualification; QueryGen must resolve them before code repair.
+BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch", "label_dispute"}
 
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
+QUALIFICATION_POLICY_VERSION = 2 # Realized negatives, full-vector disputes and final-source Audit evidence
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -47,11 +48,9 @@ def noop_trial(context: "GradeGenContext") -> dict:
 
 
 def uncovered_checks(context: "GradeGenContext") -> list[str]:
-    """Checks without an executed, Judge-labeled negative aimed at them among visible cases.
+    """Checks without an admitted, Judge-labeled negative aimed at them.
 
-    A check whose near-miss mistake the environment itself refused, or that the Judge kept passing
-    under an executed Audit attempt to fail it, cannot be failed through public tools, so it needs no
-    negative; the grader must still agree on every case.
+    A refused or unrealized attack is failed test construction, never negative coverage.
     """
     covered = {
         check_id
@@ -60,16 +59,20 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
         for check_id in trial.get("target_check_ids") or []
         if trial.get("check_results", {}).get(check_id) is False
     }
-    held = {item["check_id"] for item in context.audit_rejections if item.get("check_held")}
-    held |= {
-        check_id
+    return [check.id for check in context.spec.checks if check.id not in covered]
+
+
+def has_final_audit(context: "GradeGenContext") -> bool:
+    """An admitted realized negative tested this exact bound grader before any later repair."""
+    source_hash = sha256_text(context.grade_fcn)
+    return any(
+        trial.get("audit_grade_fcn_sha256") == source_hash
+        and trial.get("judge_decision") is False
+        and trial.get("target_check_ids")
+        and all(trial.get("check_results", {}).get(check_id) is False
+                for check_id in trial["target_check_ids"])
         for trial in context.audit_trials
-        if trial.get("audit_expect") == "fail"
-        for check_id in trial.get("target_check_ids") or []
-        if trial.get("check_results", {}).get(check_id) is True
-    }
-    exempt = covered | held | set(context.env_refused_checks)
-    return [check.id for check in context.spec.checks if check.id not in exempt]
+    )
 
 
 def audit_cases_used(context: "GradeGenContext") -> int:
@@ -112,10 +115,7 @@ def select_evidence_envs(
     }
     for trajectory in trajectories:
         for event in trajectory:
-            result = event.get("result")
-            # A failed call has no state effect and must not widen the evidence scope
-            if is_tool_error(result):
-                continue
+            # Executed errors may retain mutations; include their environment evidence too.
             name = str(event.get("name", "")).lower()
             selected.update(
                 env for env, prefix in prefixes.items()
@@ -424,23 +424,18 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
 
 
 def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
-    """Per-check agreement with the Judge: every check of a positive; a negative's targets and constraints.
-
-    A negative is built to break its targets; its other subgoal labels judge a perturbed execution
-    and are unreliable, so they are not gated (each check has its own case).
-    Constraints stay gated everywhere: one failed constraint zeroes the whole reward.
-    """
+    """Compare the full reward vector; uncertain non-target labels need QueryGen resolution."""
     if report.error:
         return []
     labels = trial.get("check_results", {})
     constraints = {item["id"] for item in report.constraints}
-    if trial.get("judge_decision") is False and trial.get("target_check_ids"):
-        labels = {check_id: passed for check_id, passed in labels.items()
-                  if check_id in trial["target_check_ids"] or check_id in constraints}
+    targets = set(trial.get("target_check_ids") or [])
     actual = {item["id"]: item["passed"] for item in [*report.constraints, *report.subgoals]}
     return [
         {
-            "kind": "check_mismatch", "trial_id": key, "check_id": check_id,
+            "kind": ("label_dispute" if trial.get("judge_decision") is False
+                     and check_id not in targets and check_id not in constraints else "check_mismatch"),
+            "trial_id": key, "check_id": check_id,
             "expected": expected, "actual": actual.get(check_id),
             "problem": f"{check_id}: expected {expected}, grader returned {actual.get(check_id)}.",
         }
@@ -526,11 +521,15 @@ def validate_context(context: "GradeGenContext") -> None:
         raise ValueError(f"Report checks {legacy} grade the final reply, which graders no longer read")
     if not context.trials:
         raise ValueError("GradeGen requires at least one trial")
-    for trial in context.trials:
+    if any(not isinstance(trial.get("id"), str) or not trial["id"].strip()
+           for trial in context.audit_trials):
+        raise ValueError("Preloaded Audit trials require nonempty string ids")
+    admitted_trials = [*context.trials, *context.audit_trials]
+    for trial in admitted_trials:
         if type(trial.get("judge_decision")) is not bool:
             raise ValueError("GradeGen trials require explicit boolean judge_decision labels.")
         trial["trajectory"] = normalize_trajectory(trial.get("trajectory", []))
-    trial_ids = [trial_key(trial, index) for index, trial in enumerate(context.trials)]
+    trial_ids = [trial_key(trial, index) for index, trial in enumerate(admitted_trials)]
     if len(trial_ids) != len(set(trial_ids)) or "noop" in trial_ids:
         raise ValueError("GradeGen trial ids must be unique")
     if not context.spec:
@@ -563,7 +562,9 @@ def validate_context(context: "GradeGenContext") -> None:
 
     if not any(trial.get("provenance") == "alternative" and trial["judge_decision"] for trial in context.trials):
         raise ValueError("Contrast qualification requires an alternative case with decision=True.")
-    for index, trial in enumerate(context.trials):
+    for index, trial in enumerate(admitted_trials):
         if trial.get("provenance") not in CONTRAST_PROVENANCE:
             raise ValueError(f"Invalid contrast provenance for {trial_key(trial, index)}.")
         validate_contrast_labels(trial, check_ids)
+    for index, trial in enumerate(context.audit_trials):
+        validate_contrast_unique(trial, [*context.trials, *context.audit_trials[:index]])
