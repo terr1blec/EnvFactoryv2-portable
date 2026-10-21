@@ -10,6 +10,7 @@ from agents.models.openai_responses import OpenAIResponsesModel
 from scripts.gen.resume_gradegen import _usage
 from src.gen import Gen, GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
+from src.gen.grade_gen.grade import GradeSpec
 from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardResponsesModel
 from src.utils.pricing import estimate_cost
@@ -113,7 +114,7 @@ async def test_new_implementation_audit_drops_stale_session_and_retry_contract(m
     # Isolate session lifetime from grader compilation; use the real Audit/stage/retry path.
     monkeypatch.setattr('src.gen.grade_gen.validate_context', lambda *_args: None)
     monkeypatch.setattr('src.gen.grade_gen.grade_spec_from_contract',
-                        lambda *_args: SimpleNamespace(constraints=[], subgoals=[]))
+                            lambda *_args: GradeSpec())
     monkeypatch.setattr('src.gen.grade_gen.compile_grade_fcn', lambda *_args, **_kwargs: object())
     monkeypatch.setattr('src.gen.grade_gen.validate_grade_implementation', lambda *_args: None)
     rounds = iter([[], [{'kind': 'check_mismatch', 'trial_id': 'audit_1', 'check_id': 'done',
@@ -181,7 +182,7 @@ async def test_repair_that_leaves_the_same_findings_stops_early(monkeypatch):
         context.validation_findings = [dict(finding)]
 
     monkeypatch.setattr('src.gen.grade_gen.validate_context', lambda *_args: None)
-    monkeypatch.setattr('src.gen.grade_gen.grade_spec_from_contract', lambda *_args: SimpleNamespace(constraints=[], subgoals=[]))
+    monkeypatch.setattr('src.gen.grade_gen.grade_spec_from_contract', lambda *_args: GradeSpec())
     monkeypatch.setattr('src.gen.grade_gen.compile_grade_fcn', lambda *_args, **_kwargs: object())
     monkeypatch.setattr('src.gen.grade_gen.evaluate_trials', evaluate)
     monkeypatch.setattr('src.gen.grade_gen.implementation_feedback', lambda findings: {'feedback': findings})

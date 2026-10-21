@@ -71,6 +71,17 @@ def _proposal():
     }
 
 
+def _bound_proposal():
+    result = _proposal()
+    result["evidence"]["finish"]["binding"] = {
+        "assertions": [{"id": "done", "op": "rows_equal", "scope": "Alice's record in Env",
+                        "fields": ["name", "done"], "expected": [{"name": "Alice", "done": True}],
+                        "sources": [{"kind": "request", "quote": "Mark Alice done"}]}],
+        "allowed_variation": "Any supported route; generated record ids may vary.",
+    }
+    return result
+
+
 def test_design_requires_known_distinct_levers_and_a_mistake_per_check():
     raw = asdict(_design())
     assert raw["checks"][0]["mistake"] and len(raw["levers"]) == 2
@@ -214,7 +225,7 @@ def test_propose_keeps_the_packet_forced_by_the_futility_fuse(monkeypatch, reaso
     context.start_turn()
     trajectory = [
         {"role": "assistant", "content": "", "tools": [{"name": "Env_mark"}]},
-        {"role": "assistant", "content": f"<proposal>{json.dumps(_proposal())}</proposal>"},
+        {"role": "assistant", "content": f"<proposal>{json.dumps(_bound_proposal())}</proposal>"},
     ]
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, reason, {})))
     gen = SimpleNamespace(
@@ -250,7 +261,7 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
     context.start_turn()
     explored = [{"role": "assistant", "content": "", "tools": [{"name": "Env_mark"}]},
                 {"role": "assistant", "content": "<proposal>{}</proposal>"}]
-    corrected = [{"role": "assistant", "content": f"<proposal>{json.dumps(_proposal())}</proposal>"}]
+    corrected = [{"role": "assistant", "content": f"<proposal>{json.dumps(_bound_proposal())}</proposal>"}]
     runs = iter([explored, corrected])
 
     async def loop(gen, context, agent, prompt, *, sub_id, **_kwargs):
@@ -407,7 +418,7 @@ def test_review_leaks_and_asks_need_exact_request_quotes():
 def test_review_instructions_accept_agent_sdk_context_keyword():
     context = SimpleNamespace(
         query="Mark Alice done.", history="", tools="tools", spec=_design(),
-        evidence=_proposal()["evidence"], executed_calls=[],
+        evidence=_proposal()["evidence"], executed_calls=[], source_facts={},
     )
     instructions = review_stage.get_review_agent_instructions(
         context=SimpleNamespace(context=context), agent=None,
@@ -2034,7 +2045,7 @@ def test_propose_records_the_distinct_exploration_calls(monkeypatch):
     context.start_turn()
     call = {"name": "Env_mark", "arguments": {"name": "Alice"}}
     trace = [{"role": "assistant", "content": "", "tools": [call]}, {"role": "assistant", "content": "", "tools": [call]},
-             {"role": "assistant", "content": f"<proposal>{json.dumps(_proposal())}</proposal>"}]
+             {"role": "assistant", "content": f"<proposal>{json.dumps(_bound_proposal())}</proposal>"}]
 
     async def loop(gen, context, agent, prompt, *, sub_id, **_kwargs):
         gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)

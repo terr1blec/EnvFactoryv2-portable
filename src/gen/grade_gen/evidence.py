@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
-from src.gen.grade_gen.state import TRUSTED_POLICY_VERSIONS, select_evidence_envs
+from src.gen.grade_gen.state import BOUND_POLICY_VERSION, TRUSTED_POLICY_VERSIONS, select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.hashing import sha256_json, sha256_text
@@ -65,6 +65,26 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
     policy_version = qualification.get("policy_version")
     if type(policy_version) is not int or policy_version not in TRUSTED_POLICY_VERSIONS:
         return "policy_mismatch"
+    if policy_version == BOUND_POLICY_VERSION:
+        from src.gen.grade_gen.bindings import bound_evidence, validate_binding
+        from src.gen.grade_gen.grade import GradeSpec, CheckSpec, bind_grade_spec
+        entries = construction.get("evidence") or {}
+        if not bound_evidence(entries):
+            return "binding_missing"
+        try:
+            for entry in entries.values():
+                validate_binding(entry["binding"], value.get("query", ""))
+            saved_spec = value.get("grade_spec") or {}
+            bound_spec = GradeSpec(**{
+                key: [CheckSpec(**check) for check in saved_spec.get(key, [])]
+                for key in ("constraints", "subgoals")
+            })
+            if {check.id: check.binding for check in bound_spec.constraints + bound_spec.subgoals} != {
+                key: entry["binding"] for key, entry in entries.items()
+            } or bind_grade_spec(bound_spec, value.get("grade_fcn", "")) != value.get("grade_fcn"):
+                return "binding_mismatch"
+        except (ValueError, TypeError, KeyError, SyntaxError):
+            return "binding_mismatch"
     if not identity or identity != stored or qualification.get("input_sha256") != identity.get("digest"):
         # Name the drifted components, e.g. tools when an env changed after qualification
         current, saved = (identity or {}).get("component_hashes") or {}, stored.get("component_hashes") or {}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import List
 
@@ -16,6 +17,7 @@ from src.rewards.grade_runtime import (
 class CheckSpec:
     id: str
     description: str
+    binding: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -29,7 +31,8 @@ def grade_spec_from_contract(contract: TaskSpec, evidence: dict) -> GradeSpec:
     constraints = []
     subgoals = []
     for check in contract.checks:
-        spec = CheckSpec(id=check.id, description=check_phrase(evidence[check.id]))
+        spec = CheckSpec(id=check.id, description=check_phrase(evidence[check.id]),
+                         binding=deepcopy(evidence[check.id].get("binding", {})))
         (constraints if check.kind == "constraint" else subgoals).append(spec)
     result = GradeSpec(constraints=constraints, subgoals=subgoals)
     validate_grade_spec(result)
@@ -90,6 +93,9 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
     """Prepend the host helpers and canonical frozen-spec definitions to the model's module."""
     validate_grade_spec(spec)
     tree = parse_module(implementation_source(code))
+    bindings = {check.id: check.binding for check in spec.constraints + spec.subgoals if check.binding}
+    if bindings and len(bindings) != len(spec.constraints + spec.subgoals):
+        raise ValueError("Every check needs a binding in a bound grader")
     replaced = {"CONSTRAINTS", "SUBGOALS"}
     imported = {
         alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
@@ -112,10 +118,31 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
 
     redefined = sorted(
         name for name in {name for node in tree.body for name in defined_names(node)}
-        if name in HELPER_NAMES or name.startswith("_gg_")
+        if name in HELPER_NAMES or name.startswith(("_gg_", "_GG"))
+        or bindings and name == "evaluate"
     )
     if redefined:
         raise ValueError(f"{', '.join(redefined)} is provided by the host; use it instead of defining it")
+    if bindings:
+        # This is a producer contract, not a hostile-code sandbox. Reject ordinary rebinding
+        # anywhere, including aliases/imports and global assignments inside a helper.
+        protected = {*HELPER_NAMES, "CONSTRAINTS", "SUBGOALS", "evaluate"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id.startswith(("_gg_", "_GG")):
+                raise ValueError(f"{node.id} is private host code; observe actual facts instead")
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and any(
+                (alias.asname or alias.name).startswith(("_gg_", "_GG")) for alias in node.names
+            ):
+                raise ValueError("Private host import aliases are forbidden")
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                if node.id in protected or node.id.startswith(("_gg_", "_GG")):
+                    raise ValueError(f"{node.id} is frozen by the host")
+        observer = next((node for node in tree.body if isinstance(node, ast.FunctionDef)
+                         and node.name == "observe"), None)
+        if observer is None or observer.decorator_list or len(observer.args.args) != 5 or (
+            observer.args.vararg or observer.args.kwarg or observer.args.kwonlyargs
+        ):
+            raise ValueError("Define observe(check_id, assertion_id, trajectory, initial_state, final_state)")
     tree.body = [node for node in tree.body if not defined_names(node) & replaced]
     future = [
         node for node in tree.body
@@ -129,6 +156,10 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
         inspect.getsource(helpers),
         f"CONSTRAINTS = {constraints!r}",
         f"SUBGOALS = {subgoals!r}",
+        *([f"_gg_bindings = {bindings!r}",
+           "def evaluate(trajectory, initial_state, final_state):\n"
+           "    return _gg_evaluate(_gg_bindings, observe, trajectory, initial_state, final_state)"]
+          if bindings else []),
         _HOST_END,
     ])
     module = ast.unparse(ast.fix_missing_locations(tree)).strip()

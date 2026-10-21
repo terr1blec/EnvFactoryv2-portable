@@ -52,7 +52,8 @@ from . import design, evolve, execute, propose
 from .complexity import DIFFICULTY_LEVELS
 from .execute import replay_public_calls
 from src.gen.grade_gen.evidence import qualification_evidence_digest
-from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION
+from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION, BOUND_POLICY_VERSION
+from src.gen.grade_gen.bindings import bound_evidence
 from src.utils.hashing import sha256_json, sha256_text
 
 
@@ -578,7 +579,8 @@ class QueryGen(Gen):
                 task.grade_status = "successful"
                 task.construction["qualification"] = {
                     "status": "qualified",
-                    "policy_version": QUALIFICATION_POLICY_VERSION,
+                    "policy_version": (BOUND_POLICY_VERSION if bound_evidence(
+                        task.construction.get("evidence", {})) else QUALIFICATION_POLICY_VERSION),
                     "input_sha256": task.construction["input_identity"]["digest"],
                     "contract_sha256": sha256_json(asdict(task.spec)),
                     "evidence_sha256": qualification_evidence_digest(task),

@@ -85,9 +85,18 @@ def json_payload(value):
     if not isinstance(value, str):
         return value
     try:
-        return json.loads(value)
+        return json.loads(value, object_pairs_hook=unique_json_keys)
     except json.JSONDecodeError as exc:
         raise ModelOutputValidationError(f"Expected valid JSON: {exc.msg}.") from exc
+
+
+def unique_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ModelOutputValidationError(f"Duplicate JSON key {key!r}; provide each field once.")
+        result[key] = value
+    return result
 
 
 def _container_hint(value) -> str:
@@ -306,7 +315,8 @@ def quotes_request(quote: str, request: str) -> bool:
     return bool(segments)
 
 
-def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = True) -> dict:
+def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = True,
+                      require_bindings: bool = False, tools: set[str] | None = None) -> dict:
     """Ground every Design check in a request quote, a public basis, or both."""
     check_ids = {check.id for check in spec.checks}
     if not isinstance(value, dict) or set(value) != check_ids:
@@ -320,7 +330,8 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
         if not authoring and isinstance(item, dict):
             # Stored packets carry tool_calls_proof from before it was dropped
             item = {key: item[key] for key in item if key != "tool_calls_proof"}
-        if not isinstance(item, dict) or not item or set(item) - {"task_description", "basis"}:
+        if (not isinstance(item, dict) or not {"task_description", "basis"} & set(item)
+                or set(item) - {"task_description", "basis", "binding"}):
             raise ModelOutputValidationError(
                 f"evidence.{check.id} needs task_description, basis, or both."
             )
@@ -332,6 +343,11 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
             entry["task_description"] = quote
         if "basis" in item:
             entry["basis"] = _text(item["basis"], f"evidence.{check.id}.basis")
+        if require_bindings and "binding" not in item:
+            raise ModelOutputValidationError(f"evidence.{check.id} needs a reviewed binding.")
+        if "binding" in item:
+            from src.gen.grade_gen.bindings import validate_binding
+            entry["binding"] = validate_binding(item["binding"], request, tools=tools)
         result[check.id] = entry
     if unquoted:
         # Every offender at once: a single retry must be able to fix them all
@@ -350,7 +366,8 @@ def check_phrase(item: dict) -> str:
     return f"(implied, not stated in the request) {item['basis']}"
 
 
-def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: int) -> dict:
+def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: int,
+                   require_bindings: bool = False) -> dict:
     """Validate Propose's task/calls/evidence packet or explicit rejection."""
     raw = json_payload(value)
     if not isinstance(raw, dict):
@@ -394,7 +411,8 @@ def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: 
     request = _text(task["request"], "task.request")
     reply = _text(task["reference_reply"], "task.reference_reply")
     calls = parse_tool_calls(raw["tool_calls"], tool_names=tool_names, max_steps=max_steps)
-    evidence = validate_evidence(raw["evidence"], design, request)
+    evidence = validate_evidence(raw["evidence"], design, request,
+                                 require_bindings=require_bindings, tools=tool_names)
     return {
         "task": {"request": request, "reference_reply": reply},
         "tool_calls": calls, "evidence": evidence,

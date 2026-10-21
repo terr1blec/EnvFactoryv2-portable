@@ -5,7 +5,7 @@ import json
 import re
 from typing import TYPE_CHECKING
 
-from src.gen.task_contract import parse_proposal, render_design_brief
+from src.gen.task_contract import parse_proposal, render_design_brief, unique_json_keys
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import json_error_context, loads_lenient, parse_structured_output
 from src.gen.query_gen.query import Task, render_ladder, render_turns
@@ -84,6 +84,7 @@ async def propose(
         design=task.spec,
         tool_names=tool_names,
         max_steps=gen.config.max_plan_calls,
+        require_bindings=True,
     )
     if "rejection" not in proposal and not tool_names.intersection(exploration["tools"]):
         raise ModelOutputValidationError(
@@ -97,7 +98,7 @@ _FENCED_JSON = re.compile(r"```(?:json)?[^\S\n]*\n(.*?)\n?```", re.DOTALL)
 
 def _proposal_payload(final_text: str) -> dict:
     """The <proposal> packet; a tag quoted in prose or a fenced block after prose still yields the last object."""
-    tagged = parse_structured_output(final_text).get("proposal")
+    tagged = parse_structured_output(final_text, object_pairs_hook=unique_json_keys).get("proposal")
     candidates = tagged if isinstance(tagged, list) else [tagged] if tagged is not None else []
     candidates += _FENCED_JSON.findall(final_text) if not candidates else []
     if not candidates and final_text.lstrip().startswith("{"):
@@ -105,7 +106,7 @@ def _proposal_payload(final_text: str) -> dict:
     failure = ""
     for item in reversed(candidates):
         try:
-            value = loads_lenient(item) if isinstance(item, str) else item
+            value = loads_lenient(item, object_pairs_hook=unique_json_keys) if isinstance(item, str) else item
         except json.JSONDecodeError as exc:
             failure = failure or (
                 f"<proposal> must contain one valid JSON object: {exc.msg} at {json_error_context(item, exc)}. "
@@ -124,7 +125,8 @@ def _proposal_payload(final_text: str) -> dict:
 def start_plan(parent: Task) -> str:
     """A judged parent's request and calls, which an evolved child's Propose extends."""
     return PROPOSE_START_PLAN.format(parent=json.dumps(
-        {"request": parent.query, "tool_calls": parent.construction.get("tool_calls", [])},
+        {"request": parent.query, "tool_calls": parent.construction.get("tool_calls", []),
+         "evidence": parent.construction.get("evidence", {})},
         ensure_ascii=False, indent=2,
     ))
 

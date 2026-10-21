@@ -23,6 +23,7 @@ class ReviewContext:
     executed_calls: list
     history: str
     tools: str
+    source_facts: dict | None = None
 
 
 def get_review_agent_instructions(context, agent) -> str:
@@ -42,6 +43,9 @@ def get_review_agent_instructions(context, agent) -> str:
 
 # Goal-to-Task Evidence
 {json.dumps(ctx.evidence, ensure_ascii=False, indent=2)}
+
+# Resolved Opening Sources (not candidate-written readback)
+{json.dumps(ctx.source_facts or {}, ensure_ascii=False, indent=2)}
 
 # Executed Reference Calls
 {json.dumps(ctx.executed_calls, ensure_ascii=False, indent=2)}
@@ -147,11 +151,15 @@ def executed_calls(task: Task, max_len: int) -> list[dict]:
 async def review(gen, context, task: Task, *, sub_id: str) -> dict:
     """Inspect the frozen task contract and route any defect to its owner."""
     active = gen._active_envs(context)
+    from src.gen.grade_gen.bindings import resolved_binding_sources
+    entries = task.construction["evidence"]
     review_context = ReviewContext(
         id=context.id,
         query=task.query,
         spec=task.spec,
-        evidence=task.construction["evidence"],
+        evidence=entries,
+        source_facts=resolved_binding_sources(entries, context.current_turn.init_state) if any(
+            "binding" in entry for entry in entries.values()) else {},
         executed_calls=executed_calls(task, gen.config.max_tool_response_len),
         history=render_turns(context.turns),
         # Outcomes, state and phase scope belong to the Backward Judge; Review owns coverage, levers and asks

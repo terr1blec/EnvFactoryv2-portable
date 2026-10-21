@@ -120,7 +120,8 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
         return CONTRAST_EDIT_USER_PROMPT.format(
             tools=render_tools(context.assistant_tools, mode="md"),
             history=render_turns(context.turns), query=task.query,
-            spec=render_checks(task.spec),
+            spec=render_checks(task.spec) + "\n# Frozen bindings\n"
+                 + json.dumps(task.construction.get("evidence", {}), ensure_ascii=False),
             plan=json.dumps(executed, ensure_ascii=False, indent=2),
             reply=task.construction["reference_reply"],
             retry=CONTRAST_EDIT_RETRY.format(failures=json.dumps(failures, ensure_ascii=False, indent=2))
@@ -168,7 +169,8 @@ async def rollout_case(gen, context, task, *, case_id, provenance, instruction,
             "# Committed Conversation\n" + render_turns(context.turns) + "\n\n"
             + CONTRAST_USER_PROMPT.format(
                 query=task.query, case_kind=provenance, instruction=instruction,
-                spec=render_checks(task.spec),
+                spec=render_checks(task.spec) + "\n# Frozen bindings\n"
+                     + json.dumps(task.construction.get("evidence", {}), ensure_ascii=False),
             )
         )
         if baseline:

@@ -27,7 +27,8 @@ BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mi
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 4 # Realized negatives, resolved vectors, and admitted final-source Audit
-TRUSTED_POLICY_VERSIONS = (2, QUALIFICATION_POLICY_VERSION) # v2 also required a final-source negative
+BOUND_POLICY_VERSION = 5 # Reviewed bindings and host comparisons, with all v4 qualification gates
+TRUSTED_POLICY_VERSIONS = (2, QUALIFICATION_POLICY_VERSION, BOUND_POLICY_VERSION)
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -534,6 +535,8 @@ def validate_context(context: "GradeGenContext") -> None:
     if any(context.noop_check_results.get(check.id) for check in context.spec.checks if check.kind == "subgoal"):
         raise ValueError("The no-op satisfies a subgoal; the task contract needs revision.")
     validate_evidence(context.evidence, context.spec, context.query, authoring=False)
+    from src.gen.grade_gen.bindings import validate_binding_paths
+    validate_binding_paths(context.evidence, context.initial_state)
     references = [
         trial for trial in context.trials if trial.get("provenance") == "reference" and trial["judge_decision"]
     ]

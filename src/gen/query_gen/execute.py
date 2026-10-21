@@ -897,8 +897,18 @@ async def judge_candidate(
     or, when no other subgoal is left, the design is routed back to Design.
     """
     from .review import review
+    from src.gen.grade_gen.bindings import validate_binding_paths
 
     assert task.reference is not None and task.spec is not None
+    try:
+        entries = task.construction.get("evidence", {})
+        if any("binding" in entry for entry in entries.values()):
+            validate_binding_paths(entries, context.current_turn.init_state)
+    except ModelOutputValidationError as exc:
+        result = {"accepted": False, "route": "propose", "reason": "defect",
+                  "feedback": [{"owner": "propose", "check_id": "binding", "evidence": str(exc)}]}
+        task.construction["review"] = result
+        return result
     prefix = f"{len(context.turns)}:{task.candidate_index}"
     review_job = review(
         gen,

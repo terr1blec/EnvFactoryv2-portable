@@ -84,6 +84,24 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
         if child is None:
             record["outcome"] = "child_failed"
             return parent
+        # Unchanged outcomes retain the same frozen facts/operators. Request quotes may be
+        # rebound by Propose, but an evolution cannot silently change the actual assertions.
+        named = set(operator["check_ids"])
+        old_entries = parent.construction.get("evidence", {})
+        new_entries = child.construction.get("evidence", {})
+        for check_id, entry in old_entries.items():
+            if check_id in named or "binding" not in entry:
+                continue
+            old_binding = entry["binding"]
+            new_binding = new_entries.get(check_id, {}).get("binding", {})
+            def semantics(binding):
+                return [
+                    {key: value for key, value in assertion.items() if key not in {"sources", "scope"}}
+                    for assertion in binding.get("assertions", [])
+                ]
+            if semantics(old_binding) != semantics(new_binding):
+                record["outcome"] = "unchanged_binding_drift"
+                return parent
         record["child"] = child.candidate_index
         child_profile = reference_profile(child.reference.trajectory)
         witness: dict = {}

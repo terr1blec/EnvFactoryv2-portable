@@ -76,7 +76,7 @@ def json_object(value):
 _JSON_TAILS = ("}", "]}", "}]}", "}}")
 
 
-def loads_lenient(text: str):
+def loads_lenient(text: str, *, object_pairs_hook=None):
     """json.loads that also accepts raw line breaks in strings, a comma lost at a line break, and lost closers.
 
     A failure raises the error of the original text, so its context quotes what the model wrote.
@@ -84,7 +84,7 @@ def loads_lenient(text: str):
     original, repaired = None, text
     for _ in range(64):
         try:
-            return json.loads(repaired, strict=False)
+            return json.loads(repaired, strict=False, object_pairs_hook=object_pairs_hook)
         except json.JSONDecodeError as exc:
             original = original or exc
             if exc.msg != "Expecting ',' delimiter":
@@ -93,7 +93,7 @@ def loads_lenient(text: str):
             if not repaired[exc.pos:].strip(): # The text ended inside an open object or list
                 for tail in _JSON_TAILS:
                     try:
-                        return json.loads(head + tail, strict=False)
+                        return json.loads(head + tail, strict=False, object_pairs_hook=object_pairs_hook)
                     except json.JSONDecodeError:
                         continue
                 break
@@ -196,7 +196,7 @@ def _close_open_blocks(text: str) -> str:
     return text
 
 
-def parse_structured_output(text: str) -> dict:
+def parse_structured_output(text: str, *, object_pairs_hook=None) -> dict:
     """Parse a string of XML-like tags."""
     result: dict = {}
     text = text.strip()
@@ -239,7 +239,7 @@ def parse_structured_output(text: str) -> dict:
         # A prose mention of the tag before the real block opens the match early
         content = strip_code_fences(content.rsplit(f"<{tag}>", 1)[-1].strip())
         try:
-            parsed_content = json.loads(content)
+            parsed_content = json.loads(content, object_pairs_hook=object_pairs_hook)
         except json.JSONDecodeError:
             parsed_content = content
 

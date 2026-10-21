@@ -7,6 +7,7 @@ Private names carry a `_gg_` prefix to avoid collisions.
 import datetime as _gg_dt
 import json as _gg_json
 import math as _gg_math
+import copy as _gg_copy
 
 
 def _gg_decode(value):
@@ -111,6 +112,107 @@ def same_records(actual, expected, fields):
             return False
         remaining.pop(match)
     return True
+
+
+def _gg_path(state, env, path):
+    value = state[env]
+    for token in path:
+        if isinstance(value, dict) and isinstance(token, str):
+            value = value[token]
+        elif isinstance(value, list) and type(token) is int and token >= 0:
+            value = value[token]
+        else:
+            raise ValueError(f"Invalid bound evidence path: {env} {path!r}")
+    return value
+
+
+def _gg_preserved(assertion, initial, final):
+    """Compare complete protected objects and membership from BOTH relationship snapshots."""
+    before = _gg_path(initial, assertion["env"], assertion["path"])
+    after = _gg_path(final, assertion["env"], assertion["path"])
+    where, ignored = assertion["where"], set(assertion["ignore_fields"])
+    if ignored & set(where):
+        raise ValueError("Cannot ignore protected relationship fields")
+
+    def rows(value):
+        if isinstance(value, list):
+            if not all(isinstance(row, dict) and "id" in row for row in value):
+                raise ValueError("Filtered preservation lists need stable row ids")
+            keys = [_gg_json.dumps(row["id"], sort_keys=True) for row in value]
+            if len(keys) != len(set(keys)):
+                raise ValueError("Filtered preservation row ids must be unique")
+            return dict(zip(keys, value))
+        if isinstance(value, dict) and all(isinstance(row, dict) for row in value.values()):
+            return value
+        raise ValueError("Filtered preservation needs a record collection")
+
+    def clean(row):
+        if not isinstance(row, dict):
+            raise ValueError("Preservation expects structured objects")
+        return {key: value for key, value in row.items() if key not in ignored}
+
+    if assertion["shape"] == "object":
+        before, after = clean(before), clean(after)
+    elif where:
+        old, new = rows(before), rows(after)
+        selected = {
+            key for snapshot in (old, new) for key, row in snapshot.items()
+            if all(field in row and _gg_same(row[field], value) for field, value in where.items())
+        }
+        before = {key: clean(old[key]) for key in selected if key in old}
+        after = {key: clean(new[key]) for key in selected if key in new}
+    elif ignored:
+        def strip(value):
+            if isinstance(value, list):
+                return [clean(row) for row in value]
+            if isinstance(value, dict):
+                return {key: clean(row) for key, row in value.items()}
+            raise ValueError("Preservation needs objects or collections")
+        before, after = strip(before), strip(after)
+    return _gg_same(before, after), {"expected": before, "observed": after}
+
+
+def _gg_compare_rows(assertion, actual):
+    fields, expected = assertion["fields"], assertion["expected"]
+    if not isinstance(actual, list) or any(not isinstance(row, dict) for row in actual):
+        raise ValueError("observe must return a list of fact dictionaries")
+    # Missing business fields fail the assertion; malformed producer containers are errors.
+    if assertion["op"] == "rows_equal":
+        passed = same_records(actual, expected, fields)
+    elif any(any(field not in row for field in fields) for row in actual):
+        passed = False
+    else:
+        remaining = list(actual)
+        passed = True
+        for row in expected:
+            match = next((index for index, candidate in enumerate(remaining)
+                          if same_records([candidate], [row], fields)), None)
+            if match is None:
+                passed = False
+                break
+            remaining.pop(match)
+    return passed, {
+        "expected": expected,
+        "observed": [{field: row[field] for field in fields if field in row} for row in actual],
+    }
+
+
+def _gg_evaluate(bindings, observer, trajectory, initial, final):
+    results = {}
+    for check_id, binding in bindings.items():
+        facts, passed = {}, True
+        for assertion in binding["assertions"]:
+            if assertion["op"] == "unchanged":
+                good, evidence = _gg_preserved(assertion, initial, final)
+            else:
+                # An observation cannot mutate another assertion's inputs or expected facts.
+                actual = observer(check_id, assertion["id"], _gg_copy.deepcopy(trajectory),
+                                  _gg_copy.deepcopy(initial), _gg_copy.deepcopy(final))
+                good, evidence = _gg_compare_rows(assertion, actual)
+            facts[assertion["id"]] = {"passed": good, **evidence}
+            passed = passed and good
+        results[check_id] = (passed, facts)
+    return verdict(results)
 
 
 def delta(initial, final, name, env=None):

@@ -117,6 +117,12 @@ unresolved non-target label disputes return to QueryGen. Qualification requires 
 agreement and an admitted Audit case against the final implementation.
 
 # Choosing cases
+- Use the frozen binding to pick an untested semantic dimension: complete identity (including
+  country), currency/unit, date/chronology, extra member, protected child/reparenting, or supported
+  recovery route. One negative per check is not complete dimension coverage. Prefer the simplest
+  reachable substitution the observer may omit or normalize away; preserve other obligations.
+  After a shared selector/normalizer repair, prioritize an untargeted dimension of an affected
+  check. Stay within the existing case allowance; no exhaustive product of variants is needed.
 - Look for the most likely realistic error of this code in this fixed query and opening, and name
   the code construct each case targets:
   - expect "fail": a wrong solution the code would pass, such as a wrong object, value, scope or
@@ -196,6 +202,8 @@ Return a complete revised Python module in <grade>. Change only what the feedbac
 requires, preserve every other check's task semantics, and do not change the
 outcome contract. Define evaluate and your own helpers only; the host injects CONSTRAINTS,
 SUBGOALS and the host helpers.
+For bound tasks the producer interface in your instructions takes precedence: define observe,
+never evaluate, and preserve every frozen binding. Do not return expected rows as observations.
 If the frozen obligation requires unavailable structured evidence, use the unsupported_contract
 exit instead of inventing a text predicate or weakening that obligation.
 """
@@ -248,6 +256,9 @@ independent Judge labels every check of the result.
 # Near-misses
 For each check, make the smallest edit of the reference plan that realizes that check's assigned
 mistake while every other check stays satisfied, apart from outcomes that unavoidably follow from it.
+- Use its frozen binding to choose a material component (identity, currency/unit, date, member,
+  related effect). The nominated mistake is an example, not the entire obligation; a successful
+  wrong-component substitution is more informative than dropping all work.
 - Keep a reference call by writing its id. Drop a call by omitting it. Write a changed or new call
   in full as {"id", "tool", "arguments"} with a new id. An argument may take an earlier call's
   result with {"$from": {"call": "call_id", "path": ["key"]}}; ids the tools generate exist only

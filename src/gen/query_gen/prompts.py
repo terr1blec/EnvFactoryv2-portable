@@ -21,9 +21,22 @@ You own three questions no other stage asks:
 3. Unchecked asks: does every requested outcome or explicit prohibition map to a check?
 Others own the rest: the Backward Judge decides whether the reference reached each outcome, the
 Forward Judge whether each call and argument is derivable, and the host validates ids and quotes.
-Do not reject for outcomes, ordering, phase scope, call feasibility, difficulty, style or redundancy.
+Do not judge reference completion or call feasibility; review whether the binding describes
+the authorized outcome, including its timing and protected scope.
 
 # Coverage (one entry per check)
+- Review the binding, not just the quote. Every material identity, amount/currency, quantity/unit,
+  date/window, and related-record boundary must be present in the frozen fields/expected facts.
+  Initial sources must be discoverable through the named public tool; tool documentation must
+  actually settle the asserted rule. Expected rows cannot come from solver-written readback.
+  Require subject and values on the SAME artifact. A scalar total does not prove its attribution.
+- Exactness must follow the request: rows_include allows extras, rows_equal forbids extras in
+  the selected scope. A universal prohibition cannot be a blacklist of one nominated mistake.
+  unchanged protects complete objects/related rows, with narrowly justified ignore_fields.
+  If an irreversible effect or timing condition needs events, a final-state unchanged assertion
+  alone is insufficient; require an observed event fact as well.
+- allowed_variation must preserve every supported route. Reject an unrequested original-record
+  or reference-workflow pin, and ambiguous expected facts rather than choosing a convenient one.
 - ok: the evidence's task_description expresses the check's intent, or its basis cites a public
   source that settles it (a policy, tool documentation, or a record the executed calls read) with
   one reasonable reading. An umbrella phrase ("handle it") does not request each field a check grades.
@@ -113,7 +126,45 @@ leaves it implied: name the policy, tool documentation or discoverable record an
 states. Use basis for what a solver must work out; never move it into the request. A basis cites
 the source that settles the obligation, never a conclusion. When the request names only the broad
 goal and the basis settles the specific outcome, quote that broad phrase; never add wording to the
-request just to have a quote. Do not invent private database paths or reproduce environment JSON.
+request just to have a quote. Binding paths identify publicly discovered facts; never invent paths.
+"""
+
+BINDING_RULES = """# Reviewed assertion bindings
+Every evidence entry also needs binding = {"assertions": [...], "allowed_variation": "supported routes,
+generated IDs, bookkeeping/normalization permitted by the outcome"}.
+Use 1-4 assertions per check. Several assertions conjoin within the same reward check.
+Use only these exact shapes; no other keys or executable predicates:
+- {"id": "facts", "op": "rows_equal" or "rows_include",
+   "scope": "complete subject set, environment/collection and joins to select",
+   "fields": ["subject", "amount", "currency"],
+   "expected": [{"subject": "publicly established identity", "amount": 1500, "currency": "USD"}],
+   "sources": [...]}
+- {"id": "protected", "op": "unchanged", "scope": "protected object or related collection",
+   "env": "exact environment", "path": ["collection", "record_id"], "shape": "object", "where": {},
+   "ignore_fields": [], "sources": [...]}
+For unchanged related records, use shape "collection", path ["child_collection"],
+where {"parent_id": "protected_id"}. Never ignore these relationship fields.
+Membership is selected from BOTH opening and final states. For whole collections use where {}.
+ignore_fields excludes immediate object/row fields only; never ignore business values globally.
+Source shapes:
+  {"kind": "request", "quote": "exact request span"},
+  {"kind": "initial", "env": "exact environment", "path": ["collection", "record_id", "field"],
+   "tool": "public read tool exposing this fact"},
+  {"kind": "tool", "tool": "public tool whose documentation settles the rule"}.
+Use initial sources for discovered identities/values; a private snapshot alone is not authority.
+Use public tool documentation for structured enums and documented rules. Bind derived expected
+rows after discovery: cite inputs and explain units, rounding and calculation in basis.
+Freeze the whole fact: full phone identity, money AND currency, quantity AND unit, all required
+dates and subject/parent links. GradeAgent cannot change frozen fields/comparison/expected rows.
+rows_equal compares an exact unordered multiset; rows_include requires declared rows but permits
+extras. Empty expected is allowed only for exact absence. Do not require reference-generated IDs.
+Expected facts are the requested outcome, never the reference workflow. In allowed_variation
+state supported recovery routes and equivalent representations. An evolved check that is unchanged
+keeps its parent's binding semantics; changed/new checks are rebound from public discovery.
+For variable timing/ranges or event prohibitions, select a structured decision fact (e.g. within
+the authorized window) with declared input fields and exact policy in scope/basis. That selection
+remains generated code and needs semantic challenges; do not replace missing evidence with a proxy.
+If no structured evidence decides a full obligation, reject the design as inaccessible_evidence.
 """
 
 def _render_levers() -> str:
@@ -387,7 +438,7 @@ transition or evidence you verified works in this world, or "none found".
 
 Enclose the object in <proposal>...</proposal> or return it directly.
 
-""" + REQUEST_RULES + GOAL_MAPPING_RULES
+""" + REQUEST_RULES + GOAL_MAPPING_RULES + BINDING_RULES
 
 PROPOSE_CONTEXT_USER_PROMPT = """# Scenario
 {scenario}

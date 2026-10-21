@@ -158,5 +158,6 @@ def test_saved_qualification_requires_a_trusted_integer_policy_even_when_hashes_
     task["construction"]["qualification"] = qualification
 
     assert qualification_problem(task, identity) == (
-        "" if type(version) is int and version in (2, 4) else "policy_mismatch"
+        "" if type(version) is int and version in (2, 4)
+        else "binding_missing" if type(version) is int and version == 5 else "policy_mismatch"
     )

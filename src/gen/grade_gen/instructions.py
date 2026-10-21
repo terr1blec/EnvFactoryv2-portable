@@ -59,11 +59,32 @@ def get_grade_agent_instructions(
     """Build contract-scoped instructions for GradeAgent."""
     del agent
     ctx = context.context
+    from src.gen.grade_gen.bindings import bound_evidence
+    interface = """# Interface
+Define observe(check_id, assertion_id, trajectory, initial_state, final_state).
+Return a LIST of dictionaries containing the frozen fields for that assertion.
+The host owns evaluate, comparison operators, expected rows and per-check aggregation.
+Do NOT define evaluate, verdict replacements, CONSTRAINTS or SUBGOALS.
+unchanged assertions execute entirely in the host; observe is never called for them.
+For other assertions select the COMPLETE observed scope from authentic state/events, using the
+declared subject/joins. Return actual stored values, never expected literals masquerading as
+observations. Missing business fields fail; malformed output is a verifier error.
+Only normalize representations when allowed_variation and the public basis justify it.
+Do not truncate phone identity, discard currency/units, omit extras, or hide bad values.
+For derived decisions use the frozen scope/basis and opening input facts. Such selection and
+derivation remain your responsibility: the fixed comparison cannot correct a wrong selector.
+Return the complete module inside <grade>; this interface also applies to every repair.
+"""
+    prompt = GRADE_AGENT_PROMPT
+    if bound_evidence(ctx.evidence):
+        head, _, rest = prompt.partition("# Interface")
+        _, _, rules = rest.partition("# Implement each check")
+        prompt = head + interface + "\n# Implement each check" + rules
     return f"""{shared_task_context(ctx)}
 
 {query_block(ctx)}
 
-{GRADE_AGENT_PROMPT}"""
+{prompt}"""
 
 
 def get_audit_agent_instructions(

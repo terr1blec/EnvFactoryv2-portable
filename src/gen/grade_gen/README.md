@@ -7,6 +7,22 @@ public execution and Backward Judge path from QueryGen.
 
 ## Agents and qualification
 
+New QueryGen proposals bind every check in `construction.evidence[check_id].binding` before
+Review. The small strict contract has three operations: `rows_equal` (exact unordered typed
+multiset), `rows_include` (required rows, extras allowed), and `unchanged` (complete protected
+object/collection, optionally selected by relationship equality). Expected rows include complete
+identity/value components and cite request spans, publicly exposed opening facts, or tool rules.
+Review owns source authority, full clause coverage, exactness and supported alternatives.
+
+For bound tasks GradeAgent defines
+`observe(check_id, assertion_id, trajectory, initial_state, final_state) -> list[dict]`.
+The host injects `evaluate`, the frozen comparisons and per-check conjunction. Generated
+observations cannot change expected rows or omit a declared field from comparison. Scoped
+preservation runs in host code, using both snapshots to retain reparented members. Missing
+captures and malformed producer containers are evaluator errors; missing business fields fail.
+No derivation interface, rule language, extra agent or additional case allowance is introduced.
+Selectors and derived decision facts remain generated Python and require semantic challenges.
+
 1. **ContrastAgent** writes one development near-miss per check as an edit of the reference's
    call plan (keep, drop, change or add calls, plus the reply that follows), all in one response,
    executed by the host's plan executor (`execute_calls`). An edit that fails to execute, misses
@@ -86,7 +102,9 @@ Error-returning calls retain their environment state in the fixed evidence scope
 must be complete; changed state outside that scope is rejected rather than silently removed.
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
-Qualification records carry `policy_version` (currently 4). Version 2 also required resolved
+Bound qualifications use `policy_version: 5`; legacy unbound regeneration uses version 4.
+Trusted versions are explicitly 2, 4 and 5. Version 5 also requires canonical host-bound source
+and matching reviewed bindings/GradeSpec at export. Version 2 also required resolved
 vectors and a final-source negative, so it stays trusted. Version 3's weaker qualifications,
 missing versions, and pre-v2 versions require requalification for trusted export.
 Saved packets remain readable and are not automatically rewritten.
@@ -115,6 +133,7 @@ demonstrated reward fidelity separate when reporting results.
 | [contrast.py](contrast.py) | Near-miss plan edits with one redo, the alternative rollout, admission, and case repair |
 | [evidence.py](evidence.py) | QueryGen adapter, executable Audit callback, persistence, and identities |
 | [grade.py](grade.py) | Grader specification, helper injection, compilation, and evaluation |
+| [bindings.py](bindings.py) | Strict compact assertion parameters and opening-path validation |
 | [helpers.py](helpers.py) | Standard-library helpers injected verbatim into every grade module |
 | [state.py](state.py) | Parsing, coverage, evaluation, and case admission |
 | [prompts.py](prompts.py) | Agent contracts and refinement instructions |

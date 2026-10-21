@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Awaitable, Callable, Dict, List, Optional
 
 from agents import Agent
@@ -278,6 +278,9 @@ class GradeGen(Gen):
         context.audit_budget = initial_budget = MAX_AUDIT_CASES + len(uncovered_checks(context))
 
         context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+        from src.utils.hashing import sha256_json
+        frozen_spec = sha256_json(asdict(context.grade_spec))
+        frozen_evidence = sha256_json(context.evidence)
         self.logger.logger.info(
             "✅ Outcome contract accepted | %d constraints | %d subgoals",
             len(context.grade_spec.constraints), len(context.grade_spec.subgoals),
@@ -297,6 +300,9 @@ class GradeGen(Gen):
         previous_results: dict = {}
         previous_errors: dict = {}
         while True:
+            if (sha256_json(asdict(context.grade_spec)) != frozen_spec
+                    or sha256_json(context.evidence) != frozen_evidence):
+                raise ValueError("Reviewed bindings changed during implementation; rebind in QueryGen")
             # _implement_grade already proved the module compiles and runs on visible evidence
             grade_fcn = compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
             try:
