@@ -41,29 +41,32 @@ public execution and Backward Judge path from QueryGen.
    as an output-contract retry in the same session; it spends no repair. Check and no-op
    disagreements with the accepted labels go to bounded repair. Every check is compared on every
    case, since every subgoal contributes to reward. A negative case's non-target subgoal disagreement
-   stops qualification with QueryGen-owned `label_dispute` feedback; it is not blindly repaired
-   toward an uncertain label. Automatic adjudication is not added. A repair that breaks a previously
+   (`label_dispute`) is put to GradeAgent once, after definite defects are repaired, as an
+   independence question: fix a coupled predicate or keep a value the request supports.
+   A persisting dispute, or one without a remaining repair, stops qualification with
+   QueryGen-owned feedback; automatic adjudication is not added. A repair that breaks a previously
    matching result on the same case is marked as a regression.
 4. **AuditAgent** is an adversarial tester, not a reviewer with a veto. Once the code agrees
    with all visible evidence, it reads the implementation (without the injected helpers) and
    proposes executable challenges, each with `expect: fail` (a realistic wrong solution the code
    may pass) or `expect: pass` (a correct alternative it may fail), kept on the case as
-   `audit_expect`. The budget is three cases per task across all repairs, plus one for each check
-   Contrast left without a near-miss (replacing the old rollout fallback). Audit is told which
-   checks still lack an executed negative and covers those first; it is asked again until a case
-   realizes a negative against the current implementation and every check is covered, or the budget
-   is spent. Empty answers without this evidence are output-contract retries. Contrast executes the cases,
+   `audit_expect`. The budget is three cases per task, plus one for each check Contrast left
+   without a near-miss (replacing the old rollout fallback). Audit is told which checks still lack
+   an executed negative and covers those first; it is asked again until an admitted case has tested
+   the current implementation and every check has an executed negative, or the budget is spent. Empty answers
+   without this evidence are output-contract retries. Contrast executes the cases,
    and replay and the Judge label them; the Judge labels decide each case's role. A case without
    complete labels, or one duplicating a development case, is recorded in `audit_rejections` and
    spends budget. The host records the bound grader hash in each Audit case. Old cases remain
-   regression evidence after repair; a changed grader needs a fresh negative within the same total
-   budget. Evidence for an identical bound source can be reused without another Audit call.
-5. **Final qualification** requires every check to have an executed, Judge-labeled negative
-   aimed at it (a near-miss or an Audit case), full per-check agreement, and an admitted negative
-   against the final bound grader hash. Refused or unrealized attacks never waive coverage. Budget
-   exhaustion without sufficient evidence leaves the task unqualified. The supported alternative
-   is visible from the first implementation; a post-repair Audit is fresh to that version, not an
-   independent held-out benchmark or proof of semantic correctness.
+   regression evidence after repair. Repairs may grant one fresh Audit attempt, including the
+   final allowed repair, capped at one case beyond the initial budget for the task.
+   Evidence for an identical bound source can be reused without another Audit call.
+5. **Final qualification** requires full per-check agreement, an executed Judge-labeled negative
+   aimed at every check, and an admitted Audit case against the final bound grader hash.
+   Refused or unrealized attacks never waive negative coverage. Budget exhaustion without
+   final-source evidence leaves the task unqualified. The supported
+   alternative is visible from the first implementation; a post-repair Audit is fresh to that
+   version, not an independent held-out benchmark or proof of semantic correctness.
 
 The configured implementation repair budget is three. Output-contract retries
 are a separate mechanism: producers keep their session, while auditors and judges
@@ -83,8 +86,10 @@ Error-returning calls retain their environment state in the fixed evidence scope
 must be complete; changed state outside that scope is rejected rather than silently removed.
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
-Qualification records carry `policy_version`. Missing or older versions are excluded from trusted
-export until requalification; saved packets remain readable and are not automatically rewritten.
+Qualification records carry `policy_version` (currently 4). Version 2 also required resolved
+vectors and a final-source negative, so it stays trusted. Version 3's weaker qualifications,
+missing versions, and pre-v2 versions require requalification for trusted export.
+Saved packets remain readable and are not automatically rewritten.
 
 Standalone callers must provide `GradeGenContext.audit_case_runner` using a verified
 public execution path; [resume_gradegen.py](../../../scripts/gen/resume_gradegen.py) does so

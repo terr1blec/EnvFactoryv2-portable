@@ -9,7 +9,7 @@ import pytest
 
 from src.gen.grade_gen import contrast
 from src.gen.grade_gen.evidence import qualification_evidence_digest, qualification_problem, run_audit_case
-from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION, select_evidence_envs
+from src.gen.grade_gen.state import select_evidence_envs
 from src.utils.hashing import sha256_json, sha256_text
 
 
@@ -136,8 +136,8 @@ def test_changed_environment_already_in_fixed_scope_remains_visible(monkeypatch)
     assert "Other" in admitted["state_diff"]
 
 
-@pytest.mark.parametrize("version", [None, QUALIFICATION_POLICY_VERSION - 1, QUALIFICATION_POLICY_VERSION])
-def test_saved_qualification_requires_current_policy_even_when_artifact_hashes_match(version):
+@pytest.mark.parametrize("version", [None, 1, 2, 3, 4, 5, "4", True, False, 2.0, 4.0])
+def test_saved_qualification_requires_a_trusted_integer_policy_even_when_hashes_match(version):
     identity = {"digest": "checked-inputs"}
     task = {
         "grade_status": "successful", "grade_trustworthy": True,
@@ -158,5 +158,5 @@ def test_saved_qualification_requires_current_policy_even_when_artifact_hashes_m
     task["construction"]["qualification"] = qualification
 
     assert qualification_problem(task, identity) == (
-        "" if version == QUALIFICATION_POLICY_VERSION else "policy_mismatch"
+        "" if type(version) is int and version in (2, 4) else "policy_mismatch"
     )

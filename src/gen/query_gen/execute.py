@@ -1,6 +1,7 @@
 """Execute reference plans and run the Forward and Backward Judges."""
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import re
@@ -224,11 +225,39 @@ def replay_public_calls(
     return "" if replayed == final_state else "final state differs on replay."
 
 
+MAX_LITERAL_RESULT_CHARS = 65536 # Bound AST parsing of non-JSON list responses.
+
+
 def _decode_tool_result(result: str):
     try:
         return json.loads(result)
     except (json.JSONDecodeError, TypeError):
+        pass
+    except (ValueError, RecursionError):
         return result
+    if (not isinstance(result, str) or len(result) > MAX_LITERAL_RESULT_CHARS
+            or not result.lstrip().startswith("[")):
+        return result
+    try:
+        # Some tools return lists rendered by ToolManager with str() instead of JSON.
+        decoded = ast.literal_eval(result)
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+        return result
+
+    def json_value(value):
+        if isinstance(value, list):
+            return all(json_value(item) for item in value)
+        if isinstance(value, dict):
+            return all(isinstance(key, str) and json_value(item) for key, item in value.items())
+        return value is None or type(value) in (str, bool, int, float)
+
+    if not isinstance(decoded, list) or not json_value(decoded):
+        return result
+    try:
+        json.dumps(decoded, allow_nan=False)
+    except (ValueError, TypeError, RecursionError):
+        return result
+    return decoded
 
 
 def _resolve_argument(value, results: dict, label: str):

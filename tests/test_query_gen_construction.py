@@ -935,6 +935,74 @@ def test_reference_resolves_nested_result_values_and_stops_on_tool_errors():
             assert attempt.final_state["Env"]["published"] is True
 
 
+def test_reference_resolves_into_a_list_result_rendered_as_a_python_literal():
+    class Tools:
+        def __init__(self):
+            self.clients = {}
+
+        def resolve_server(self, _name):
+            return "Env"
+
+        def get_or_create_client(self, client_id, state):
+            self.clients[client_id] = deepcopy(state)
+
+        def call_tool(self, client_id, name, arguments):
+            if name == "Env_list":
+                return str([{"id": 7, "held": True, "note": None}])
+            self.clients[client_id]["opened"] = arguments["package_id"]
+            return '{"ok":true}'
+
+        def close_client(self, client_id):
+            return self.clients.pop(client_id)
+
+        def validate_config(self, env, state):
+            return f"Successfully validate config for {env}."
+
+    task = Task(query="Open it", spec=_design(), construction={"tool_calls": [
+        {"id": "list", "tool": "Env_list", "arguments": {}},
+        {"id": "open", "tool": "Env_open", "arguments": {
+            "package_id": {"$from": {"call": "list", "path": [0, "id"]}},
+        }},
+    ], "reference_reply": "Opened."})
+    gen = SimpleNamespace(
+        tool_manager=Tools(), config=SimpleNamespace(max_repeated_results=3),
+        _active_envs=lambda _context: ["Env"],
+    )
+    context = SimpleNamespace(
+        id="test", turns=[], current_turn=SimpleNamespace(init_state={"Env": {"opened": None}}),
+    )
+    attempt = execute_plan(gen, context, task)
+    assert attempt.termination_reason == "assistant_final"
+    assert attempt.final_state["Env"]["opened"] == 7
+
+
+@pytest.mark.parametrize("raw", [
+    "[{'id': {1, 2}, 'held': True}]",
+    "[{'id': b'bytes', 'held': True}]",
+    "[{'id': 1j, 'held': True}]",
+    "[{1: 'value', 'held': True}]",
+    "[{'id': (1, 2), 'held': True}]",
+    "[{'id': 1e999, 'held': True}]",
+])
+def test_non_json_values_in_python_literal_lists_remain_unparsed(raw):
+    assert execute_stage._decode_tool_result(raw) == raw
+
+
+def test_oversized_python_literal_result_does_not_enter_ast_parser(monkeypatch):
+    raw = "[True," + " " * execute_stage.MAX_LITERAL_RESULT_CHARS + "]"
+    monkeypatch.setattr(execute_stage.ast, "literal_eval",
+                        lambda _value: pytest.fail("oversized literal reached AST parsing"))
+    assert execute_stage._decode_tool_result(raw) == raw
+
+
+@pytest.mark.parametrize("error", [ValueError("integer limit"), RecursionError("nesting limit")])
+def test_json_decoder_overflow_remains_a_controlled_unparsed_result(monkeypatch, error):
+    def overflow(_value):
+        raise error
+    monkeypatch.setattr(execute_stage.json, "loads", overflow)
+    assert execute_stage._decode_tool_result("[1]") == "[1]"
+
+
 def test_forward_judge_rates_derivability_only_and_propose_never_sees_mistakes():
     from src.gen.query_gen.prompts import FORWARD_JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT
     from src.gen.task_contract import render_design_brief
@@ -1282,7 +1350,7 @@ def test_audit_cannot_accept_on_rejected_cases_only():
         ]}},
         {"audit": {"accepted": True, "feedback": []}},
     ]
-    with pytest.raises(AssertionError, match="No realized negative tests this implementation"):
+    with pytest.raises(AssertionError, match="No case has tested this implementation yet"):
         asyncio.run(gen._generate(context))
     assert not context.trustworthy and not context.audit_trials and len(context.audit_rejections) == 1
 
@@ -1300,14 +1368,14 @@ def test_audit_gates_fail_closed_without_extra_repairs(failure):
         # A duplicate spends the budget without becoming evidence; exhaustion cannot qualify.
         context.audit_case_runner.return_value = deepcopy(context.trials[1])
         gen._run_stage.side_effect = [{"audit": first}] * 3
-        with pytest.raises(ValueError, match="fresh admitted negative Audit"):
+        with pytest.raises(ValueError, match="lacks an admitted Audit case"):
             asyncio.run(gen._generate(context))
         assert "duplicates a development case" in context.audit_rejections[0]["problem"]
         assert len(context.audit_rejections) == 3 and not context.audit_trials and not context.trustworthy
         assert gen._implement_grade.await_count == 1 and context.audit_case_runner.await_count == 3
         return
     first["challenges"] = []
-    error, message = AssertionError, "No realized negative tests this implementation"
+    error, message = AssertionError, "No case has tested this implementation yet"
     gen._run_stage.side_effect = [{"audit": first}, {"audit": {"accepted": True, "feedback": []}}]
     with pytest.raises(error, match=message):
         asyncio.run(gen._generate(context))

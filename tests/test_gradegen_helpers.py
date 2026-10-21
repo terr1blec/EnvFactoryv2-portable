@@ -128,9 +128,9 @@ def test_coverage_needs_an_executed_judged_negative_per_check():
     assert uncovered_checks(context) == ["c0"]
 
 
-def test_a_check_the_judge_kept_under_audit_attack_still_needs_a_negative():
+def test_a_passing_audit_attack_does_not_supply_negative_coverage():
     context = _context("state", "state")
-    # audit_1 failed another check but the Judge kept the targeted one passing
+    # Rejected attempts carry no usable labels, whatever they reported
     context.audit_rejections = [{"kind": "audit_case_invalid", "check_id": "c0", "check_held": True},
                                 {"kind": "audit_case_invalid", "check_id": "c1", "check_held": False}]
     assert uncovered_checks(context) == ["c0", "c1"]

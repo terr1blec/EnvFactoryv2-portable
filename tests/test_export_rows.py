@@ -146,7 +146,7 @@ def test_manifest_lists_files_filters_and_exclusions(tmp_path):
     assert manifest["files"][str(tmp_path / "none")]["sha256"] is None
 
 
-@pytest.mark.parametrize("policy_version", [None, QUALIFICATION_POLICY_VERSION - 1])
+@pytest.mark.parametrize("policy_version", [None, 1, 3, "4", 4.0, True])
 def test_export_excludes_old_qualification_policy_without_rewriting_task(qualified_task, policy_version):
     sample = process_data.load_query_sample(qualified_task)
     task = sample["scenarios"][0]["turns"][0]["best_task"]

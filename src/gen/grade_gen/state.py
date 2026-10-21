@@ -21,12 +21,13 @@ if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
 
 
-# Non-target label disputes block qualification; QueryGen must resolve them before code repair.
-BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch", "label_dispute"}
+# Definite code defects are repaired first; non-target label disputes need independent resolution.
+BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch"}
 
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
-QUALIFICATION_POLICY_VERSION = 2 # Realized negatives, full-vector disputes and final-source Audit evidence
+QUALIFICATION_POLICY_VERSION = 4 # Realized negatives, resolved vectors, and admitted final-source Audit
+TRUSTED_POLICY_VERSIONS = (2, QUALIFICATION_POLICY_VERSION) # v2 also required a final-source negative
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -48,10 +49,7 @@ def noop_trial(context: "GradeGenContext") -> dict:
 
 
 def uncovered_checks(context: "GradeGenContext") -> list[str]:
-    """Checks without an admitted, Judge-labeled negative aimed at them.
-
-    A refused or unrealized attack is failed test construction, never negative coverage.
-    """
+    """Checks without an admitted, Judge-labeled negative aimed at them."""
     covered = {
         check_id
         for trial in development_trials(context)
@@ -62,17 +60,10 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
     return [check.id for check in context.spec.checks if check.id not in covered]
 
 
-def has_final_audit(context: "GradeGenContext") -> bool:
-    """An admitted realized negative tested this exact bound grader before any later repair."""
+def audited(context: "GradeGenContext") -> bool:
+    """An admitted Audit case was executed against the current bound grader."""
     source_hash = sha256_text(context.grade_fcn)
-    return any(
-        trial.get("audit_grade_fcn_sha256") == source_hash
-        and trial.get("judge_decision") is False
-        and trial.get("target_check_ids")
-        and all(trial.get("check_results", {}).get(check_id) is False
-                for check_id in trial["target_check_ids"])
-        for trial in context.audit_trials
-    )
+    return any(trial.get("audit_grade_fcn_sha256") == source_hash for trial in context.audit_trials)
 
 
 def audit_cases_used(context: "GradeGenContext") -> int:
@@ -286,7 +277,8 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
     by_key["noop"] = noop_trial(context)
     for finding in context.validation_findings:
         if (
-            finding.get("kind") in {"calibration_mismatch", "check_mismatch", "noop_dispute", "noop_mismatch"}
+            finding.get("kind") in {"calibration_mismatch", "check_mismatch", "label_dispute", "noop_dispute",
+                                    "noop_mismatch"}
             and finding.get("trial_id") in by_key
         ):
             mismatches.setdefault(finding["trial_id"], []).append(finding)
@@ -424,7 +416,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
 
 
 def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
-    """Compare the full reward vector; uncertain non-target labels need QueryGen resolution."""
+    """Compare the full reward vector; a negative's non-target subgoal label is a dispute, not an order."""
     if report.error:
         return []
     labels = trial.get("check_results", {})
@@ -460,6 +452,10 @@ def implementation_feedback(findings: List[dict]) -> dict:
                     }
                 ),
                 "suggestion": (
+                    "This check is not the case's target. If your predicate depends on the targeted "
+                    "mistake or on another check's condition, grade this check independently; if the "
+                    "request and authoritative records support your value, keep it."
+                    if finding["kind"] == "label_dispute" else
                     "Your last revision broke this previously correct result: restore it while "
                     "keeping the fix it made." if finding.get("regression") else
                     "Repair the named check without changing the outcome contract."

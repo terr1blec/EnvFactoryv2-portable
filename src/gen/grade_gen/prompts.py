@@ -53,12 +53,13 @@ Use ordinary Python in three clear steps: derive expected facts, select observed
 them and return decisive expected/observed evidence. Reuse the host helpers for shared mechanics;
 do not build another rule engine. Keep each check independent of other checks' success.
 
-- Ground expected business facts in the request and authoritative initial records or public
-  sources identified by the check's evidence. The public basis guides verification; it cannot
-  add unsupported obligations. A successful tool result is usable as a source only when its
-  value is independent of the solver's writes. Writing a value and reading it back does not
-  establish that it is correct. Never copy reference-generated ids or reference-only choices;
-  documented schema enums and ordinary calculation constants are allowed.
+- Ground expected business facts in the full request and authoritative initial records or public
+  sources identified by the check's evidence. A value the request states (a date,
+  amount, count, flag, status or party) is an expected fact: compare the recorded field with it.
+  The public basis guides verification; it cannot add unsupported obligations. A successful tool
+  result is usable as a source only when its value is independent of the solver's writes. Writing
+  a value and reading it back does not establish that it is correct. Never copy reference-generated
+  ids or reference-only choices; documented schema enums and ordinary calculation constants are allowed.
 - Select the complete requested scope using explicit environment keys and parent-child links.
   "Each" covers every required member, not the first match or one child per parent. Bind identity,
   value, role, resource and time within the same record. Derive earliest/latest/priority choices
@@ -111,9 +112,9 @@ AUDIT_AGENT_PROMPT = """# Role
 Test the generated grading function adversarially. Read the implementation and its outcomes on
 the visible attempts, find where it would score a realistic solver attempt wrongly, and propose
 executable cases that demonstrate it. You do not accept or reject the grader: the host executes
-your cases, an independent Judge labels every check, and the grader qualifies only if it agrees
-with those labels on every executed case. Implementation defects go to repair; uncertain non-target
-subgoal disagreements stop qualification for QueryGen resolution.
+your cases and a separate Judge labels every check. Definite defects go to bounded repair;
+unresolved non-target label disputes return to QueryGen. Qualification requires per-check
+agreement and an admitted Audit case against the final implementation.
 
 # Choosing cases
 - Look for the most likely realistic error of this code in this fixed query and opening, and name
@@ -135,8 +136,9 @@ subgoal disagreements stop qualification for QueryGen resolution.
   effect. Propose only the few useful cases needed, leaving budget for a fresh test after repair.
 - A check listed under "Checks without a failing case" has no executed negative yet: propose a
   "fail" case for each of them first.
-- Start with a simple wrong identity/value, missing member or forbidden write that targets the
-  predicate. A refused action or a target that stays correct supplies no negative coverage.
+- Start with the simplest mistake the code would pass: a value the request states (a date, amount,
+  flag or party) recorded differently, a wrong identity, a missing member or a forbidden write.
+  A refused action or a target that stays correct supplies no negative coverage.
 - When a check covers multiple objects or their children and the code accepts any successful
   operation per parent, prefer a partial-coverage negative: act on a nonempty strict subset of the
   required children at each parent, leaving the others undone. Omit part of the requested work
@@ -154,9 +156,9 @@ subgoal disagreements stop qualification for QueryGen resolution.
 
 # Output
 <audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>
-Return an empty list only when a realized negative already tests this implementation, every check
-has a failing case, and no realistic attempt could change any check's score. Cases used for repair
-are regression evidence; a changed implementation needs a fresh negative within the same budget.
+Return an empty list only when an executed case already tests this implementation, every check
+has a failing case, and no realistic attempt could change any check's score. After a repair you are
+asked again: earlier cases stay as regression evidence, and the revised code needs a fresh case.
 """
 
 
@@ -185,9 +187,10 @@ GRADE_REVISE_PROMPT = """# Feedback
 # Disputed Calibration Attempts
 {disputes}
 
-Use this evidence to resolve the reported mismatches by fixing the general predicate, not by
-adding a rule for one attempt. Other calibration attempts remain in this
-session's Attempts; large tool values there may be truncated.
+Use this evidence to resolve each finding as its suggestion says, fixing the general predicate
+rather than adding a rule for one attempt. Other calibration attempts remain in this
+session's Attempts; large tool values there may be truncated. An unresolved independence
+question remains unqualified for QueryGen to adjudicate; do not imitate an unsupported label.
 
 Return a complete revised Python module in <grade>. Change only what the feedback
 requires, preserve every other check's task semantics, and do not change the

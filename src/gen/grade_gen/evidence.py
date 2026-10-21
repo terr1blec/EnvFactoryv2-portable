@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
-from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION, select_evidence_envs
+from src.gen.grade_gen.state import TRUSTED_POLICY_VERSIONS, select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.hashing import sha256_json, sha256_text
@@ -62,7 +62,8 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
     if (value.get("grade_status") != "successful" or value.get("grade_trustworthy") is not True
             or qualification.get("status") != "qualified"):
         return "untrusted"
-    if qualification.get("policy_version") != QUALIFICATION_POLICY_VERSION:
+    policy_version = qualification.get("policy_version")
+    if type(policy_version) is not int or policy_version not in TRUSTED_POLICY_VERSIONS:
         return "policy_mismatch"
     if not identity or identity != stored or qualification.get("input_sha256") != identity.get("digest"):
         # Name the drifted components, e.g. tools when an env changed after qualification

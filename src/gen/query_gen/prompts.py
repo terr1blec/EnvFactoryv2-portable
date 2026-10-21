@@ -55,6 +55,9 @@ Do not reject for outcomes, ordering, phase scope, call feasibility, difficulty,
 - List each requested outcome or explicit prohibition that no check grades, including preservation
   of named records or conditions, and an action, report, rundown or count the user wants back
   (graders never read the reply). Quote the request exactly.
+- A prohibition is graded only by a check that fails when it is violated. Checks on other records
+  do not grade a broader prohibition: "do not escalate anything" is unchecked when an item outside
+  those checks could still be escalated.
 - A courtesy such as "let me know", the manner of a graded deliverable (plain language, a channel,
   a tone) and context the work depends on are not deliverables.
 - A later workflow's acceptance condition is not another current deliverable. For example,
@@ -150,6 +153,9 @@ not current work, and a tool's existence does not grant the user another actor's
   dated after Current Time has not happened yet: no check requires recording it now.
 - Bound the complete reference workflow, including discovery and verification, to the public-call
   limit in the task input.
+- When the Available Tools span several environments, cross them where the Situation's handoff
+  supports it: a fact the solver must read in one system decides what it records or does in
+  another, and a check grades that recorded outcome. Do not add another system's chore just to touch it.
 
 # Difficulty Rubric
 Difficulty is what the solver must work out, not the number of calls or words. Choose the
@@ -347,7 +353,8 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
   documented rules determine stays implied, grounded by its basis, while one reasonable reading remains.
 - Confirm in this world that each check can fail: a reachable wrong outcome leaves it unmet while
   the other checks stay satisfiable; a tool refusal is not one. Otherwise reject as
-  inconsequential_mistake and name the check. Request no deliverable that no check covers.
+  inconsequential_mistake and name the check. Every requested deliverable or explicit prohibition
+  must map to a check.
 - Realize every Design lever. Request levers shape the wording: refer by context, leave logically
   required steps implied, imply the constraint, weave the latent need into the narrative, and
   never state what the solver must work out. State outcomes, not the operations that reach them.
