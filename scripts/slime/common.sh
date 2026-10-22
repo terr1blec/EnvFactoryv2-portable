@@ -118,7 +118,6 @@ validate_evaluation() {
 
 prepare_launch() {
     validate_evaluation
-    PYTHONPATH="$PROJECT_DIR:${PYTHONPATH:-}" "$PYTHON_BIN" -m src.rewards.qualification "$train_files" "$TOOLAGENT_ROOT"
     export PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1
     unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
     # Honor .gitignore, and explicitly exclude generated artifacts below as well.

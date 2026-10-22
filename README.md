@@ -105,13 +105,6 @@ contains only its phase's active environments:
 Export checks the saved qualification identity and assessment, then requires the
 saved reference to score 1 and a no-op to score 0 under the current tool/state
 grading contract. `manifest.json` records excluded phases and their reasons.
-Rows retain the qualification status, policy version and proof hashes. Before
-starting Ray, both launchers reject an empty or legacy export, an unsupported
-qualification, changed policy inputs, or changed grader/environment source. A
-row digest binds the exported inputs while allowing bundled sources to move.
-Re-export from qualified
-saved tasks with `scripts/process_data.sh`; adding a version to old rows does not
-requalify their graders. Preflight checks provenance, not semantic correctness.
 
 Paths in `metadata.envs` resolve against `TOOLAGENT_ROOT`. Training loads and verifies
 these files directly; it never selects tools from the evolving shared registry.
@@ -137,22 +130,6 @@ Slime applies it after checking its core training arguments, so core training
 settings belong in the launcher environment or CLI. Training retains full tool
 observations within the total token context budget, avoiding character cuts that
 could remove evidence needed by the policy or grader. SFT training uses MS-Swift.
-
-The local GRPO defaults use `slime_v2`, 128k context, a 16k total assistant-output
-budget, BF16 model weights and an FP32 actor LM head. The comparison run is
-bounded to 20 rollouts, with learning rate 5e-6, 10 optimizer-update warmup steps,
-evaluation every 5 rollouts and checkpointing every 10. At the default batch
-sizes there are two optimizer updates per rollout. These defaults need a GPU
-smoke test before a full run; local tests do not establish 128k memory fit.
-
-Training reward grades tool execution and structured state. It does not grade
-the closing answer, so grader success does not establish that every completion
-claim is true. Failed grader executions are excluded from learning. Reference
-call-length shaping defaults to zero; malformed-call feedback applies only to
-the rejected call's tokens and leaves task rewards and critic targets separate.
-API errors inside a parsed call remain ordinary tool observations, not outer
-format errors. They require correct endpoint arguments and recovery, rather than
-generic rewriting of JSON strings or encoded bodies by the parser.
 
 Training evaluates on AutomationBench's 600 public tasks using simulated API tools
 and executable assertions. Its CPU evaluation worker uses a separate Python 3.13

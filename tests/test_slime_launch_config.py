@@ -1,15 +1,12 @@
 """Read-only launcher configuration checks: never start Ray, SGLang or training."""
 
 import json
-import hashlib
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-
-from src.rewards.qualification import training_row_digest
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = ROOT / "scripts/slime/common.sh"
@@ -24,21 +21,6 @@ def launch_env(tmp_path):
     for path in ("slime/train.py", "slime/scripts/models/qwen3.5-4B.sh", "bundle/train.jsonl", "configs/slime.yaml"):
         (project / path).touch()
     (project / "configs/slime.yaml").write_text("eval_dataset: bfcl_v3\n")
-    for relative in ("rewards/qualification.py", "utils/hashing.py"):
-        target = project / "src" / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((ROOT / "src" / relative).read_bytes())
-    source = project / "bundle/environment.py"
-    source.write_text("# Frozen test environment; never executed.\n")
-    grade = "# Test grader; never executed.\n"
-    row = {"metadata": {
-        "grade_fcn": grade,
-        "qualification": {"status": "qualified", "policy_version": 4, "input_sha256": "0" * 64,
-                          "grade_fcn_sha256": hashlib.sha256(grade.encode()).hexdigest()},
-        "envs": {"Test": {"path": "environment.py", "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}},
-    }}
-    row["metadata"]["export_sha256"] = training_row_digest(row)
-    (project / "bundle/train.jsonl").write_text(json.dumps(row) + "\n")
     (project / "slime/scripts/models/qwen3.5-4B.sh").write_text((ROOT / "slime/scripts/models/qwen3.5-4B.sh").read_text())
     env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR") if name in os.environ}
     env.pop("TOOLAGENT_ROOT", None)
@@ -208,20 +190,6 @@ def _option(arguments, name):
         if arguments[index].startswith(name + "="):
             return arguments[index].split("=", 1)[1]
     raise AssertionError(f"Missing {name} in {arguments}")
-
-
-@pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])
-def test_stale_training_export_is_rejected_before_ray_or_cache_setup(fake_ray_launch, name):
-    launch, env, project = fake_ray_launch
-    dataset = project / "bundle/train.jsonl"
-    row = json.loads(dataset.read_text())
-    row["metadata"]["qualification"].pop("policy_version")
-    dataset.write_text(json.dumps(row) + "\n")
-    result, calls = launch(name)
-    assert result.returncode != 0
-    assert "unsupported successful qualification policy" in result.stderr
-    assert "scripts/process_data.sh" in result.stderr
-    assert not calls and not Path(env["TRITON_CACHE_DIR"]).exists()
 
 
 @pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])

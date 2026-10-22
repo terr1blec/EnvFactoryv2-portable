@@ -67,19 +67,6 @@ def test_truncated_samples_stay_in_the_denominator_and_are_marked():
     assert data["benchmark"]["truncated"] == [True]
 
 
-def test_native_rubric_errors_are_diagnostics_without_changing_official_scores():
-    samples = [result(0, score=0.0, partial_credit=0.0), result(1, score=1.0, partial_credit=1.0)]
-    samples[0].reward["rubric_errors"] = ["partial_credit: AttributeError", "task_completed_correctly: AttributeError"]
-    data, metrics = aggregate_eval_results(SimpleNamespace(), "automationbench", samples)
-    assert data["automationbench"]["rewards"] == [0.0, 1.0]
-    assert metrics["eval/automationbench/graded_rate"] == 1.0
-    assert metrics["eval/automationbench/error_rate"] == 0.0
-    assert metrics["eval/automationbench/partial_credit"] == 0.5
-    assert metrics["eval/automationbench/num_rubric_error_samples"] == 1
-    assert metrics["eval/automationbench/rubric_error_rate"] == 0.5
-    assert metrics["eval/automationbench/sales/rubric_error_rate"] == 0.5
-
-
 def test_unsupported_multiple_samples_per_prompt_fails_before_inference(monkeypatch):
     base = ModuleType("slime.rollout.base_types")
     base.RolloutFnEvalOutput = SimpleNamespace
@@ -165,40 +152,6 @@ def test_inference_failure_cancels_other_samples_before_returning(monkeypatch):
     with pytest.raises(RuntimeError, match="inference unavailable"):
         asyncio.run(eval_rollout._eval_rollout(args, 0, None, True))
     assert sorted(cancelled) == [1, 2]
-
-
-@pytest.mark.parametrize("explicit_limits,deterministic", [(False, False), (True, True)])
-def test_saved_eval_protocol_records_effective_limits_and_optional_sampling_seed(monkeypatch, explicit_limits, deterministic):
-    captured = []
-
-    async def generate(args, sample, params, evaluation):
-        captured.append(dict(params))
-        sample.status, sample.reward = Status.COMPLETED, {"score": 1.0, "graded": 1.0}
-        sample.response = "done"
-        return sample
-
-    install_runtime(monkeypatch, generate)
-    monkeypatch.setattr("src.eval.backend.build_eval_rows", lambda args: (
-        "benchmark", [([{"role": "user", "content": "Go"}], {}, {})]
-    ))
-    args = SimpleNamespace(group_rm=False, eval_dataset="benchmark", context_parallel_size=4, max_tokens_per_gpu=32768,
-                           rollout_max_context_len=65536, rollout_max_response_len=16384, max_interaction_turns=32,
-                           max_tool_response_length=0, sglang_enable_deterministic_inference=deterministic, rollout_seed=123)
-    if explicit_limits:
-        args.eval_max_context_len, args.eval_max_response_len, args.eval_max_interaction_turns = 65536, 8192, 50
-    output = asyncio.run(eval_rollout._eval_rollout(args, 0, None, True))
-    protocol = output.data["benchmark"]["samples"][0].metadata["eval_protocol"]
-    assert protocol["max_context_len"] == (65536 if explicit_limits else 131072)
-    assert protocol["max_response_len"] == (8192 if explicit_limits else 131072)
-    assert protocol["max_new_tokens"] == (8192 if explicit_limits else 16384)
-    assert protocol["max_interaction_turns"] == (50 if explicit_limits else 32)
-    assert protocol["max_tool_response_length"] == 0
-    assert protocol["tool_format"] == "qwen3_coder"
-    assert protocol["sampling_seed"] == (123 if deterministic else None)
-    if deterministic:
-        assert captured[0]["sampling_seed"] == 123
-    else:
-        assert "sampling_seed" not in captured[0]
 
 
 def test_simple_diagnostic_domain_does_not_change_official_public_score():

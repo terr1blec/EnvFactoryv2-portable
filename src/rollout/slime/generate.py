@@ -238,7 +238,6 @@ def _mark_failed(sample: Sample, reason: str) -> Sample:
     sample.rollout_top_p_token_offsets = [0] * (sample.response_length + 1)
     if isinstance(sample.metadata, dict):
         sample.metadata["failure_reason"] = reason
-        sample.metadata["stop_reason"] = "failed"
     return sample
 
 
@@ -337,7 +336,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Validate the sample and normalise every field the rollout reads
     metadata = to_JSON(sample.metadata, force_return_dict=True)
     sample.metadata = metadata
-    for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error", "stop_reason", "generation_limits"):
+    for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error"):
         metadata.pop(name, None)
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
     tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
@@ -410,13 +409,6 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     response_key = "eval_max_response_len" if evaluation else "rollout_max_response_len"
     max_context_len = int(_cfg(args, context_key) or args.context_parallel_size * args.max_tokens_per_gpu)
     max_response_len = int(_cfg(args, response_key) or max_context_len)
-    metadata["generation_limits"] = {
-        "max_context_len": max_context_len,
-        "max_response_len": max_response_len,
-        "max_interaction_turns": max_turns,
-        "max_tool_response_length": max_tool_response_length,
-        "max_new_tokens": int(sampling_params.get("max_new_tokens") or max_response_len),
-    }
 
     # Filter the tools using eval manager or tool manager
     if eval_manager is not None:
@@ -477,7 +469,6 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             if state.aborted:
                 logger.warning(f"⚠️ Abort sample {sample.index} turn {turn}: rollout aborted by slime (state.aborted).")
                 sample.status = Sample.Status.ABORTED
-                metadata["stop_reason"] = "aborted"
                 return sample
 
             # Check the remaining context and response budgets.
@@ -486,7 +477,6 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             remaining_response = max_response_len - sample.effective_response_length
             if remaining_context <= 0 or remaining_response <= 0:
                 sample.status = Sample.Status.TRUNCATED
-                metadata["stop_reason"] = "response_limit" if remaining_response <= 0 else "context_limit"
                 break
 
             #  Set up sampling parameters for this turn.
@@ -516,7 +506,6 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 if not state.aborted:
                     return _mark_failed(sample, "SGLang aborted the request before producing a valid response.")
                 sample.status = Sample.Status.ABORTED
-                metadata["stop_reason"] = "aborted"
                 return sample
 
             # Abort if the rollout and training tensors desync without logprobs
@@ -524,7 +513,6 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 logger.warning(f"⚠️ Abort sample {sample.index} turn {turn}: missing `output_token_logprobs`, finish_reason={meta_info.get('finish_reason')}.")
                 if state.aborted:
                     sample.status = Sample.Status.ABORTED
-                    metadata["stop_reason"] = "aborted"
                     return sample
                 return _mark_failed(sample, "SGLang omitted output_token_logprobs; the response cannot be trained.")
 
@@ -546,11 +534,6 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
             if meta_info["finish_reason"]["type"] == "length":
                 sample.status = Sample.Status.TRUNCATED
-                limit = turn_sampling_params["max_new_tokens"]
-                metadata["stop_reason"] = (
-                    "response_limit" if limit == remaining_response else
-                    "context_limit" if limit == remaining_context else "request_token_limit"
-                )
                 break
 
             # Parse the tool calls
@@ -586,20 +569,17 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     tokenizer, eos, tool_manager_in_thread, tool_max_workers, max_context_len,
                 ):
                     user_turn_steps = 0
-                    if len(sample.tokens) >= max_context_len or turn == max_turns - 1:
+                    if turn == max_turns - 1:
                         sample.status = Sample.Status.TRUNCATED
-                        metadata["stop_reason"] = "context_limit" if len(sample.tokens) >= max_context_len else "turn_limit"
                         break
                     continue
                 sample.status = Sample.Status.COMPLETED
-                metadata["stop_reason"] = "malformed_tool_call" if malformed else "completed"
                 break
 
             # Match StatefulToolEnv's model-round budget: the final assistant
             # response is recorded, but its tool batch is not executed.
             if turn == max_turns - 1:
                 sample.status = Sample.Status.TRUNCATED
-                metadata["stop_reason"] = "turn_limit"
                 break
 
             # Execute tool calls
@@ -632,11 +612,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             )
             if truncated_by_observation:
                 sample.status = Sample.Status.TRUNCATED
-                metadata["stop_reason"] = "context_limit"
                 break
             if step_limit is not None and user_turn_steps > step_limit:
                 sample.status = Sample.Status.TRUNCATED
-                metadata["stop_reason"] = "tool_step_limit"
                 break
     finally:
         # Close every env client, keeping the final state the reward grades.
@@ -661,7 +639,6 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
     if sample.status is Sample.Status.PENDING:
         sample.status = Sample.Status.COMPLETED
-        metadata["stop_reason"] = "completed"
     if sample.response_length == 0:
         return _mark_failed(sample, "The rollout produced no response tokens")
     return sample

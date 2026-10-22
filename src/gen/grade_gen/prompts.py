@@ -142,12 +142,6 @@ agreement and an admitted Audit case against the final implementation.
   effect. Propose only the few useful cases needed, leaving budget for a fresh test after repair.
 - A check listed under "Checks without a failing case" has no executed negative yet: propose a
   "fail" case for each of them first.
-- For a completion or chronology check, challenge a planned/in-progress action with a future
-  completion date that still lies inside the allowed deadline. Judge completion against the
-  public task clock and actual evidence, not merely a closed status or an in-window date.
-- For a decision that requires an authoritative basis, challenge the chosen status or
-  classification without that independent evidence. A self-written value or a default class
-  cannot prove the decision; do not require a particular lookup when an equivalent basis exists.
 - Start with the simplest mistake the code would pass: a value the request states (a date, amount,
   flag or party) recorded differently, a wrong identity, a missing member or a forbidden write.
   A refused action or a target that stays correct supplies no negative coverage.

@@ -156,11 +156,6 @@ def test_snapshot_mapping_loads_once_and_rollout_preserves_state_and_action_mask
     sample = Sample(metadata)
     result = asyncio.run(adapter.generate(args(in_thread), sample, {}))
     assert result.status == Sample.Status.COMPLETED
-    assert result.metadata["stop_reason"] == "completed"
-    assert result.metadata["generation_limits"] == {
-        "max_context_len": 4096, "max_response_len": 256, "max_interaction_turns": 16,
-        "max_tool_response_length": 0, "max_new_tokens": 256,
-    }
     assert loaded[0][0] == original["envs"]
     assert (loaded[0][1] != main_thread) == in_thread
     assert len(loaded) == 1
@@ -200,7 +195,6 @@ def test_snapshot_verification_failure_is_masked_from_training(adapter, monkeypa
     assert sample.remove_sample
     assert sample.loss_mask == [0]
     assert sample.reward["score"] == 0
-    assert sample.metadata["stop_reason"] == "failed"
     assert "snapshot hash mismatch" in sample.metadata["failure_reason"]
 
 
@@ -255,7 +249,6 @@ def test_final_round_does_not_credit_unexecuted_calls(adapter, monkeypatch):
     config.eval_max_interaction_turns = 1
     sample = asyncio.run(adapter.generate(config, Sample({}), {}, evaluation=True))
     assert sample.status == Sample.Status.TRUNCATED
-    assert sample.metadata["stop_reason"] == "turn_limit"
     assert sample.metadata["rollout_state"] == {"value": 0}
     assert sample.metadata["tool_calls"] == [[]]
     assert sample.metadata["attempted_tool_calls"] == [[{"name": "add", "arguments": "{}"}]]
@@ -339,54 +332,6 @@ def test_response_limit_bounds_total_generated_tokens(adapter, monkeypatch, eval
     assert budgets == expected_budgets
     assert sample.status == getattr(Sample.Status, expected_status)
     assert sample.effective_response_length == 256
-    assert sample.metadata["stop_reason"] == "response_limit"
-
-
-@pytest.mark.parametrize("context_limit,request_limit,reason", [
-    (64, None, "context_limit"), (4096, 12, "request_token_limit"),
-])
-def test_engine_length_stop_identifies_the_limiting_budget(adapter, monkeypatch, context_limit, request_limit, reason):
-    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: Manager())
-    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: SimpleNamespace())
-    requests = []
-
-    async def post(*args, **kwargs):
-        budget = args[1]["sampling_params"]["max_new_tokens"]
-        requests.append(budget)
-        text = "x" * budget
-        return {"text": text, "meta_info": {"finish_reason": {"type": "length"},
-                "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
-
-    monkeypatch.setattr(adapter, "post", post)
-    config = args(False)
-    config.rollout_max_context_len = context_limit
-    params = {} if request_limit is None else {"max_new_tokens": request_limit}
-    sample = asyncio.run(adapter.generate(config, Sample(row()), params))
-    assert sample.status == Sample.Status.TRUNCATED
-    assert sample.metadata["stop_reason"] == reason
-    assert sample.effective_response_length == requests[0]
-    assert sample.metadata["generation_limits"]["max_new_tokens"] == (request_limit or 256)
-
-
-def test_tool_observation_context_overflow_has_a_distinct_stop_reason(adapter, monkeypatch):
-    manager = Manager()
-    manager.call_tool = lambda *args: "x" * 200
-    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
-    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: Parser(
-        extract_tool_calls=lambda *args: [SimpleNamespace(name="test_add", arguments='{"amount":1}')],
-        is_tool_call_attempt=lambda text: False, tool_call_end_token="add", tool_response_start_token="<tool_response>"))
-
-    async def post(*args, **kwargs):
-        return {"text": "add", "meta_info": {"finish_reason": {"type": "stop"},
-                "output_token_logprobs": [(-0.1, ord(c), None) for c in "add"]}}
-
-    monkeypatch.setattr(adapter, "post", post)
-    config = args(False)
-    config.rollout_max_context_len = 128
-    sample = asyncio.run(adapter.generate(config, Sample(row()), {}))
-    assert sample.status == Sample.Status.TRUNCATED
-    assert sample.metadata["stop_reason"] == "context_limit"
-    assert sample.effective_response_length == 3
 
 
 def test_cancellation_during_eval_initialization_closes_the_created_manager(adapter, monkeypatch):
@@ -516,12 +461,10 @@ def test_aborted_rollout_restarts_with_all_original_user_turns(adapter, monkeypa
     sample = Sample(metadata)
     first = asyncio.run(adapter.generate(args(False), sample, {}))
     assert first.status == Sample.Status.ABORTED
-    assert first.metadata["stop_reason"] == "aborted"
     adapter._mark_failed(sample, "simulated stale retry flag")
     state.aborted = False
     second = asyncio.run(adapter.generate(args(False), sample, {}))
     assert second.status == Sample.Status.COMPLETED
-    assert second.metadata["stop_reason"] == "completed"
     assert not second.remove_sample and second.reward is None
     assert second.metadata["user_turns"] == original["user_turns"]
     assert [message["content"] for message in second.metadata["messages"] if message["role"] == "user"] == ["Add one", "Add another"]
@@ -634,31 +577,6 @@ def test_normalization_keeps_partial_prompt_groups_separate_and_ignores_failures
     assert processed == [-1.0, 0.0, 1.0, 0.0]
 
 
-def test_rollout_logging_reports_stop_reasons_separately_from_task_rewards(adapter, monkeypatch):
-    logging_module = ModuleType("slime.observability.logging_utils")
-    metric_module = ModuleType("slime.observability.metric_utils")
-    captured = {}
-    logging_module.log = lambda args, metrics, **kwargs: captured.update(metrics)
-    metric_module.compute_rollout_step = lambda args, rollout_id: rollout_id
-    monkeypatch.setitem(sys.modules, logging_module.__name__, logging_module)
-    monkeypatch.setitem(sys.modules, metric_module.__name__, metric_module)
-    observability = ModuleType("slime.observability")
-    observability.logging_utils = logging_module
-    monkeypatch.setitem(sys.modules, observability.__name__, observability)
-    spec = importlib.util.spec_from_file_location("slime_reward_log_under_test", ROOT / "src/rollout/slime/reward_post_process.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    samples = [Sample({"stop_reason": reason}) for reason in ("completed", "response_limit", "context_limit", "turn_limit")]
-    for sample in samples:
-        sample.reward = {"score": 1.0}
-    module.log_reward_components(3, SimpleNamespace(), samples, {}, 1.0)
-    assert captured["rollout/score"] == 1.0
-    for reason in ("completed", "response_limit", "context_limit", "turn_limit"):
-        assert captured[f"rollout/stop_reason/{reason}"] == 0.25
-    assert captured["rollout/stop_reason/failed"] == 0.0
-    assert sum(value for key, value in captured.items() if key.startswith("rollout/stop_reason/")) == 1.0
-
-
 def test_uniform_groups_can_fill_the_batch_without_reward_failure_variance(adapter, monkeypatch):
     spec = importlib.util.spec_from_file_location("slime_reward_post_under_test", ROOT / "src/rollout/slime/reward_post_process.py")
     module = importlib.util.module_from_spec(spec)
@@ -709,7 +627,6 @@ def test_malformed_call_spans_select_only_sampled_call_tokens(adapter, monkeypat
         assert spans == []
     else:
         assert sample.status == Sample.Status.COMPLETED
-        assert sample.metadata["stop_reason"] == "malformed_tool_call"
         assert spans
         assert all(start >= text.index("<tool_call>") and end <= len(text) for start, end in spans)
         assert all(all(sample.loss_mask[start:end]) for start, end in spans)
