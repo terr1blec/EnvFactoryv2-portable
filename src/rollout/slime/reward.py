@@ -108,14 +108,14 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         return dict(_ZERO_REWARD)
 
     if extra_info.get("grade_fcn") and not result.get("graded"):
+        # No policy outcome exists when its grader failed. Exclude it from both
+        # group baselines and token losses, while retaining the failure type.
+        sample.remove_sample = True
         if result.get("grader_error"):
-            # A grader that crashes on this rollout scores it 0 and the sample still trains.
-            sample.metadata["reward_error"] = "The generated grader crashed on this rollout; scored 0."
+            sample.metadata["reward_error"] = "The generated grader crashed on this rollout; excluded from training."
         else:
-            # A grader that could not load, run or finish in time is not a negative policy example.
-            sample.remove_sample = True
             sample.metadata["reward_error"] = "The generated grader did not complete successfully."
-            return dict(_ZERO_REWARD)
+        return {**_ZERO_REWARD, "grader_error": result.get("grader_error", 0.0)}
 
     ground_truth = to_JSON(_ground_truth(sample))
     stats = extra_info.get("rollout_stats") or {}

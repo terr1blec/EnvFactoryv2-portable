@@ -547,7 +547,7 @@ def test_failed_training_grader_is_excluded_from_policy_updates(adapter, monkeyp
     assert sample.remove_sample and "grader" in sample.metadata["reward_error"]
 
 
-def test_crashing_training_grader_scores_zero_and_still_trains(adapter, monkeypatch):
+def test_crashing_training_grader_preserves_diagnostics_and_excludes_sample(adapter, monkeypatch):
     spec = importlib.util.spec_from_file_location("slime_reward_under_test", ROOT / "src/rollout/slime/reward.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -558,7 +558,7 @@ def test_crashing_training_grader_scores_zero_and_still_trains(adapter, monkeypa
     sample.status = Sample.Status.COMPLETED
     result = asyncio.run(module.reward(args(False), sample))
     assert result["score"] == 0.0 and result["grader_error"] == 1.0
-    assert not sample.remove_sample and "crashed" in sample.metadata["reward_error"]
+    assert sample.remove_sample and "crashed" in sample.metadata["reward_error"]
 
 
 def test_normalization_keeps_partial_prompt_groups_separate_and_ignores_failures(adapter):

@@ -79,6 +79,9 @@ def slime_reward(monkeypatch):
         class Status:
             FAILED, TRUNCATED, COMPLETED = "failed", "truncated", "completed"
 
+        def get_reward_value(self, args):
+            return self.reward[args.reward_key]
+
     types = ModuleType("slime.utils.types")
     types.Sample = Sample
     monkeypatch.setitem(sys.modules, "slime.utils.types", types)
@@ -112,7 +115,7 @@ def test_slime_keeps_split_penalties_out_of_shared_grader_and_rule_rewards(slime
 
 
 @pytest.mark.parametrize("grader_error", [0.0, 1.0])
-def test_slime_format_metrics_survive_trainable_grader_crashes_but_exclude_infrastructure_failures(slime_reward, monkeypatch, grader_error):
+def test_slime_excludes_all_ungraded_samples_without_losing_failure_diagnostics(slime_reward, monkeypatch, grader_error):
     module, Sample = slime_reward
     captured = {}
 
@@ -126,9 +129,27 @@ def test_slime_format_metrics_survive_trainable_grader_crashes_but_exclude_infra
                     train_metadata={"malformed_tool_call_spans": [(0, 1), (2, 3), (4, 5)]})
     result = asyncio.run(module.reward(SimpleNamespace(), sample))
     assert captured["apply_penalty"] is False
-    assert result["penalty_format"] == pytest.approx(0.1 if grader_error else 0.0)
-    assert sample.remove_sample is (not bool(grader_error))
+    assert result["penalty_format"] == 0.0
+    assert sample.remove_sample
+    assert result["grader_error"] == grader_error
     assert result["score"] == result["task_score"] == result["penalty"] == 0.0
+    assert ("crashed" in sample.metadata["reward_error"]) is bool(grader_error)
+    assert sample.train_metadata["malformed_tool_call_spans"]
+
+    # An invalid zero must not pull the mean down and reinforce its valid siblings.
+    path = Path(__file__).resolve().parents[1] / "src/rollout/slime/reward_post_process.py"
+    spec = importlib.util.spec_from_file_location("toolagent_reward_post_under_test", path)
+    post_process = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(post_process)
+    sample.reward, sample.group_index = result, 1
+    valid = [Sample(reward={"score": value}, group_index=1, remove_sample=False) for value in (1.0, 3.0)]
+    settings = SimpleNamespace(reward_key="score", advantage_estimator="grpo", rewards_normalization=True,
+                               grpo_std_normalization=False, n_samples_per_prompt=8)
+    raw, processed = post_process.post_process_rewards(settings, [sample, *valid])
+    assert raw == [0.0, 1.0, 3.0]
+    assert processed == [0.0, -1.0, 1.0]
+    with pytest.raises(RuntimeError, match="Every rollout"):
+        post_process.post_process_rewards(settings, [sample])
 
 
 def test_truncation_zeroes_task_metrics_as_well_as_scalar_reward(slime_reward, monkeypatch):
@@ -167,12 +188,19 @@ def test_threaded_looping_grader_is_killed_and_reaped(monkeypatch, tmp_path, loc
         os.kill(int(pid_path.read_text()), 0)
 
 
-def test_threaded_grader_failures_reach_the_worker_log(capfd, monkeypatch):
+def test_crashing_grader_is_logged_and_excluded_from_slime_learning(slime_reward, capfd, monkeypatch):
+    module, Sample = slime_reward
     monkeypatch.setenv("VERL_LOGGING_LEVEL", "WARNING")
     broken = GRADE.replace('final_state["Test"]', 'final_state["Missing"]')
-    result = asyncio.run(asyncio.to_thread(reward.compute_tool_reward_fcn, "tool_agent", "done", "[]", payload(broken), tool_format="qwen3_coder"))
+    sample = Sample(index=0, response="done", label="[]", status=Sample.Status.COMPLETED,
+                    remove_sample=False, metadata=payload(broken),
+                    train_metadata={"malformed_tool_call_spans": [(0, 1)]})
+    # The async adapter invokes the real killable subprocess worker, not a mock.
+    result = asyncio.run(module.reward(SimpleNamespace(), sample))
     assert result["graded"] == result["score"] == 0.0
     assert result["grader_error"] == 1.0
+    assert result["penalty_format"] == 0.0 and sample.remove_sample
+    assert "crashed" in sample.metadata["reward_error"]
     assert "KeyError" in capfd.readouterr().err
 
 

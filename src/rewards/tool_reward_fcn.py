@@ -132,7 +132,8 @@ def compute_tool_reward_fcn(
             )
         report = grade_fcn.evaluate(trajectory, initial_state, final_state)
         if report.error:
-            # graded stays 0 so failures stay visible; grader_error marks a crash on this rollout, which scores 0
+            # Keep crashes distinguishable from timeouts. graded=0 marks an
+            # invalid result that the Slime adapter excludes from learning.
             logger.warning(f"⚠️ compute_tool_reward_fcn: grade function failed: {report.error}")
             return _reward(grader_error=0.0 if report.timed_out else 1.0)
 
