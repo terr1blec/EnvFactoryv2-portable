@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
-from src.gen.grade_gen.state import BOUND_POLICY_VERSION, TRUSTED_POLICY_VERSIONS, select_evidence_envs
+from src.gen.grade_gen.state import BOUND_POLICY_VERSION, select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.hashing import sha256_json, sha256_text
@@ -54,7 +54,7 @@ def qualification_evidence_digest(task: Task | dict) -> str:
 
 
 def qualification_problem(task: Task | dict, identity: dict | None) -> str:
-    """Why a saved qualification no longer covers this task and its current inputs, or ""."""
+    """Check saved qualification integrity without expiring older audit policies."""
     value = asdict(task) if is_dataclass(task) else task
     construction = value.get("construction") or {}
     qualification = construction.get("qualification") or {}
@@ -63,8 +63,6 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
             or qualification.get("status") != "qualified"):
         return "untrusted"
     policy_version = qualification.get("policy_version")
-    if type(policy_version) is not int or policy_version not in TRUSTED_POLICY_VERSIONS:
-        return "policy_mismatch"
     if policy_version == BOUND_POLICY_VERSION:
         from src.gen.grade_gen.bindings import bound_evidence, validate_binding
         from src.gen.grade_gen.grade import GradeSpec, CheckSpec, bind_grade_spec

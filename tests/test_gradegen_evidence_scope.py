@@ -136,8 +136,8 @@ def test_changed_environment_already_in_fixed_scope_remains_visible(monkeypatch)
     assert "Other" in admitted["state_diff"]
 
 
-@pytest.mark.parametrize("version", [None, 1, 2, 3, 4, 5, "4", True, False, 2.0, 4.0])
-def test_saved_qualification_requires_a_trusted_integer_policy_even_when_hashes_match(version):
+@pytest.mark.parametrize("version", [None, 1, 2, 3, 4, 5])
+def test_saved_qualification_preserves_older_policies_and_checks_bound_evidence(version):
     identity = {"digest": "checked-inputs"}
     task = {
         "grade_status": "successful", "grade_trustworthy": True,
@@ -157,7 +157,4 @@ def test_saved_qualification_requires_a_trusted_integer_policy_even_when_hashes_
         qualification["policy_version"] = version
     task["construction"]["qualification"] = qualification
 
-    assert qualification_problem(task, identity) == (
-        "" if type(version) is int and version in (2, 4)
-        else "binding_missing" if type(version) is int and version == 5 else "policy_mismatch"
-    )
+    assert qualification_problem(task, identity) == ("binding_missing" if version == 5 else "")

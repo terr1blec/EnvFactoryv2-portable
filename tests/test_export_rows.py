@@ -146,8 +146,8 @@ def test_manifest_lists_files_filters_and_exclusions(tmp_path):
     assert manifest["files"][str(tmp_path / "none")]["sha256"] is None
 
 
-@pytest.mark.parametrize("policy_version", [None, 1, 3, "4", 4.0, True])
-def test_export_excludes_old_qualification_policy_without_rewriting_task(qualified_task, policy_version):
+@pytest.mark.parametrize("policy_version", [None, 1, 3])
+def test_export_accepts_older_qualifications_without_rewriting_task(qualified_task, policy_version):
     sample = process_data.load_query_sample(qualified_task)
     task = sample["scenarios"][0]["turns"][0]["best_task"]
     qualification = task["construction"]["qualification"]
@@ -157,8 +157,8 @@ def test_export_excludes_old_qualification_policy_without_rewriting_task(qualifi
         qualification["policy_version"] = policy_version
     saved_files = {path: path.read_bytes() for path in qualified_task.rglob("*") if path.is_file()}
     log = process_data.ExportLog()
-    assert process_data.convert_to_slime_format(sample, log=log) == []
-    assert log.counts["rejected_policy_mismatch"] == 1
+    assert len(process_data.convert_to_slime_format(sample, log=log)) == 1
+    assert log.counts["exported"] == 1
     assert all(path.read_bytes() == contents for path, contents in saved_files.items())
 
 
@@ -258,8 +258,9 @@ def test_legacy_reply_dependent_grader_is_excluded_without_changing_artifacts():
     log = process_data.ExportLog()
     rows = process_data.convert_to_slime_format(sample, log=log)
     assert not any(row["metadata"]["phase_id"] == "phase_1" for row in rows)
-    # Historical qualifications are excluded by policy before the export replay gate.
-    assert any(item["phase"] == "phase_1" and item["reason"] == "policy_mismatch" for item in log.excluded)
+    # Exclude an actually failing grader, not the age of its qualification.
+    assert any(item["phase"] == "phase_1" and item["reason"].startswith("grade_replay_reference")
+               for item in log.excluded)
     assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in artifacts} == before
 
 

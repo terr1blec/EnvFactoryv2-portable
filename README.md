@@ -105,6 +105,8 @@ contains only its phase's active environments:
 Export checks the saved qualification identity and assessment, then requires the
 saved reference to score 1 and a no-op to score 0 under the current tool/state
 grading contract. `manifest.json` records excluded phases and their reasons.
+Older qualified tasks remain exportable when their saved inputs and grader are
+unchanged; a newer audit policy does not invalidate their qualification.
 
 Paths in `metadata.envs` resolve against `TOOLAGENT_ROOT`. Training loads and verifies
 these files directly; it never selects tools from the evolving shared registry.

@@ -569,7 +569,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     tokenizer, eos, tool_manager_in_thread, tool_max_workers, max_context_len,
                 ):
                     user_turn_steps = 0
-                    if turn == max_turns - 1:
+                    if len(sample.tokens) >= max_context_len or turn == max_turns - 1:
                         sample.status = Sample.Status.TRUNCATED
                         break
                     continue
