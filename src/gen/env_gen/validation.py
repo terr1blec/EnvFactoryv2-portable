@@ -440,11 +440,34 @@ def _bypass(manager, env, state, name, arguments, original, spec, tools, calls, 
 
 
 def _resolver_parameter(name: str, arguments: dict, resolver: str, required: list, properties: dict):
-    missing = [param for param in required if param not in arguments] or [
-        param for param in properties if param not in arguments and _id_named(param)]
+    # A required new argument, else an id-named one, else the only optional one (claim_locator)
+    missing = ([param for param in required if param not in arguments]
+               or [param for param in properties if param not in arguments and _id_named(param)]
+               or [param for param in properties if param not in arguments])
     if len(missing) != 1 or set(required) - set(arguments) - set(missing):
         raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} already takes")
     return missing[0], properties[missing[0]].get("type") == "array"
+
+
+def _constructor_fields(source: bytes) -> set:
+    """Top-level `self.config.X` fields assigned on the constructor's `self.method()` call path."""
+    methods = {node.name: node for cls in ast.parse(source).body if isinstance(cls, ast.ClassDef)
+               for node in cls.body if isinstance(node, ast.FunctionDef)}
+    todo, seen, fields = ["__init__"], set(), set()
+    while todo:
+        if (name := todo.pop()) in seen or name not in methods:
+            continue
+        seen.add(name)
+        for node in ast.walk(methods[name]):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) \
+                    and node.func.value.id == "self":
+                todo.append(node.func.attr)
+            for target in node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]:
+                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Attribute) \
+                        and target.value.attr == "config" and isinstance(target.value.value, ast.Name) \
+                        and target.value.value.id == "self":
+                    fields.add(target.attr)
+    return fields
 
 
 def _read(manager: ToolManager, env: str, state: dict, name: str, arguments: dict):
@@ -725,10 +748,10 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                                      repair_env=env if decision.action == "repair" else None)
             after_result = _witness(after, decision.regression, opening)
             before_opened, after_opened = before_result.pop("opened"), after_result.pop("opened")
-            # A failed constructor has no initialized world to compare. Its candidate must
-            # preserve the canonical input instead; successful baseline constructors may fill defaults.
+            # A failed baseline constructor leaves nothing to compare: preserve the input, except fields it assigns (gen460_0057)
             if before_result.get("constructor_error"):
-                before_opened[env] = opening[env]
+                derived = _constructor_fields(baseline) & set(after_opened.get(env) or {})
+                before_opened[env] = {**opening[env], **{key: after_opened[env][key] for key in derived}}
                 after_opened = {name: after_opened[name] for name in before_opened}
             if after_opened != before_opened:
                 raise ValueError("Candidate constructor changes the regression opening")

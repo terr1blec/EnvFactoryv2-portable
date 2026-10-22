@@ -695,6 +695,16 @@ def test_a_resolver_that_does_not_take_the_returned_id_is_no_hop(referenced):
     assert not report["passed"] and "must take an id that orders_get_order now returns" in report["reason"]
 
 
+def test_an_optional_resolver_argument_that_is_not_id_named_takes_the_returned_id(referenced):
+    # gen461 claims desk: get_claim(claim_locator: Optional[str]) was rejected as no hop
+    by_locator = AFTER.replace("def get_shipment(self, shipment_id: str)",
+                               'def get_shipment(self, shipment_locator: str = "")').replace(
+        "shipment_id: Shipment identifier.", "shipment_locator: Shipment identifier.").replace(
+        "if item.id == shipment_id", "if item.id == shipment_locator")
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=by_locator.encode()))
+    assert report["passed"], report
+
+
 LIST_ORDERS = '''
     @tool
     def list_orders(self) -> dict:

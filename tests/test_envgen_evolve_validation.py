@@ -132,6 +132,16 @@ def test_constructor_repair_must_preserve_the_opening_and_initialize(tmp_path, c
     assert not report["passed"] and reason in report["reason"], report
 
 
+def test_constructor_repair_may_fill_a_counter_the_baseline_constructor_assigns(tmp_path):
+    # gen460_0057: _init_id_sequences set permit_seq from int("CO-0448"); the fix derives it from the digits
+    counter = SERIAL_SOURCE.replace('serial: str = "451"', 'serial: str = "451"\n    seq: int = 7').replace(
+        "self.serial = int(self.config.serial)", "self._sequences()\n\n    def _sequences(self):\n"
+        "        self.config.seq = int(self.config.serial)")
+    fixed = counter.replace("int(self.config.serial)", 'int(self.config.serial.rsplit("-", 1)[-1])')
+    report = _validate(tmp_path, counter, fixed, initial={"Counter": {"serial": "CO-020-0451"}})
+    assert report["passed"], report
+
+
 def test_constructor_repair_still_needs_passing_tool_assertions(tmp_path):
     report = _validate(tmp_path, SERIAL_SOURCE, SERIAL_FIXED,
                        initial={"Counter": {"serial": "CO-020-0451"}}, expected=99)
