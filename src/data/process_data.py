@@ -14,6 +14,7 @@ from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
 from src.rewards.grade_runtime import GRADE_TIMEOUT, enforceable_timeout
+from src.rewards.qualification import training_row_digest
 from src.tools.tool_manager import ENVIRONMENT_NAME, ToolManager
 from src.utils.data_root import portable_path, resolve_data_path
 from src.utils.hashing import sha256_text
@@ -305,7 +306,7 @@ def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
         "id": f"{sample.get('id')}:{phase_id}",
         "phase_id": phase_id,
         "start_time": turn.get("start_time", ""),
-        "qualification": {key: qualification.get(key) for key in ("input_sha256", "grade_fcn_sha256")},
+        "qualification": dict(qualification),
     }
 
 
@@ -430,6 +431,7 @@ def _slime_rows(sample, tool_manager, log):
                     "difficulty": _task_difficulty(task, reference),
                 },
             })
+            rows[-1]["metadata"]["export_sha256"] = training_row_digest(rows[-1])
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
         best_traj = (best_task.get("reference") or {}).get("trajectory")

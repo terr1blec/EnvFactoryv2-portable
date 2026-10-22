@@ -9,6 +9,7 @@ import pytest
 from src.data import process_data
 from src.gen.evidence import current_time_note
 from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION
+from src.rewards.qualification import validate_training_file
 from src.utils import data_root
 
 TASK = Path(__file__).resolve().parents[1] / "task" / "hr-onboarding-access-handoff_20261008_ab06595b"
@@ -179,8 +180,15 @@ def test_exported_rows_carry_clock_and_identity(qualified_task):
         assert binding["sha256"] == hashlib.sha256((qualified_task / "envs" / f"{env}.py").read_bytes()).hexdigest()
     assert "Author" not in meta["envs"] and "Clock" not in meta["envs"]
     assert meta["qualification"]["grade_fcn_sha256"] and row["id"] == f"{sample['id']}:{meta['phase_id']}"
+    assert meta["qualification"] == sample["scenarios"][0]["turns"][0]["best_task"]["construction"]["qualification"]
     assert meta["difficulty"]["level"] in {"easy", "medium", "hard"}
     assert log.counts["exported"] >= 1
+
+    # Validate the real bundled export, including paths rewritten during bundling.
+    output = qualified_task.parent / "export/train.jsonl"
+    process_data.bundle_environments(rows, output.parent)
+    process_data._write_jsonl(output, rows)
+    assert validate_training_file(output, output.parent) == 1
 
 
 def test_overlapping_input_roots_load_each_task_once(qualified_task):

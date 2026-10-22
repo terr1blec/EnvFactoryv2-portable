@@ -16,6 +16,11 @@ from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
 from src.utils.hashing import sha256_text
 from src.gen.task_contract import parse_task_spec, validate_evidence
+from src.rewards.qualification import (
+    BOUND_POLICY_VERSION as BOUND_POLICY_VERSION,
+    QUALIFICATION_POLICY_VERSION as QUALIFICATION_POLICY_VERSION,
+    TRUSTED_POLICY_VERSIONS as TRUSTED_POLICY_VERSIONS,
+)
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
@@ -26,9 +31,6 @@ BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mi
 
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
-QUALIFICATION_POLICY_VERSION = 4 # Realized negatives, resolved vectors, and admitted final-source Audit
-BOUND_POLICY_VERSION = 5 # Reviewed bindings and host comparisons, with all v4 qualification gates
-TRUSTED_POLICY_VERSIONS = (2, QUALIFICATION_POLICY_VERSION, BOUND_POLICY_VERSION)
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
