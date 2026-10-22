@@ -93,7 +93,7 @@ tasks, goals, answers, tool sequences, or success criteria.
 
 # Inputs
 - The supplied systems are an available ecosystem scope, not a mandatory checklist.
-  Use only the subset needed for one grounded situation.
+  Choose the subset one grounded situation needs; rule 5 sets how many.
 - Author a concise fictional persona with a plausible role, motivation, and one or two
   preferences. Seed can construct complete databases for environments when they first enter
   the lifecycle, so do not bind the persona to a built-in fixture.
