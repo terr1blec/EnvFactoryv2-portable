@@ -13,6 +13,9 @@ if [ -x /data/user/mxubh/slime_build_v2/gcc13/bin/x86_64-conda-linux-gnu-gcc ]; 
     export CC=${CC:-/data/user/mxubh/slime_build_v2/gcc13/bin/x86_64-conda-linux-gnu-gcc}
     export CXX=${CXX:-/data/user/mxubh/slime_build_v2/gcc13/bin/x86_64-conda-linux-gnu-g++}
 fi
+if [ -n "${CXX:-}" ]; then
+    export NVCC_CCBIN=${NVCC_CCBIN:-$CXX}
+fi
 
 PROJECT_DIR=$(cd "${PROJECT_DIR:-$(dirname "${BASH_SOURCE[0]}")/../..}" && pwd)
 SLIME_DIR=${SLIME_DIR:-$PROJECT_DIR/slime}
@@ -147,7 +150,7 @@ env = {
     "TENSORBOARD_DIR": os.environ["TENSORBOARD_DIR"], "LOGGING_LEVEL": "INFO",
     "TRITON_CACHE_DIR": os.environ["TRITON_CACHE_DIR"],
 }
-for name in ("CUDA_HOME", "LD_LIBRARY_PATH", "CPATH", "SSL_CERT_FILE", "TORCH_CUDA_ARCH_LIST", "CC", "CXX"):
+for name in ("CUDA_HOME", "LD_LIBRARY_PATH", "CPATH", "SSL_CERT_FILE", "TORCH_CUDA_ARCH_LIST", "CC", "CXX", "NVCC_CCBIN"):
     if name in os.environ:
         env[name] = os.environ[name]
 if mode == "ppo":
