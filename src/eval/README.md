@@ -18,13 +18,13 @@ operations, support, finance, and HR) supply 600 tasks. `simple` is an optional
 The `api` tool mode exposes `api_search`, `api_fetch`, and `base64_encode`, matching
 the upstream CLI default. Endpoint documentation is part of the tool response, so
 evaluation does not apply the training tool-response truncation limit. Each task
-receives one model rollout, sampled with Qwen3.5's thinking-mode settings (temperature 0.6, top-p 0.95, top-k 20), with up to 50 interaction rounds.
-`--eval-max-response-len` bounds each model call, not the episode: upstream
-verifiers sets no total completion limit. `--eval-max-context-len` bounds the
-whole conversation. The launchers set both from the rollout lengths (16384 per
-call and a 40960-token context by default); repeated endpoint documentation can
-exceed that context, so pass a larger `--eval-max-context-len` after the launcher
-command when the serving engine allows it.
+receives one model rollout, sampled at temperature 0.6, top-p 0.95 and top-k 20,
+with up to 50 interaction rounds. `--eval-max-response-len` bounds the total
+generated assistant tokens across the episode, including reasoning and excluding
+tool observations. `--eval-max-context-len` bounds the whole conversation.
+The launchers default to 16384 output tokens and a 131072-token context; both
+evaluation limits can be overridden explicitly. This adapter's total output
+cap differs from the pinned upstream runner, which has no total completion cap.
 The round limit counts model responses, matching the pinned upstream runner:
 calls emitted on the last permitted response are recorded as attempts but are
 not executed. At a budget stop, native assertions still grade the world produced
@@ -37,6 +37,8 @@ executed calls, so a recorded but unexecuted last call cannot receive credit.
 As in upstream's rubric, an assertion that raises scores the task 0 and keeps it
 in the denominator; the error is recorded in `rubric_errors`, not reported as an
 evaluator failure.
+The aggregate metrics expose affected-task counts and `rubric_error_rate`
+without changing the official score or its denominator.
 The tool worker has model credentials removed and network access blocked.
 Upstream optional ChatGPT helper tools use their offline simulated behavior under
 this protocol. Model inference itself still runs through the configured SGLang
@@ -48,6 +50,17 @@ errors are reported separately from model task failures. Keep the benchmark
 revision, tool mode, domains, seed, response/context limits, round limit, and
 sampling settings fixed when comparing checkpoints. These are public development
 scores; the official leaderboard uses a separate private task set.
+Each sample stores the effective decoding settings, context/output/request/round
+limits and optional sampling seed in `eval_protocol`. `eval_seed` selects and
+orders tasks; it does not seed decoding. A decoding seed is sent only when
+Slime deterministic inference is enabled, and does not establish reproducibility
+across different serving stacks. Reevaluating the original checkpoint under a
+changed protocol is necessary before comparing its score with a new run.
+
+Rollout metadata records `generation_limits` and a host-owned `stop_reason`.
+Training logs separate response, context, request-token, turn and tool-step
+limit rates from task scores. These diagnostics help distinguish an output cap
+from a context cap; a larger context does not restore an exhausted output budget.
 
 By default, `eval_fail_on_error: true` aborts an evaluation containing ungraded
 tasks instead of publishing a misleading model score. For diagnosis only, setting

@@ -72,6 +72,11 @@ def aggregate_eval_results(args, eval_dataset: str, samples: list) -> tuple[dict
         partial = [float(sample.reward["partial_credit"]) for sample in graded if "partial_credit" in sample.reward]
         if partial:
             metrics[prefix + "partial_credit"] = sum(partial) / len(partial)
+        # Native rubric exceptions remain official zero-scored checks. Report
+        # affected tasks separately without changing their scores or denominator.
+        rubric_error_samples = sum(bool(sample.reward.get("rubric_errors")) for sample in graded)
+        metrics[prefix + "num_rubric_error_samples"] = rubric_error_samples
+        metrics[prefix + "rubric_error_rate"] = rubric_error_samples / len(group)
     return data, metrics
 
 
@@ -125,14 +130,20 @@ async def _eval_rollout(args, rollout_id: int, data_source: Any, evaluation: boo
     if getattr(args, "sglang_enable_deterministic_inference", False):
         sampling_params["sampling_seed"] = getattr(args, "rollout_seed", 0)
 
+    # Match the tool-agent generator's fallback limits. The request cap above
+    # can be smaller than the total generated-token budget across all turns.
+    max_context_len = int(_cfg(args, "eval_max_context_len") or
+                          _cfg(args, "context_parallel_size", 1) * _cfg(args, "max_tokens_per_gpu", 4096))
+    max_response_len = int(_cfg(args, "eval_max_response_len") or max_context_len)
     for sample in samples:
         sample.metadata["eval_protocol"] = {
             "temperature": sampling_params["temperature"], "top_p": sampling_params["top_p"],
             "top_k": sampling_params["top_k"], "max_new_tokens": sampling_params["max_new_tokens"],
-            "max_context_len": _cfg(args, "eval_max_context_len"),
-            "max_interaction_turns": _cfg(args, "eval_max_interaction_turns", _cfg(args, "max_interaction_turns")),
-            "max_tool_response_length": _cfg(args, "eval_max_tool_response_length", _cfg(args, "max_tool_response_length")),
-            "tool_format": _cfg(args, "tool_format"), "samples_per_task": 1,
+            "max_context_len": max_context_len, "max_response_len": max_response_len,
+            "max_interaction_turns": int(_cfg(args, "eval_max_interaction_turns", _cfg(args, "max_interaction_turns", 16))),
+            "max_tool_response_length": int(_cfg(args, "eval_max_tool_response_length", _cfg(args, "max_tool_response_length", 0))),
+            "tool_format": _cfg(args, "tool_format", "qwen3_coder"), "samples_per_task": 1,
+            "sampling_seed": sampling_params.get("sampling_seed"),
         }
 
     semaphore = asyncio.Semaphore(max_concurrent)

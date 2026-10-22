@@ -76,6 +76,13 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         len((getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans", []))
         for sample in samples
     )
+    # These reasons come from host-side stopping decisions, not assistant text.
+    reasons = ("completed", "malformed_tool_call", "response_limit", "context_limit", "request_token_limit",
+               "turn_limit", "tool_step_limit", "aborted", "failed", "unknown")
+    for reason in reasons:
+        metrics[f"rollout/stop_reason/{reason}"] = statistics.fmean(
+            (sample.metadata or {}).get("stop_reason", "unknown") == reason for sample in samples
+        )
     metrics["rollout/step"] = compute_rollout_step(args, rollout_id)
     logger.info("reward components %s: %s", rollout_id, metrics)
     logging_utils.log(args, metrics, step_key="rollout/step")
