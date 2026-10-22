@@ -143,12 +143,13 @@ EVAL_PYTHON_BIN=python3.13 bash scripts/eval/setup_automationbench.sh
 ```
 
 The default checkout is `../AutomationBench`, with its runtime in `.venv/`. Both
-paths must be available on every Ray node. Evaluation uses one greedy rollout per
-task, up to 50 interaction rounds, and retains full tool responses. Reward is
-computed from the executed final world without an LLM judge. The adapter removes
-credentials and blocks network access in the tool worker; optional upstream LLM
-helper tools therefore use their offline simulated responses. These public tasks
-provide development feedback, separate from AutomationBench's private leaderboard.
+paths must be available on every Ray node. Evaluation uses one rollout per task,
+sampled at temperature 0.6, top-p 0.95 and top-k 20, with up to 50 interaction rounds,
+and retains full tool responses. Reward is computed from the executed final world without an LLM judge.
+The adapter removes credentials and blocks network access in the tool worker;
+optional upstream LLM helper tools therefore use their offline simulated responses.
+These public tasks provide development feedback, separate from AutomationBench's
+private leaderboard.
 See the [training evaluation guide](src/eval/README.md) for the pinned protocol,
 metrics, runtime options, and adding another benchmark.
 

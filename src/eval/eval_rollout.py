@@ -12,9 +12,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
-DEFAULT_EVAL_TEMPERATURE = 0.0
-DEFAULT_EVAL_TOP_P = 1.0
-DEFAULT_EVAL_TOP_K = -1
+DEFAULT_EVAL_TEMPERATURE = 0.6
+DEFAULT_EVAL_TOP_P = 0.95
+DEFAULT_EVAL_TOP_K = 20
 
 
 def _cfg(args, name: str, default: Any = None) -> Any:

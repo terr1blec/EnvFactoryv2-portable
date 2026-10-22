@@ -18,7 +18,7 @@ operations, support, finance, and HR) supply 600 tasks. `simple` is an optional
 The `api` tool mode exposes `api_search`, `api_fetch`, and `base64_encode`, matching
 the upstream CLI default. Endpoint documentation is part of the tool response, so
 evaluation does not apply the training tool-response truncation limit. Each task
-receives one greedy model rollout with up to 50 interaction rounds.
+receives one model rollout, sampled with Qwen3.5's thinking-mode settings (temperature 0.6, top-p 0.95, top-k 20), with up to 50 interaction rounds.
 `--eval-max-response-len` bounds each model call, not the episode: upstream
 verifiers sets no total completion limit. `--eval-max-context-len` bounds the
 whole conversation. The launchers set both from the rollout lengths (16384 per
@@ -100,7 +100,7 @@ environment variables when explicitly set. `eval_domains`, `eval_ratio`,
 `eval_samples`, and `eval_seed` control a reproducible evaluation subset.
 The ratio applies within each domain; `eval_samples` caps the total after the
 selected domains are interleaved. The default evaluates all 600 public tasks.
-`eval_max_concurrent` bounds concurrent benchmark rollouts; the default is 32.
+`eval_max_concurrent` bounds concurrent benchmark rollouts; the default is 64.
 
 ## BFCL v3 multi-turn
 

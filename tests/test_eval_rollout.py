@@ -108,7 +108,7 @@ def test_eval_inference_is_bounded_and_does_not_mutate_dataset_rows(monkeypatch)
         active += 1
         maximum = max(maximum, active)
         assert evaluation
-        assert params["temperature"] == 0.0
+        assert (params["temperature"], params["top_p"], params["top_k"]) == (0.6, 0.95, 20)
         params["temperature"] = 9.0  # Each request owns its sampling settings.
         sample.prompt[0]["content"] = f"Sample {sample.index}"
         sample.metadata["private_session"] = sample.index
