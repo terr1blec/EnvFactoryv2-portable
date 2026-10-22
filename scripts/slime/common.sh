@@ -3,9 +3,20 @@
 
 die() { echo "$*" >&2; exit 1; }
 
+# Set SLIME_ACTIVATE_SCRIPT="" only when supplying a separate runtime explicitly.
+SLIME_ACTIVATE_SCRIPT=${SLIME_ACTIVATE_SCRIPT-/data/user/mxubh/slime_build_v2/activate.sh}
+if [ -n "$SLIME_ACTIVATE_SCRIPT" ]; then
+    [ -f "$SLIME_ACTIVATE_SCRIPT" ] || die "Slime runtime activation script not found: $SLIME_ACTIVATE_SCRIPT."
+    source "$SLIME_ACTIVATE_SCRIPT"
+fi
+if [ -x /data/user/mxubh/slime_build_v2/gcc13/bin/x86_64-conda-linux-gnu-gcc ]; then
+    export CC=${CC:-/data/user/mxubh/slime_build_v2/gcc13/bin/x86_64-conda-linux-gnu-gcc}
+    export CXX=${CXX:-/data/user/mxubh/slime_build_v2/gcc13/bin/x86_64-conda-linux-gnu-g++}
+fi
+
 PROJECT_DIR=$(cd "${PROJECT_DIR:-$(dirname "${BASH_SOURCE[0]}")/../..}" && pwd)
 SLIME_DIR=${SLIME_DIR:-$PROJECT_DIR/slime}
-MEGATRON_LM_DIR=${MEGATRON_LM_DIR:-/data/user/mxubh/slime_build/Megatron-LM}
+MEGATRON_LM_DIR=${MEGATRON_LM_DIR:-/data/user/mxubh/slime_build_v2/Megatron-LM}
 MODEL_SIZE=${MODEL_SIZE:-4B}
 MODEL_PATH=${MODEL_PATH:-/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}}
 REF_LOAD=${REF_LOAD:-${MODEL_PATH}_torch_dist}
@@ -19,6 +30,7 @@ MASTER_ADDR=${MASTER_ADDR:-127.0.0.1}
 # These inputs are validated before launching and, for PPO, determine critic paths.
 for argument in "$@"; do
     case "$argument" in
+        --fp16|--fp16=*) die "ToolAgent training uses BF16 model weights with an FP32 actor LM head; --fp16 is unsupported." ;;
         --hf-checkpoint|--hf-checkpoint=*|--ref-load|--ref-load=*|--load|--load=*|--save|--save=*|--prompt-data|--prompt-data=*|--custom-config-path|--custom-config-path=*|--megatron-config-path|--megatron-config-path=*|--actor-num-nodes|--actor-num-nodes=*|--actor-num-gpus-per-node|--actor-num-gpus-per-node=*|--num-gpus-per-node|--num-gpus-per-node=*|--rollout-num-gpus|--rollout-num-gpus=*)
             die "Set MODEL_PATH, REF_LOAD, TRAIN_FILE, CUSTOM_CONFIG, MEGATRON_CONFIG, CKPT_DIR/EXPERIMENT_NAME or NNODES/NGPUS_PER_NODE in the environment instead of overriding $argument."
             ;;
@@ -112,9 +124,6 @@ prepare_launch() {
     unset RAY_RUNTIME_ENV_IGNORE_GITIGNORE
     export TRITON_CACHE_DIR=${TRITON_CACHE_DIR:-${TMPDIR:-/tmp}/toolagent-triton-${USER:-user}-${experiment_name}}
     mkdir -p "$TRITON_CACHE_DIR"
-    if command -v module >/dev/null 2>&1; then
-        module load gcc/11.5 || echo "Warning: module load gcc/11.5 failed; continuing without it." >&2
-    fi
     SLIME_PYTHONPATH="${PROJECT_DIR}:${SLIME_DIR}:${MEGATRON_LM_DIR}"
     export PYTHONPATH="${SLIME_PYTHONPATH}:${PYTHONPATH:-}"
 }
@@ -138,6 +147,9 @@ env = {
     "TENSORBOARD_DIR": os.environ["TENSORBOARD_DIR"], "LOGGING_LEVEL": "INFO",
     "TRITON_CACHE_DIR": os.environ["TRITON_CACHE_DIR"],
 }
+for name in ("CUDA_HOME", "LD_LIBRARY_PATH", "CPATH", "SSL_CERT_FILE", "TORCH_CUDA_ARCH_LIST", "CC", "CXX"):
+    if name in os.environ:
+        env[name] = os.environ[name]
 if mode == "ppo":
     env.update(SGLANG_ENABLE_LOGITS_PROCESSER_CHUNK="1", SGLANG_LOGITS_PROCESSER_CHUNK_SIZE="1024")
 print(json.dumps({"working_dir": root, "excludes": [

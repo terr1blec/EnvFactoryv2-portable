@@ -27,7 +27,8 @@ def launch_env(tmp_path):
     env.pop("AUTOMATIONBENCH_ROOT", None)
     env.pop("TOOLAGENT_EVAL_PYTHON", None)
     env.update(PROJECT_DIR=str(project), MEGATRON_LM_DIR="megatron", MODEL_SIZE="4B", MODEL_PATH="model",
-               TRAIN_FILE="bundle/train.jsonl", CUSTOM_CONFIG="configs/slime.yaml", PYTHON_BIN=sys.executable)
+               TRAIN_FILE="bundle/train.jsonl", CUSTOM_CONFIG="configs/slime.yaml", PYTHON_BIN=sys.executable,
+               SLIME_ACTIVATE_SCRIPT="")
     return env, project
 
 
@@ -160,17 +161,19 @@ def fake_ray_launch(launch_env, tmp_path):
     binary_dir = tmp_path / "bin"
     binary_dir.mkdir()
     capture = tmp_path / "ray.jsonl"
-    ray = binary_dir / "ray"
-    ray.write_text(f"#!{sys.executable}\n" + "import json, os, sys\n"
-                   "with open(os.environ['RAY_CAPTURE'], 'a') as f: f.write(json.dumps(sys.argv[1:]) + '\\n')\n")
-    ray.chmod(0o755)
+    python = binary_dir / "python"
+    python.write_text(f"#!{sys.executable}\n" + "import json, os, sys\n"
+                      "if sys.argv[1:3] == ['-m', 'ray.scripts.scripts']:\n"
+                      "    with open(os.environ['RAY_CAPTURE'], 'a') as f: f.write(json.dumps(sys.argv[3:]) + '\\n')\n"
+                      f"else: os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])\n")
+    python.chmod(0o755)
     (project / "configs/megatron.yaml").write_text(
         "megatron:\n  - role: actor\n    overrides: {}\n  - role: critic\n"
         "    overrides:\n      save: __RUN_DIR__/critic\n      load: __RUN_DIR__/critic\n"
         "      lr_warmup_iters: 4\n")
     env.update(PATH=f"{binary_dir}:{env['PATH']}", RAY_CAPTURE=str(capture),
                TRITON_CACHE_DIR=str(tmp_path / "cache"), MEGATRON_CONFIG="configs/megatron.yaml",
-               EXPERIMENT_NAME="launcher-test", NGPUS_PER_NODE="4")
+               EXPERIMENT_NAME="launcher-test", NGPUS_PER_NODE="8", PYTHON_BIN=str(python))
 
     def launch(name, *arguments):
         result = subprocess.run(["bash", str(ROOT / "scripts/slime" / name), *arguments], env=env,
@@ -195,11 +198,11 @@ def test_complete_launch_uses_effective_lengths_shared_paths_and_gpu_count(fake_
     result, calls = launch(name, "--rollout-max-context-len=32768", "--rollout-max-response-len", "8192")
     assert result.returncode == 0, result.stderr
     assert [call[:1] for call in calls] == [["start"], ["job"]]
-    assert _option(calls[0], "--num-gpus") == "4"
+    assert _option(calls[0], "--num-gpus") == "8"
     submit = calls[1]
     args = submit[submit.index("--") + 3:]
-    assert _option(args, "--actor-num-gpus-per-node") == "4"
-    assert _option(args, "--num-gpus-per-node") == "4"
+    assert _option(args, "--actor-num-gpus-per-node") == "8"
+    assert _option(args, "--num-gpus-per-node") == "8"
     assert _option(args, "--rollout-max-prompt-len") == "24576"
     assert _option(args, "--eval-max-context-len") == "32768"
     assert _option(args, "--eval-max-response-len") == "8192"
@@ -215,13 +218,43 @@ def test_complete_launch_uses_effective_lengths_shared_paths_and_gpu_count(fake_
         assert _option(args, "--dynamic-sampling-filter-path") == "src.rollout.slime.reward_post_process.check_reward_nonzero_std"
 
 
+@pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])
+def test_default_launch_uses_128k_context_16k_output_and_mixed_precision(fake_ray_launch, name):
+    launch, _, _ = fake_ray_launch
+    result, calls = launch(name)
+    assert result.returncode == 0, result.stderr
+    args = calls[1][calls[1].index("--") + 3:]
+    for option in ("--rollout-max-context-len", "--eval-max-context-len"):
+        assert _option(args, option) == "131072"
+    for option in ("--rollout-max-response-len", "--eval-max-response-len"):
+        assert _option(args, option) == "16384"
+    assert _option(args, "--rollout-max-prompt-len") == "114688"
+    assert _option(args, "--context-parallel-size") == "4"
+    assert _option(args, "--max-tokens-per-gpu") == "32768"
+    assert "--bf16" in args and "--fp32-lm-head" in args
+    assert _option(args, "--custom-advantage-function-path") == "src.rollout.slime.advantage.compute_advantages"
+    if name == "run_grpo.sh":
+        for option, expected in {
+            "--lr": "5e-6", "--lr-warmup-iters": "10", "--num-rollout": "20",
+            "--save-interval": "10", "--eval-interval": "5",
+            "--rollout-batch-size": "64", "--n-samples-per-prompt": "8", "--global-batch-size": "256",
+            "--kl-loss-coef": "0.01", "--clip-grad": "1.0", "--eps-clip": "0.2", "--eps-clip-high": "0.2",
+            "--rollout-temperature": "1.0", "--rollout-top-p": "1.0", "--entropy-coef": "0.0",
+        }.items():
+            assert args.count(option) == 1
+            assert _option(args, option) == expected
+        assert "--num-epoch" not in args
+        assert "--disable-grpo-std-normalization" in args
+
+
 @pytest.mark.parametrize("name,arguments,expected", [
     ("run_grpo.sh", ["--tensor-model-parallel-size", "8"], "TP*CP*PP"),
-    ("run_grpo.sh", ["--rollout-max-context-len=50000"], "exceeds CP_SIZE"),
+    ("run_grpo.sh", ["--rollout-max-context-len=131073"], "exceeds CP_SIZE"),
     ("run_ppo.sh", ["--num-critic-only-steps=1"], "critic warmup"),
     ("run_ppo.sh", ["--num-steps-per-rollout=3"], "must divide"),
     ("run_ppo.sh", ["--num-steps-per-rollout=4"], "global_batch_size must match"),
-    ("run_ppo.sh", ["--rollout-max-prompt-len=50000"], "max_prompt_length"),
+    ("run_ppo.sh", ["--rollout-max-prompt-len=131072"], "max_prompt_length"),
+    ("run_grpo.sh", ["--fp16"], "BF16"),
 ])
 def test_invalid_forwarded_settings_fail_before_ray_or_disk_setup(fake_ray_launch, name, arguments, expected):
     launch, env, project = fake_ray_launch
@@ -286,11 +319,12 @@ def test_checkpoint_conversion_uses_project_relative_paths_and_reference_destina
     binary_dir = tmp_path / "converter-bin"
     binary_dir.mkdir()
     capture = tmp_path / "converter.json"
-    torchrun = binary_dir / "torchrun"
-    torchrun.write_text(f"#!{sys.executable}\n" + "import json, os, sys\n"
-                       "with open(os.environ['CONVERSION_CAPTURE'], 'w') as f: json.dump({'args': sys.argv[1:], 'cwd': os.getcwd()}, f)\n")
-    torchrun.chmod(0o755)
-    env.update(PATH=f"{binary_dir}:{env['PATH']}", REF_LOAD="reference output", CONVERSION_CAPTURE=str(capture))
+    python = binary_dir / "python"
+    python.write_text(f"#!{sys.executable}\n" + "import json, os, sys\n"
+                     "assert sys.argv[1:3] == ['-m', 'torch.distributed.run']\n"
+                     "with open(os.environ['CONVERSION_CAPTURE'], 'w') as f: json.dump({'args': sys.argv[3:], 'cwd': os.getcwd()}, f)\n")
+    python.chmod(0o755)
+    env.update(REF_LOAD="reference output", CONVERSION_CAPTURE=str(capture), PYTHON_BIN=str(python))
     result = subprocess.run(["bash", str(ROOT / "scripts/slime/convert_ckpt.sh")], env=env,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -316,19 +350,38 @@ def test_ppo_checkpoint_roles_cannot_overwrite_actor_or_other_runs(fake_ray_laun
     assert not (project / "slime_checkpoints").exists()
 
 
-def test_unavailable_compiler_module_does_not_abort_launch(launch_env):
+def test_runtime_activation_keeps_compiler_and_library_settings(launch_env, tmp_path):
     env, _ = launch_env
+    activation = tmp_path / "activate.sh"
+    activation.write_text("export CC=test-gcc CXX=test-g++ CUDA_HOME=/test/cuda\nexport LD_LIBRARY_PATH=/test/lib CPATH=/test/include\n")
+    env["SLIME_ACTIVATE_SCRIPT"] = str(activation)
     shell = '''set -euo pipefail
-module() { return 1; }
+module() { echo unexpected-module-load >&2; return 1; }
 source "$1"
 experiment_name=test TRITON_CACHE_DIR="$PROJECT_DIR/cache"
 prepare_launch
-echo launched
+export TENSORBOARD_DIR="$PROJECT_DIR/tensorboard"
+make_runtime_env
 '''
     result = subprocess.run(["bash", "-c", shell, "config-test", str(COMMON)], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    assert "launched" in result.stdout
-    assert "module load gcc/11.5 failed" in result.stderr
+    assert "unexpected-module-load" not in result.stderr
+    runtime = json.loads(result.stdout)["env_vars"]
+    assert runtime["CC"] == "test-gcc"
+    assert runtime["CXX"] == "test-g++"
+    assert runtime["CUDA_HOME"] == "/test/cuda"
+    assert runtime["LD_LIBRARY_PATH"] == "/test/lib"
+    assert runtime["CPATH"] == "/test/include"
+
+
+def test_missing_runtime_activation_fails_before_launch(launch_env):
+    env, project = launch_env
+    env["SLIME_ACTIVATE_SCRIPT"] = str(project / "missing-runtime.sh")
+    result = subprocess.run(["bash", "-c", 'set -euo pipefail; source "$1"', "config-test", str(COMMON)],
+                            env=env, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "runtime activation script not found" in result.stderr
+    assert not (project / "slime_checkpoints").exists()
 
 
 def test_ppo_render_substitutes_every_run_dir_placeholder(fake_ray_launch):

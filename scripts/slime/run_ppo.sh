@@ -10,11 +10,11 @@ experiment_name=${EXPERIMENT_NAME:-${project_name}-ppo-$(date -u +%Y%m%dT%H%M%SZ
 # Model parallelism and memory
 OFFLOAD_OPTIMIZER=0
 case ${MODEL_SIZE} in
-    0.8B) TP_SIZE=1; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.80 ;;
-    4B)   TP_SIZE=2; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.60 ;;
-    9B)   TP_SIZE=4; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.55 ;;
-    27B)  TP_SIZE=8; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.55; OFFLOAD_OPTIMIZER=1 ;;
-    35B-A3B) TP_SIZE=2; CP_SIZE=2; EP_SIZE=8; ETP_SIZE=1; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.50; OFFLOAD_OPTIMIZER=1 ;;
+    0.8B) TP_SIZE=1; CP_SIZE=4; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.80 ;;
+    4B)   TP_SIZE=2; CP_SIZE=4; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.60 ;;
+    9B)   TP_SIZE=4; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=65536; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.55 ;;
+    27B)  TP_SIZE=8; CP_SIZE=1; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=131072; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.55; OFFLOAD_OPTIMIZER=1 ;;
+    35B-A3B) TP_SIZE=2; CP_SIZE=4; EP_SIZE=8; ETP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.50; OFFLOAD_OPTIMIZER=1 ;;
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
 
@@ -28,7 +28,7 @@ num_steps_per_rollout=2
 global_batch_size=$((rollout_batch_size * n_samples_per_prompt / num_steps_per_rollout)) # rollouts per optimizer step
 
 # Sequence lengths
-max_context_length=40960
+max_context_length=131072
 max_response_length=16384  # validate_training_settings derives max_prompt_length from these two
 
 # Optimizer
@@ -213,7 +213,7 @@ PPO_ARGS=(
    --kl-loss-type ${kl_loss_type}
    --entropy-coef ${entropy_coef}
    --num-critic-only-steps ${num_critic_only_steps}
-   --custom-advantage-function-path src.rollout.slime.advantage.compute_decoupled_gae
+   --custom-advantage-function-path src.rollout.slime.advantage.compute_advantages
    --megatron-config-path "${megatron_config}"
 )
 
@@ -234,10 +234,12 @@ SGLANG_ARGS=(
 )
 
 MISC_ARGS=(
+   --bf16
    --attention-dropout 0.0
    --hidden-dropout 0.0
    --accumulate-allreduce-grads-in-fp32
    --attention-softmax-in-fp32
+   --fp32-lm-head
    --attention-backend flash
 )
 
@@ -253,6 +255,7 @@ CUSTOM_ARGS=(
    --custom-generate-function-path src.rollout.slime.generate.generate
    --custom-rm-path src.rollout.slime.reward.reward
    --custom-reward-post-process-path src.rollout.slime.reward_post_process.post_process_rewards
+   --custom-rollout-log-function-path src.rollout.slime.reward_post_process.log_reward_components
    --reward-key score
 )
 
@@ -296,11 +299,11 @@ printf '%s\n' "${TRAIN_ARGS[@]}" > "${config_dump_dir}/train_args.txt"
 echo "Training arguments dumped to ${config_dump_dir}/train_args.txt"
 ########################### end config dump ###########################
 
-ray start --head --node-ip-address "${MASTER_ADDR}" \
+"$PYTHON_BIN" -m ray.scripts.scripts start --head --node-ip-address "${MASTER_ADDR}" \
     --num-gpus "${NGPUS_PER_NODE}" --disable-usage-stats \
     --dashboard-host=0.0.0.0 --dashboard-port=8265
 
-ray job submit --address="http://127.0.0.1:8265" \
+"$PYTHON_BIN" -m ray.scripts.scripts job submit --address="http://127.0.0.1:8265" \
    --runtime-env-json="${RUNTIME_ENV_JSON}" \
    -- "$PYTHON_BIN" "${SLIME_DIR}/train.py" \
    "${TRAIN_ARGS[@]}"

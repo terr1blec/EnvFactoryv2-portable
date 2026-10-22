@@ -16,18 +16,19 @@ over_sampling_batch_size=80
 # tp & cp size | context & response length
 OFFLOAD_OPTIMIZER=0
 case ${MODEL_SIZE} in
-    0.8B) TP_SIZE=1; CP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.85 ;;
-    4B)   TP_SIZE=2; CP_SIZE=2; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.75 ;;
-    9B)   TP_SIZE=4; CP_SIZE=2; MAX_TOKENS_PER_GPU=16384; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.60 ;;
-    27B)  TP_SIZE=8; CP_SIZE=1; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.60; OFFLOAD_OPTIMIZER=1 ;;
+    0.8B) TP_SIZE=1; CP_SIZE=4; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.85 ;;
+    4B)   TP_SIZE=2; CP_SIZE=4; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.75 ;;
+    9B)   TP_SIZE=4; CP_SIZE=2; MAX_TOKENS_PER_GPU=65536; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.60 ;;
+    27B)  TP_SIZE=8; CP_SIZE=1; MAX_TOKENS_PER_GPU=131072; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.60; OFFLOAD_OPTIMIZER=1 ;;
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
 
-max_context_length=40960
+max_context_length=131072
 max_response_length=16384
 
 # training
-actor_lr=1e-5
+actor_lr=5e-6
+actor_lr_warmup_iters=10
 weight_decay=0.01
 clip_grad=1.0
 kl_loss_coef=0.01
@@ -40,8 +41,8 @@ rollout_temperature=1.0
 rollout_top_p=1.0
 rollout_top_k=-1
 
-num_epoch=3
-save_interval=20
+num_rollout=20  # Bounded comparison: two optimizer updates per rollout at the default batch sizes.
+save_interval=10
 eval_interval=5
 
 # debug
@@ -76,7 +77,7 @@ ROLLOUT_ARGS=(
    --label-key label
    --metadata-key metadata
    --rollout-shuffle
-   --num-epoch ${num_epoch}
+   --num-rollout ${num_rollout}
    --rollout-batch-size ${rollout_batch_size}
    --n-samples-per-prompt ${n_samples_per_prompt}
    --global-batch-size ${global_batch_size}
@@ -139,6 +140,7 @@ GRPO_ARGS=(
 OPTIMIZER_ARGS=(
    --optimizer adam
    --lr ${actor_lr}
+   --lr-warmup-iters ${actor_lr_warmup_iters}
    --lr-decay-style constant
    --weight-decay ${weight_decay}
    --clip-grad ${clip_grad}
@@ -152,10 +154,12 @@ SGLANG_ARGS=(
 )
 
 MISC_ARGS=(
+   --bf16
    --attention-dropout 0.0
    --hidden-dropout 0.0
    --accumulate-allreduce-grads-in-fp32
    --attention-softmax-in-fp32
+   --fp32-lm-head
    --attention-backend flash
 )
 
@@ -171,19 +175,21 @@ CUSTOM_ARGS=(
    --custom-generate-function-path src.rollout.slime.generate.generate
    --custom-rm-path src.rollout.slime.reward.reward
    --custom-reward-post-process-path src.rollout.slime.reward_post_process.post_process_rewards
+   --custom-rollout-log-function-path src.rollout.slime.reward_post_process.log_reward_components
+   --custom-advantage-function-path src.rollout.slime.advantage.compute_advantages
    --reward-key score
 )
 
 RUNTIME_ENV_JSON=$(make_runtime_env)
 
-ray start --head \
+"$PYTHON_BIN" -m ray.scripts.scripts start --head \
    --node-ip-address "${MASTER_ADDR}" \
    --num-gpus "${NGPUS_PER_NODE}" \
    --disable-usage-stats \
    --dashboard-host=0.0.0.0 \
    --dashboard-port=8265
 
-ray job submit --address="http://127.0.0.1:8265" \
+"$PYTHON_BIN" -m ray.scripts.scripts job submit --address="http://127.0.0.1:8265" \
    --runtime-env-json="${RUNTIME_ENV_JSON}" \
    -- "$PYTHON_BIN" "${SLIME_DIR}/train.py" \
    --actor-num-nodes ${NNODES} \
