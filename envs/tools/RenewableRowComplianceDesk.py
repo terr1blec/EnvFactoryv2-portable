@@ -1615,7 +1615,7 @@ class RenewableRowComplianceDesk:
         Args:
             notice_id: The noncompliance notice identifier.
             action: cure or no_cure.
-            cure_date: The date of cure (only for action=cure).
+            cure_date: The completed cure date, from notice issuance through today (only for action=cure).
             remediation_notes: Remediation notes.
 
         Returns:
@@ -1631,12 +1631,14 @@ class RenewableRowComplianceDesk:
             return self._error("invalid_action", "action must be cure or no_cure.", {"action": action})
         today = self._today()
         if action == "cure":
-            if cure_date:
-                try:
-                    self._d(cure_date)
-                except ValueError:
-                    return self._error("invalid_date", "cure_date is not a valid date.")
-            cd = self._d(cure_date) if cure_date else today
+            try:
+                cd = self._d(cure_date) if cure_date else today
+            except ValueError:
+                return self._error("invalid_date", "cure_date is not a valid date.")
+            if cd < self._d(notice.issued_date):
+                return self._error("invalid_date", "cure_date must not precede the notice's issued_date.")
+            if cd > today:
+                return self._error("invalid_date", "cure_date must not be later than today; a planned cure is not complete.")
             if cd > self._d(notice.cure_deadline):
                 # cure past deadline: escalate instead
                 notice.status = "escalated_to_suspension"
