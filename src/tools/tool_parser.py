@@ -28,6 +28,39 @@ _GLM_MARKUP_RE = re.compile(
 _DSML_TOKEN = r"[｜|]{1,2}DSML[｜|]{1,2}"
 
 
+def _assistant_action_bounds(text: str, start_token: str, end_token: str) -> tuple[int, int]:
+    """Exclude reasoning while preserving literal think tags in call arguments."""
+    wrappers = [
+        (start, end)
+        for start, end, _, _ in _tool_call_blocks(text, start_token, end_token)
+        if text.endswith(end_token, start, end)
+    ]
+    reasoning = [
+        match for match in re.finditer(r"</?think>", text)
+        if not any(start <= match.start() < end for start, end in wrappers)
+    ]
+    start = max((match.end() for match in reasoning if match.group() == "</think>"), default=0)
+    end = next((match.start() for match in reasoning if match.group() == "<think>" and match.start() >= start), len(text))
+    return start, end
+
+
+def _tool_call_blocks(text: str, start_token: str, end_token: str):
+    """Yield non-overlapping wrapper spans, including unfinished wrappers."""
+    if not start_token or not end_token:
+        return
+    start, end = 0, len(text)
+    while start < end:
+        begin = text.find(start_token, start, end)
+        if begin < 0:
+            return
+        content_start = begin + len(start_token)
+        close = text.find(end_token, content_start, end)
+        content_end = close if close >= 0 else end
+        block_end = close + len(end_token) if close >= 0 else end
+        yield begin, block_end, content_start, content_end
+        start = block_end
+
+
 def _to_jsonable(value):
     """Narrow an ``ast.literal_eval`` result to something ``json.dumps`` accepts."""
     if value is None or isinstance(value, _JSON_SCALARS):
@@ -93,6 +126,15 @@ class ToolParser(ABC):
     def count_tool_call_attempts(self, text: str) -> int:
         """Count tool-call attempts in text, parseable or not."""
         return text.count(self.tool_call_start_token)
+
+    def malformed_call_spans(self, text: str, tools: list = None) -> list[tuple[int, int]]:
+        """Character spans rejected by this parser, on assistant output only."""
+        action_start, action_end = _assistant_action_bounds(text, self.tool_call_start_token, self.tool_call_end_token)
+        return [
+            (start, end)
+            for start, end, _, _ in _tool_call_blocks(text, self.tool_call_start_token, self.tool_call_end_token)
+            if action_start <= start < end <= action_end and not self.extract_tool_calls(text[start:end], tools)
+        ]
 
     def reconstruct_trajectory(self, text: str, tools: list = None) -> list:
         """Reconstruct the tool-calling trajectory from text."""
@@ -658,6 +700,46 @@ class Qwen35ToolParser(ToolParser):
 
     def count_tool_call_attempts(self, text: str) -> int:
         return text.count("<function=")
+
+    def malformed_call_spans(self, text: str, tools: list = None) -> list[tuple[int, int]]:
+        """Find bad individual calls without blaming valid parallel calls.
+
+        Keep the execution parser's recovery of missing closing tags. A bare
+        function outside a tool_call wrapper remains an unparseable attempt.
+        """
+        spans = []
+        bounds = _assistant_action_bounds(text, self.tool_call_start_token, self.tool_call_end_token)
+        blocks = list(_tool_call_blocks(text, self.tool_call_start_token, self.tool_call_end_token))
+        covered = [(start, end) for start, end, _, _ in blocks]
+        for start, end, content_start, content_end in blocks:
+            if start < bounds[0] or end > bounds[1]:
+                continue
+            # Match exactly what execution parses. A literal <function= inside
+            # an argument is part of its enclosing call, not another attempt.
+            functions = list(self.function_regex.finditer(text, content_start, content_end))
+            if not functions:
+                spans.append((start, end))
+                continue
+            for function in functions:
+                begin, finish = function.span()
+                fragment = function.group()
+                wrapped = self.tool_call_start_token + fragment + self.tool_call_end_token
+                if not self.extract_tool_calls(wrapped, tools):
+                    spans.append((begin, finish))
+
+        start, end = bounds
+        for function in re.finditer(r"<function=", text[start:end]):
+            begin = start + function.start()
+            if any(left <= begin < right for left, right in covered):
+                continue
+            close = text.find("</function>", begin, end)
+            next_function = text.find("<function=", begin + len("<function="), end)
+            next_wrapper = text.find(self.tool_call_start_token, begin, end)
+            limits = [value for value in (next_function, next_wrapper) if value >= 0]
+            limit = min(limits, default=end)
+            finish = close + len("</function>") if 0 <= close < limit else limit
+            spans.append((begin, finish))
+        return sorted(spans)
 
     def is_tool_call_attempt(self, text: str) -> bool:
         # A bare <function= block with a broken <tool_call> wrapper is still an attempt.
