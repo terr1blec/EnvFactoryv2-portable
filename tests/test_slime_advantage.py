@@ -1,6 +1,7 @@
 """CPU tensor checks for the pinned Slime PPO GAE and CP token layout."""
 
 import ast
+from collections.abc import Callable
 import importlib.util
 import sys
 from pathlib import Path
@@ -29,11 +30,11 @@ def gae(monkeypatch):
     monkeypatch.setitem(sys.modules, "megatron.core", core)
     ppo = ModuleType("slime.utils.ppo_utils")
     ppo.__dict__.update(torch=torch, F=torch.nn.functional)
-    _functions(ROOT / "slime/slime/utils/ppo_utils.py", {"get_advantages_and_returns_batch", "vanilla_gae", "chunked_gae", "chunked_discounted_returns"}, ppo.__dict__)
+    _functions(ROOT / "slime/slime/utils/ppo_utils.py", {"compute_policy_loss", "get_grpo_returns", "get_advantages_and_returns_batch", "vanilla_gae", "chunked_gae", "chunked_discounted_returns"}, ppo.__dict__)
     monkeypatch.setitem(sys.modules, "slime.utils.ppo_utils", ppo)
     cp = ModuleType("slime.backends.megatron_utils.cp_utils")
-    cp.__dict__.update(mpu=mpu)
-    _functions(ROOT / "slime/slime/backends/megatron_utils/cp_utils.py", {"get_logits_and_tokens_offset_with_cp"}, cp.__dict__)
+    cp.__dict__.update(mpu=mpu, torch=torch, Callable=Callable)
+    _functions(ROOT / "slime/slime/backends/megatron_utils/cp_utils.py", {"get_logits_and_tokens_offset_with_cp", "get_sum_of_sample_mean"}, cp.__dict__)
     monkeypatch.setitem(sys.modules, "slime.backends.megatron_utils.cp_utils", cp)
     spec = importlib.util.spec_from_file_location("toolagent_gae_under_test", ROOT / "src/rollout/slime/advantage.py")
     module = importlib.util.module_from_spec(spec)
@@ -94,3 +95,140 @@ def test_cp_padding_places_terminal_reward_on_its_actual_rank_and_reduces_empty_
     assert len(reductions) == rank.size  # Empty ranks must participate in the same collective.
     assert [(index, rewards.tolist()) for index, rewards in captured if rewards.numel()] == [(7, [1.0])]
     assert sum(rewards.sum().item() for _, rewards in captured) == 1.0
+
+
+def _format_args(**overrides):
+    return SimpleNamespace(**{
+        "advantage_estimator": "grpo", "reward_format_penalty_per_call": .05,
+        "reward_format_penalty_max": .1, "normalize_advantages": False,
+        "kl_coef": 0.0, "gamma": 1.0, "lambd": 1.0,
+        **overrides,
+    })
+
+
+@pytest.mark.parametrize("advantage", [-.4, .8])
+def test_local_format_feedback_is_negative_without_changing_task_returns_or_masks(gae, advantage):
+    module, _, _, _ = gae
+    mask = torch.tensor([1, 1, 0, 0, 1, 1])
+    data = {"rewards": [advantage], "kl": [torch.zeros(6)], "total_lengths": [8],
+            "response_lengths": [6], "loss_masks": [mask],
+            "metadata": [{"malformed_tool_call_spans": [(4, 6)]}]}
+    module.compute_advantages(_format_args(), data)
+    torch.testing.assert_close(data["advantages"][0], torch.tensor([advantage] * 4 + [-.1, -.1]))
+    torch.testing.assert_close(data["returns"][0], torch.full((6,), advantage))
+    assert data["loss_masks"][0] is mask
+    torch.testing.assert_close(mask, torch.tensor([1, 1, 0, 0, 1, 1]))
+
+
+@pytest.mark.parametrize("spans", [[(2, 3)], [(2, 5)], [(0, 1), (2, 3), (4, 5)]])
+def test_format_signal_normalizes_per_call_and_caps_total_weight(gae, spans):
+    module, _, _, _ = gae
+    data = {"rewards": [0.0], "kl": [torch.zeros(8)], "total_lengths": [10],
+            "response_lengths": [8], "loss_masks": [torch.ones(8)],
+            "metadata": [{"malformed_tool_call_spans": spans}]}
+    module.compute_advantages(_format_args(), data)
+    expected = min(.05 * len(spans), .1)
+    assert -data["advantages"][0].mean().item() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("response, action_ranges, spans, expected_bad_ranks", [
+    (16384, [(0, 16384)], [(3, 11), (16379, 16384)], 1),
+    (98304, [(16370, 16398), (81948, 98304)], [(16380, 16390)], 2),
+])
+def test_cp4_local_feedback_matches_full_response_with_observations_and_shard_boundaries(
+    gae, response, action_ranges, spans, expected_bad_ranks,
+):
+    module, _, rank, _ = gae
+    rank.size = 4
+    total = 131072
+    mask = torch.zeros(response)
+    for start, end in action_ranges:
+        mask[start:end] = 1
+    expected = torch.full((response,), .6)
+    for start, end in spans:
+        expected[start:end] = -.05 * mask.sum() / (end-start)
+    negative_sum = bad_ranks = 0
+    for rank.index in range(rank.size):
+        local = module._cp_local_mask_chunks([expected], [total], [response], rank.size, torch.device("cpu"))[0]
+        data = {"rewards": [.6], "kl": [torch.zeros_like(local)], "total_lengths": [total],
+                "response_lengths": [response], "loss_masks": [mask],
+                "metadata": [{"malformed_tool_call_spans": spans}]}
+        module.compute_advantages(_format_args(), data)
+        torch.testing.assert_close(data["advantages"][0], local)
+        negative = data["advantages"][0].clamp_max(0)
+        negative_sum -= negative.sum().item()
+        bad_ranks += bool(torch.any(negative < 0))
+    assert bad_ranks == expected_bad_ranks
+    assert negative_sum / mask.sum().item() == pytest.approx(.05 * len(spans))
+
+
+@pytest.mark.parametrize("spans", [[(1, 4), (3, 5)], [(-1, 2)], [(3, 9)]])
+def test_invalid_format_spans_fail_instead_of_penalizing_other_tokens(gae, spans):
+    module, _, _, _ = gae
+    data = {"rewards": [0.0], "kl": [torch.zeros(8)], "total_lengths": [10],
+            "response_lengths": [8], "loss_masks": [torch.ones(8)],
+            "metadata": [{"malformed_tool_call_spans": spans}]}
+    with pytest.raises(ValueError, match="span"):
+        module.compute_advantages(_format_args(), data)
+
+
+def test_local_format_feedback_rejects_observation_tokens_and_missing_metadata(gae):
+    module, _, _, _ = gae
+    data = {"rewards": [0.0], "kl": [torch.zeros(3)], "total_lengths": [5],
+            "response_lengths": [3], "loss_masks": [torch.tensor([1, 0, 1])],
+            "metadata": [{"malformed_tool_call_spans": [(1, 2)]}]}
+    with pytest.raises(ValueError, match="assistant tokens"):
+        module.compute_advantages(_format_args(), data)
+    del data["metadata"]
+    with pytest.raises(ValueError, match="metadata"):
+        module.compute_advantages(_format_args(), data)
+    with pytest.raises(ValueError, match="whitening"):
+        module.compute_advantages(_format_args(normalize_advantages=True), data)
+    with pytest.raises(ValueError, match="OPD"):
+        module.compute_advantages(_format_args(use_opd=True), data)
+
+
+def test_ppo_local_format_feedback_preserves_critic_targets(gae):
+    module, _, _, _ = gae
+    data = {"rewards": [1.0], "values": [torch.tensor([.2, .3, .4])], "kl": [torch.zeros(3)],
+            "total_lengths": [5], "response_lengths": [3], "loss_masks": [torch.ones(3)],
+            "metadata": [{"malformed_tool_call_spans": [(1, 3)]}]}
+    module.compute_advantages(_format_args(advantage_estimator="ppo"), data)
+    torch.testing.assert_close(data["returns"][0], torch.ones(3))
+    assert torch.all(data["advantages"][0][1:] < 0)
+
+
+def test_excluded_failure_with_bad_span_does_not_abort_other_samples(gae):
+    module, _, _, _ = gae
+    data = {"rewards": [0.0], "kl": [torch.zeros(3)], "total_lengths": [5],
+            "response_lengths": [3], "loss_masks": [torch.zeros(3)],
+            "metadata": [{"malformed_tool_call_spans": [(1, 2)]}]}
+    module.compute_advantages(_format_args(), data)
+    torch.testing.assert_close(data["advantages"][0], torch.zeros(3))
+
+
+def test_sequence_level_importance_ratios_are_rejected_for_local_feedback(gae):
+    module, _, _, _ = gae
+    with pytest.raises(ValueError, match="gspo"):
+        module.compute_advantages(_format_args(advantage_estimator="gspo"), {})
+
+
+@pytest.mark.parametrize("per_token", [False, True])
+def test_local_format_policy_gradient_discourages_only_selected_call(gae, per_token):
+    from slime.backends.megatron_utils.cp_utils import get_sum_of_sample_mean
+
+    module, ppo, _, _ = gae
+    mask = torch.tensor([1, 1, 0, 0, 1, 1, 1])
+    data = {"rewards": [.7], "kl": [torch.zeros(7)], "total_lengths": [10],
+            "response_lengths": [7], "loss_masks": [mask],
+            "metadata": [{"malformed_tool_call_spans": [(4, 6)]}]}
+    module.compute_advantages(_format_args(), data)
+    logits = torch.randn(7, 8, requires_grad=True)
+    logp = logits.log_softmax(-1)[:, 0]
+    loss, _ = ppo.compute_policy_loss(logp.detach()-logp, data["advantages"][0], .2, .2)
+    reduce = get_sum_of_sample_mean(data["total_lengths"], data["response_lengths"], [mask], calculate_per_token_loss=per_token)
+    normalizer = mask.sum() if per_token else 1
+    (reduce(loss) / normalizer).backward()
+    assert torch.all(logits.grad[[4, 5], 0] > 0)  # Gradient descent lowers malformed sampled-token logits.
+    assert torch.all(logits.grad[[0, 1, 6], 0] < 0)
+    assert torch.all(logits.grad[[2, 3]] == 0)

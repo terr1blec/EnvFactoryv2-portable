@@ -1,17 +1,19 @@
 """Generated training graders stay bounded when called from Slime executor threads."""
 
 import asyncio
+import importlib.util
 import os
 import json
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
 from src.rewards import tool_reward_fcn as reward
-from src.rewards.penalty import calculate_penalty
+from src.rewards.penalty import calculate_penalty, calculate_penalty_components
 
 
 GRADE = '''CONSTRAINTS = []
@@ -43,6 +45,22 @@ def test_length_tolerance_ratio_frees_calls_in_proportion_to_the_reference():
     assert calculate_penalty(60, 15, 0, 0.5) == 0.5
 
 
+def test_length_and_format_penalties_have_independent_scales_and_caps():
+    assert calculate_penalty_components(
+        60, 15, 3, 0.5, length_penalty_per_call=0.0,
+        format_penalty_per_call=0.04, format_penalty_max=0.1,
+    ) == pytest.approx((0.0, 0.1))
+    options = dict(length_penalty_per_call=0.02, length_penalty_max=0.03,
+                   format_penalty_per_call=0.04, format_penalty_max=0.07)
+    assert calculate_penalty_components(60, 15, 3, 0.5, **options) == pytest.approx((0.03, 0.07))
+
+
+@pytest.mark.parametrize("value", [-0.1, float("inf"), float("nan")])
+def test_penalty_scales_must_be_finite_and_nonnegative(value):
+    with pytest.raises(ValueError, match="finite and nonnegative"):
+        calculate_penalty_components(10, 2, 1, format_penalty_per_call=value)
+
+
 @pytest.mark.parametrize("ratio, score", [(0.0, 1.2), (0.5, 1.3)])
 def test_threaded_worker_applies_the_length_tolerance_ratio(ratio, score):
     call = "<tool_call><function=test_add><parameter=amount>2</parameter></function></tool_call>"
@@ -53,6 +71,76 @@ def test_threaded_worker_applies_the_length_tolerance_ratio(ratio, score):
     threaded = asyncio.run(asyncio.to_thread(reward.compute_tool_reward_fcn, *arguments, **options))
     assert threaded == direct
     assert threaded["score"] == pytest.approx(score)
+
+
+@pytest.fixture
+def slime_reward(monkeypatch):
+    class Sample(SimpleNamespace):
+        class Status:
+            FAILED, TRUNCATED, COMPLETED = "failed", "truncated", "completed"
+
+    types = ModuleType("slime.utils.types")
+    types.Sample = Sample
+    monkeypatch.setitem(sys.modules, "slime.utils.types", types)
+    path = Path(__file__).resolve().parents[1] / "src/rollout/slime/reward.py"
+    spec = importlib.util.spec_from_file_location("toolagent_reward_wrapper_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, Sample
+
+
+@pytest.mark.parametrize("code", [GRADE, ""])
+@pytest.mark.parametrize("length_rate", [0.0, 0.02])
+def test_slime_keeps_split_penalties_out_of_shared_grader_and_rule_rewards(slime_reward, code, length_rate):
+    module, Sample = slime_reward
+    call = "<tool_call><function=test_add><parameter=amount>2</parameter></function></tool_call>"
+    sample = Sample(
+        index=0, response=call * 12 + "<tool_call>broken</tool_call>",
+        label=json.dumps([{"name": "test_add", "arguments": {"amount": 2}}] * 8),
+        status=Sample.Status.COMPLETED, remove_sample=False,
+        metadata={**payload(code), "final_state": {"Test": {"value": 1}}, "rollout_stats": {"num_tool_calls": 12}},
+        train_metadata={"malformed_tool_call_spans": [(0, 1), (2, 3), (4, 5)]},
+    )
+    result = asyncio.run(module.reward(SimpleNamespace(
+        reward_length_penalty_per_call=length_rate, reward_length_penalty_max=0.03,
+    ), sample))
+    assert result["task_score"] == pytest.approx(1.3)
+    assert result["penalty_format"] == pytest.approx(0.1)
+    assert result["penalty"] == result["penalty_length"] == pytest.approx(0.03 if length_rate else 0.0)
+    assert result["score"] == pytest.approx(1.27 if length_rate else 1.3)
+    assert not sample.remove_sample
+
+
+@pytest.mark.parametrize("grader_error", [0.0, 1.0])
+def test_slime_format_metrics_survive_trainable_grader_crashes_but_exclude_infrastructure_failures(slime_reward, monkeypatch, grader_error):
+    module, Sample = slime_reward
+    captured = {}
+
+    def grade(*args, **kwargs):
+        captured.update(kwargs)
+        return {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0, "grader_error": grader_error}
+
+    monkeypatch.setattr(module, "compute_tool_reward_fcn", grade)
+    sample = Sample(index=0, response="broken", label="[]", status=Sample.Status.COMPLETED, remove_sample=False,
+                    metadata={"grade_fcn": "broken", "rollout_state": {"Test": {}}},
+                    train_metadata={"malformed_tool_call_spans": [(0, 1), (2, 3), (4, 5)]})
+    result = asyncio.run(module.reward(SimpleNamespace(), sample))
+    assert captured["apply_penalty"] is False
+    assert result["penalty_format"] == pytest.approx(0.1 if grader_error else 0.0)
+    assert sample.remove_sample is (not bool(grader_error))
+    assert result["score"] == result["task_score"] == result["penalty"] == 0.0
+
+
+def test_truncation_zeroes_task_metrics_as_well_as_scalar_reward(slime_reward, monkeypatch):
+    module, Sample = slime_reward
+    monkeypatch.setattr(module, "compute_tool_reward_fcn", lambda *args, **kwargs: {
+        "score": 1.3, "success": 1.0, "graded": 1.0, "grader_error": 0.0,
+    })
+    sample = Sample(index=0, response="unfinished", label="[]", status=Sample.Status.TRUNCATED, remove_sample=False,
+                    metadata={"grade_fcn": "grader", "rollout_state": {"Test": {}}},
+                    train_metadata={"malformed_tool_call_spans": []})
+    result = asyncio.run(module.reward(SimpleNamespace(), sample))
+    assert result["score"] == result["task_score"] == result["success"] == 0.0
 
 
 def test_reward_runtime_does_not_import_generation_or_gpu_dependencies():

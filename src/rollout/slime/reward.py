@@ -10,8 +10,10 @@ from typing import Any
 
 from slime.utils.types import Sample
 
+from src.rewards.penalty import calculate_penalty_components
 from src.rewards.tool_reward_fcn import compute_tool_reward_fcn
 from src.eval.backend import grade_eval_sample
+from src.utils.parser import to_JSON
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -23,7 +25,8 @@ DEFAULT_STATE_WEIGHT = 0.5
 DEFAULT_SUCCESS_BONUS = 0.3
 DEFAULT_LENGTH_TOLERANCE_RATIO = 0.0
 
-_ZERO_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0, "grader_error": 0.0}
+_ZERO_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "penalty_length": 0.0, "penalty_format": 0.0,
+                "task_score": 0.0, "graded": 0.0, "grader_error": 0.0}
 
 
 def _cfg(args, name: str, default: Any) -> Any:
@@ -83,8 +86,9 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         "trace_weight": float(_cfg(args, "reward_trace_weight", DEFAULT_TRACE_WEIGHT)),
         "state_weight": float(_cfg(args, "reward_state_weight", DEFAULT_STATE_WEIGHT)),
         "success_bonus": float(_cfg(args, "reward_success_bonus", DEFAULT_SUCCESS_BONUS)),
-        "length_tolerance_ratio": float(_cfg(args, "reward_length_tolerance_ratio", DEFAULT_LENGTH_TOLERANCE_RATIO)),
         **kwargs,
+        # Slime applies length shaping below; format feedback is local to bad-call tokens.
+        "apply_penalty": False,
     }
 
     try:
@@ -113,9 +117,26 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
             sample.metadata["reward_error"] = "The generated grader did not complete successfully."
             return dict(_ZERO_REWARD)
 
+    ground_truth = to_JSON(_ground_truth(sample))
+    stats = extra_info.get("rollout_stats") or {}
+    spans = (getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans", [])
+    length_penalty, format_penalty = calculate_penalty_components(
+        stats.get("num_tool_calls", 0), len(ground_truth) if isinstance(ground_truth, list) else 0, len(spans),
+        float(_cfg(args, "reward_length_tolerance_ratio", DEFAULT_LENGTH_TOLERANCE_RATIO)),
+        length_penalty_per_call=float(_cfg(args, "reward_length_penalty_per_call", 0.0)),
+        length_penalty_max=float(_cfg(args, "reward_length_penalty_max", 0.1)),
+        format_penalty_per_call=float(_cfg(args, "reward_format_penalty_per_call", 0.05)),
+        format_penalty_max=float(_cfg(args, "reward_format_penalty_max", 0.1)),
+    )
+    result.update(
+        task_score=result["score"], penalty=length_penalty,
+        penalty_length=length_penalty, penalty_format=format_penalty,
+        score=max(0.0, result["score"] - length_penalty),
+    )
+
     # Truncation will zero the reward
     if sample.status is Sample.Status.TRUNCATED:
-        return {**result, "score": 0.0, "success": 0.0}
+        return {**result, "score": 0.0, "task_score": 0.0, "success": 0.0}
     return result
 
 

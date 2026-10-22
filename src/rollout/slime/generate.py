@@ -21,6 +21,7 @@ from slime.utils.types import Sample
 from src.tools.tool_manager import get_snapshot_tool_manager
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
+from src.rollout.slime.format_mask import locate_malformed_token_spans
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -32,7 +33,8 @@ DEFAULT_TRUNCATE_SIDE = "middle"
 DEFAULT_TOOL_MANAGER_IN_THREAD = True
 DEFAULT_TOOL_MAX_WORKERS = 64
 DEFAULT_STOP_ON_MALFORMED_TOOL_CALLS = True
-DEFAULT_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0, "grader_error": 0.0}
+DEFAULT_REWARD = {"score": 0.0, "task_score": 0.0, "success": 0.0, "penalty": 0.0,
+                  "penalty_length": 0.0, "penalty_format": 0.0, "graded": 0.0, "grader_error": 0.0}
 DEFAULT_STRIP_REASONING = None
 TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
 
@@ -275,6 +277,7 @@ def call_tools(
 
 async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool = False) -> Sample:
     """Run one multi-turn tool-agent rollout and return the trainable sample."""
+    sample.train_metadata = {"malformed_tool_call_spans": []}
     eval_manager = None
     try:
         if evaluation:
@@ -333,7 +336,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Validate the sample and normalise every field the rollout reads
     metadata = to_JSON(sample.metadata, force_return_dict=True)
     sample.metadata = metadata
-    for name in ("failure_reason", "reward_error", "eval_error"):
+    for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error"):
         metadata.pop(name, None)
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
     tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
@@ -470,8 +473,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
             # Check the remaining context and response budgets.
             remaining_context = max_context_len - len(sample.tokens)
-            # Training shares one budget of trainable tokens per trajectory; benchmarks bound each call, as upstream does.
-            remaining_response = max_response_len if evaluation else max_response_len - sample.effective_response_length
+            # One generated-token budget per trajectory, excluding tool observations.
+            remaining_response = max_response_len - sample.effective_response_length
             if remaining_context <= 0 or remaining_response <= 0:
                 sample.status = Sample.Status.TRUNCATED
                 break
@@ -517,6 +520,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             gen_ids = [item[1] for item in meta_info["output_token_logprobs"]]
             gen_log_probs = [item[0] for item in meta_info["output_token_logprobs"]]
             gen_text = output["text"]
+            response_start = sample.response_length
 
             sample.append_response_tokens(
                 args,
@@ -535,6 +539,14 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             # Parse the tool calls
             content = gen_text.removesuffix(eos)
             tool_calls = tool_parser.extract_tool_calls(content, tool_schemas)
+            try:
+                bad_spans = locate_malformed_token_spans(tool_parser, tokenizer, gen_ids, gen_text, tool_schemas)
+            except ValueError as error:
+                metadata["format_alignment_error"] = str(error)
+                raise
+            sample.train_metadata["malformed_tool_call_spans"].extend(
+                (response_start + start, response_start + end) for start, end in bad_spans
+            )
             messages.append({"role": "assistant", "content": _strip_reasoning_in_history(tokenizer, content)})
             # One bucket per assistant message (== one per round), so the reward can align calls to turns.
             attempted_tool_calls.append([{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls])

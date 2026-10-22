@@ -5,6 +5,8 @@ uniform critic bias from every action token, including EOS. Context-parallel
 ranks reduce masked statistics together even when a rank has no action tokens.
 """
 
+import math
+
 import torch
 
 
@@ -115,3 +117,75 @@ def compute_decoupled_gae(args, rollout_data):
 
     rollout_data["advantages"] = advantages
     rollout_data["returns"] = returns
+
+
+def compute_advantages(args, rollout_data):
+    """Compute task advantages, then apply local format feedback to bad calls.
+
+    Returns/critic targets retain the task objective. The existing binary loss
+    mask remains unchanged; separate response-token spans select negative policy
+    advantages. Per-call normalization prevents long reasoning from diluting the
+    format term, and caps its mean weight over each sample's action tokens.
+    """
+    from megatron.core import mpu
+
+    if getattr(args, "normalize_advantages", False):
+        raise ValueError("Local format feedback requires normalize_advantages=False; whitening could reverse its sign.")
+    if getattr(args, "use_opd", False):
+        raise ValueError("Local format feedback does not support OPD; its later advantage update could reverse the negative signal.")
+    if args.advantage_estimator == "ppo":
+        compute_decoupled_gae(args, rollout_data)
+    elif args.advantage_estimator in {"grpo", "cispo"}:
+        from slime.utils.ppo_utils import get_grpo_returns
+
+        kl = rollout_data["kl"]
+        rewards = torch.as_tensor(rollout_data["rewards"], device=kl[0].device, dtype=torch.float32)
+        returns = get_grpo_returns(rewards, kl)
+        rollout_data["returns"] = returns
+        rollout_data["advantages"] = list(returns)
+    else:
+        raise ValueError(f"Local format feedback does not support {args.advantage_estimator!r}.")
+
+    per_call = float(getattr(args, "reward_format_penalty_per_call", 0.05))
+    ceiling = float(getattr(args, "reward_format_penalty_max", 0.1))
+    if not all(math.isfinite(v) and v >= 0 for v in (per_call, ceiling)):
+        raise ValueError("Format penalty scale and ceiling must be finite and nonnegative.")
+    if not per_call or not ceiling:
+        return
+
+    advantages = rollout_data["advantages"]
+    metadata = rollout_data.get("metadata")
+    if metadata is None or len(metadata) != len(advantages):
+        raise ValueError("Missing per-sample format metadata; use the updated Slime BatchBuilder metadata transport.")
+    cp_size = mpu.get_context_parallel_world_size()
+    for index, (advantage, meta, loss_mask, response_length) in enumerate(zip(
+        advantages, metadata, rollout_data["loss_masks"], rollout_data["response_lengths"], strict=True
+    )):
+        if not isinstance(meta, dict) or "malformed_tool_call_spans" not in meta:
+            raise ValueError("Missing malformed_tool_call_spans; use the tool-agent rollout generator.")
+        spans = meta["malformed_tool_call_spans"]
+        if not spans:
+            continue
+        weights = torch.zeros(response_length, device=advantage.device, dtype=advantage.dtype)
+        action_mask = loss_mask.to(device=advantage.device, dtype=advantage.dtype)
+        action_count = action_mask.sum()
+        if action_count.item() == 0:
+            # Infrastructure failures are excluded by BatchBuilder even if the
+            # generator recorded a malformed call before the failure occurred.
+            continue
+        call_weight = min(per_call, ceiling / len(spans))
+        previous_end = 0
+        for start, end in spans:
+            if not (isinstance(start, int) and isinstance(end, int) and previous_end <= start < end <= response_length):
+                raise ValueError(f"Invalid or overlapping malformed-call span: {(start, end)}.")
+            if not torch.all(action_mask[start:end] == 1):
+                raise ValueError("Malformed-call spans must contain only generated assistant tokens.")
+            weights[start:end] = call_weight * action_count / (end - start)
+            previous_end = end
+        local_weights = _cp_local_mask_chunks(
+            [weights], [rollout_data["total_lengths"][index]], [response_length], cp_size, advantage.device
+        )[0]
+        if local_weights.shape != advantage.shape:
+            raise ValueError("Malformed-call spans do not match the context-parallel advantage layout.")
+        # A positive task advantage must never reinforce the rejected call.
+        advantages[index] = torch.where(local_weights > 0, -local_weights, advantage)

@@ -1,0 +1,108 @@
+"""Malformed-call supervision stays aligned to sampled IDs, including UTF-8."""
+
+import pytest
+
+from src.rollout.slime.format_mask import locate_malformed_token_spans
+from src.tools.tool_parser import get_tool_parser
+
+
+class ByteTokenizer:
+    eos_token = "<eos>"
+
+    def decode(self, ids, **kwargs):
+        return bytes(ids).decode("utf-8", errors="replace")
+
+
+def test_local_mask_excludes_reasoning_valid_calls_and_unicode_neighbors():
+    parser = get_tool_parser("qwen3_coder")
+    bad = "<function=>錯誤 🧪</function>"
+    prefix = "<think>先检查 🧪</think><tool_call><function=good><parameter=body>literal <function=></parameter></function>"
+    suffix = "</tool_call>完成"
+    text = prefix + bad + suffix
+    ids = list(text.encode())
+    original = ids.copy()
+    spans = locate_malformed_token_spans(parser, ByteTokenizer(), ids, text)
+    assert spans == [(len(prefix.encode()), len((prefix + bad).encode()))]
+    assert ids == original
+    assert bytes(ids[slice(*spans[0])]).decode() == bad
+
+
+def test_valid_generation_does_not_decode_tokens():
+    class NoDecode:
+        def decode(self, *args, **kwargs):
+            pytest.fail("Valid generation should not decode sampled IDs")
+
+    text = "<tool_call><function=good></function></tool_call>"
+    assert locate_malformed_token_spans(get_tool_parser("qwen3_coder"), NoDecode(), [1], text) == []
+
+
+@pytest.mark.parametrize("closed, text_includes_eos", [(True, False), (True, True), (False, True)])
+def test_eos_is_not_penalized_even_after_an_unfinished_call(closed, text_includes_eos):
+    text = "<tool_call>bad" + ("</tool_call>" if closed else "")
+    ids = list((text + "<eos>").encode())
+    output = text + ("<eos>" if text_includes_eos else "")
+    spans = locate_malformed_token_spans(get_tool_parser("qwen3_coder"), ByteTokenizer(), ids, output)
+    assert spans == [(0, len(text))]
+
+
+def test_alignment_mismatch_is_explicit():
+    with pytest.raises(ValueError, match="decoded text differs"):
+        locate_malformed_token_spans(get_tool_parser("qwen3_coder"), ByteTokenizer(), list(b"other"), "<tool_call>bad</tool_call>")
+
+
+def test_merged_token_with_unrelated_text_is_not_penalized():
+    class MergedTokenizer:
+        eos_token = None
+
+        def decode(self, ids, **kwargs):
+            return "".join(["reasoning<tool_call>", "bad</tool_call>"][i] for i in ids)
+
+    text = "reasoning<tool_call>bad</tool_call>"
+    assert locate_malformed_token_spans(get_tool_parser("qwen3_coder"), MergedTokenizer(), [0, 1], text) == [(1, 2)]
+
+
+def test_mixed_bpe_boundary_trims_valid_call_delimiter():
+    pieces = ["<tool_call>", "<function=good></function", "><", "function=></function>", "</tool_call>"]
+
+    class MergedTokenizer:
+        eos_token = None
+
+        def decode(self, ids, **kwargs):
+            return "".join(pieces[i] for i in ids)
+
+    text = "".join(pieces)
+    assert locate_malformed_token_spans(get_tool_parser("qwen3_coder"), MergedTokenizer(), list(range(5)), text) == [(3, 4)]
+
+
+def test_fully_merged_bad_call_is_an_explicit_alignment_failure():
+    class MergedTokenizer:
+        eos_token = None
+
+        def decode(self, ids):
+            return "reasoning<tool_call>bad</tool_call>" if ids else ""
+
+    text = "reasoning<tool_call>bad</tool_call>"
+    with pytest.raises(ValueError, match="no complete tokens"):
+        locate_malformed_token_spans(get_tool_parser("qwen3_coder"), MergedTokenizer(), [1], text)
+
+
+def test_base_parser_labels_only_bad_wrapper_among_valid_parallel_calls():
+    parser = get_tool_parser("glm53")
+    bad = "<tool_call>search<arg_key>query</arg_key>missing value tag</tool_call>"
+    good = "<tool_call>ping</tool_call>"
+    text = bad + good
+    assert locate_malformed_token_spans(parser, ByteTokenizer(), list(text.encode()), text) == [(0, len(bad))]
+
+
+def test_adjacent_bad_calls_keep_individual_spans_for_per_call_weighting():
+    bad = "<function=></function>"
+    prefix = "<tool_call>"
+    text = prefix + bad * 2 + "</tool_call>"
+    begin = len(prefix)
+    assert locate_malformed_token_spans(get_tool_parser("qwen3_coder"), ByteTokenizer(), list(text.encode()), text) == [
+        (begin, begin + len(bad)), (begin + len(bad), begin + len(bad) * 2),
+    ]
+
+
+def test_native_parser_without_text_wrappers_has_no_local_text_spans():
+    assert get_tool_parser("responses").malformed_call_spans("ordinary text") == []

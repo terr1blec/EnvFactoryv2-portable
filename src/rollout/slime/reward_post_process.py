@@ -1,8 +1,11 @@
 """Reward grouping and sampling filters that exclude infrastructure failures."""
 
 import statistics
+import logging
 
 from slime.utils.types import Sample
+
+logger = logging.getLogger(__name__)
 
 
 def check_reward_nonzero_std(args, samples: list[Sample], **kwargs):
@@ -10,7 +13,16 @@ def check_reward_nonzero_std(args, samples: list[Sample], **kwargs):
     from slime.rollout.filter_hub.base_types import DynamicFilterOutput
 
     rewards = [sample.get_reward_value(args) for sample in samples if not sample.remove_sample]
-    keep = len(rewards) > 1 and statistics.pstdev(rewards) > 1e-6
+    format_feedback = (
+        float(getattr(args, "reward_format_penalty_per_call", 0.05)) > 0
+        and float(getattr(args, "reward_format_penalty_max", 0.1)) > 0
+        and any(
+            not sample.remove_sample
+            and (getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans")
+            for sample in samples
+        )
+    )
+    keep = (len(rewards) > 1 and statistics.pstdev(rewards) > 1e-6) or format_feedback
     return DynamicFilterOutput(
         keep=keep, reason=None if keep else "no_valid_reward_variance",
         keep_when_insufficient=True,
@@ -46,3 +58,25 @@ def post_process_rewards(args, samples: list[Sample]) -> tuple[list[float], list
         for index in indices:
             rewards[index] = (raw_rewards[index] - mean) / scale
     return raw_rewards, rewards
+
+
+def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, rollout_time):
+    """Log task outcomes separately from scalar deductions and local format loss."""
+    from slime.observability import logging_utils
+    from slime.observability.metric_utils import compute_rollout_step
+
+    if not samples:
+        return False
+    keys = ("score", "task_score", "success", "penalty", "penalty_length", "penalty_format", "graded", "grader_error")
+    metrics = {
+        f"rollout/{key}": statistics.fmean(float((sample.reward or {}).get(key, 0)) for sample in samples)
+        for key in keys
+    }
+    metrics["rollout/malformed_call_count"] = statistics.fmean(
+        len((getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans", []))
+        for sample in samples
+    )
+    metrics["rollout/step"] = compute_rollout_step(args, rollout_id)
+    logger.info("reward components %s: %s", rollout_id, metrics)
+    logging_utils.log(args, metrics, step_key="rollout/step")
+    return False

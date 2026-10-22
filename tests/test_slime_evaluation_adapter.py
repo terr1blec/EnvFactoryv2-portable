@@ -51,6 +51,11 @@ class Sample:
         self.rollout_log_probs = (self.rollout_log_probs or []) + (log_probs or [0.0] * len(tokens))
 
 
+class Parser(SimpleNamespace):
+    def malformed_call_spans(self, text, tools=None):
+        return []
+
+
 class Tokenizer:
     eos_token = "<eos>"
 
@@ -140,7 +145,7 @@ def test_snapshot_mapping_loads_once_and_rollout_preserves_state_and_action_mask
         return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
                 "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
 
-    parser = SimpleNamespace(tool_call_end_token="add", tool_response_start_token="<tool_response>",
+    parser = Parser(tool_call_end_token="add", tool_response_start_token="<tool_response>",
                              is_tool_call_attempt=lambda text: False,
                              extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text == "add" else [])
     monkeypatch.setattr(adapter, "get_snapshot_tool_manager", load)
@@ -201,7 +206,7 @@ def test_eval_keeps_its_own_manager_and_environment_names(adapter, monkeypatch):
                               close_all=lambda: closed.append(True) or {"BFCL": {"value": 2}})
     monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
     monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: pytest.fail("Eval loaded training tools"))
-    parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [], is_tool_call_attempt=lambda text: False,
+    parser = Parser(extract_tool_calls=lambda text, tools: [], is_tool_call_attempt=lambda text: False,
                              tool_response_start_token="<tool_response>")
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
 
@@ -230,7 +235,7 @@ def test_final_round_does_not_credit_unexecuted_calls(adapter, monkeypatch):
     manager = SimpleNamespace(tool_schemas=[], tools={"add"}, call_tools=call,
                               close_all=lambda: dict(world))
     monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
-    parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="add", arguments="{}")],
+    parser = Parser(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="add", arguments="{}")],
                              is_tool_call_attempt=lambda text: False, tool_call_end_token="add",
                              tool_response_start_token="<tool_response>")
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
@@ -271,7 +276,7 @@ def test_evaluation_budgets_preserve_full_tool_documentation(adapter, monkeypatc
     manager = SimpleNamespace(tool_schemas=[], tools={"search"}, call_tools=lambda *args: [documentation],
                               take_user_turn=lambda metadata: None, close_all=lambda: {})
     monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
-    parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="search", arguments="{}")] if text == "search" else [],
+    parser = Parser(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="search", arguments="{}")] if text == "search" else [],
                              is_tool_call_attempt=lambda text: False, tool_call_end_token="search",
                              tool_response_start_token="<tool_response>")
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
@@ -294,18 +299,18 @@ def test_evaluation_budgets_preserve_full_tool_documentation(adapter, monkeypatc
 
 
 @pytest.mark.parametrize("evaluation, expected_budgets, expected_status", [
-    (True, [256, 256, 256], "COMPLETED"),
+    (True, [256, 56], "TRUNCATED"),
     (False, [256, 56], "TRUNCATED"),
 ])
-def test_eval_response_limit_bounds_each_call_not_the_episode(adapter, monkeypatch, evaluation, expected_budgets, expected_status):
-    """Benchmarks cap each model call; only training shares one budget across the trajectory."""
+def test_response_limit_bounds_total_generated_tokens(adapter, monkeypatch, evaluation, expected_budgets, expected_status):
+    """Training and evaluation share one generated-token budget across turns."""
     from src.eval import backend
 
     manager = SimpleNamespace(tool_schemas=[], tools={"test_add"}, call_tools=lambda *args: ["ok"],
                               take_user_turn=lambda metadata: None, close_all=lambda: {})
     monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
     monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: Manager())
-    parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text.startswith("s") else [],
+    parser = Parser(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text.startswith("s") else [],
                              is_tool_call_attempt=lambda text: False, tool_call_end_token="search",
                              tool_response_start_token="<tool_response>")
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
@@ -315,7 +320,9 @@ def test_eval_response_limit_bounds_each_call_not_the_episode(adapter, monkeypat
     async def post(*args, **kwargs):
         budgets.append(args[1]["sampling_params"]["max_new_tokens"])
         text = next(responses)
-        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+        clipped = len(text) > budgets[-1]
+        text = text[:budgets[-1]]
+        return {"text": text, "meta_info": {"finish_reason": {"type": "length" if clipped else "stop"},
                 "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
 
     monkeypatch.setattr(adapter, "post", post)
@@ -324,6 +331,7 @@ def test_eval_response_limit_bounds_each_call_not_the_episode(adapter, monkeypat
     sample = asyncio.run(adapter.generate(config, Sample(row()), {}, evaluation=evaluation))
     assert budgets == expected_budgets
     assert sample.status == getattr(Sample.Status, expected_status)
+    assert sample.effective_response_length == 256
 
 
 def test_cancellation_during_eval_initialization_closes_the_created_manager(adapter, monkeypatch):
@@ -370,7 +378,7 @@ def test_cancellation_waits_for_tool_mutation_before_closing_environment(adapter
     manager = SimpleNamespace(tool_schemas=[], tools={"add"}, call_tools=call,
                               close_all=lambda: events.append("closed") or {})
     monkeypatch.setattr(backend, "create_eval_manager", lambda *unused: manager)
-    parser = SimpleNamespace(extract_tool_calls=lambda *unused: [SimpleNamespace(name="add", arguments="{}")],
+    parser = Parser(extract_tool_calls=lambda *unused: [SimpleNamespace(name="add", arguments="{}")],
                              is_tool_call_attempt=lambda text: False, tool_call_end_token="add",
                              tool_response_start_token="<tool_response>")
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
@@ -413,7 +421,7 @@ def test_environment_close_failure_excludes_the_policy_example(adapter, monkeypa
 
     manager.close_client = close
     monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
-    parser = SimpleNamespace(tool_call_end_token="add", tool_response_start_token="<tool_response>",
+    parser = Parser(tool_call_end_token="add", tool_response_start_token="<tool_response>",
                              is_tool_call_attempt=lambda text: False,
                              extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text == "add" else [])
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
@@ -435,7 +443,7 @@ def test_aborted_rollout_restarts_with_all_original_user_turns(adapter, monkeypa
     state = SimpleNamespace(tokenizer=Tokenizer(), aborted=False)
     monkeypatch.setattr(adapter, "GenerateState", lambda args: state)
     monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: Manager())
-    parser = SimpleNamespace(tool_response_start_token="<tool_response>",
+    parser = Parser(tool_response_start_token="<tool_response>",
                              extract_tool_calls=lambda *unused: [], is_tool_call_attempt=lambda text: False)
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
     finishes = iter(["stop", "abort", "stop", "stop"])
@@ -505,7 +513,7 @@ def test_adapter_uses_the_pinned_slime_sample_contract(adapter, monkeypatch):
     spec.loader.exec_module(module)
     monkeypatch.setattr(adapter, "Sample", module.Sample)
     monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: Manager())
-    parser = SimpleNamespace(tool_call_end_token="add", tool_response_start_token="<tool_response>",
+    parser = Parser(tool_call_end_token="add", tool_response_start_token="<tool_response>",
                              is_tool_call_attempt=lambda text: False,
                              extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text == "add" else [])
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
@@ -598,6 +606,103 @@ def test_all_failed_training_batch_stops_before_a_masked_update(adapter):
         module.post_process_rewards(SimpleNamespace(reward_key="score"), [sample])
 
 
+@pytest.mark.parametrize("finish", ["stop", "length"])
+def test_malformed_call_spans_select_only_sampled_call_tokens(adapter, monkeypatch, finish):
+    from src.tools.tool_parser import get_tool_parser
+
+    text = "<think>use the tool</think><tool_call><function=></function></tool_call>"
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: Manager())
+    monkeypatch.setattr(adapter, "get_tool_parser", get_tool_parser)
+
+    async def post(*args, **kwargs):
+        return {"text": text, "meta_info": {"finish_reason": {"type": finish},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    sample = asyncio.run(adapter.generate(args(False), Sample(row()), {}))
+    assert not sample.remove_sample
+    spans = sample.train_metadata["malformed_tool_call_spans"]
+    if finish == "length":
+        assert sample.status == Sample.Status.TRUNCATED
+        assert spans == []
+    else:
+        assert sample.status == Sample.Status.COMPLETED
+        assert spans
+        assert all(start >= text.index("<tool_call>") and end <= len(text) for start, end in spans)
+        assert all(all(sample.loss_mask[start:end]) for start, end in spans)
+
+
+def test_malformed_spans_after_tool_observations_use_response_token_offsets(adapter, monkeypatch):
+    from src.tools.tool_parser import get_tool_parser
+
+    manager = Manager()
+    call = manager.call_tool
+    observation = "Example, not assistant output: <tool_call><function=></function></tool_call>"
+
+    def call_with_observation(*values):
+        call(*values)
+        return observation
+
+    manager.call_tool = call_with_observation
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    monkeypatch.setattr(adapter, "get_tool_parser", get_tool_parser)
+    good = "<tool_call><function=test_add><parameter=amount>1</parameter></function></tool_call>"
+    bad = "<function=></function>"
+    outputs = iter([good, f"<think>done</think><tool_call>{bad}</tool_call>"])
+
+    async def post(*unused, **kwargs):
+        text = next(outputs)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    sample = asyncio.run(adapter.generate(args(False), Sample(row()), {}))
+    assert sample.status == Sample.Status.COMPLETED
+    [span] = sample.train_metadata["malformed_tool_call_spans"]
+    begin, end = span
+    response_ids = sample.tokens[-sample.response_length:]
+    assert response_ids[begin:end] == [ord(c) for c in bad]
+    assert begin > sample.response.index(observation) + len(observation)
+    assert all(sample.loss_mask[begin:end])
+    assert not any(sample.loss_mask[len(good):sample.response.index("<think>")])
+
+
+def test_uncertain_format_alignment_excludes_the_sample(adapter, monkeypatch):
+    from src.tools.tool_parser import get_tool_parser
+
+    text = "<tool_call>bad</tool_call>"
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: Manager())
+    monkeypatch.setattr(adapter, "get_tool_parser", get_tool_parser)
+
+    async def post(*unused, **kwargs):
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in "different sampled text"]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    sample = asyncio.run(adapter.generate(args(False), Sample(row()), {}))
+    assert sample.status == Sample.Status.FAILED and sample.remove_sample
+    assert not any(sample.loss_mask)
+    assert "decoded text differs" in sample.metadata["format_alignment_error"]
+
+
+def test_format_only_groups_are_kept_even_when_task_rewards_are_equal(adapter, monkeypatch):
+    hub = ModuleType("slime.rollout.filter_hub.base_types")
+    hub.DynamicFilterOutput = lambda **kwargs: SimpleNamespace(**kwargs)
+    monkeypatch.setitem(sys.modules, hub.__name__, hub)
+    spec = importlib.util.spec_from_file_location("format_filter_test", ROOT / "src/rollout/slime/reward_post_process.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    samples = [Sample({}), Sample({})]
+    for sample in samples:
+        sample.reward = {"score": 0.0}
+        sample.train_metadata = {"malformed_tool_call_spans": []}
+    samples[0].train_metadata["malformed_tool_call_spans"] = [(0, 1)]
+    settings = SimpleNamespace(reward_key="score")
+    assert module.check_reward_nonzero_std(settings, samples).keep
+    samples[0].remove_sample = True
+    assert not module.check_reward_nonzero_std(settings, samples).keep
+
+
 @pytest.mark.parametrize("context_limit, expected_status", [(4096, Sample.Status.COMPLETED), (1000, Sample.Status.TRUNCATED)])
 def test_training_preserves_full_observations_within_the_token_context_budget(adapter, monkeypatch, context_limit, expected_status):
     documentation = "record details " * 200
@@ -610,7 +715,7 @@ def test_training_preserves_full_observations_within_the_token_context_budget(ad
 
     manager.call_tool = call
     monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
-    parser = SimpleNamespace(tool_call_end_token="add", tool_response_start_token="<tool_response>",
+    parser = Parser(tool_call_end_token="add", tool_response_start_token="<tool_response>",
                              is_tool_call_attempt=lambda text: False,
                              extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text == "add" else [])
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
@@ -647,7 +752,7 @@ def test_per_user_turn_step_limit_ends_the_rollout(adapter, monkeypatch, limit, 
                               take_user_turn=lambda metadata: turns.pop(0) if turns else None,
                               close_all=lambda: {})
     monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
-    parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="step", arguments="{}")] if text == "step" else [],
+    parser = Parser(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="step", arguments="{}")] if text == "step" else [],
                              is_tool_call_attempt=lambda text: False, tool_call_end_token="step",
                              tool_response_start_token="<tool_response>")
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
