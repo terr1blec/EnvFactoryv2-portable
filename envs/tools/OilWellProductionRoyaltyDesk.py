@@ -1319,13 +1319,14 @@ class OilWellProductionRoyaltyDesk:
 
     @tool
     def get_royalty_owner(self, owner_id: str) -> dict:
-        """Read an owner and their division orders.
+        """Read an owner together with the ids of their division orders.
 
         Args:
             owner_id: Owner identifier.
 
         Returns:
-            The owner with nested division orders.
+            The owner with a division_order_ids list referencing each division order in
+            division_order_id order; resolve an id with get_division_order.
         """
         owner = self.config.royalty_owners.get(owner_id)
         if owner is None:
@@ -1334,8 +1335,28 @@ class OilWellProductionRoyaltyDesk:
         dos = [d for d in self.config.division_orders.values() if d.owner_id == owner_id]
         dos = sorted(dos, key=lambda d: d.division_order_id)
         d = owner.model_dump()
-        d["division_orders"] = [x.model_dump() for x in dos]
+        d["division_order_ids"] = [x.division_order_id for x in dos]
         return d
+
+    @tool
+    def get_division_order(self, division_order_id: str) -> dict:
+        """Read one division order (division of interest) by its identifier.
+
+        Args:
+            division_order_id: Division order identifier, as returned in get_royalty_owner's
+                division_order_ids list.
+
+        Returns:
+            The DivisionOrder record (division_order_id, lease_id, owner_id,
+            net_revenue_interest, gross_royalty_fraction, effective_date, superseded_by,
+            status), or a not-found error.
+        """
+        division_order = self.config.division_orders.get(division_order_id)
+        if division_order is None:
+            return {"error": {"code": "DIVISION_ORDER_NOT_FOUND",
+                              "message": f"Division order {division_order_id} not found.",
+                              "subject_id": division_order_id, "details": {}}}
+        return division_order.model_dump()
 
     @tool
     def set_division_order(self, lease_id: str, owner_id: str, net_revenue_interest: float,

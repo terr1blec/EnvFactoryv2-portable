@@ -1559,7 +1559,7 @@ class TelecomNumberPortabilityDesk:
         """File the semi-annual number-utilization report for the provider's blocks.
 
         Args:
-            period: Reporting period, e.g., 2024H2.
+            period: Reporting period, e.g., 2026H1.
             as_of: As-of date for computation; defaults to today.
 
         Returns:
@@ -1571,43 +1571,79 @@ class TelecomNumberPortabilityDesk:
                              f"Period '{period}' must be of the form YYYYH1 or YYYYH2.", ["period"])
         year = int(match.group(1))
         half = match.group(2)
-        filing_month = 3 if half == "1" else 9
+        # Statutory window: the report covers the close of the reported half and is due
+        # 30 September of YYYY for YYYYH1, 31 March of YYYY+1 for YYYYH2.
+        try:
+            if half == "1":
+                opened_on = date(year, 6, 30)
+                due_date = f"{year}-09-30"
+            else:
+                opened_on = date(year, 12, 31)
+                due_date = f"{year + 1}-03-31"
+        except ValueError:
+            return self._err("filing_incomplete",
+                             f"Period '{period}' must be of the form YYYYH1 or YYYYH2.", ["period"])
+        as_of_date: Optional[date] = None
         if as_of:
             try:
                 as_of_date = date.fromisoformat(as_of)
             except ValueError:
+                as_of_date = None
+            if as_of_date is None:
+                try:
+                    as_of_date = datetime.fromisoformat(as_of.replace("Z", "+00:00")).date()
+                except ValueError:
+                    as_of_date = None
+            if as_of_date is None:
                 return self._err("invalid_date",
                                  f"as_of '{as_of}' is not a valid calendar date.",
                                  ["as_of"])
         else:
             as_of_date = self._today()
-        if as_of_date.month != filing_month or as_of_date.year != year:
-            month_name = "March" if filing_month == 3 else "September"
-            return self._err("filing_outside_window",
-                             f"The {period} filing window closed; filings are accepted only in "
-                             f"{month_name}.", ["period"])
-        import calendar
-        last_day = calendar.monthrange(year, filing_month)[1]
-        due_date = f"{year}-{filing_month:02d}-{last_day:02d}"
+        if as_of_date < opened_on or as_of_date > date.fromisoformat(due_date):
+            if as_of_date < opened_on:
+                message = (f"The {period} filing window is not open; the report covers through "
+                           f"{opened_on.isoformat()} and is due {due_date}.")
+            else:
+                message = f"The {period} filing window closed on {due_date}."
+            return self._err("filing_outside_window", message, ["period"])
         blocks = sorted(self.config.number_blocks.values(), key=lambda b: b.block_id)
         filed_blocks = [b.block_id for b in blocks]
         total_num = sum(b.number_count for b in blocks)
         total_assigned = sum(b.assigned_count for b in blocks)
         utilization = (total_assigned / total_num * 100.0) if total_num else 0.0
-        self.config.filing_seq += 1
-        self.config.confirmation_seq += 1
-        filing = RegulatoryFiling(
-            filing_id=f"FIL-{self.config.filing_seq:03d}",
-            kind="number_utilization",
-            period=period,
-            status="filed",
-            due_date=due_date,
-            submitted_at=self._now(),
-            confirmation_ref=f"NPR-{884210 + self.config.confirmation_seq}",
-            filed_blocks=filed_blocks,
-            utilization_pct=round(utilization, 1),
+        existing = sorted(
+            (f for f in self.config.filings.values()
+             if f.kind == "number_utilization" and f.period == period),
+            key=lambda f: f.filing_id,
         )
-        self.config.filings[filing.filing_id] = filing
+        filing = next((f for f in existing if f.status in ("draft", "rejected")), None)
+        if filing is None:
+            committed = next((f for f in existing if f.status in ("filed", "accepted")), None)
+            if committed is not None:
+                return committed.model_dump()
+            self.config.filing_seq += 1
+            new_id = f"FIL-{self.config.filing_seq:03d}"
+            while new_id in self.config.filings:
+                self.config.filing_seq += 1
+                new_id = f"FIL-{self.config.filing_seq:03d}"
+            filing = RegulatoryFiling(
+                filing_id=new_id,
+                kind="number_utilization",
+                period=period,
+                status="draft",
+                due_date=due_date,
+                filed_blocks=[],
+                utilization_pct=0.0,
+            )
+            self.config.filings[filing.filing_id] = filing
+        self.config.confirmation_seq += 1
+        filing.status = "filed"
+        filing.due_date = due_date
+        filing.submitted_at = self._now()
+        filing.confirmation_ref = f"NPR-{884210 + self.config.confirmation_seq}"
+        filing.filed_blocks = filed_blocks
+        filing.utilization_pct = round(utilization, 1)
         self._event("filing_submitted", "RegulatoryFiling", filing.filing_id,
                     {"period": period, "utilization_pct": filing.utilization_pct})
         return filing.model_dump()

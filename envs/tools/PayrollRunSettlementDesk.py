@@ -2084,16 +2084,39 @@ class PayrollRunSettlementDesk:
     def get_employee(self, employee_uuid: Optional[str] = None) -> dict:
         """Read one payroll worker with compensation, elections, deductions and garnishments.
 
+        The employee's work location is not embedded; the projection carries only
+        ``work_location_id``, which ``get_work_location`` resolves.
+
         Args:
             employee_uuid: Employee payroll key.
 
         Returns:
-            Dictionary with the Employee projection and its nested payroll setup.
+            Dictionary with the Employee projection, its nested payroll setup and the
+            related work_location_id.
         """
         emp = self._employee(employee_uuid)
         if emp is None:
             return self._refusal("not_found", "The requested resource was not found.")
-        return self._employee_view(emp)
+        view = self._employee_view(emp)
+        view.pop("work_location", None)
+        return view
+
+    @tool
+    def get_work_location(self, work_location_id: Optional[str] = None) -> dict:
+        """Resolve the work_location_id returned by get_employee into its WorkLocation record.
+
+        Args:
+            work_location_id: Location key taken from get_employee's work_location_id.
+
+        Returns:
+            Dictionary with the WorkLocation record including location_id, state, city,
+            postal_code, sui_account_number, sui_rate_effective, sui_wage_base,
+            sdi_employee_rate, local_tax_code and reciprocity_state.
+        """
+        loc = self.config.locations.get(work_location_id or "")
+        if loc is None:
+            return self._refusal("not_found", "The requested resource was not found.")
+        return loc.model_dump()
 
     @tool
     def set_compensation(self, employee_uuid: Optional[str] = None, rate: Optional[str] = None,

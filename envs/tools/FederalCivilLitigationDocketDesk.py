@@ -315,7 +315,27 @@ class FederalCivilLitigationDocketDesk:
         return self.config.current_time
 
     def _parse(self, d: str) -> date:
-        return date.fromisoformat(d)
+        """Parse an ISO-8601 date OR datetime string and return the date component.
+
+        Accepts date-only strings (e.g. '2026-08-04') exactly as before, and also
+        full ISO-8601 datetime strings as used by `current_time`
+        (e.g. '2026-08-04T13:00:00+00:00', or a trailing 'Z' designator), returning
+        that instant's date component. Genuinely non-ISO strings still raise
+        ValueError so callers report INVALID_DATE.
+        """
+        from datetime import datetime as _datetime
+
+        if isinstance(d, _datetime):
+            return d.date()
+        if isinstance(d, date):
+            return d
+        text = str(d).strip()
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            pass
+        normalized = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+        return _datetime.fromisoformat(normalized).date()
 
     def _fmt(self, d: date) -> str:
         return d.isoformat()

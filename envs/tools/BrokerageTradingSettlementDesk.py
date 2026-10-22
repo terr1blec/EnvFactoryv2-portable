@@ -1004,9 +1004,11 @@ class BrokerageTradingSettlementDesk:
         Returns:
             dict with 'table' and 'rows'. Unknown table returns an error envelope.
         """
+        valid_tables = ", ".join(sorted(self.config.reference_tables.keys()))
         if table not in self.config.reference_tables:
             return {"success": False, "code": 42210000, "message": "unknown reference table",
-                    "description": "The requested table does not exist."}
+                    "description": ("The requested table does not exist. Valid tables: "
+                                    + valid_tables + ".")}
         return {"table": table, "rows": self.config.reference_tables[table]}
 
     @tool

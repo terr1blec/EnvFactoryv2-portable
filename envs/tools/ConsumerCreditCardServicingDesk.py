@@ -958,7 +958,9 @@ class ConsumerCreditCardServicingDesk:
             card_account_id: Account id.
 
         Returns:
-            Full account object with claims, cycles, statements, transactions.
+            Full account object with claims, cycles, statements and the ordered
+            list of the account's transaction ids under transaction_ids; resolve
+            each id through get_card_transaction.
         """
         acc = self._acct(card_account_id)
         if acc is None:
@@ -992,8 +994,26 @@ class ConsumerCreditCardServicingDesk:
             "unauthorized_uses": [u.model_dump() for u in unauth],
             "billing_cycles": [bc.model_dump() for bc in cycles],
             "statements": [s.model_dump() for s in stmts],
-            "transactions": [t.model_dump() for t in txns],
+            "transaction_ids": [t.transaction_id for t in txns],
         }
+
+    @tool
+    def get_card_transaction(self, transaction_id: str = None) -> dict:
+        """Read a posted card transaction record by its id.
+
+        Args:
+            transaction_id: Transaction id, e.g. one of the ids returned under
+                transaction_ids by get_credit_card_account.
+
+        Returns:
+            The CardTransaction record for that id, or a card_transaction_not_found
+            refusal.
+        """
+        txn = self.config.transactions.get(transaction_id)
+        if txn is None:
+            return self._err("card_transaction_not_found",
+                             "Card transaction %s not found." % transaction_id, "transaction_id")
+        return txn.model_dump()
 
     @tool
     def record_card_transaction(self, card_account_id: str = None, type: str = None, amount: float = None,

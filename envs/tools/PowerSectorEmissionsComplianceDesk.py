@@ -1846,6 +1846,40 @@ class PowerSectorEmissionsComplianceDesk:
         return payload
 
     @tool
+    def record_monitoring_plan_approval(self, facility_id: int, unit_id: str,
+                                        approved_date: str) -> dict:
+        """Record EPA's approval of the unit's monitoring plan version in force.
+
+        The submitted version in force becomes approved with the supplied approval date,
+        which is what the 40 CFR 75.20 certification/recertification path requires. It is
+        then editable only through the update_monitoring_plan supersede path.
+
+        Args:
+            facility_id: Parent facility.
+            unit_id: Parent unit.
+            approved_date: EPA approval date (ISO, e.g. 2026-09-01).
+
+        Returns:
+            Dictionary of the approved MonitoringPlan (same shape as get_monitoring_plan).
+        """
+        if self._unit(facility_id, unit_id) is None:
+            return {"error": "unit_not_found"}
+        plan = self._current_plan(facility_id, unit_id)
+        if plan is None:
+            return {"error": "plan_not_found"}
+        if plan.status != "submitted":
+            return {"error": "no_submitted_plan",
+                    "detail": (f"the current plan {plan.plan_id} is {plan.status}; only a "
+                               "submitted plan can be approved (40 CFR 75.20)")}
+        try:
+            approved = _parse_date(approved_date)
+        except (TypeError, ValueError):
+            return {"error": "invalid_approved_date"}
+        plan.status = "approved"
+        plan.approved_date = approved.isoformat()
+        return plan.model_dump()
+
+    @tool
     def list_qa_tests(self, facility_id: Optional[int] = None, unit_id: Optional[str] = None,
                       test_type: Optional[str] = None,
                       reporting_period: Optional[str] = None) -> dict:

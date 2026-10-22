@@ -1233,6 +1233,29 @@ class ShopifyMerchantOps:
         self._refresh_variant_quantity(inventory_item_id)
         return {"inventory_level": lvl.model_dump()}
 
+    @tool
+    def list_inventory_levels(self, inventory_item_id: Optional[int] = None,
+                              location_id: Optional[int] = None, limit: int = 50) -> dict:
+        """List per-location stock levels, optionally filtered by item and/or location.
+
+        Args:
+            inventory_item_id: Only return levels for this inventory item.
+            location_id: Only return levels held at this location.
+            limit: Maximum number of levels to return.
+
+        Returns:
+            The matching inventory levels with inventory_item_id, location_id,
+            available and updated_at.
+        """
+        levels = sorted(self.config.inventory_levels,
+                        key=lambda l: (l.inventory_item_id, l.location_id))
+        if inventory_item_id is not None:
+            levels = [l for l in levels if l.inventory_item_id == inventory_item_id]
+        if location_id is not None:
+            levels = [l for l in levels if l.location_id == location_id]
+        cap = max(0, limit) if isinstance(limit, int) else 0
+        return {"inventory_levels": [l.model_dump() for l in levels[:cap]]}
+
     def _draft_totals(self, draft: DraftOrder) -> None:
         subtotal = sum(_money_to_int(li.price) * li.quantity for li in draft.line_items)
         draft.subtotal_price = _int_to_money(subtotal)

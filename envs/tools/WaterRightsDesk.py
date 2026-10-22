@@ -922,7 +922,15 @@ class WaterRightsDesk:
             "deadline_categories": DEADLINE_CATEGORIES,
         }
         if table not in tables:
-            return self._err("INVALID_TABLE", "Unknown table parameter.", {"table": table})
+            valid_tables = [
+                "use_types", "structure_types", "water_districts", "right_types",
+                "petition_types", "statuses", "deadline_categories",
+            ]
+            return self._err(
+                "INVALID_TABLE",
+                "Unknown table parameter. Valid tables: " + ", ".join(valid_tables) + ".",
+                {"table": table},
+            )
         return {"table": table, "values": tables[table][:limit]}
 
     @tool

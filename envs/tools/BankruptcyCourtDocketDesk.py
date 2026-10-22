@@ -799,8 +799,12 @@ class BankruptcyCourtDocketDesk:
             Dictionary with the table name and its entries.
         """
         if table not in _REFERENCE:
+            valid = ("chapters, case_statuses, claim_classifications, priority_classes, motion_types, "
+                     "disposition_codes, objection_grounds, claim_bases, docket_event_types, "
+                     "341_meeting_statuses, deadline_rules, federal_holidays")
             return {"error": {"code": "invalid_table", "status": 400,
-                              "message": f"Unknown reference table '{table}'.", "requestId": "req"}}
+                              "message": f"Unknown reference table '{table}'. Valid tables: {valid}.",
+                              "requestId": "req"}}
         return {"table": table, "entries": list(_REFERENCE[table])}
 
     @tool

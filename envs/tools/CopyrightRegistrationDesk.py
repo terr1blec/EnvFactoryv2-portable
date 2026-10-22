@@ -1295,8 +1295,14 @@ class CopyrightRegistrationDesk:
             return self._err("NOT_FOUND", f"correspondence {correspondence_id} not found", "correspondence_id", "not_found")
         if cor.status in ("responded", "resolved"):
             return self._err("STATE", f"correspondence {correspondence_id} was already responded to", "correspondence_id", "already_responded")
-        if action_taken not in ("furnished_info", "corrected_claim", "submitted_deposit", "refined_classification", "withdraw"):
-            return self._err("VALIDATION", f"action_taken '{action_taken}' is invalid", "action_taken", "invalid_action")
+        valid_actions = ("furnished_info", "corrected_claim", "submitted_deposit", "refined_classification", "withdraw")
+        if action_taken not in valid_actions:
+            return self._err(
+                "VALIDATION",
+                f"action_taken '{action_taken}' is invalid; valid values are: {', '.join(valid_actions)}",
+                "action_taken",
+                "invalid_action",
+            )
 
         today = self._today()
         due = cor.due_at or ""

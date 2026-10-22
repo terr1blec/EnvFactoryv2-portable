@@ -794,7 +794,14 @@ class RetirementPlanDesk:
         """
         ref = self.config.reference_tables.get(table)
         if ref is None:
-            return self._error("invalid_table", "Unknown reference table.", "table")
+            # The closed vocabulary is the set of shipped tables; name every one of
+            # them so the caller can discover the valid set from the refusal itself.
+            valid_tables = _reference_tables().keys()
+            return self._error(
+                "invalid_table",
+                "Unknown reference table. Valid tables: " + ", ".join(valid_tables) + ".",
+                "table",
+            )
         data = []
         for row in ref.data:
             if query is None:

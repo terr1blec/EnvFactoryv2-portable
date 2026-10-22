@@ -1326,6 +1326,48 @@ class RailRightsDesk:
         return (ev, booking, percent, amount, liability, basis, notes, delay), None
 
     @tool
+    def list_delay_events(self, train_number: Optional[str] = None, cause: Optional[str] = None,
+                          acknowledged: Optional[bool] = None, booking_id: Optional[str] = None,
+                          limit: int = 50) -> dict:
+        """List recorded disruption events, newest recording first (read-only).
+
+        Args:
+            train_number: Only events recorded for this train number.
+            cause: Only events with this delay cause.
+            acknowledged: Only events with this acknowledgement flag.
+            booking_id: Only events linked to a ticket of this booking.
+            limit: Maximum rows to return.
+
+        Returns:
+            List envelope of stored delay event records.
+        """
+        if cause is not None and cause.strip() not in (
+                "operator", "rolling_stock", "passenger_incident",
+                "infrastructure", "weather", "force_majeure"):
+            return self._err("INVALID_CAUSE", "Unknown delay cause.", ["cause"])
+        if limit is None or limit < 1:
+            return self._err("INSUFFICIENT_INPUT", "limit must be a positive integer.", ["limit"])
+        linked_ids: Optional[set] = None
+        if booking_id is not None:
+            if booking_id not in self.config.bookings:
+                return self._err("BOOKING_NOT_FOUND", "Unknown booking.", ["booking_id"])
+            linked_ids = {t.id for t in self.config.tickets.values() if t.booking_id == booking_id}
+        rows = []
+        for ev in self.config.delay_events.values():
+            if train_number is not None and ev.train_number != train_number:
+                continue
+            if cause is not None and ev.cause != cause:
+                continue
+            if acknowledged is not None and ev.acknowledged != acknowledged:
+                continue
+            if linked_ids is not None and not any(t in ev.linked_ticket_ids for t in linked_ids):
+                continue
+            rows.append(ev.model_dump())
+        rows.sort(key=lambda r: (_seq_of_id(r["id"], "dly_"), r["id"]), reverse=True)
+        rows = rows[:int(limit)]
+        return {"data": rows, "count": len(rows), "next": None}
+
+    @tool
     def compute_compensation(self, booking_id: Optional[str] = None, delay_event_id: Optional[str] = None) -> dict:
         """Compute compensation percent, amount, and liability (read-only).
 

@@ -155,7 +155,7 @@ REFERENCE_TABLES: Dict[str, List[str]] = {
         "ADMINISTRATIVE",
     ],
     "irb_submission_type": [
-        "INITIAL_REVIEW", "AMENDMENT", "CONTINUING_REVIEW", "CONSENT_REVISION",
+        "INITIAL_REVIEW", "AMENDMENT", "AMENDMENT_REVIEW", "CONTINUING_REVIEW", "CONSENT_REVISION",
         "REPORTABLE_NEW_INFORMATION", "UNANTICIPATED_PROBLEM", "PROTOCOL_DEVIATION",
         "NONCOMPLIANCE", "SAFETY_REPORT_FORWARD", "STUDY_CLOSURE",
     ],
@@ -1724,7 +1724,8 @@ class ClinicalTrialSiteRegulatoryDesk:
 
         Args:
             study_id: Owning study.
-            submission_type: One of the irb_submission_type values.
+            submission_type: One of the irb_submission_type values (e.g. INITIAL_REVIEW, AMENDMENT,
+                AMENDMENT_REVIEW, CONTINUING_REVIEW, UNANTICIPATED_PROBLEM, SAFETY_REPORT_FORWARD).
             review_type: CONVENED | EXPEDITED | EXEMPT.
             submitted_date: Date submitted to the IRB.
             amendment_id: Source amendment.
@@ -1741,8 +1742,12 @@ class ClinicalTrialSiteRegulatoryDesk:
         if study is None:
             return self._error(404, "STUDY_NOT_FOUND", "No study with that id.", details={"study_id": study_id})
         if submission_type not in REFERENCE_TABLES["irb_submission_type"]:
-            return self._error(422, "INVALID_SUBMISSION_TYPE", "Unknown submission_type %s." % submission_type,
-                               details={"submission_type": submission_type})
+            valid_types = list(REFERENCE_TABLES["irb_submission_type"])
+            return self._error(422, "INVALID_SUBMISSION_TYPE",
+                               "Unknown submission_type %s. Valid submission_type values: %s."
+                               % (submission_type, ", ".join(valid_types)),
+                               details={"submission_type": submission_type,
+                                        "valid_submission_types": valid_types})
         if review_type not in REFERENCE_TABLES["review_type"]:
             return self._error(422, "INVALID_REVIEW_TYPE", "Unknown review_type %s." % review_type,
                                regulation="21 CFR 56.108(c), 56.110",

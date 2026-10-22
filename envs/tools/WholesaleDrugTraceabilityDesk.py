@@ -3015,13 +3015,16 @@ class WholesaleDrugTraceabilityDesk:
 
     @tool
     def get_investigation(self, investigation_id: Optional[str] = None) -> dict:
-        """Read one investigation in full: quarantined serials, verification requests and notification.
+        """Read one investigation in full: quarantined serials, verification requests and notification id.
 
         Args:
             investigation_id: Investigation identifier.
 
         Returns:
-            Dictionary with the investigation and its linked records, or a refusal envelope.
+            Dictionary with the investigation, its quarantined serials, its linked verification
+            requests and the id of the investigation's illegitimate notification (null when there is
+            none), which get_notification resolves into the full notification record. Returns a
+            refusal envelope when the investigation does not exist.
         """
         try:
             investigation = self.config.investigations.get(investigation_id) if isinstance(investigation_id, str) else None
@@ -3049,16 +3052,42 @@ class WholesaleDrugTraceabilityDesk:
                 if self.config.verification_requests[rid].investigation_id == investigation_id
                 or self.config.verification_requests[rid].linked_investigation_id == investigation_id
             ]
-            notification = None
-            for notification_id in sorted(self.config.illegitimate_notifications):
-                candidate = self.config.illegitimate_notifications[notification_id]
+            notification_id = None
+            for candidate_id in sorted(self.config.illegitimate_notifications):
+                candidate = self.config.illegitimate_notifications[candidate_id]
                 if candidate.investigation_id == investigation_id:
-                    notification = candidate.model_dump()
+                    notification_id = candidate.notification_id
                     break
             data["quarantined_serials"] = quarantined
             data["verification_requests"] = requests_
-            data["notification"] = notification
+            data["notification_id"] = notification_id
             return data
+        except _Refusal as refusal:
+            return refusal.envelope
+        except Exception as exc:
+            return self._internal_error("/request", exc)
+
+    @tool
+    def get_notification(self, notification_id: Optional[str] = None) -> dict:
+        """Resolve an illegitimate-product notification id into its full notification record.
+
+        Args:
+            notification_id: Notification identifier, taken from the notification_id returned by
+                get_investigation or from notify_illegitimate_product.
+
+        Returns:
+            Dictionary with the notification record: notification_id, investigation_id,
+            determined_at, fda_notification_due_at, partner_notification_due_at, fda_submission,
+            partners_notified, status, termination_requested_at, terminated_at and disposition.
+            Returns a refusal envelope when the notification does not exist.
+        """
+        try:
+            notification = self.config.illegitimate_notifications.get(notification_id) if isinstance(notification_id, str) else None
+            if notification is None:
+                raise _Refusal(_err("ValidationException", "Unknown illegitimate notification", 404,
+                                    "{} does not exist".format(notification_id),
+                                    "/illegitimate-notifications/{}".format(notification_id)))
+            return notification.model_dump()
         except _Refusal as refusal:
             return refusal.envelope
         except Exception as exc:

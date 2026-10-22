@@ -760,7 +760,14 @@ class SecEdgarReportingDesk:
             ReferenceTable with items and total_results.
         """
         if table not in REFERENCE_TABLES:
-            return _ref_error(f"Unknown reference table: {table}")
+            valid_tables = [
+                "submission_type", "eightk_item", "filer_category",
+                "insider_transaction_code", "document_format", "edgar_error_category",
+                "exchange", "deadline_kind", "registration_fee_rate",
+            ]
+            return _ref_error(
+                f"Unknown reference table: {table}. Valid tables: {', '.join(valid_tables)}"
+            )
         items = REFERENCE_TABLES[table]
         return {"table": table, "total_results": len(items), "items": items}
 

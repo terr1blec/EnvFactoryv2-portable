@@ -1473,7 +1473,12 @@ class CommunityMediationPortal:
             Paginated envelope with referral summaries.
         """
         if status not in (None, "") and status not in REFERRAL_STATUSES:
-            return self._err("INVALID_FILTER", f"Unknown referral status '{status}'.", 400, {"status": status})
+            return self._err(
+                "INVALID_FILTER",
+                f"Unknown referral status '{status}'. status must be one of {REFERRAL_STATUSES}.",
+                400,
+                {"status": status, "valid_statuses": list(REFERRAL_STATUSES)},
+            )
         if source not in (None, "") and source not in REFERRAL_SOURCES:
             return self._err("INVALID_FILTER", f"Unknown referral_source value '{source}'.", 400, {"source": source})
         if county not in (None, "") and county not in COUNTIES:

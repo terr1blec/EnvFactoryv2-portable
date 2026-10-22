@@ -2324,11 +2324,11 @@ class FreightTransportationPaymentAuditDesk:
 
 
 def _is_weekday_batch(batch_day: str, today: str) -> bool:
-    # Simple approximation: batch cutoff is not a stored daily deadline; only used in list_deadlines as a
-    # schedule hint. We compute today's weekday from a fixed reference date 2026-04-03 (a Friday) ? Not reliable.
-    # Use a deterministic weekday from serial day number.
-    day = _days_from_civil(*_parse_date(today)) + 4  # 1970-01-01 was Thursday
-    weekday = ((day % 7) + 7) % 7  # 0=Thur
+    # Weekday is derived deterministically from the civil serial day number.
+    # Serial day 0 is 1970-01-01, a Thursday, so index 0 must name Thursday and no
+    # extra offset may be applied.
+    serial = _days_from_civil(*_parse_date(today))
+    weekday = ((serial % 7) + 7) % 7  # 0=THU
     names = ["THU", "FRI", "SAT", "SUN", "MON", "TUE", "WED"]
     return names[weekday] == batch_day
 

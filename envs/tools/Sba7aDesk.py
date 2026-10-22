@@ -730,9 +730,14 @@ class Sba7aDesk:
         Returns:
             Dictionary with the table name and its rows.
         """
-        known = {k.split(":", 1)[0] for k in self.config.reference_data}
+        known = sorted({k.split(":", 1)[0] for k in self.config.reference_data})
         if table not in known:
-            return _err("invalid_request", "REF_UNKNOWN_TABLE", f"Unknown reference table '{table}'.", table=table)
+            return _err(
+                "invalid_request",
+                "REF_UNKNOWN_TABLE",
+                f"Unknown reference table '{table}'. Valid tables: {', '.join(known)}.",
+                table=table,
+            )
         rows = []
         for key, ref in self.config.reference_data.items():
             if key.split(":", 1)[0] == table:

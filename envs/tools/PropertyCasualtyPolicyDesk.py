@@ -1132,8 +1132,10 @@ class PropertyCasualtyPolicyDesk:
                                  "quote_request")
 
         if policy_module_name not in self.config.policy_module_names:
+            admitted_modules = ", ".join(sorted(self.config.policy_module_names))
             return self._problem("Invalid quote request", 422,
-                                 f"policy_module_name {policy_module_name} is not an admitted module.",
+                                 f"policy_module_name {policy_module_name} is not an admitted module. "
+                                 f"Admitted modules: {admitted_modules}.",
                                  "quote_request")
 
         if policyholder_locator is not None and policyholder_locator not in self.config.policyholders:

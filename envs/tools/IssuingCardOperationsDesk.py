@@ -655,8 +655,13 @@ class IssuingCardOperationsDesk:
         """
         t = self.config.reference_tables.get(table)
         if t is None:
+            valid = (
+                "authorization_method, authorization_status, card_brand, card_status, "
+                "card_type, cardholder_status, cardholder_type, decline_reason, "
+                "dispute_reason, mcc_categories, transaction_status, transaction_type"
+            )
             return _err("invalid_request_error", "parameter_unknown",
-                        f"No such reference table: '{table}'", "table")
+                        f"No such reference table: '{table}'. Valid tables: {valid}", "table")
         return {"table": t.table, "data": list(t.data)}
 
     @tool

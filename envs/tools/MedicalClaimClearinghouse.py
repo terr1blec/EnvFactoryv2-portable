@@ -586,11 +586,12 @@ class MedicalClaimClearinghouse:
         """Discover closed vocabularies for authoring valid create/update calls.
 
         Args:
-            table: Reference table name.
-            filter: Optional substring filter.
+            table: Reference table name; one of claim_types, payer_types, car_codes,
+                rarc_codes, group_codes, status_categories, edit_categories, error_codes.
+            filter: Optional substring filter on code or description.
 
         Returns:
-            Reference rows and total_results.
+            Reference rows and total_results, or an error naming the valid tables.
         """
         if table == "claim_types":
             data = [{"code": k, "description": v} for k, v in CLAIM_TYPES.items()]
@@ -609,7 +610,14 @@ class MedicalClaimClearinghouse:
         elif table == "error_codes":
             data = [{"code": k, "description": v} for k, v in ERROR_CODES.items()]
         else:
-            return {"error": {"code": "REF_TABLE_NOT_FOUND", "severity": "reject", "message": f"Unknown reference table: {table}."}}
+            # The valid table names are the only machine-readable vocabulary for this
+            # tool, so the refusal must enumerate them for the caller.
+            valid_tables = (
+                "claim_types, payer_types, car_codes, rarc_codes, group_codes, "
+                "status_categories, edit_categories, error_codes"
+            )
+            return {"error": {"code": "REF_TABLE_NOT_FOUND", "severity": "reject",
+                              "message": f"Unknown reference table: {table}. Valid tables: {valid_tables}."}}
         if filter:
             fl = filter.lower()
             data = [d for d in data if fl in d["code"].lower() or fl in d["description"].lower()]

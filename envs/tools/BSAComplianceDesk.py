@@ -409,9 +409,27 @@ def _auth_err(entity: str, record_id, field: str, expected: str) -> str:
 
 # =========================== Helpers ===========================
 
-def _parse_date(value: str):
-    """Parse an ISO date string (YYYY-MM-DD) into a date object."""
-    return date.fromisoformat(value)
+def _parse_date(value: str) -> date:
+    """Parse an ISO date-only or ISO-8601 datetime string into a date object.
+
+    Accepts both the date-only form used by CTR/SAR/OFAC/retention deadlines
+    (e.g. '2026-08-04') and the ISO-8601 datetime form carried by some records
+    such as a 314(a) response_due_at (e.g. '2026-08-04T00:00:00Z'), returning
+    the date portion. A string that is neither raises ValueError.
+    """
+    text = value.strip() if isinstance(value, str) else str(value).strip()
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        pass
+    for separator in ("T", " "):
+        if separator in text:
+            head = text.split(separator, 1)[0].strip()
+            try:
+                return date.fromisoformat(head)
+            except ValueError:
+                continue
+    raise ValueError(f"Invalid isoformat string: {value!r}")
 
 
 def _fmt(d: date) -> str:

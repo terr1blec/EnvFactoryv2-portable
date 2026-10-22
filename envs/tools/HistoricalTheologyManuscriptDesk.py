@@ -2016,6 +2016,67 @@ class HistoricalTheologyManuscriptDesk:
             items.append(payload)
         return {"items": items, "items_max": len(items)}
 
+    # -- reference data ----------------------------------------------------
+
+    def _reference_tables(self) -> Dict[str, Union[List[str], Dict[str, int]]]:
+        """Collect every controlled-vocabulary table held in state, in seeded order."""
+        return {
+            "submission_types": list(self.config.submission_types),
+            "file_designations": list(self.config.file_designations),
+            "countries": list(self.config.countries),
+            "locales": list(self.config.locales),
+            "submission_flags": list(self.config.submission_flags),
+            "decision_names": list(self.config.decision_names),
+            "correspondence_kinds": list(self.config.correspondence_kinds),
+            "document_status_names": list(self.config.document_status_names),
+            "coi_relationship_types": list(self.config.coi_relationship_types),
+            "material_types": list(self.config.material_types),
+            "clearance_routes": list(self.config.clearance_routes),
+            "cc_licenses": list(self.config.cc_licenses),
+            "review_recommendations": list(self.config.review_recommendations),
+            "revision_windows": {
+                key: self.config.revision_windows[key] for key in sorted(self.config.revision_windows)
+            },
+        }
+
+    @tool
+    def get_reference_data(self, table: Optional[str] = None, query: Optional[str] = None, limit: int = 50) -> dict:
+        """Read the controlled vocabularies the write tools validate against.
+
+        Args:
+            table: Vocabulary name such as material_types, clearance_routes or cc_licenses; when null,
+                every vocabulary is returned keyed by table name.
+            query: Case-insensitive substring filter applied to each value.
+            limit: Maximum number of values returned per table, default 50.
+
+        Returns:
+            Dictionary with the requested table and its values, every vocabulary when no table is
+            given, or a refusal envelope naming the supported tables.
+        """
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            return self._err("422", "invalid_limit", "limit must be a positive integer.")
+
+        tables = self._reference_tables()
+        needle = (query or "").strip().lower()
+
+        def select(values: Union[List[str], Dict[str, int]]) -> Union[List[str], Dict[str, int]]:
+            if isinstance(values, dict):
+                keys = [key for key in sorted(values) if not needle or needle in str(key).lower()]
+                return {key: values[key] for key in keys[:limit]}
+            rows = [value for value in values if not needle or needle in str(value).lower()]
+            return rows[:limit]
+
+        if table is None:
+            return {"tables": {name: select(values) for name, values in tables.items()}}
+        if table not in tables:
+            return self._err(
+                "422",
+                "unknown_table",
+                "That vocabulary is not recognised; choose one of: " + ", ".join(sorted(tables)) + ".",
+                tables=sorted(tables),
+            )
+        return {"table": table, "values": select(tables[table])}
+
     # -- submission lifecycle ---------------------------------------------
 
     @tool

@@ -791,7 +791,13 @@ class PatentProsecutionDesk:
             Dictionary with table rows, or an error for unknown table.
         """
         if not table or table not in self.config.reference_tables:
-            return self._err(404, "Not Found", f"Unknown reference table: {table}", "/reference")
+            valid = ", ".join([
+                "application_types", "office_action_types", "filing_types", "appeal_states",
+                "continuing_relations", "conveyance_types", "submission_methods",
+                "prosecution_statuses", "entity_sizes", "fee_codes",
+            ])
+            return self._err(404, "Not Found",
+                             f"Unknown reference table: {table}. Valid tables: {valid}.", "/reference")
         rows = self.config.reference_tables[table]
         if query:
             q = query.lower()

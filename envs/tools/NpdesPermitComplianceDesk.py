@@ -2292,6 +2292,51 @@ class NpdesPermitComplianceDesk:
     # -- Stormwater ----------------------------------------------------------
 
     @tool
+    def list_stormwater_coverages(self, status: Optional[str] = None) -> dict:
+        """List the facility's MSGP stormwater coverage records.
+
+        Args:
+            status: Optional filter on coverage status (active or terminated).
+
+        Returns:
+            Dictionary with a list of stormwater coverage summaries, each carrying the
+            coverage_id needed by schedule_stormwater_annual_report and the other
+            stormwater coverage tools.
+        """
+        if status is not None and status not in ("active", "terminated"):
+            return _err("INVALID_STATUS", "status must be active or terminated.", 422)
+        items = []
+        for cov in sorted(self.config.stormwater_coverages.values(), key=lambda c: c.coverage_id):
+            if status and cov.status != status:
+                continue
+            items.append({
+                "coverage_id": cov.coverage_id,
+                "permit_id": cov.permit_id,
+                "noi_submitted_date": cov.noi_submitted_date,
+                "coverage_effective_date": cov.coverage_effective_date,
+                "annual_report_year": cov.annual_report_year,
+                "annual_report_due": cov.annual_report_due,
+                "annual_report_submitted": cov.annual_report_submitted,
+                "status": cov.status,
+            })
+        return {"items": items, "next_cursor": None}
+
+    @tool
+    def get_stormwater_coverage(self, coverage_id: str) -> dict:
+        """Read one MSGP stormwater coverage record by its identifier.
+
+        Args:
+            coverage_id: Coverage identifier from list_stormwater_coverages.
+
+        Returns:
+            Dictionary with the full coverage record, or a COVERAGE_NOT_FOUND error.
+        """
+        cov = self.config.stormwater_coverages.get(coverage_id)
+        if cov is None:
+            return _err("COVERAGE_NOT_FOUND", f"Coverage {coverage_id} not found.", 404)
+        return cov.model_dump()
+
+    @tool
     def apply_stormwater_coverage(self, noi_submitted_date: str,
                                   noe_confirmation: Optional[str] = None) -> dict:
         """Submit an NOI for MSGP stormwater coverage.

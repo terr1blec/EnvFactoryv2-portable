@@ -701,7 +701,9 @@ class SecuritiesLendingOperationsDesk:
             ],
         }
         if table not in tables:
-            return self._err("ENTITY_NOT_FOUND", f"Unknown reference table '{table}'.", 404)
+            valid_tables = ", ".join(tables.keys())
+            return self._err("ENTITY_NOT_FOUND",
+                             f"Unknown reference table '{table}'. Valid tables: {valid_tables}.", 404)
         rows = tables[table]
         if query:
             q = query.lower()

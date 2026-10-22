@@ -1880,8 +1880,10 @@ class AirlineOrderTicketingDesk:
             index = [{"table": name, "total_results": len(tables[name])} for name in sorted(tables)]
             return {"table": None, "total_results": len(index), "items": index[:size]}
         if table not in tables:
+            valid_tables = ", ".join(sorted(str(name) for name in tables))
             return self._error(400, "UNKNOWN_TABLE", "validation_error",
-                               "No reference table named '%s' exists." % (table,),
+                               "No reference table named '%s' exists. Valid tables: %s."
+                               % (table, valid_tables),
                                "https://duffel.com/docs/api/overview/welcome", {"table": table})
         rows = tables[table]
         items = rows
