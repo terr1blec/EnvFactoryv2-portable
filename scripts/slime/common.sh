@@ -33,7 +33,7 @@ MASTER_ADDR=${MASTER_ADDR:-127.0.0.1}
 # These inputs are validated before launching and, for PPO, determine critic paths.
 for argument in "$@"; do
     case "$argument" in
-        --fp16|--fp16=*) die "ToolAgent training uses BF16 model weights with an FP32 actor LM head; --fp16 is unsupported." ;;
+        --fp16|--fp16=*) die "ToolAgent training uses BF16 model weights; --fp16 is unsupported." ;;
         --hf-checkpoint|--hf-checkpoint=*|--ref-load|--ref-load=*|--load|--load=*|--save|--save=*|--prompt-data|--prompt-data=*|--custom-config-path|--custom-config-path=*|--megatron-config-path|--megatron-config-path=*|--actor-num-nodes|--actor-num-nodes=*|--actor-num-gpus-per-node|--actor-num-gpus-per-node=*|--num-gpus-per-node|--num-gpus-per-node=*|--rollout-num-gpus|--rollout-num-gpus=*)
             die "Set MODEL_PATH, REF_LOAD, TRAIN_FILE, CUSTOM_CONFIG, MEGATRON_CONFIG, CKPT_DIR/EXPERIMENT_NAME or NNODES/NGPUS_PER_NODE in the environment instead of overriding $argument."
             ;;

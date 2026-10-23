@@ -5,7 +5,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 project_name=${PROJECT_NAME:-ToolAgent3.5-${MODEL_SIZE}}
-experiment_name=${EXPERIMENT_NAME:-${project_name}-grpo-$(date -u +%Y%m%dT%H%M%SZ)}
+experiment_name=${EXPERIMENT_NAME:-${project_name}-grpo-bf16-128k-32k-40turns-$(date -u +%Y%m%dT%H%M%SZ)}
 
 # bsz
 rollout_batch_size=64
@@ -24,7 +24,7 @@ case ${MODEL_SIZE} in
 esac
 
 max_context_length=131072
-max_response_length=16384
+max_response_length=32768
 
 # training
 actor_lr=5e-6
@@ -159,7 +159,6 @@ MISC_ARGS=(
    --hidden-dropout 0.0
    --accumulate-allreduce-grads-in-fp32
    --attention-softmax-in-fp32
-   --fp32-lm-head
    --attention-backend flash
 )
 

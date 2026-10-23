@@ -219,19 +219,21 @@ def test_complete_launch_uses_effective_lengths_shared_paths_and_gpu_count(fake_
 
 
 @pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])
-def test_default_launch_uses_128k_context_16k_output_and_mixed_precision(fake_ray_launch, name):
+def test_default_launch_uses_requested_context_output_and_precision(fake_ray_launch, name):
     launch, _, _ = fake_ray_launch
     result, calls = launch(name)
     assert result.returncode == 0, result.stderr
     args = calls[1][calls[1].index("--") + 3:]
     for option in ("--rollout-max-context-len", "--eval-max-context-len"):
         assert _option(args, option) == "131072"
+    output_length = 32768
     for option in ("--rollout-max-response-len", "--eval-max-response-len"):
-        assert _option(args, option) == "16384"
-    assert _option(args, "--rollout-max-prompt-len") == "114688"
+        assert _option(args, option) == str(output_length)
+    assert _option(args, "--rollout-max-prompt-len") == str(131072 - output_length)
     assert _option(args, "--context-parallel-size") == "4"
     assert _option(args, "--max-tokens-per-gpu") == "32768"
-    assert "--bf16" in args and "--fp32-lm-head" in args
+    assert "--bf16" in args
+    assert "--fp32-lm-head" not in args
     assert _option(args, "--custom-advantage-function-path") == "src.rollout.slime.advantage.compute_advantages"
     if name == "run_grpo.sh":
         for option, expected in {
@@ -245,6 +247,14 @@ def test_default_launch_uses_128k_context_16k_output_and_mixed_precision(fake_ra
             assert _option(args, option) == expected
         assert "--num-epoch" not in args
         assert "--disable-grpo-std-normalization" in args
+    else:
+        cycles = int(_option(args, "--num-rollout"))
+        warmup = int(_option(args, "--num-critic-only-steps"))
+        updates = int(_option(args, "--num-steps-per-rollout"))
+        assert (cycles - warmup) * updates == 100
+        assert "--optimizer-cpu-offload" in args
+        assert _option(args, "--eps-clip-c") == "3.0"
+        assert "--save-debug-train-data" not in args
 
 
 @pytest.mark.parametrize("name,arguments,expected", [

@@ -5,13 +5,13 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 project_name=${PROJECT_NAME:-ToolAgent3.5-${MODEL_SIZE}}
-experiment_name=${EXPERIMENT_NAME:-${project_name}-ppo-$(date -u +%Y%m%dT%H%M%SZ)}
+experiment_name=${EXPERIMENT_NAME:-${project_name}-ppo-bf16-128k-32k-40turns-100updates-$(date -u +%Y%m%dT%H%M%SZ)}
 
 # Model parallelism and memory
 OFFLOAD_OPTIMIZER=0
 case ${MODEL_SIZE} in
     0.8B) TP_SIZE=1; CP_SIZE=4; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.80 ;;
-    4B)   TP_SIZE=2; CP_SIZE=4; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.60 ;;
+    4B)   TP_SIZE=2; CP_SIZE=4; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.60; OFFLOAD_OPTIMIZER=1 ;;
     9B)   TP_SIZE=4; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=65536; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.55 ;;
     27B)  TP_SIZE=8; CP_SIZE=1; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=131072; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.55; OFFLOAD_OPTIMIZER=1 ;;
     35B-A3B) TP_SIZE=2; CP_SIZE=4; EP_SIZE=8; ETP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.50; OFFLOAD_OPTIMIZER=1 ;;
@@ -29,11 +29,11 @@ global_batch_size=$((rollout_batch_size * n_samples_per_prompt / num_steps_per_r
 
 # Sequence lengths
 max_context_length=131072
-max_response_length=16384  # validate_training_settings derives max_prompt_length from these two
+max_response_length=32768  # validate_training_settings derives max_prompt_length from these two
 
 # Optimizer
 actor_lr=3e-6
-actor_lr_warmup_iters=20
+actor_lr_warmup_iters=10
 weight_decay=0.01
 clip_grad=1.0
 
@@ -41,6 +41,7 @@ clip_grad=1.0
 gamma=1.0
 lambd=1.0
 eps_clip=0.2
+eps_clip_c=3.0  # Bound high-ratio losses on negative advantages.
 value_clip=1.0
 entropy_coef=0.0
 
@@ -50,9 +51,9 @@ kl_loss_coef=0.01
 kl_loss_type=low_var_kl
 
 # Training schedule
-num_critic_only_steps=20
-num_rollout=80
-save_interval=20
+num_critic_only_steps=5  # Slime counts critic-only warmup in rollout cycles.
+num_rollout=55  # (55 - 5) * 2 = 100 actor optimizer updates; critic gets 110.
+save_interval=10
 eval_interval=10
 
 # Rollout sampling
@@ -62,7 +63,7 @@ rollout_top_k=-1
 
 # Debug dumps
 debug_rollout_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/rollout_data/{rollout_id}.pt"
-debug_train_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/train_data/{rollout_id}.pt"
+debug_train_data_path=""  # Rollout dumps suffice for routine inspection; avoid full training tensors.
 ########################### end user-adjustable ###########################
 
 ############################### validation ###############################
@@ -206,6 +207,7 @@ PPO_ARGS=(
    --gamma ${gamma}
    --lambd ${lambd}
    --eps-clip ${eps_clip}
+   --eps-clip-c ${eps_clip_c}
    --value-clip ${value_clip}
    --kl-coef ${kl_coef}
    --use-kl-loss
@@ -239,7 +241,6 @@ MISC_ARGS=(
    --hidden-dropout 0.0
    --accumulate-allreduce-grads-in-fp32
    --attention-softmax-in-fp32
-   --fp32-lm-head
    --attention-backend flash
 )
 
