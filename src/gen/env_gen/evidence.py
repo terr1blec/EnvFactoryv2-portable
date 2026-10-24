@@ -306,17 +306,30 @@ def environment_context(env: str, source: str, sketch: dict, evidence: str, budg
         return context
     # Cited tools plus the constructor and every method or module function they reach.
     reached = reach(tree, methods, ["__init__", *(tools[name].name for name in cited)])
-    code = "".join(_segment(lines, node) for node in sorted(reached.values(), key=lambda node: node.lineno))
+    cited_methods = {tools[name].name for name in cited}
     constants = _constants(tree, lines, reached.values())
     schema = "".join(_segment(lines, node) for node in tree.body
                      if isinstance(node, ast.ClassDef) and node is not tool_class)
-    cited_methods = {tools[name].name for name in cited}
     entries = {"tools": [item for item in sketch.get("tools", [])
                          if isinstance(item, dict) and item.get("name") in cited_methods],
                "entities": sketch.get("entities", [])}
     room = max(0, budget - len(json.dumps(context, ensure_ascii=False)))
+    remaining = room // 2
+    segments = {name: _segment(lines, tools[name]).rstrip("\n") + "\n" for name in cited}
+    excerpts = {}
+    # Fit short operations first, then share the remainder across long ones independently.
+    for index, (name, segment) in enumerate(sorted(segments.items(), key=lambda item: len(item[1]))):
+        excerpt = truncate(segment, remaining // (len(segments) - index))
+        if excerpt:
+            excerpt = excerpt.rstrip("\n") + "\n"
+        excerpts[name] = excerpt
+        remaining -= len(excerpt)
+    code = "".join(excerpts[name] for name in cited)
+    support = "".join(_segment(lines, node) for node in sorted(reached.values(), key=lambda node: node.lineno)
+                      if node.name not in cited_methods)
+    code += truncate(support, remaining)
     # Constants get their own share so a large table never crowds out the cited code
-    return {**context, "cited_tools": cited, "code": truncate(code, room // 2),
+    return {**context, "cited_tools": cited, "code": code,
             **({"constants": truncate(constants, room // 10)} if constants else {}),
             "state_schema": truncate(schema, room // 5),
             "sketch": truncate(json.dumps(entries, ensure_ascii=False), room // 5)}

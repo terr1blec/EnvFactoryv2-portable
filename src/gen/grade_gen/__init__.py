@@ -38,6 +38,8 @@ from src.gen.grade_gen.state import (
     evaluate_trials,
     implementation_feedback,
     parse_audit,
+    parse_audit_contract_finding,
+    parse_json_object,
     render_attempts,
     render_json,
     render_mismatch_rationales,
@@ -201,7 +203,7 @@ class GradeGen(Gen):
         *,
         sub_id: str,
     ) -> None:
-        """Have Audit propose executable counterexamples; the host executes and scores them."""
+        """Audit the contract, then execute and score proposed counterexamples."""
         if context.audit_case_runner is None:
             raise ValueError("Executable audit requires a public contrast case runner.")
         remaining = context.audit_budget - audit_cases_used(context)
@@ -226,9 +228,21 @@ class GradeGen(Gen):
             self.audit_agent, id=context.id, sub_id=sub_id, context=context,
             tags=(AUDIT_TAG,), build_prompt=build_prompt, bare_json_tag=AUDIT_TAG,
         )
-        challenges = parse_audit(
-            output_json[AUDIT_TAG], check_ids=check_ids, remaining=remaining,
+        payload = parse_json_object(output_json[AUDIT_TAG], f"<{AUDIT_TAG}>")
+        finding = (
+            parse_audit_contract_finding(payload, request=context.query)
+            if "contract_finding" in payload else None
         )
+        challenges = parse_audit(payload, check_ids=check_ids, remaining=remaining)
+        if finding:
+            # Audit diagnoses a contract defect; it cannot change QueryGen's frozen semantics.
+            context.trustworthy = False
+            context.validation_findings.append({"kind": "contract_defect", **finding})
+            context.grade_feedback = {
+                "accepted": False,
+                "feedback": [{"kind": "contract_defect", "owner": "query_gen", **finding}],
+            }
+            raise ValueError("Grade qualification needs QueryGen contract review: " + finding["problem"])
         # An empty answer would re-ask Audit forever while a check still lacks a negative
         assert challenges or (audited(context) and not uncovered_ids), (
             f"Checks {uncovered_ids} still lack a failing case: propose a \"fail\" case for each."
@@ -275,7 +289,7 @@ class GradeGen(Gen):
         """Run the implement / audit / repair loop; `gen` persists the agent log."""
         validate_context(context)
         # A check without a near-miss costs one Audit case, in place of Contrast's old rollout fallback
-        context.audit_budget = initial_budget = MAX_AUDIT_CASES + len(uncovered_checks(context))
+        context.audit_budget = MAX_AUDIT_CASES + len(uncovered_checks(context))
 
         context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
         from src.utils.hashing import sha256_json
@@ -290,7 +304,6 @@ class GradeGen(Gen):
         )
 
         implementation_repairs = 0
-        shown_disputes: set = set() # (trial, check) independence questions already put to GradeAgent
 
         def pending_findings() -> list[dict]:
             return [finding for finding in context.validation_findings
@@ -345,18 +358,13 @@ class GradeGen(Gen):
                 return context.grade_fcn
 
             definite = [finding for finding in findings if finding["kind"] in BLOCKING_KINDS]
-            if definite:
-                repairs = definite
-            else:
-                if (implementation_repairs >= self.config.max_repairs
-                        or any((finding["trial_id"], finding["check_id"]) in shown_disputes
-                               for finding in findings)):
-                    context.grade_feedback = {
-                        "accepted": False,
-                        "feedback": [{**finding, "owner": "query_gen"} for finding in findings],
-                    }
-                    raise ValueError("Grade qualification needs QueryGen label adjudication for non-target subgoals")
-                repairs = findings
+            if not definite:
+                context.grade_feedback = {
+                    "accepted": False,
+                    "feedback": [{**finding, "owner": "query_gen"} for finding in findings],
+                }
+                raise ValueError("Grade qualification needs QueryGen label adjudication for non-target subgoals")
+            repairs = definite
             self.logger.logger.info(
                 "⚠️ Visible findings need repair: %s", sorted({finding["kind"] for finding in repairs}),
             )
@@ -370,8 +378,6 @@ class GradeGen(Gen):
             if signature and signature == previous_blocking:
                 raise ValueError("Grade implementation rejected: a repair left the same findings")
             previous_blocking = signature
-            shown_disputes.update((finding["trial_id"], finding["check_id"])
-                                  for finding in repairs if finding["kind"] == "label_dispute")
             self.logger.logger.info(
                 "➡️ Repair implementation (%d/%d)", implementation_repairs + 1, self.config.max_repairs,
             )
@@ -388,5 +394,5 @@ class GradeGen(Gen):
                 feedback=context.grade_feedback,
             )
             implementation_repairs += 1
-            # Include the last repair, without exceeding one case beyond the initial budget.
-            context.audit_budget = min(max(context.audit_budget, audit_cases_used(context) + 1), initial_budget + 1)
+            # Each permitted repair needs a fresh Audit; max_repairs bounds the extra cases.
+            context.audit_budget = max(context.audit_budget, audit_cases_used(context) + 1)

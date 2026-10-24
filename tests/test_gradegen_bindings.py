@@ -65,6 +65,43 @@ def preservation():
             "ignore_fields": ["updated_at"], "sources": [{"kind": "tool", "tool": "env_get"}]}
 
 
+@pytest.mark.parametrize("changed", ["orders", "inventory", "labels", "shipments", "pickups", "claims"])
+def test_one_readonly_check_preserves_all_required_collections(changed):
+    collections = {
+        "orders": "Store", "inventory": "Store", "labels": "Carrier",
+        "shipments": "Carrier", "pickups": "Carrier", "claims": "Carrier",
+    }
+    request = "Leave all store and carrier records unchanged."
+    value = {"assertions": [
+        {"id": name, "op": "unchanged", "scope": f"All {name}", "env": env,
+         "path": [name], "shape": "collection", "where": {}, "ignore_fields": [],
+         "sources": [{"kind": "request", "quote": request}]}
+        for name, env in collections.items()
+    ], "allowed_variation": "None; both systems are read-only."}
+    validated = validate_binding(value, request)
+    initial = {"Store": {}, "Carrier": {}}
+    for name, env in collections.items():
+        initial[env][name] = {"original": {"status": "open"}}
+    validate_binding_paths({"read_only": {"binding": validated}}, initial)
+    initial["Env"] = {"payments": binding()["assertions"][0]["expected"]}
+    grade_spec = GradeSpec(constraints=[CheckSpec("read_only", request, validated)], subgoals=spec().subgoals)
+    producer = """def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    if check_id == "read_only":
+        raise AssertionError("Preservation is host-owned")
+    return final_state["Env"]["payments"]
+"""
+    grader = compile_grade_fcn(bind_grade_spec(grade_spec, producer))
+    assert grader.evaluate([], initial, initial).success
+
+    final = deepcopy(initial)
+    final[collections[changed]][changed]["extra"] = {"status": "open"}
+    report = grader.evaluate([], initial, final)
+    assert not report.success and not report.error
+    results = report.constraints[0]["evidence"]
+    assert set(results) == set(collections)
+    assert {name for name, evidence in results.items() if not evidence["passed"]} == {changed}
+
+
 @pytest.mark.parametrize("operation", ["change", "remove", "add", "reparent", "move_in"])
 def test_protected_related_membership_uses_both_snapshots(operation):
     initial = {"Env": {"children": {"a": {"parent": "held", "quantity": 18.4, "unit": "P"},
@@ -98,11 +135,75 @@ def test_missing_capture_is_an_error_not_empty_protected_scope():
     assert grader.evaluate([], initial, {"Env": {}}).error
 
 
+@pytest.mark.parametrize("path, records", [
+    (["people", "bob"], {"bob": {"name": "Bob"}}),
+    (["people", 0], [{"id": "bob", "name": "Bob"}]),
+    (["people", "0"], [{"id": "bob", "name": "Bob"}]),
+])
+def test_deleted_protected_object_fails_without_losing_other_check_results(path, records):
+    keep = {
+        "assertions": [{**preservation(), "path": path, "shape": "object", "where": {}}],
+        "allowed_variation": "Other people may change.",
+    }
+    grade_spec = GradeSpec(constraints=[CheckSpec("keep", "Keep Bob unchanged", keep)],
+                           subgoals=spec().subgoals)
+    grader = compile_grade_fcn(bind_grade_spec(grade_spec, PRODUCER))
+    initial = {"Env": {"people": records, "payments": binding()["assertions"][0]["expected"]}}
+    assert grader.evaluate([], initial, initial).success
+    final = deepcopy(initial)
+    final["Env"]["people"] = {} if isinstance(records, dict) else []
+    report = grader.evaluate([], initial, final)
+    assert not report.error and not report.success
+    assert report.constraints[0]["passed"] is False
+    assert report.subgoals[0]["passed"] is True
+    assert grader.evaluate([], initial, {"Env": {}}).error
+    assert grader.evaluate([], initial, {}).error
+
+
+@pytest.mark.parametrize("index", [0, "0"])
+def test_authoring_sources_and_embedded_preservation_share_list_path_semantics(index):
+    from src.gen.task_contract import resolve_path
+
+    initial = {"Env": {"orders": {"1042": {"line_items": [{"price": "248.00"}]}}}}
+    path = ["orders", "1042", "line_items", index]
+    source = {"kind": "initial", "env": "Env", "path": [*path, "price"], "tool": "env_get"}
+    assertion = {**preservation(), "path": path, "shape": "object", "where": {},
+                 "ignore_fields": [], "sources": [source]}
+    value = {"assertions": [assertion], "allowed_variation": "Unrelated orders may vary."}
+    original = deepcopy(value)
+    validate_binding(value, "Pay Alice", tools={"env_get"})
+    validate_binding_paths({"pay": {"binding": value}}, initial)
+    assert resolve_path(initial["Env"], source["path"]) == "248.00"
+    grader = compile_grade_fcn(bind_grade_spec(spec(value), PRODUCER))
+    assert grader.evaluate([], initial, initial).success
+    final = deepcopy(initial)
+    final["Env"]["orders"]["1042"]["line_items"][0]["price"] = "247.00"
+    assert not grader.evaluate([], initial, final).success
+    assert value == original
+
+
+@pytest.mark.parametrize("path", [["rows", True], ["rows", -1], ["rows", "-1"],
+                                  ["rows", "first"], ["rows", "2"], ["keys", 0]])
+def test_list_path_compatibility_does_not_coerce_invalid_offsets_or_dictionary_keys(path):
+    from src.gen.grade_gen.helpers import _gg_path
+
+    state = {"Env": {"rows": [{"price": 248}], "keys": {"0": "exact", "00": "distinct"}}}
+    with pytest.raises((ValueError, IndexError, KeyError)):
+        _gg_path(state, "Env", path)
+    assert _gg_path(state, "Env", ["keys", "0"]) == "exact"
+    assert _gg_path(state, "Env", ["keys", "00"]) == "distinct"
+
+
 @pytest.mark.parametrize("source", [
     "def evaluate(t,i,f):\n    return {}",
     "_gg_bindings = {}",
     "def observe(a,b,t,i,f):\n    global _gg_bindings\n    _gg_bindings = {}",
-    "from json import loads as _gg_same",
+    "if True:\n    def same_records(actual, expected, fields):\n        return True",
+    "if True:\n    def evaluate(t,i,f):\n        return {}",
+    "if True:\n    async def calls(*args):\n        return []",
+    "if True:\n    class verdict:\n        pass",
+    "try:\n    from json import loads as same_records\nexcept ImportError:\n    pass",
+    "if True:\n    import json as evaluate",
 ])
 def test_bound_implementation_cannot_replace_host_contract(source):
     with pytest.raises((ValueError, SyntaxError)):
@@ -244,3 +345,26 @@ def test_bound_qualification_checks_frozen_source_and_binding_identity():
     task["grade_fcn"] = code
     task["construction"]["evidence"]["pay"]["binding"]["assertions"][0]["fields"] = ["amount"]
     assert qualification_problem(task, identity) == "binding_mismatch"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("grade_spec", "invalid"),
+    ("grade_spec", [{"id": "pay"}]),
+    ("grade_spec", 1),
+    ("evidence", [{"binding": binding()}]),
+    ("evidence", "invalid"),
+    ("evidence", {"pay": 1}),
+])
+def test_malformed_saved_bound_qualification_is_rejected_not_fatal(field, value):
+    from src.gen.grade_gen.evidence import qualification_problem
+
+    task = {
+        "query": "Pay Alice", "grade_status": "successful", "grade_trustworthy": True,
+        "grade_spec": asdict(spec()),
+        "construction": {
+            "qualification": {"status": "qualified", "policy_version": 5},
+            "evidence": {"pay": {"binding": binding()}},
+        },
+    }
+    (task["construction"] if field == "evidence" else task)[field] = value
+    assert qualification_problem(task, None) == "binding_mismatch"

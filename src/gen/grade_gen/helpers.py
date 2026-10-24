@@ -117,6 +117,8 @@ def same_records(actual, expected, fields):
 def _gg_path(state, env, path):
     value = state[env]
     for token in path:
+        if isinstance(value, list) and isinstance(token, str) and token.isdecimal():
+            token = int(token)
         if isinstance(value, dict) and isinstance(token, str):
             value = value[token]
         elif isinstance(value, list) and type(token) is int and token >= 0:
@@ -129,10 +131,17 @@ def _gg_path(state, env, path):
 def _gg_preserved(assertion, initial, final):
     """Compare complete protected objects and membership from BOTH relationship snapshots."""
     before = _gg_path(initial, assertion["env"], assertion["path"])
-    after = _gg_path(final, assertion["env"], assertion["path"])
     where, ignored = assertion["where"], set(assertion["ignore_fields"])
     if ignored & set(where):
         raise ValueError("Cannot ignore protected relationship fields")
+    try:
+        after = _gg_path(final, assertion["env"], assertion["path"])
+    except (KeyError, IndexError):
+        if assertion["shape"] != "object":
+            raise
+        # A deleted object fails preservation; a missing parent capture remains an error.
+        _gg_path(final, assertion["env"], assertion["path"][:-1])
+        return False, {"expected": before, "observed": None}
 
     def rows(value):
         if isinstance(value, list):

@@ -128,12 +128,12 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
         # anywhere, including aliases/imports and global assignments inside a helper.
         protected = {*HELPER_NAMES, "CONSTRAINTS", "SUBGOALS", "evaluate"}
         for node in ast.walk(tree):
+            frozen = sorted(name for name in defined_names(node)
+                            if name in protected or name.startswith(("_gg_", "_GG")))
+            if frozen:
+                raise ValueError(f"{', '.join(frozen)} is frozen by the host")
             if isinstance(node, ast.Name) and node.id.startswith(("_gg_", "_GG")):
                 raise ValueError(f"{node.id} is private host code; observe actual facts instead")
-            if isinstance(node, (ast.Import, ast.ImportFrom)) and any(
-                (alias.asname or alias.name).startswith(("_gg_", "_GG")) for alias in node.names
-            ):
-                raise ValueError("Private host import aliases are forbidden")
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                 if node.id in protected or node.id.startswith(("_gg_", "_GG")):
                     raise ValueError(f"{node.id} is frozen by the host")

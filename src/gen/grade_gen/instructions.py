@@ -17,16 +17,24 @@ from src.gen.task_contract import OUTCOME_CONTRACT, render_checks
 
 def shared_task_context(ctx) -> str:
     """Cache-shared prefix: must stay byte-identical across both grading agents."""
-    return f"""You are one agent in the GradeGen grading pipeline. The shared task context comes first; your specific role and rules follow at the end.
+    return f"""You are one agent in the GradeGen grading pipeline. Verify the requested business outcome from authentic evidence; your role follows the shared context.
+
+# Evidence and Authority
+Runtime inputs are initial_state, final_state and ordered tool events; the final reply is absent.
+The fixed request, committed history, public tool contracts and reviewed bindings establish
+authoring authority, not extra runtime inputs. Candidate tool arguments or solver-written readback
+cannot prove an independent fact. Stored state proves outcomes; use events when required order,
+prohibited attempts or irreversible effects cannot be established from final state alone.
+Missing required business facts in a complete capture fail; broken capture or evaluation is an
+error, not a business verdict. An essential unobservable obligation is an unsupported contract,
+never permission to omit it.
 
 # Initial State
 {render_json(ctx.initial_state)}
 
 # State Input Contract
-initial_state and final_state are dictionaries mapping exact environment names to
-state dictionaries, as shown above. Access the required environment by its explicit
-key. They are not model objects or bare environment payloads; do not infer a namespace
-by scanning for familiar field names or add adapters for unsupported input shapes.
+initial_state and final_state map exact environment names to state dictionaries, as above.
+Use explicit environment keys; do not infer namespaces or adapt unsupported input shapes.
 
 # Evidence Schema
 {ctx.evidence_schema}
@@ -67,12 +75,12 @@ The host owns evaluate, comparison operators, expected rows and per-check aggreg
 Do NOT define evaluate, verdict replacements, CONSTRAINTS or SUBGOALS.
 unchanged assertions execute entirely in the host; observe is never called for them.
 For other assertions select the COMPLETE observed scope from authentic state/events, using the
-declared subject/joins. Return actual stored values, never expected literals masquerading as
-observations. Missing business fields fail; malformed output is a verifier error.
-Only normalize representations when allowed_variation and the public basis justify it.
-Do not truncate phone identity, discard currency/units, omit extras, or hide bad values.
-For derived decisions use the frozen scope/basis and opening input facts. Such selection and
-derivation remain your responsibility: the fixed comparison cannot correct a wrong selector.
+declared subject/joins, including relevant added, removed or reparented members. Return actual
+stored values, never expected literals or only the good rows after filtering adverse members.
+Normalize only when allowed_variation and public basis justify it; preserve full identity,
+currency/units and time relationships. Missing business fields fail; malformed output is an error.
+For derived decisions apply frozen scope/basis to observed facts using independent authoritative
+inputs. The host comparison cannot correct a wrong selector or invented decision fact.
 Return the complete module inside <grade>; this interface also applies to every repair.
 """
     prompt = GRADE_AGENT_PROMPT

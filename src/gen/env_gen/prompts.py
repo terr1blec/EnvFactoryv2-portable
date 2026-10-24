@@ -750,7 +750,13 @@ Regression initial_state may be {} to use frozen default worlds, or "saved" for 
 latest saved next/final world, or the seeded opening when there are no phases; prefer these to writing a state. Calls are ordinary public
 tools, never Author tools; an extend witness calls the new tool. Assertions use JSON pointers
 (empty path means the whole value), with exact intended values derived from the existing
-contract, not guessed desired outputs. Mark unchanged executable assertions with "preserve": true:
+contract, not guessed desired outputs. When calls use records from the saved batch, use "saved"
+unless the supplied evidence establishes those records also exist in the chosen default world.
+A clock-only initial_state still uses default records; it does not load the batch's records.
+Do not ask Code to add fixtures or change defaults to make witness ids exist. Derive preserved
+result paths, envelopes and values from actual baseline responses, not assumed response shapes.
+If the evidence cannot establish a witness precondition or preserved result, choose another
+supported witness or unchanged. Mark unchanged executable assertions with "preserve": true:
 they must already pass before editing. For message repairs include preserved error/success status
 and exact error code from the actual baseline response, plus the corrected explanatory content.
 At least one correction assertion must fail before editing, or baseline execution must violate an

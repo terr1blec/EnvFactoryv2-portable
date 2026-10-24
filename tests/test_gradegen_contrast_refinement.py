@@ -127,7 +127,7 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
     assert attempted == [("alternative", contrast.ALTERNATIVE_INSTRUCTION)]
 
 
-def test_repair_prompt_asks_for_a_correct_alternative_through_executor(monkeypatch):
+def test_repair_feedback_reaches_the_executor(monkeypatch):
     expected = True
     prompts = []
 
@@ -149,8 +149,43 @@ def test_repair_prompt_asks_for_a_correct_alternative_through_executor(monkeypat
     ))
 
     assert "actual_check_results" in prompts[0]
-    assert "Complete every obligation correctly" in prompts[0]
-    assert "Verify requested outcomes before claiming completion" in prompts[0]
+
+
+@pytest.mark.parametrize("case_id,provenance,has_bindings", [
+    ("alternative", "alternative", False),
+    ("audit_pass_finish", "alternative", True),
+    ("near_miss_finish", "near_miss", True),
+    ("alternative", "near_miss", True),
+])
+def test_initial_alternative_is_independent_of_private_binding_rows(
+    monkeypatch, case_id, provenance, has_bindings,
+):
+    task, context, gen = _task(), _context(), _gen()
+    task.construction["evidence"]["finish"]["binding"] = {
+        "assertions": [{"expected": [{"private_row": "PRIVATE_BINDING_ROW_SENTINEL"}]}],
+    }
+    context.assistant_tools = [{"type": "function", "function": {"name": "Env_mark"}}]
+    gen.template.build_system = Mock(return_value="PUBLIC_TOOL_SCHEMA")
+    gen.contrast_agent.clone = lambda **kwargs: SimpleNamespace(name="Contrast", **kwargs)
+    monkeypatch.setattr(contrast, "render_turns", lambda turns: "COMMITTED_PUBLIC_HISTORY")
+    captured = {}
+
+    async def run_loop(gen, context, agent, prompt, **kwargs):
+        captured.update(prompt=prompt, system=agent.instructions)
+        return [{"role": "assistant", "content": "Finished."}], {"Env": {"done": True}}, "assistant_final", None
+
+    monkeypatch.setattr(contrast.execute, "run_public_tool_loop", run_loop)
+    asyncio.run(contrast.rollout_case(
+        gen, context, task, case_id=case_id, provenance=provenance,
+        instruction="Execute the assigned public case.",
+    ))
+
+    assert ("PRIVATE_BINDING_ROW_SENTINEL" in captured["prompt"]) is has_bindings
+    assert ("# Frozen bindings" in captured["prompt"]) is has_bindings
+    assert task.query in captured["prompt"] and "Alice is done" in captured["prompt"]
+    assert "COMMITTED_PUBLIC_HISTORY" in captured["prompt"]
+    assert "PUBLIC_TOOL_SCHEMA" in captured["system"]
+    gen.template.build_system.assert_called_once_with(contrast.CONTRAST_AGENT_PROMPT, context.assistant_tools)
 
 
 @pytest.mark.parametrize("wrapped", [False, True])

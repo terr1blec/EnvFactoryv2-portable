@@ -6,7 +6,7 @@ import logging
 from copy import deepcopy
 from dataclasses import asdict
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -38,6 +38,7 @@ from src.gen.task_contract import (
     MAX_CHECKS, load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
 )
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
+from src.utils.parser import parse_structured_output
 
 
 _LEVERS = [
@@ -403,6 +404,85 @@ def test_review_derives_acceptance_and_owner_from_items():
         parse_review({**_review(), "levers": _review()["levers"][:1]}, _design(), "Mark Alice done.")
 
 
+_MALFORMED_REVIEWS = [
+    pytest.param(json.dumps(_review([])), id="list-verdict"),
+    pytest.param(json.dumps(_review({})), id="object-verdict"),
+    pytest.param("[]", id="empty-list"),
+    pytest.param("{}", id="empty-object"),
+    pytest.param("null", id="null"),
+]
+
+
+@pytest.fixture
+def review_verifier():
+    context = SimpleNamespace(id="review-test", turns=[], current_turn=SimpleNamespace(init_state={}))
+    task = Task(
+        query="Mark Alice done.", spec=_design(),
+        construction={"evidence": _proposal()["evidence"], "tool_calls": []},
+        reference=Attempt(judge=Judge(decision=True, evidence="Done", check_results={"finish": True})),
+    )
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_retries=1, max_agent_turns=3, max_tool_response_len=1000),
+        context_manager=GenContextManager(),
+        review_agent=SimpleNamespace(name="ReviewAgent"),
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        forward_judge_agent=SimpleNamespace(name="ForwardJudgeAgent"),
+        _active_envs=lambda _context: [],
+        tool_manager=SimpleNamespace(filter_tools=lambda _active: []),
+        _run_agent=AsyncMock(),
+        log=AsyncMock(side_effect=lambda **kwargs: parse_structured_output(kwargs["output"].final_output)),
+    )
+    gen._run_stage = QueryGen._run_stage.__get__(gen)
+    yield gen, context, task
+    gen.context_manager.close_session(context.id)
+
+
+@pytest.mark.parametrize("payload", _MALFORMED_REVIEWS)
+def test_review_retries_malformed_payload_with_a_fresh_session(review_verifier, payload):
+    gen, context, task = review_verifier
+    gen._run_agent.side_effect = [
+        SimpleNamespace(final_output=f"<review>{payload}</review>"),
+        SimpleNamespace(final_output=f"<review>{json.dumps(_review())}</review>"),
+    ]
+
+    result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+
+    assert result["accepted"] and result["feedback"] == []
+    first, second = gen._run_agent.await_args_list
+    assert first.kwargs["session"] is not second.kwargs["session"]
+    assert "previous attempt" in second.kwargs["input"]
+    assert review_stage.REVIEW_AGENT_USER_PROMPT in second.kwargs["input"]
+    assert gen.context_manager.get_prompt_contract(context.id, "review") is None
+
+
+@pytest.mark.parametrize("payload", _MALFORMED_REVIEWS)
+def test_real_review_exhaustion_is_infrastructure_not_a_proposal_defect(monkeypatch, review_verifier, payload):
+    gen, context, task = review_verifier
+    gen._run_agent.return_value = SimpleNamespace(final_output=f"<review>{payload}</review>")
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(return_value=None))
+    monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(return_value={
+        "decision": True, "evidence": "Publicly derivable",
+    }))
+    noop = AsyncMock(return_value={"finish": False})
+    monkeypatch.setattr(execute_stage, "judge_noop", noop)
+
+    result = asyncio.run(judge_candidate(gen, context, task))
+
+    assert not result["accepted"] and result["route"] == "infrastructure" and result["reason"] == "unverified"
+    assert [(item["judge"], item["owner"]) for item in result["feedback"]] == [("review", "infrastructure")]
+    assert "ModelOutputError: Max output retries reached for ReviewAgent" in result["feedback"][0]["evidence"]
+    assert "no proposal defect was established" in task.construction["judges"]["review"]["feedback"][0]["suggestion"]
+    assert gen._run_agent.await_count == 2
+    assert gen.context_manager.prompt_contracts == {}
+    noop.assert_not_awaited()
+
+
+def test_review_prefers_a_parsed_payload_over_a_later_prose_tag():
+    output = parse_structured_output(f"<review>{json.dumps(_review())}</review><review>commentary</review>")
+    result = parse_review(output["review"], _design(), "Mark Alice done.")
+    assert result["accepted"] and result["items"] == _review()
+
+
 def test_review_leaks_and_asks_need_exact_request_quotes():
     request = "Mark Alice (record R-7) done and send me a rundown."
     result = parse_review(
@@ -515,6 +595,15 @@ def test_three_judge_feedback_routes_to_the_owning_stage(monkeypatch):
     assert result["route"] == "design" and [item["judge"] for item in result["feedback"]] == ["noop"]
 
     judge_noop.return_value = {"finish": False}
+    review_contract.side_effect = ModelOutputError("Review output contract exhausted")
+    judge_forward.return_value = {"decision": False, "evidence": "A write uses an undiscovered private id"}
+    result = asyncio.run(judge_candidate(gen, context, task))
+    assert result["route"] == "propose" and result["reason"] == "defect"
+    assert {item["judge"]: item["owner"] for item in result["feedback"]} == {
+        "review": "infrastructure", "forward": "propose",
+    }
+
+    judge_forward.return_value = {"decision": True, "evidence": "Publicly derivable"}
     import litellm
     review_contract.side_effect = litellm.APIConnectionError("provider unavailable", "deepseek", "m")
     result = asyncio.run(judge_candidate(gen, context, task))
@@ -523,6 +612,48 @@ def test_three_judge_feedback_routes_to_the_owning_stage(monkeypatch):
     review_contract.side_effect = KeyError("bug") # A code defect is not an unverified candidate
     with pytest.raises(KeyError):
         asyncio.run(judge_candidate(gen, context, task))
+
+
+@pytest.mark.parametrize("preserved", [False, True])
+def test_candidate_preservation_must_hold_on_noop_before_contrast(monkeypatch, preserved):
+    from src.gen.task_contract import TaskCheck
+
+    design = _design()
+    design.checks.append(TaskCheck("keep", "constraint", "Keep the other record intact",
+                                   "preservation", "Change the other record"))
+    task = Task(spec=design, reference=Attempt(judge=Judge(
+        decision=True, evidence="Both requested outcomes hold", check_results={"finish": True, "keep": True},
+    )))
+    gen = SimpleNamespace(
+        review_agent=SimpleNamespace(name="ReviewAgent"),
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        forward_judge_agent=SimpleNamespace(name="ForwardJudgeAgent"),
+    )
+    review = AsyncMock(return_value={"accepted": True, "feedback": []})
+    backward = AsyncMock(return_value=None)
+    forward = AsyncMock(return_value={"decision": True, "evidence": "Publicly derivable"})
+    noop = AsyncMock(return_value={"finish": False, "keep": preserved})
+    monkeypatch.setattr(review_stage, "review", review)
+    monkeypatch.setattr(execute_stage, "judge_backward", backward)
+    monkeypatch.setattr(execute_stage, "judge_forward", forward)
+    monkeypatch.setattr(execute_stage, "judge_noop", noop)
+    original_spec = asdict(task.spec)
+
+    result = asyncio.run(judge_candidate(gen, SimpleNamespace(turns=[]), task))
+
+    assert result["accepted"] is preserved
+    assert task.construction["noop_check_results"] == {"finish": False, "keep": preserved}
+    assert asdict(task.spec) == original_spec and "relabeled_preservation" not in task.construction
+    for stage in (review, backward, forward, noop):
+        stage.assert_awaited_once()
+    if not preserved:
+        assert result["route"] == "propose" and not result["leaks_only"]
+        assert [(item["judge"], item["owner"], item["check_id"]) for item in result["feedback"]] == [
+            ("noop", "propose", "keep"),
+        ]
+        assert "label alone does not establish which input is wrong" in result["feedback"][0]["evidence"]
+    else:
+        assert result["feedback"] == []
 
 
 def test_judge_cancellation_is_not_converted_to_infrastructure(monkeypatch):
@@ -546,6 +677,72 @@ def test_judge_cancellation_is_not_converted_to_infrastructure(monkeypatch):
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(judge_candidate(gen, SimpleNamespace(turns=[]), task))
+
+
+@pytest.mark.parametrize("failed_stage", ["review", "backward", "forward", "noop"])
+@pytest.mark.parametrize("fixed_child", [False, True])
+def test_exhausted_verifier_contract_never_rewrites_the_proposal_or_redesigns(
+    monkeypatch, failed_stage, fixed_child,
+):
+    context = QueryGenContext(config=None, id="unverified", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00",
+        phases=[Phase(id="phase", event=Event(description="Start"))],
+        state={"Env": {"items": {"Alice": "pending"}}},
+    )])
+    turn = context.start_turn()
+    parent = Task(spec=_design(), query="Original parent request.")
+    if fixed_child:
+        turn.tasks.append(parent)
+        turn.best_task = parent
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_designs=3, max_repairs=2),
+        logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+        design_agent=SimpleNamespace(name="DesignAgent"), propose_agent=SimpleNamespace(name="ProposeAgent"),
+        review_agent=SimpleNamespace(name="ReviewAgent"),
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        forward_judge_agent=SimpleNamespace(name="ForwardJudgeAgent"),
+        _discard_turn=Mock(),
+    )
+    gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
+    design = AsyncMock(return_value=_design())
+    proposal = AsyncMock(return_value=_proposal())
+    stages = {
+        "review": AsyncMock(return_value={"accepted": True, "feedback": []}),
+        "backward": AsyncMock(return_value=None),
+        "forward": AsyncMock(return_value={"decision": True, "evidence": "Derivable"}),
+        "noop": AsyncMock(return_value={"finish": False}),
+    }
+    stages[failed_stage].side_effect = ModelOutputError("Max output retries reached: malformed verifier contract")
+    monkeypatch.setattr(design_stage, "design", design)
+    monkeypatch.setattr(propose_stage, "propose", proposal)
+    monkeypatch.setattr(execute_stage, "execute_plan", lambda *_args: Attempt(
+        termination_reason="assistant_final",
+        judge=Judge(decision=True, evidence="Done", check_results={"finish": True}),
+    ))
+    monkeypatch.setattr(review_stage, "review", stages["review"])
+    monkeypatch.setattr(execute_stage, "judge_backward", stages["backward"])
+    monkeypatch.setattr(execute_stage, "judge_forward", stages["forward"])
+    monkeypatch.setattr(execute_stage, "judge_noop", stages["noop"])
+
+    result = asyncio.run(QueryGen.construct_task(gen, context, spec=_design() if fixed_child else None))
+    assert result is None
+    proposal.assert_awaited_once()
+    assert design.await_count == (0 if fixed_child else 1)
+    if fixed_child:
+        gen._discard_turn.assert_not_called()
+        assert turn.best_task is parent and parent.query == "Original parent request."
+    else:
+        assert design.call_args.args[2] == []  # No reviewer protocol failure enters Design's rejection list.
+        gen._discard_turn.assert_called_once()
+        assert gen._discard_turn.call_args.args[2] == "judge_infrastructure_failure"
+    rejected = turn.tasks[-1]
+    assert rejected.query == _proposal()["task"]["request"] and rejected.validity_status == "unverified"
+    verdict = rejected.construction["review"]
+    assert not verdict["accepted"] and verdict["route"] == "infrastructure" and verdict["reason"] == "unverified"
+    assert verdict["feedback"][0]["owner"] == "infrastructure"
+    if failed_stage == "review":
+        suggestion = rejected.construction["judges"]["review"]["feedback"][0]["suggestion"]
+        assert "no proposal defect was established" in suggestion
 
 
 def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):

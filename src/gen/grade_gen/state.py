@@ -15,7 +15,7 @@ from src.gen.grade_gen.prompts import AUDIT_TAG
 from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
 from src.utils.hashing import sha256_text
-from src.gen.task_contract import parse_task_spec, validate_evidence
+from src.gen.task_contract import parse_task_spec, quotes_request, validate_evidence
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
@@ -28,7 +28,6 @@ CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 4 # Realized negatives, resolved vectors, and admitted final-source Audit
 BOUND_POLICY_VERSION = 5 # Reviewed bindings and host comparisons, with all v4 qualification gates
-TRUSTED_POLICY_VERSIONS = (2, QUALIFICATION_POLICY_VERSION, BOUND_POLICY_VERSION)
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -211,6 +210,24 @@ def parse_audit(
             f"Your <{tag}>.challenges must reference frozen check ids."
         )
     return challenges
+
+
+def parse_audit_contract_finding(value: object, *, request: str) -> Optional[dict]:
+    """An optional request-grounded defect in the frozen contract, not an executed case."""
+    payload = parse_json_object(value, f"<{AUDIT_TAG}>")
+    if "contract_finding" not in payload:
+        return None
+    finding = payload["contract_finding"]
+    assert isinstance(finding, dict) and set(finding) == {"quote", "problem"} and all(
+        isinstance(finding[key], str) and finding[key].strip() for key in ("quote", "problem")
+    ), "Audit.contract_finding needs exactly a nonempty quote and problem."
+    assert quotes_request(finding["quote"], request), (
+        "Audit.contract_finding.quote must quote the request's actual words."
+    )
+    assert not payload.get("challenges"), (
+        "Report a contract_finding without challenges; QueryGen must review the contract first."
+    )
+    return {key: value.strip() for key, value in finding.items()}
 
 
 def result_value(report: GradeReport, section: str, check_id: str) -> Optional[bool]:
@@ -453,10 +470,6 @@ def implementation_feedback(findings: List[dict]) -> dict:
                     }
                 ),
                 "suggestion": (
-                    "This check is not the case's target. If your predicate depends on the targeted "
-                    "mistake or on another check's condition, grade this check independently; if the "
-                    "request and authoritative records support your value, keep it."
-                    if finding["kind"] == "label_dispute" else
                     "Your last revision broke this previously correct result: restore it while "
                     "keeping the fix it made." if finding.get("regression") else
                     "Repair the named check without changing the outcome contract."
@@ -534,6 +547,8 @@ def validate_context(context: "GradeGenContext") -> None:
     parse_task_spec(asdict(context.spec))
     if any(context.noop_check_results.get(check.id) for check in context.spec.checks if check.kind == "subgoal"):
         raise ValueError("The no-op satisfies a subgoal; the task contract needs revision.")
+    if any(context.noop_check_results.get(check.id) is False for check in context.spec.checks if check.kind == "constraint"):
+        raise ValueError("The no-op fails a preservation constraint; reconcile its binding and label in QueryGen.")
     validate_evidence(context.evidence, context.spec, context.query, authoring=False)
     from src.gen.grade_gen.bindings import validate_binding_paths
     validate_binding_paths(context.evidence, context.initial_state)

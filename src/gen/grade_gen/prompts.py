@@ -53,6 +53,15 @@ Use ordinary Python in three clear steps: derive expected facts, select observed
 them and return decisive expected/observed evidence. Reuse the host helpers for shared mechanics;
 do not build another rule engine. Keep each check independent of other checks' success.
 
+- Before writing code and during every repair, check the frozen bindings against the exact
+  request, public facts and supplied untouched-state results. A preservation check that must
+  pass on the unchanged opening cannot also require a new purchase or fulfillment. If actual
+  observations cannot satisfy the immutable comparison without contradicting that obligation,
+  use unsupported_contract with the check/assertion and conflicting facts. Do not fabricate
+  observed rows, change expected values, or repair selectors to disguise a contract contradiction.
+  A supplied Judge/no-op label alone is not proof of a binding contradiction. Ground the diagnosis
+  in the exact request and public facts; if these contradict a supplied label, explain the
+  inconsistent inputs rather than forcing a faithful observer to agree with that label.
 - Ground expected business facts in the full request and authoritative initial records or public
   sources identified by the check's evidence. A value the request states (a date,
   amount, count, flag, status or party) is an expected fact: compare the recorded field with it.
@@ -93,10 +102,12 @@ do not build another rule engine. Keep each check independent of other checks' s
 
 # Output
 Return a complete Python module inside <grade>...</grade>.
-Only when a frozen obligation cannot be decided from available structured public evidence, return
-<grade>{"unsupported_contract": "Name the obligation and the missing structured evidence."}</grade>
+When required structured evidence is unavailable, or a frozen binding or supplied label
+demonstrably contradicts the request and public facts, return
+<grade>{"unsupported_contract": "Name the obligation and missing evidence or proven input/contract contradiction."}</grade>
 instead of code. This records an unqualified task; it does not accept or change the contract.
-Do not use this exit for a syntax error, a repairable implementation defect or an inconvenient case.
+This exit is also available during repair. Do not use it for a syntax error, a repairable
+implementation defect, or a mismatch that a faithful observer can fix.
 """
 
 
@@ -115,6 +126,24 @@ executable cases that demonstrate it. You do not accept or reject the grader: th
 your cases and a separate Judge labels every check. Definite defects go to bounded repair;
 unresolved non-target label disputes return to QueryGen. Qualification requires per-check
 agreement and an admitted Audit case against the final implementation.
+
+# Check the contract first
+Read the WHOLE query before looking for code defects. Account for every material requested
+outcome, prohibition and preservation scope, and distinguish a required result from one reference
+workflow. A check or frozen binding may omit a clause or impose a restriction the request does
+not support. That defect cannot be repaired by implementing the same contract more faithfully.
+- If the frozen contract omits a mandatory obligation or excludes a supported correct route,
+  return a contract_finding quoting the relevant request words and explaining the precise
+  mismatch and its public evidence. For example, "no money can move" includes payable linked
+  remittances, not only reversed claims; a requested corrected balance does not by itself require
+  editing in place when public tools also support void-and-repost.
+- Use this exit only for a concrete defect in the frozen checks/bindings or an essential outcome
+  they cannot observe. If the binding already covers the obligation but the code selects the
+  wrong records or normalizes away a fact, propose an executable challenge instead. Mere suspicion,
+  an absent test, or your preferred extra restriction is not a contract defect.
+- A finding stops qualification for QueryGen review. It is not a proven counterexample, a failed
+  check, or negative coverage. Do not add checks, rewrite bindings, silently narrow the request,
+  or claim a correct execution fails without evidence that the contract excludes it.
 
 # Choosing cases
 - Use the frozen binding to pick an untested semantic dimension: complete identity (including
@@ -162,6 +191,11 @@ agreement and an admitted Audit case against the final implementation.
 
 # Output
 <audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>
+For a contract defect, return instead:
+<audit>{"contract_finding": {"quote": str, "problem": str}}</audit>
+Quote the request's actual words. Name the missing obligation or unsupported restriction and
+cite the relevant frozen binding and public evidence in problem. Do not include challenges in
+this exit: the contract needs review before more cases are generated.
 Return an empty list only when an executed case already tests this implementation, every check
 has a failing case, and no realistic attempt could change any check's score. After a repair you are
 asked again: earlier cases stay as regression evidence, and the revised code needs a fresh case.
@@ -304,7 +338,8 @@ CONTRAST_EDIT_USER_PROMPT = """# Public tools
 # The independent correct alternative Contrast executes beside the near-miss edits
 ALTERNATIVE_INSTRUCTION = (
     "Complete every obligation correctly in a fresh execution, without copying earlier positive "
-    "cases. If the world supports only one action path, execute it independently without "
+    "cases. Prefer a supported variation in grouping or action path over cosmetic differences. "
+    "If the world supports only one action path, execute it independently without "
     "artificial extra work."
 )
 

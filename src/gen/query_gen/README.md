@@ -2,12 +2,30 @@
 
 QueryGen constructs one task for each lifecycle phase. Design owns difficulty: it authors one record-independent `TaskSpec` built on the phase's private situation, choosing difficulty levers from a fixed rubric (request levers such as implicit reference or an implied constraint; world levers such as an affected set needing different treatment, derivation or reconciliation) and giving every check a plausible mistake. It sees the situation, the claims of Seed's host-checked manifest of planted complications (not their record paths) (or, after a boundary, Advance's own summary of what it materialized), and bounded collection counts and outcome flags from the opening state, but must leave record identities and values for Propose, which owns solvability, to discover through public tools. Propose explores those tools on a disposable copy of the opening state and returns `task`, `tool_calls`, and `evidence`. Each evidence entry grounds a Design check in a verbatim phrase of the request (`task_description`), in the public `basis` that determines it when the request leaves it implied (a policy, tool document or discoverable record), or in both. The request states the goal and what only the user decides; rules, thresholds, classifications and prohibitions the world determines stay implied so the solver must find them. Propose sees only the goal, levers and check intents, never the `mistake`s. The host executes the calls afresh to produce the reference trajectory.
 
-Review compares the request with the frozen Design and asks three questions no judge asks: does the request ask for each check's outcome (steps, chosen records and computed values stay lever work, settled by a cited public basis), does it leave each lever's work to the solver, and does every deliverable it asks for map to a check. Backward Judge checks the executed outcome against each Design goal as expressed in the task; Forward Judge checks that calls and arguments follow from public evidence, including that a chosen write target is singled out among the records a discovery call returned. Once those three leave no finding but lever leaks, the Backward Judge also labels a do-nothing attempt: a subgoal that doing nothing already satisfies rewards no work and routes back to Design, and GradeGen reuses these no-op labels. Their feedback routes to Design or Propose: each phase gets `max_designs` Design drafts, and each draft one Propose plus `max_repairs` repairs, and one extra repair for a failure Propose can fix in place (a failed call, a copied id or a propose-owned judge finding). Propose's final packet counts even when the futility fuse forced it, because the host re-executes `tool_calls`. A provider failure stops construction; a judge whose output contract is exhausted costs only that candidate. Before the judges, the host rejects a plan that passes a record id (a key of a keyed opening-state collection) that neither the request, the conversation, the tool docs nor an earlier result in `tool_calls` exposes; the repair names each call and id. The three verdicts and replayable reference are the qualification input for GradeGen.
+Review checks request/check coverage, public authority, supported alternatives and difficulty leaks.
+Backward Judge labels the executed outcomes; Forward Judge checks that material calls and arguments
+follow from public evidence, including selection among discovered records.
+
+Once these leave only lever leaks or no findings, Backward also labels a do-nothing attempt.
+Already-satisfied subgoals become preservation constraints when other work remains; if every
+subgoal already holds, the task returns to Design. A preservation constraint labelled false on
+the untouched opening returns to Propose for contract/label reconciliation. GradeGen reuses the labels.
+
+Each phase gets `max_designs` Design drafts, each with one Propose and `max_repairs` repairs,
+plus one extra repair for a Propose-fixable execution or judge finding. Propose's final packet
+counts even when the futility fuse forced it, because the host re-executes `tool_calls`.
+Exhausted verifier output leaves the candidate unverified and routes as infrastructure;
+it does not establish a proposal defect.
+
+Before judging, the host checks discoverability of keyed record identifiers. An identifier must
+appear in the request, conversation, public tool documentation or an earlier plan result.
+The host can insert an already-explored public read; otherwise, repair feedback names the missing
+discovery. The three verdicts and replayable reference supply GradeGen's construction evidence.
 
 The construction contracts share the same Design check IDs:
 
 - **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-6 checks of kind `state` or `preservation` (the final reply is not graded; stored `report` checks load but are not gradable), at least one state check and at most two preservation checks (an evolved child may keep a parent's noop-relabeled ones), and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
-- **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?}}}` with at least one of the two. `task_description` quotes a span of `request` (whitespace and letter case ignored; `...` may join ordered spans), and every miss is reported at once; `basis` names the public source and rule of an implied obligation. Stored packets with `tool_calls_proof` still load for regrading. Tool arguments may refer to earlier results with `$from`.
+- **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?, binding: {assertions, allowed_variation}}}}`. Each entry needs a request quote, a public basis, or both, plus a binding. `task_description` quotes `request` (whitespace and case ignored; `...` may join ordered spans); `basis` identifies public authority. Bindings freeze the scope, sources, fields, comparison and supported variation before Review. Stored packets with `tool_calls_proof` still load for regrading. Tool arguments may refer to earlier results with `$from`.
 - **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], unchecked_asks: [{quote, problem}]}`, one entry per check and lever. Leak and ask quotes must be exact request spans. The host derives acceptance and routed feedback. A leaked lever makes a task easier, not wrong: it gets a Propose repair, and once repairs run out a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
 - **Backward Judge:** `<decision>`, `<evidence>`, and `<check_results>` containing one Boolean for every Design check ID. Rejection also supplies `<owner>design or propose</owner>`.
 - **Forward Judge:** `<decision>` and `<evidence>` for whether material calls and arguments are derivable from public information.
@@ -21,7 +39,7 @@ After acceptance, GradeGen constructs independent positive and negative cases an
 ## Saved tasks
 
 `save_folder` is the task root (production: `tasks`; older runs live in `task`). `run_gen.py` allocates one direct
-folder per batch before constructing generators, named `<date>_<run_id>_<batch_index>`.
+folder per batch before constructing generators, named `<date>_<model_name>_<run_id>_<batch_index>`.
 Each batch has one scenario and may have several phase tasks. Ten batches produce ten
 folders, without an outer run folder or a `batches/` layer. The full lifecycle id stays
 in `lifecycle.json`, logs and explicitly exported training rows.
@@ -103,6 +121,8 @@ round that keeps its parent ends evolution:
    check and rejects changes outside the named checks.
 3. `construct_task(spec=..., start_plan=...)` builds the child like a parent (same repairs, same
    leak acceptance) but with no Design call, and a failure returns `None` instead of discarding the turn.
+   Before replay, unnamed checks must retain their frozen assertions, scope, allowed variation and
+   source authority. Only request-source quote text may refresh to cite the child request.
 4. Witness, cheapest first: W3 more work (more writes or write values, or at least two more calls: a
    derived value can rewrite an existing write after new reads, but one extra read is no harder task);
    W2 the parent's own calls, executed once under the child request, pass every unnamed check and fail

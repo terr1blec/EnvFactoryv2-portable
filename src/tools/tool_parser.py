@@ -1,6 +1,7 @@
 import ast
 import json
 import logging
+import math
 import os
 
 import re
@@ -448,8 +449,35 @@ class DeepSeek_V4ToolParser(ToolParser):
             text = "".join(parts)
         return text
 
+    @staticmethod
+    def _load_strict_json(text: str):
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError(f"Duplicate JSON key: {key!r}")
+                result[key] = value
+            return result
+
+        def reject_constant(value):
+            raise ValueError(f"Invalid JSON constant: {value}")
+
+        def finite_float(value):
+            number = float(value)
+            if not math.isfinite(number):
+                reject_constant(value)
+            return number
+
+        return json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant,
+                          parse_float=finite_float)
+
     def extract_tool_calls(self, text, tools=None) -> list:
         text = self._normalize_dsml(text)
+        # Complete invoke spans include literal markup in their argument values.
+        residue = self.invoke_regex.sub("", text)
+        if re.search(r"</?(?:invoke|parameter)\b", residue) or self._dsml_residue_re.search(residue):
+            logger.warning("Malformed invoke/parameter markup, rejecting tool call batch")
+            return []
         tool_calls = []
         for invoke in self.invoke_regex.finditer(text):
             name = invoke.group("name")
@@ -457,45 +485,47 @@ class DeepSeek_V4ToolParser(ToolParser):
             arguments = {}
             params = list(self.parameter_regex.finditer(body))
             if params:
+                if self.parameter_regex.sub("", body).strip():
+                    logger.warning("⚠️ Malformed parameter markup, rejecting tool call batch")
+                    return []
                 for param in params:
                     key = param.group("key")
-                    if not key:
-                        # <parameter name=""> — drop the malformed parameter but
-                        # keep the surrounding call.
-                        continue
+                    if not key or key in arguments:
+                        logger.warning("Empty or duplicate parameter name, rejecting tool call batch")
+                        return []
                     raw = param.group("value")
                     is_str = param.group("is_str")
                     if is_str == "true":
                         # string="true" -> value is a raw string, kept verbatim.
                         arguments[key] = raw
                     else:
-                        # string="false" -> value is JSON; attribute omitted ->
-                        # best-effort JSON. Fall back to the raw string on
-                        # invalid JSON so one bad parameter does not discard the
-                        # whole tool call.
+                        # Explicit non-string values must be valid JSON. Reject
+                        # the whole batch before any calls can execute; an
+                        # omitted attribute retains best-effort decoding.
                         try:
-                            arguments[key] = json.loads(raw)
+                            arguments[key] = self._load_strict_json(raw) if is_str == "false" else json.loads(raw)
                         except Exception:
                             if is_str == "false":
-                                logger.warning(f"⚠️ Parameter '{key}' is not valid JSON, keeping raw string")
+                                logger.warning("⚠️ Parameter '%s' is not valid JSON, rejecting tool call batch", key)
+                                return []
                             arguments[key] = raw
             else:
                 # No <parameter> tags: either a parameter-less call (empty body
                 # -> {}) or the direct-JSON body variant <invoke ...>{...}</...>.
-                # Orphan <parameter>/</parameter> fragments (broken markup with
-                # no recoverable key/value) are junk, not JSON.
-                stripped = re.sub(r"</?parameter[^<>]*>", "", body).strip()
+                # Other content must be a complete JSON object; never discard
+                # malformed parameter fragments and dispatch an altered call.
+                stripped = body.strip()
                 if not stripped:
                     arguments = {}
                 else:
                     try:
-                        parsed = json.loads(stripped)
+                        parsed = self._load_strict_json(stripped)
                         if not isinstance(parsed, dict):
                             raise ValueError("Tool call body is not a JSON object")
                         arguments = parsed
                     except Exception as e:
                         logger.error(f"⚠️ Failed to parse tool call: {e}")
-                        continue
+                        return []
             tool_calls.append(ToolCall(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))
 
         return tool_calls

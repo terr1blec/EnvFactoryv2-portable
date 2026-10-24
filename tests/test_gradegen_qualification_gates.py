@@ -4,6 +4,7 @@ Only model output and public case execution are fixtures. Contract validation,
 binding, compilation, case admission, scoring, and the generation loop are real.
 """
 
+import json
 from copy import deepcopy
 from types import MethodType, SimpleNamespace
 
@@ -151,6 +152,63 @@ async def test_one_realized_final_revision_audit_is_enough_for_normal_acceptance
     assert context.audit_trials[0]["audit_grade_fcn_sha256"] == sha256_text(code)
 
 
+def _preservation_context():
+    context = _context()
+    context.query = "Finish Alice and keep the other record intact."
+    context.spec.checks.append(TaskCheck("keep", "constraint", "Keep the other record intact",
+                                        "preservation", "Change the other record"))
+    context.evidence = {check.id: {"task_description": context.query} for check in context.spec.checks}
+    context.noop_check_results["keep"] = True
+    context.initial_state["Env"]["kept"] = True
+    for trial in context.trials:
+        trial["check_results"]["keep"] = True
+        trial["final_state"]["Env"]["kept"] = True
+    broken = _case("near_miss_keep", passed=False, done=True)
+    broken.update(check_results={"finish": True, "keep": False}, target_check_ids=["keep"])
+    broken["final_state"]["Env"]["kept"] = False
+    context.trials.append(broken)
+    return context
+
+
+@pytest.mark.parametrize("check_id, label, message", [
+    ("finish", True, "no-op satisfies a subgoal"),
+    ("keep", False, "no-op fails a preservation constraint"),
+])
+@pytest.mark.asyncio
+async def test_inconsistent_noop_kind_stops_before_any_grade_or_audit(check_id, label, message):
+    from src.gen.evidence import normalize_trajectory
+
+    context = _preservation_context()
+    context.noop_check_results[check_id] = label
+    for trial in context.trials:
+        trial["trajectory"] = normalize_trajectory(trial["trajectory"])
+    snapshot = deepcopy((context.spec, context.evidence, context.noop_check_results, context.trials))
+    generator, seen = _generator(context, rounds=[], cases={})
+
+    with pytest.raises(ValueError, match=message):
+        await generator._generate(context)
+
+    assert not context.trustworthy and not context.grade_fcn
+    assert not seen.implementations and not seen.stages and not seen.executions
+    assert (context.spec, context.evidence, context.noop_check_results, context.trials) == snapshot
+
+
+@pytest.mark.asyncio
+async def test_true_noop_preservation_keeps_the_normal_qualification_path():
+    context = _preservation_context()
+    code = CORRECT.replace('"blocked"] is False}', '"blocked"] is False, "keep": row["kept"] is True}')
+    negative = _case("fresh_negative", passed=False)
+    negative["check_results"]["keep"] = True
+    negative["final_state"]["Env"]["kept"] = True
+    generator, seen = _generator(context, implementations=(code,), rounds=[[_challenge("fresh")]],
+                                 cases={"fresh": negative})
+
+    await generator._generate(context)
+
+    assert context.trustworthy and len(seen.implementations) == len(seen.executions) == 1
+    assert context.noop_check_results == {"finish": False, "keep": True}
+
+
 @pytest.mark.asyncio
 async def test_duplicate_only_audit_exhaustion_cannot_qualify():
     context = _context()
@@ -275,7 +333,7 @@ async def test_exhausted_preloaded_stale_audits_cannot_qualify(source_hash):
 
 
 @pytest.mark.asyncio
-async def test_a_repair_after_the_extra_audit_is_spent_cannot_qualify():
+async def test_a_later_repair_after_the_extra_audit_receives_its_own_fresh_case():
     context = _context()
     context.initial_state["Env"]["held"] = False
     for trial in context.trials:
@@ -284,17 +342,54 @@ async def test_a_repair_after_the_extra_audit_is_spent_cannot_qualify():
     names = [f"blocked_{index}" for index in range(MAX_AUDIT_CASES)]
     cases = {name: _case(name, passed=False, done=True, blocked=True) for name in names}
     cases["held"] = _case("held", passed=False, done=True)
+    cases["fresh"] = _case("fresh", passed=False)
     for case in cases.values():
         case["final_state"]["Env"]["held"] = case["id"] == "held"
     generator, seen = _generator(
         context, implementations=(OVERBROAD, CORRECT, repaired_twice),
-        rounds=[[_challenge(name) for name in names], [_challenge("held")]],
+        rounds=[[_challenge(name) for name in names], [_challenge("held")], [_challenge("fresh")]],
         cases=cases, max_repairs=3,
     )
-    with pytest.raises(ValueError, match="final implementation"):
-        await generator._generate(context)
-    assert not context.trustworthy and len(seen.implementations) == 3
-    assert audit_cases_used(context) == context.audit_budget == MAX_AUDIT_CASES + 1
+    code = await generator._generate(context)
+    assert context.trustworthy and len(seen.implementations) == 3
+    assert audit_cases_used(context) == context.audit_budget == MAX_AUDIT_CASES + 2
+    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == sha256_text(code)
+    assert all(trial["audit_grade_fcn_sha256"] != sha256_text(code) for trial in context.audit_trials[:-1])
+
+
+@pytest.mark.parametrize("fresh_admitted", [True, False])
+@pytest.mark.asyncio
+async def test_repair_headroom_stays_bounded_and_requires_an_admitted_final_case(fresh_admitted):
+    context = _context()
+    for state in [context.initial_state, *(trial["final_state"] for trial in context.trials)]:
+        state["Env"].update(held=False, revoked=False)
+    repaired_twice = CORRECT.replace('row["blocked"] is False', 'row["blocked"] is False and not row["held"]')
+    repaired_thrice = repaired_twice.replace('not row["held"]', 'not row["held"] and not row["revoked"]')
+    names = [f"blocked_{index}" for index in range(MAX_AUDIT_CASES)]
+    cases = {name: _case(name, passed=False, done=True, blocked=True) for name in names}
+    cases["held"] = _case("held", passed=False, done=True)
+    cases["revoked"] = _case("revoked", passed=False, done=True)
+    cases["fresh"] = _case("fresh", passed=False)
+    for name, case in cases.items():
+        case["final_state"]["Env"].update(held=name == "held", revoked=name == "revoked")
+    if not fresh_admitted:
+        cases["fresh"]["check_results"] = {} # An unusable label still consumes its callback budget
+    generator, seen = _generator(
+        context, implementations=(OVERBROAD, CORRECT, repaired_twice, repaired_thrice),
+        rounds=[[_challenge(name) for name in names], [_challenge("held")],
+                [_challenge("revoked")], [_challenge("fresh")]],
+        cases=cases, max_repairs=3,
+    )
+    if fresh_admitted:
+        code = await generator._generate(context)
+        assert context.trustworthy and context.validation_findings == []
+        assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == sha256_text(code)
+    else:
+        with pytest.raises(ValueError, match="final implementation"):
+            await generator._generate(context)
+        assert not context.trustworthy and len(context.audit_rejections) == 1
+    assert len(seen.implementations) == 1 + generator.config.max_repairs
+    assert context.audit_budget == audit_cases_used(context) == len(seen.executions) == MAX_AUDIT_CASES + generator.config.max_repairs
 
 
 @pytest.mark.asyncio
@@ -423,31 +518,68 @@ async def test_a_grader_bug_behind_a_non_target_dispute_is_repaired_not_stopped(
                for item in seen.feedback[1]["feedback"])
 
 
-def test_a_regressed_label_dispute_keeps_independence_guidance():
-    from src.gen.grade_gen.state import implementation_feedback
-    feedback = implementation_feedback([{
-        "kind": "label_dispute", "trial_id": "near_miss_finish", "check_id": "staffing",
-        "problem": "staffing disagrees", "expected": True, "actual": False, "regression": True,
-    }])
-    assert "grade this check independently" in feedback["feedback"][0]["suggestion"]
-    assert "restore it" not in feedback["feedback"][0]["suggestion"]
+@pytest.mark.asyncio
+async def test_a_repair_regression_still_gets_code_feedback_and_a_fresh_audit():
+    context = _context()
+    too_strict = 'def evaluate(t, i, f):\n    return verdict({"finish": False})\n'
+    generator, seen = _generator(
+        context, implementations=(OVERBROAD, too_strict, CORRECT), max_repairs=2,
+        rounds=[[_challenge("blocked")], [_challenge("fresh")]],
+        cases={"blocked": _case("blocked", passed=False, done=True, blocked=True),
+               "fresh": _case("fresh", passed=False)},
+    )
+    code = await generator._generate(context)
+    assert context.trustworthy and len(seen.implementations) == 3
+    assert all("previously correct result" in item["suggestion"]
+               for item in seen.feedback[2]["feedback"])
+    regressed = [json.loads(item["evidence"]) for item in seen.feedback[2]["feedback"]]
+    assert {(item["trial_id"], item["expected"], item["actual"]) for item in regressed} == {
+        ("reference", True, False), ("alternative", True, False),
+    }
+    assert len(seen.executions) == 2
+    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == sha256_text(code)
 
 
 @pytest.mark.asyncio
-async def test_a_kept_non_target_value_is_asked_once_then_requires_querygen_adjudication():
+async def test_a_non_target_dispute_stops_without_code_repair_or_another_audit():
     # The near-miss left staffing undone while the Judge labeled it done; the grader keeps its reading
     context = _staffing_context(staffed_on_negative=False)
     generator, seen = _generator(
-        context, implementations=(STAFFED, STAFFED), rounds=[[_challenge("fresh")]],
+        context, implementations=(STAFFED,), rounds=[[_challenge("fresh")]],
         cases={"fresh": _staffed_negative("fresh")},
     )
     with pytest.raises(ValueError, match="QueryGen label adjudication"):
         await generator._generate(context)
-    assert not context.trustworthy and len(seen.implementations) == 2
+    assert not context.trustworthy and len(seen.implementations) == 1
+    assert context.grade_fcn == seen.implementations[0]
+    assert seen.feedback == [None] and not seen.stages
     assert context.grade_feedback["feedback"][0]["owner"] == "query_gen"
     assert not seen.executions
     assert [(f["kind"], f["trial_id"], f["check_id"]) for f in context.validation_findings] == [
         ("label_dispute", "near_miss_finish", "staffing"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_real_repair_does_not_rewrite_a_remaining_non_target_label_dispute():
+    context = _staffing_context(staffed_on_negative=False)
+    validate_context(context)
+    trials, evidence = deepcopy(context.trials), deepcopy(context.evidence)
+    broken = STAFFED.replace('row["staffed"]', "False")
+    generator, seen = _generator(
+        context, implementations=(broken, STAFFED), rounds=[], cases={}, max_repairs=3,
+    )
+    with pytest.raises(ValueError, match="QueryGen label adjudication"):
+        await generator._generate(context)
+    assert not context.trustworthy and len(seen.implementations) == 2
+    assert context.grade_fcn == seen.implementations[-1]
+    assert not seen.stages and not seen.executions
+    assert context.trials == trials and context.evidence == evidence
+    assert all("not the case's target" not in item["suggestion"]
+               for item in seen.feedback[1]["feedback"])
+    assert [(item["kind"], item["owner"], item["expected"], item["actual"])
+            for item in context.grade_feedback["feedback"]] == [
+        ("label_dispute", "query_gen", True, False),
     ]
 
 

@@ -60,7 +60,8 @@ overrides through `Gen.load_config`: `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`
 `GEN_DISABLE_WEB_TOOLS=1` on a cluster without internet; web tools are also off without
 `ANYSEARCH_API_KEY`.
 
-The shipped configs use one batch, three lifecycles, and at most two phases.
+The shipped entry point schedules one lifecycle with a rolling-pool capacity of three;
+each lifecycle has at most two phases.
 `run_gen.py` with an empty `CKPT_PATHS` runs ScenGen and continues through
 task generation and grading. To resume standalone QueryGen runs, set `CKPT_PATHS`
 in [run_gen.py](../../scripts/gen/run_gen.py) to task folders: a task continues in place,
@@ -145,8 +146,8 @@ not a live progress meter. Inspect the final process exit status and final summa
 Count `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately.
 QueryGen can commit a valid task whose grader failed, and a completed lifecycle
 can have no qualified grader. A qualified grader passed its available evidence
-gates; this does not prove full reward fidelity. A qualified grader advances the
-lifecycle; no solver runs during generation.
+gates; this does not prove full reward fidelity. The selected valid reference advances
+the lifecycle regardless of grader qualification; no solver runs during generation.
 Graders read tool use and final state only, never the final reply.
 
 Focused offline regression checks:

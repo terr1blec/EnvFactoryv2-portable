@@ -733,7 +733,7 @@ async def judge_backward(
         prompt += (
             "\n# Executed state changes\n" + attempt.state_diff
             + "\nFor state and preservation checks, a claim in the final reply is not proof of a state change. "
-              "Judge each check's own obligation; record other mistakes under their corresponding checks.\n"
+              "Judge each check against its entire frozen scope and relationships, even when another check also fails.\n"
         )
     gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
 
@@ -881,11 +881,6 @@ def _raise_unless_unverified(result) -> None:
         raise result
 
 
-def _error_owner(exc: BaseException) -> str:
-    """A provider outage leaves the turn unverified; an exhausted judge contract only costs this candidate."""
-    return "infrastructure" if provider_failure_kind(exc) else "propose"
-
-
 async def judge_candidate(
     gen,
     context: QueryGenContext,
@@ -946,7 +941,7 @@ async def judge_candidate(
             "feedback": [{
                 "check_id": "tool_calls",
                 "problem": f"Review agent error: {review_error}",
-                "suggestion": "Repair the proposal or report the infrastructure failure.",
+                "suggestion": "Review did not finish; no proposal defect was established.",
             }],
         }
     backward = {
@@ -976,7 +971,7 @@ async def judge_candidate(
     findings = []
     if review_error is not None:
         findings.append({
-            "judge": "review", "owner": _error_owner(review_error), "check_id": "",
+            "judge": "review", "owner": "infrastructure", "check_id": "",
             "evidence": f"{type(review_error).__name__}: {review_error}",
         })
     elif not review_result["accepted"]:
@@ -988,7 +983,7 @@ async def judge_candidate(
         } for item in review_result["feedback"])
     if isinstance(backward_error, Exception):
         findings.append({
-            "judge": "backward", "owner": _error_owner(backward_error), "check_id": "",
+            "judge": "backward", "owner": "infrastructure", "check_id": "",
             "evidence": f"{type(backward_error).__name__}: {backward_error}",
         })
     elif not backward["decision"]:
@@ -1004,7 +999,7 @@ async def judge_candidate(
         })
     if forward_error is not None:
         findings.append({
-            "judge": "forward", "owner": _error_owner(forward_error), "check_id": "",
+            "judge": "forward", "owner": "infrastructure", "check_id": "",
             "evidence": f"{type(forward_error).__name__}: {forward_error}",
         })
     elif not forward["decision"]:
@@ -1024,11 +1019,22 @@ async def judge_candidate(
         pass
     elif isinstance(noop, Exception):
         findings.append({
-            "judge": "noop", "owner": _error_owner(noop), "check_id": "",
+            "judge": "noop", "owner": "infrastructure", "check_id": "",
             "evidence": f"{type(noop).__name__}: {noop}",
         })
     else:
         task.construction["noop_check_results"] = noop
+        broken = sorted(check.id for check in task.spec.checks if check.kind == "constraint" and noop[check.id] is False)
+        if broken:
+            findings.append({
+                "judge": "noop", "owner": "propose", "check_id": ",".join(broken),
+                "evidence": (
+                    "The untouched opening is labelled false for these preservation constraints: "
+                    + ", ".join(broken) + ". Reconcile their request, frozen bindings and no-op "
+                    "rationale; separate required new work from facts that must stay true. The "
+                    "label alone does not establish which input is wrong."
+                ),
+            })
         idle = sorted(check.id for check in task.spec.checks if check.kind == "subgoal" and noop[check.id])
         if idle and len(idle) < sum(check.kind == "subgoal" for check in task.spec.checks):
             # A subgoal the untouched world already meets only has to stay true: relabel it, no redesign

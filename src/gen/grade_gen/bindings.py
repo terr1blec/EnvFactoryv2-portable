@@ -8,7 +8,6 @@ from src.utils.decorator import ModelOutputValidationError
 
 
 OPS = {"rows_equal", "rows_include", "unchanged"}
-MAX_ASSERTIONS = 4  # Several facts form one business check, not additional reward weights.
 
 
 def _require(condition, message):
@@ -37,8 +36,8 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
     _require(isinstance(variation, str) and bool(variation.strip()),
              "binding.allowed_variation must explain supported alternatives.")
     assertions = value["assertions"]
-    _require(isinstance(assertions, list) and 1 <= len(assertions) <= MAX_ASSERTIONS,
-             f"binding needs 1-{MAX_ASSERTIONS} assertions.")
+    _require(isinstance(assertions, list) and bool(assertions),
+             "binding needs a non-empty list of assertions.")
     seen = set()
     for item in assertions:
         _require(isinstance(item, dict), "binding assertion must be an object.")
@@ -46,7 +45,9 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
         _require(isinstance(op, str) and op in OPS, f"binding op must be one of {sorted(OPS)}.")
         required = {"id", "op", "scope", "sources"}
         required |= {"env", "path", "shape", "where", "ignore_fields"} if op == "unchanged" else {"fields", "expected"}
-        _require(set(item) == required, f"{op} assertion needs exactly {sorted(required)}.")
+        _require(set(item) == required,
+                 f"{op} assertion has extra keys {sorted(set(item) - required, key=str)} "
+                 f"and missing keys {sorted(required - set(item))}.")
         aid = item["id"]
         _require(isinstance(aid, str) and aid.isidentifier() and aid.isascii() and not aid.startswith("_")
                  and aid not in seen, "Assertion ids must be unique simple identifiers within each check.")
@@ -115,7 +116,9 @@ def validate_binding_paths(evidence: dict, initial: dict) -> None:
             if assertion["op"] == "unchanged":
                 references.append(assertion)
             for source in references:
-                _require(source["env"] in initial, f"Binding environment {source['env']!r} is absent.")
+                _require(source["env"] in initial,
+                         f"Binding environment {source['env']!r} is absent. Available exact keys: "
+                         f"{sorted(initial)}. Use the environment key, not its lowercase tool prefix.")
                 from src.gen.grade_gen.helpers import _gg_path
                 try:
                     value = _gg_path(initial, source["env"], source["path"])

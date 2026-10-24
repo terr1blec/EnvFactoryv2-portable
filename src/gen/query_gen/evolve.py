@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from src.gen.grade_gen.helpers import _gg_same
 from src.gen.task_contract import MAX_CHECKS
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
@@ -84,22 +85,28 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
         if child is None:
             record["outcome"] = "child_failed"
             return parent
-        # Unchanged outcomes retain the same frozen facts/operators. Request quotes may be
-        # rebound by Propose, but an evolution cannot silently change the actual assertions.
+        # Unchanged outcomes retain frozen assertions and source authority. Only request
+        # quote text may refresh to cite the child request.
         named = set(operator["check_ids"])
         old_entries = parent.construction.get("evidence", {})
         new_entries = child.construction.get("evidence", {})
+
+        def semantics(binding):
+            return {"allowed_variation": binding.get("allowed_variation"), "assertions": [
+                {**assertion, "sources": [
+                    {key: value for key, value in source.items()
+                     if key != "quote" or source.get("kind") != "request"}
+                    for source in assertion.get("sources", [])
+                ]}
+                for assertion in binding.get("assertions", [])
+            ]}
+
         for check_id, entry in old_entries.items():
             if check_id in named or "binding" not in entry:
                 continue
             old_binding = entry["binding"]
             new_binding = new_entries.get(check_id, {}).get("binding", {})
-            def semantics(binding):
-                return [
-                    {key: value for key, value in assertion.items() if key not in {"sources", "scope"}}
-                    for assertion in binding.get("assertions", [])
-                ]
-            if semantics(old_binding) != semantics(new_binding):
+            if not _gg_same(semantics(old_binding), semantics(new_binding)):
                 record["outcome"] = "unchanged_binding_drift"
                 return parent
         record["child"] = child.candidate_index

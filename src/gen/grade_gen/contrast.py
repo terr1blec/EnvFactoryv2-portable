@@ -165,12 +165,15 @@ async def rollout_case(gen, context, task, *, case_id, provenance, instruction,
             + correction
         )
     else:
+        spec = render_checks(task.spec)
+        # The first correct alternative should discover valid routes independently.
+        if not (case_id == "alternative" and provenance == "alternative"):
+            spec += "\n# Frozen bindings\n" + json.dumps(task.construction.get("evidence", {}), ensure_ascii=False)
         prompt = (
             "# Committed Conversation\n" + render_turns(context.turns) + "\n\n"
             + CONTRAST_USER_PROMPT.format(
                 query=task.query, case_kind=provenance, instruction=instruction,
-                spec=render_checks(task.spec) + "\n# Frozen bindings\n"
-                     + json.dumps(task.construction.get("evidence", {}), ensure_ascii=False),
+                spec=spec,
             )
         )
         if baseline:

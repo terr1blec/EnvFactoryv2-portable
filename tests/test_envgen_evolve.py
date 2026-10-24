@@ -1090,6 +1090,55 @@ def test_a_saved_initial_state_is_the_batch_latest_world(fixture):
         saved_world(fixture.tmp)
 
 
+def test_saved_record_witness_uses_batch_records_not_clock_only_defaults(fixture):
+    # gen462_0009 named seeded returns/loans but supplied only a clock; default fixtures
+    # did not contain those ids. The supported "saved" opening must retain those records.
+    source = SOURCE.replace("    value: int = 0", "    value: int = 0\n    records: dict = {}").replace(
+        "TOOL_CLASS = Counter", '''    @tool
+    def get_record(self, record_id: str) -> dict:
+        """Read one existing record.
+
+        Args:
+            record_id: Existing record identifier.
+        """
+        return self.config.records.get(record_id, {"error": "not found"})
+
+TOOL_CLASS = Counter''')
+    (fixture.folder / "envs" / "Counter.py").write_text(source)
+    world = {"Counter": {"value": 0, "records": {"seed_only": {"value": 5}}}}
+    bindings = json.loads((fixture.folder / "run.json").read_text())["environment_bindings"]
+    (fixture.folder / "lifecycle.json").write_text(json.dumps({
+        "environment_bindings": bindings, "scenarios": [{"state": world, "turns": []}]}))
+    regression = {**fixture.decision.regression, "initial_state": "saved", "calls": [
+        {"tool": "counter_get_record", "arguments": {"record_id": "seed_only"}},
+        {"tool": "counter_add", "arguments": {"amount": 2}},
+    ], "assertions": [
+        {"target": "result", "call": 0, "path": "/value", "equals": 5, "preserve": True},
+        {"target": "result", "call": 1, "path": "/value", "equals": 2},
+    ]}
+    gen = _bare(fixture.config)
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    context = EvolveContext(id=fixture.folder.name)
+
+    async def stage(*_args, **_kwargs):
+        return {"decision": {**fixture.decision.__dict__, "regression": regression}}
+
+    gen._run_stage = stage
+    decision = asyncio.run(gen._critique(context, fixture.folder, {}, {
+        "Counter": {"source": source, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
+    assert decision.regression["initial_state"] == world
+    candidate = replace(fixture.candidate, source=source.replace("amount + 1", "amount").encode())
+    staging = fixture.tmp / "saved_witness"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", source.encode(), candidate, decision, staging, [])
+    assert report["passed"], report.get("reason")
+    default_staging = fixture.tmp / "default_witness"
+    default_staging.mkdir()
+    default_decision = replace(decision, regression={**decision.regression, "initial_state": {}})
+    report = validate_candidate(fixture.folder, "Counter", source.encode(), candidate, default_decision, default_staging, [])
+    assert not report["passed"] and "preserv" in report["reason"].lower(), report
+
+
 def test_a_critique_without_a_valid_decision_is_rejected_not_failed(fixture):
     from src.utils.decorator import ModelOutputError
     gen = _bare(fixture.config)

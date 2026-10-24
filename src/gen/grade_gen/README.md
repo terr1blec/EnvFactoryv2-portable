@@ -31,8 +31,9 @@ Selectors and derived decision facts remain generated Python and require semanti
    independently as a rollout with one repair. Every case replays and receives complete Boolean
    check labels from the Backward Judge, which sees only the checks (no goal, levers, evidence
    plan or `mistake`); an intended negative must fail overall and on its target check.
-   ContrastAgent belongs to QueryGen, where it runs and is logged, and is configured by
-   `contrast_model` and the `contrast`/`contrast_edit` entries of QueryGen's `agent_settings`.
+   ContrastAgent runs and is logged on QueryGen; its implementation is in GradeGen.
+   `GradeGenConfig.contrast_model` selects its model, while QueryGen's
+   `contrast`/`contrast_edit` agent settings configure its execution.
    Older packets may also hold a paraphrase and a heldout negative; Contrast no longer builds
    them, and `resume_gradegen.py` drops them from reused packets. Every case is visible: older
    packets' `heldout_*` cases count as visible evidence.
@@ -56,17 +57,18 @@ Selectors and derived decision facts remain generated Python and require semanti
    compile, breaks the contract or crashes on visible evidence is returned to GradeAgent
    as an output-contract retry in the same session; it spends no repair. Check and no-op
    disagreements with the accepted labels go to bounded repair. Every check is compared on every
-   case, since every subgoal contributes to reward. A negative case's non-target subgoal disagreement
-   (`label_dispute`) is put to GradeAgent once, after definite defects are repaired, as an
-   independence question: fix a coupled predicate or keep a value the request supports.
-   A persisting dispute, or one without a remaining repair, stops qualification with
-   QueryGen-owned feedback; automatic adjudication is not added. A repair that breaks a previously
+   case, since every subgoal contributes to reward. Definite defects are repaired first.
+   If only negative-case non-target subgoal disagreements (`label_dispute`) remain,
+   qualification stops with QueryGen-owned feedback without another Python repair;
+   automatic adjudication is not added. A repair that breaks a previously
    matching result on the same case is marked as a regression.
-4. **AuditAgent** is an adversarial tester, not a reviewer with a veto. Once the code agrees
+4. **AuditAgent** checks the contract and proposes executable tests. Once the code agrees
    with all visible evidence, it reads the implementation (without the injected helpers) and
    proposes executable challenges, each with `expect: fail` (a realistic wrong solution the code
    may pass) or `expect: pass` (a correct alternative it may fail), kept on the case as
-   `audit_expect`. The budget is three cases per task, plus one for each check Contrast left
+   `audit_expect`. It can instead report a request-quoted `contract_finding`, which stops
+   qualification for QueryGen contract review without changing frozen bindings or counting
+   as an executed case. The budget is three cases per task, plus one for each check Contrast left
    without a near-miss (replacing the old rollout fallback). Audit is told which checks still lack
    an executed negative and covers those first; it is asked again until an admitted case has tested
    the current implementation and every check has an executed negative, or the budget is spent. Empty answers
@@ -74,8 +76,8 @@ Selectors and derived decision facts remain generated Python and require semanti
    and replay and the Judge label them; the Judge labels decide each case's role. A case without
    complete labels, or one duplicating a development case, is recorded in `audit_rejections` and
    spends budget. The host records the bound grader hash in each Audit case. Old cases remain
-   regression evidence after repair. Repairs may grant one fresh Audit attempt, including the
-   final allowed repair, capped at one case beyond the initial budget for the task.
+   regression evidence after repair. Every permitted implementation repair retains at least
+   one remaining fresh Audit opportunity, including the final repair; `max_repairs` bounds growth.
    Evidence for an identical bound source can be reused without another Audit call.
 5. **Final qualification** requires full per-check agreement, an executed Judge-labeled negative
    aimed at every check, and an admitted Audit case against the final bound grader hash.
@@ -103,11 +105,11 @@ must be complete; changed state outside that scope is rejected rather than silen
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
 Bound qualifications use `policy_version: 5`; legacy unbound regeneration uses version 4.
-Trusted versions are explicitly 2, 4 and 5. Version 5 also requires canonical host-bound source
-and matching reviewed bindings/GradeSpec at export. Version 2 also required resolved
-vectors and a final-source negative, so it stays trusted. Version 3's weaker qualifications,
-missing versions, and pre-v2 versions require requalification for trusted export.
-Saved packets remain readable and are not automatically rewritten.
+Saved qualification integrity checks preserve older policies, including missing versions,
+without automatically rewriting or requalifying the task. Version 5 additionally requires
+canonical host-bound source and matching reviewed bindings/GradeSpec at export.
+Export also replays the reference and no-op with bounded execution; historical compatibility
+does not establish that an old reward meets current semantic qualification requirements.
 
 Standalone callers must provide `GradeGenContext.audit_case_runner` using a verified
 public execution path; [resume_gradegen.py](../../../scripts/gen/resume_gradegen.py) does so

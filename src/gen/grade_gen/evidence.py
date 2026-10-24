@@ -67,9 +67,9 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
         from src.gen.grade_gen.bindings import bound_evidence, validate_binding
         from src.gen.grade_gen.grade import GradeSpec, CheckSpec, bind_grade_spec
         entries = construction.get("evidence") or {}
-        if not bound_evidence(entries):
-            return "binding_missing"
         try:
+            if not bound_evidence(entries):
+                return "binding_missing"
             for entry in entries.values():
                 validate_binding(entry["binding"], value.get("query", ""))
             saved_spec = value.get("grade_spec") or {}
@@ -81,7 +81,7 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
                 key: entry["binding"] for key, entry in entries.items()
             } or bind_grade_spec(bound_spec, value.get("grade_fcn", "")) != value.get("grade_fcn"):
                 return "binding_mismatch"
-        except (ValueError, TypeError, KeyError, SyntaxError):
+        except (ValueError, TypeError, KeyError, AttributeError, SyntaxError):
             return "binding_mismatch"
     if not identity or identity != stored or qualification.get("input_sha256") != identity.get("digest"):
         # Name the drifted components, e.g. tools when an env changed after qualification

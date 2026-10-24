@@ -74,12 +74,10 @@ evolves against `ENVIRONMENT_CONFIG_PATH` when set (the launchers point it at an
 | decompose | every phase qualified and read tools embed a related record the reference used | those tools return the record's id, through definitions no other tool reaches; a resolver read tool may be added | explicit field projections checked on the saved worlds (below) |
 
 **Decompose** replaces embedded related data with a reference hop (A→B, B→C); whether later
-tasks need the hop is a separate measurement. Before coding, a preflight (`decompose_problem`) runs
-the saved target reads on the baseline: the records pointer and fields must exist with nonempty
-data, an existing resolver must take the right arguments (and reconstruct ids the baseline already
-returns), and known bypasses must be absent. Failures return the observed keys or results to the
-critique as a retry. Final validation re-runs the batch's saved references made to the decomposed
-tools, on each reference's opening and final world, on the baseline and the candidate:
+tasks need the hop is a separate measurement. Critique validates the decision structure,
+evidence paths and edit scope without executing a runtime witness. Final candidate validation
+checks baseline applicability and probes the saved target reads on each reference's opening
+and final world, comparing the baseline and candidate:
 - **Lost.** Every named tool must demonstrate a split on a successful saved-world probe. Projected
   fields disappear from each result object; leaving a named shortcut unchanged cannot exempt it
   from bypass checks. Uncalled tools are probed with saved arguments or no arguments when supported.
@@ -159,19 +157,22 @@ reference's replay. So were new business rules: they change outcomes of old traj
   frozen baseline, plus the latest findings or error. Scope is AST-checked before a candidate is
   imported or run.
 - **Witness.** Repair and extend: the declarative regression runs on both sources from the same
-  opening (default worlds, the batch's latest saved world `"saved"`, or a written state). Before
-  any revision, the witness runs on the baseline: assertions marked `"preserve": true` must already
-  pass, and at least one other assertion must fail, unless the baseline run leaves an invalid world.
-  The candidate must pass every assertion and world check, and an extension must successfully call
-  a tool it added. Decompose uses the reference-derived checks above.
+  opening (default worlds, the batch's latest saved world `"saved"`, or a written state), during
+  final candidate validation. Baseline assertions marked `"preserve": true` must already pass,
+  and at least one correction assertion must fail, or baseline execution must violate a world
+  invariant. For repair, a constructor exception on a schema-valid canonical opening can also
+  establish baseline failure; the candidate must initialize that same opening without changing it.
+  The candidate must pass every assertion and world check, and an extension must successfully
+  call a tool it added. Decompose uses the reference-derived checks above.
 - **References.** Every saved valid reference must replay on the candidate. When one does not, the
   baseline replays it too, so drift the frozen source already shows is reported as
   `failure_stage: baseline_references` rather than blamed on the candidate. No usable references
   means `skipped`. A checker crash rejects the edit; the evidence stays in `validation.json`.
 - **Publication.** A commit holds an exclusive `flock` on `envs/` and writes a receipt holding every
   replaced file's previous bytes. A receipt left by a crash is restored by the next commit (under the
-  lock it can only be a dead committer's) or the next run_gen start. In run_gen, lifecycles on other
-  environments evolve concurrently; those sharing an environment evolve one at a time, in finish order.
+  lock it can only be a dead committer's) or the next run_gen start. run_gen locks every shared
+  environment in the lifecycle's frozen scope during evolution; overlapping scopes serialize,
+  while disjoint scopes can evolve concurrently.
 - **Stale check.** It covers only the edited environment (registry entry, source, sketch, judge
   record and evolution history). A stale edit is `rejected`.
 - **History.** A publication keeps the original Judge admission/current validation in

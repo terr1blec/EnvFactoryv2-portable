@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from src.gen.evidence import FINAL_REPLY, normalize_trajectory
+from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.gen.task_contract import TaskSpec, quotes_request, render_design_brief
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
@@ -55,8 +55,7 @@ def get_review_agent_instructions(context, agent) -> str:
 
 def parse_review(value: object, spec, request: str) -> dict:
     """Validate the itemized Review and derive acceptance and routed feedback from it."""
-    if isinstance(value, list):
-        value = value[-1]
+    value = last_payload(value)
     if isinstance(value, str):
         raw = value.strip()
         if raw.startswith("<![CDATA[") and raw.endswith("]]>"):
@@ -93,7 +92,9 @@ def parse_review(value: object, spec, request: str) -> dict:
     ), "Review.unchecked_asks items need a nonempty quote and problem."
     feedback, unquoted = [], []
     for item in checks:
-        assert item["verdict"] in {"ok", "propose", "design"}, "Review verdict must be ok, propose or design."
+        assert isinstance(item["verdict"], str) and item["verdict"] in {"ok", "propose", "design"}, (
+            "Review verdict must be ok, propose or design."
+        )
         assert isinstance(item["problem"], str) and bool(item["problem"].strip()) == (item["verdict"] != "ok"), (
             f"Review.checks.{item['check_id']}: a defect needs a problem and ok needs an empty one."
         )

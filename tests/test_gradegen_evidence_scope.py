@@ -6,11 +6,52 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from agents import RunContextWrapper
 
+from src.gen.grade_gen import GradeGenContext
 from src.gen.grade_gen import contrast
 from src.gen.grade_gen.evidence import qualification_evidence_digest, qualification_problem, run_audit_case
+from src.gen.grade_gen.instructions import (
+    get_audit_agent_instructions, get_grade_agent_instructions, query_block, shared_task_context,
+)
 from src.gen.grade_gen.state import select_evidence_envs
+from src.gen.task_contract import TaskCheck, TaskSpec
 from src.utils.hashing import sha256_json, sha256_text
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_grading_roles_share_task_prefix_and_expose_the_mode_interface(bound):
+    query = "Pay Alice 1500 USD."
+    evidence = {"pay": {"task_description": query}}
+    if bound:
+        evidence["pay"]["binding"] = {
+            "assertions": [{
+                "id": "facts", "op": "rows_equal", "scope": "Alice's payments",
+                "fields": ["subject", "amount", "currency"],
+                "expected": [{"subject": "Alice", "amount": 1500, "currency": "USD"}],
+                "sources": [{"kind": "request", "quote": query}],
+            }],
+            "allowed_variation": "Generated payment IDs and ordering may differ.",
+        }
+    context = GradeGenContext(
+        id="shared-evidence", query=query, initial_state={"Env": {"payments": []}},
+        spec=TaskSpec(goal=query, rationale="Pay the requested amount", levers=[], checks=[
+            TaskCheck("pay", "subgoal", query, "state", "Pay another person"),
+        ]),
+        evidence=evidence,
+    )
+    wrapper = RunContextWrapper(context=context)
+    grade = get_grade_agent_instructions(wrapper, None)
+    audit = get_audit_agent_instructions(wrapper, None)
+    shared = shared_task_context(context) + "\n\n" + query_block(context)
+    assert grade.startswith(shared + "\n\n# Role")
+    assert audit.startswith(shared + "\n\n# Role")
+    interface = "Define observe(check_id, assertion_id, trajectory, initial_state, final_state)." if bound else (
+        "Define evaluate(trajectory, initial_state, final_state)"
+    )
+    assert interface in grade
+    if bound:
+        assert "Define evaluate(trajectory, initial_state, final_state)" not in grade
 
 
 @pytest.mark.parametrize("result", [

@@ -41,6 +41,7 @@ from src.gen.query_gen.prompts import (
     ADVANCE_AGENT_PROMPT,
     ADVANCE_AGENT_USER_PROMPT,
     PROPOSE_AGENT_PROMPT,
+    PROPOSE_STORAGE_CONTRACT,
     DESIGN_AGENT_PROMPT,
     JUDGE_AGENT_PROMPT,
     FORWARD_JUDGE_AGENT_PROMPT,
@@ -319,9 +320,11 @@ class QueryGen(Gen):
 
     def _prepare_context(self, context: QueryGenContext) -> None:
         """Get assistant tools and system prompt from the currently unlocked environments."""
-        tools = self.tool_manager.filter_tools(self._active_envs(context))
+        envs = self._active_envs(context)
+        tools = self.tool_manager.filter_tools(envs)
         context.assistant_tools = tools
-        context.propose_prompt = self.template.build_system(PROPOSE_AGENT_PROMPT, tools)
+        storage = PROPOSE_STORAGE_CONTRACT.format(schema=self.tool_manager.get_config_schema(envs))
+        context.propose_prompt = self.template.build_system(PROPOSE_AGENT_PROMPT + "\n\n" + storage, tools)
         context.backward_judge_prompt = self.template.build_system(JUDGE_AGENT_PROMPT, tools)
 
     def _reject(self, task: Task, reason: str, evidence: str) -> Task:

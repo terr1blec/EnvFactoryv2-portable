@@ -330,8 +330,15 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
         if not authoring and isinstance(item, dict):
             # Stored packets carry tool_calls_proof from before it was dropped
             item = {key: item[key] for key in item if key != "tool_calls_proof"}
-        if (not isinstance(item, dict) or not {"task_description", "basis"} & set(item)
-                or set(item) - {"task_description", "basis", "binding"}):
+        if not isinstance(item, dict):
+            raise ModelOutputValidationError(f"evidence.{check.id} must be an object.")
+        unknown = sorted(set(item) - {"task_description", "basis", "binding"})
+        if unknown:
+            raise ModelOutputValidationError(
+                f"evidence.{check.id} has unsupported fields {unknown}; allowed fields are "
+                "task_description, basis and binding. Put assertions and allowed_variation inside binding."
+            )
+        if not {"task_description", "basis"} & set(item):
             raise ModelOutputValidationError(
                 f"evidence.{check.id} needs task_description, basis, or both."
             )
@@ -397,7 +404,9 @@ def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: 
             }
     if set(raw) != {"task", "tool_calls", "evidence"}:
         raise ModelOutputValidationError(
-            "proposal needs exactly task, tool_calls and evidence, or only rejection."
+            "proposal needs exactly task, tool_calls and evidence, or only rejection. "
+            f"Got top-level keys: {sorted(raw, key=str)}. "
+            "tool_calls and evidence must be siblings of task, not nested within it."
         )
     task = raw["task"]
     if isinstance(task, dict) and set(task) == {
