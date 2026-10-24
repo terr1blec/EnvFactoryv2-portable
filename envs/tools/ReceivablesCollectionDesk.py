@@ -2222,6 +2222,7 @@ class ReceivablesCollectionDesk:
         if customer is None:
             return _err("invalid_request_error", "resource_missing", "No such customer", "invoice_id")
 
+        self._recompute_amounts(invoice)
         now = self._tick()
         invoice.customer_address = customer.address
         invoice.customer_email = customer.email

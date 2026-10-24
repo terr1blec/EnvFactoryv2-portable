@@ -409,7 +409,8 @@ DATABASE_SCHEMA = [PolicyWindows, Shop, Location, InventoryItem, InventoryLevel,
 
 AUTHORING_POLICY = {
     "seed": ["/products", "/customers", "/locations", "/inventory_items", "/inventory_levels", "/shop"],
-    "advance": ["/orders/*/fulfillments", "/orders/*/refunds", "/inventory_levels"],
+    "advance": ["/orders/*/fulfillments", "/orders/*/refunds", "/inventory_levels",
+                "/products/*/variants/*/inventory_quantity"],
     "protected": ["/orders/*/order_id", "/orders/*/order_number", "/orders/*/name"],
     "collections": {
         "/products": {"key": "id", "counter": "/product_id_seq"},
@@ -1641,6 +1642,10 @@ class ShopifyMerchantOps:
                         gateway: str = "shopify_payments", authorization: Optional[str] = None,
                         parent_id: Optional[int] = None) -> dict:
         """Capture an authorization or a sale to move an order to paid.
+
+        Partial captures are supported; each successful capture subtracts its amount from the outstanding balance.
+        Amounts above that balance are refused, and paid, cancelled, partially refunded,
+        refunded and voided orders are not capturable.
 
         Args:
             id: Order id.

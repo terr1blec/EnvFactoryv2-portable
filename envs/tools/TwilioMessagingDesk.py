@@ -180,7 +180,7 @@ class Verification(BaseModel):
     attempt_count: int = Field(default=0, ge=0, description="Cumulative check attempts")
 
 class VerificationCheck(BaseModel):
-    sid: str = Field(..., description="SID of the verification checked")
+    sid: str = Field(..., description="Unique VerificationCheck SID (CE...), equal to its collection key")
     service_sid: str = Field(..., description="Owning VerifyService SID")
     account_sid: str = Field(default="ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", description="Owning account SID")
     to: str = Field(..., description="E.164 recipient")
@@ -228,7 +228,7 @@ class TwilioMessagingState(BaseModel):
     media: Dict[str, Media] = Field(default={}, description="Media keyed by sid")
     verify_services: Dict[str, VerifyService] = Field(default={}, description="VerifyServices keyed by sid")
     verifications: Dict[str, Verification] = Field(default={}, description="Verifications keyed by sid")
-    verification_checks: Dict[str, VerificationCheck] = Field(default={}, description="VerificationChecks keyed by internal id, sid is the checked verification sid")
+    verification_checks: Dict[str, VerificationCheck] = Field(default={}, description="VerificationChecks keyed by their own unique check SID; each key equals the row sid")
     desk_events: Dict[str, DeskEvent] = Field(default={}, description="Append-only ledger keyed by event_id")
 
     # reference data

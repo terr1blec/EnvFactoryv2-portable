@@ -278,7 +278,7 @@ class DeskProfile(BaseModel):
     """Account-level seed carrying identity, policy windows, and the simulated clock."""
     account_id: str = Field(default="acc_opsdesk001", description="ShipEngine account id")
     organization_name: str = Field(default="Desk Logistics Co.", description="Owning shipper organization")
-    default_carrier_id: str = Field(default="cac_ups_001", description="Connected carrier account used when carrier_id omitted")
+    default_carrier_id: str = Field(default="car_ups", description="Default connected carrier ID (car_...), used when carrier_id is omitted")
     home_warehouse_id: str = Field(default="whs_home_001", description="Default ship-from warehouse")
     base_currency: str = Field(default="usd", description="Default currency")
     policy_windows: PolicyWindows = Field(default=PolicyWindows(), description="Named policy obligations")
@@ -1245,7 +1245,7 @@ class ParcelCarrierOperationsDesk:
         """
         # Resolve defaults
         if carrier_id is None or not carrier_id:
-            carrier_id = self.CARRIERS[0]["carrier_id"]
+            carrier_id = self.config.profile.default_carrier_id
 
         # Validate the whole request before the first write.
         if not self._carrier_by_id(carrier_id):
