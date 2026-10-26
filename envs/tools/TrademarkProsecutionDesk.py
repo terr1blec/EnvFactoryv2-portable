@@ -1258,13 +1258,16 @@ def validate_authoring(before: dict, after: dict, mode: str) -> None:
         if meta is None:
             raise ValueError("matter %s has unknown status_code %r" % (mid, code))
         if matter.get("status_description") != meta["description"]:
-            raise ValueError("matter %s status_description disagrees with status_code %s" % (mid, code))
+            raise ValueError("matter %s status_description %r disagrees with status_code %s; expected %r"
+                             % (mid, matter.get("status_description"), code, meta["description"]))
         if matter.get("tm5_status_descriptor") != meta["tm5"]:
-            raise ValueError("matter %s TM5 descriptor disagrees with status_code %s" % (mid, code))
+            raise ValueError("matter %s TM5 descriptor %r disagrees with status_code %s; expected %r"
+                             % (mid, matter.get("tm5_status_descriptor"), code, meta["tm5"]))
         if matter.get("tm5_status_descriptor") not in TM5_DESCRIPTORS:
             raise ValueError("matter %s uses a TM5 descriptor outside the 13 legal values" % mid)
         if matter.get("live_dead") != meta["live_dead"]:
-            raise ValueError("matter %s live_dead disagrees with status_code %s" % (mid, code))
+            raise ValueError("matter %s live_dead %r disagrees with status_code %s; expected %r"
+                             % (mid, matter.get("live_dead"), code, meta["live_dead"]))
 
         bases = matter.get("filing_bases") or []
         for basis in bases:

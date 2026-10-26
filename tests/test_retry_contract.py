@@ -180,6 +180,7 @@ async def test_fresh_session_retry_resends_the_contract_once_with_the_failure():
     assert "missing tag 1" in generator.prompts[1]
     assert "missing tag 2" in generator.prompts[2] and "missing tag 1" not in generator.prompts[2]
     assert all(prompt.count("full contract") == 1 for prompt in generator.prompts)
+    assert all(prompt.startswith("full contract") for prompt in generator.prompts)
     assert len({id(session) for session in generator.sessions}) == 3
 
 

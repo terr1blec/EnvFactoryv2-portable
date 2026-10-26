@@ -273,14 +273,14 @@ class ScenGen(Gen):
         self.plan_agent = Agent(
             name="PlanAgent",
             model=self.plan_model,
-            model_settings=self.model_settings,
+            model_settings=self.agent_model_settings("plan"),
             instructions=get_plan_agent_instructions,
             tools=web_tools(search, extract),
         )
         self.seed_agent = Agent(
             name="SeedAgent",
             model=self.seed_model,
-            model_settings=self.model_settings,
+            model_settings=self.agent_model_settings("seed"),
             instructions=get_world_agent_instructions,
         )
 
@@ -576,13 +576,13 @@ class ScenGen(Gen):
                     reason_code=f"{stage.lower()}_failed", error=chain.error)
 
     async def _seed_chain(self, chain: QueryGenContext) -> None:
-        """Seed one chain, with its status showing seed while it runs and query once it succeeds."""
+        """Save the validated opening before task construction can spend or lose further work."""
         folder = self.query_gen._task_folders.get(chain.id)
         if folder:
             save_status(folder, stage="seed", outcome="running")
         await self.seed(chain)
         if folder:
-            save_status(folder, stage="query", outcome="running")
+            self.query_gen._save_sample(chain, status="generating", outcome="incomplete", error=None)
 
     async def _run_batch(self, context: ScenGenContext, chain: QueryGenContext) -> None:
         """Plan and execute one isolated lifecycle; never build systems during production."""

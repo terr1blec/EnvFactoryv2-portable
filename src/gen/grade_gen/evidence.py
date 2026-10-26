@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
-from src.gen.grade_gen.state import BOUND_POLICY_VERSION, select_evidence_envs
+from src.gen.grade_gen.state import select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.hashing import sha256_json, sha256_text
@@ -53,7 +53,7 @@ def qualification_evidence_digest(task: Task | dict) -> str:
     })
 
 
-def qualification_problem(task: Task | dict, identity: dict | None) -> str:
+def qualification_problem(task: Task | dict, identity: dict | None, *, opening: dict | None = None) -> str:
     """Check saved qualification integrity without expiring older audit policies."""
     value = asdict(task) if is_dataclass(task) else task
     construction = value.get("construction") or {}
@@ -63,7 +63,8 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
             or qualification.get("status") != "qualified"):
         return "untrusted"
     policy_version = qualification.get("policy_version")
-    if policy_version == BOUND_POLICY_VERSION:
+    bound_policy = type(policy_version) is int and policy_version >= 5
+    if bound_policy:
         from src.gen.grade_gen.bindings import bound_evidence, validate_binding
         from src.gen.grade_gen.grade import GradeSpec, CheckSpec, bind_grade_spec
         entries = construction.get("evidence") or {}
@@ -83,6 +84,42 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
                 return "binding_mismatch"
         except (ValueError, TypeError, KeyError, AttributeError, SyntaxError):
             return "binding_mismatch"
+    # Policy 6 retains its historical selection gate; policy 7 additionally requires scope.
+    if bound_policy and policy_version >= 6:
+        from src.gen.grade_gen.state import (
+            audit_coverage, selection_negative, validate_audit_labels,
+        )
+        cases = construction.get("audit_cases")
+        if not isinstance(cases, list) or not isinstance(opening, dict):
+            return "selection_audit_missing"
+        try:
+            if policy_version >= 7:
+                constraint_ids = {check.id for check in bound_spec.constraints}
+                check_ids = constraint_ids | {check.id for check in bound_spec.subgoals}
+                for case in cases:
+                    validate_audit_labels(case, check_ids, constraint_ids)
+                # Reference captures the fixed GradeGen environment scope, not the full world.
+                scope = set((value.get("reference") or {}).get("final_state") or opening)
+                verified, missing_scope = audit_coverage(GradeGenContext(
+                    id="saved-qualification", grade_fcn=value.get("grade_fcn", ""),
+                    grade_spec=bound_spec, initial_state={env: opening[env] for env in scope}, audit_trials=cases,
+                ))
+            else:
+                verified = any(
+                    selection_negative(case)
+                    and case.get("audit_grade_fcn_sha256") == qualification.get("grade_fcn_sha256")
+                    and isinstance(case.get("final_state"), dict)
+                    and set(case["final_state"]) <= set(opening)
+                    and sha256_json(case["final_state"]) != sha256_json(
+                        {env: opening[env] for env in case["final_state"]})
+                    for case in cases
+                )
+            if not verified:
+                return "selection_audit_missing"
+            if policy_version >= 7 and missing_scope:
+                return "scope_audit_missing"
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return "selection_audit_missing"
     if not identity or identity != stored or qualification.get("input_sha256") != identity.get("digest"):
         # Name the drifted components, e.g. tools when an env changed after qualification
         current, saved = (identity or {}).get("component_hashes") or {}, stored.get("component_hashes") or {}
@@ -110,8 +147,11 @@ def candidate_input_identity(
     history: str,
     opening_time: str,
     active_envs: List[str],
+    version: int = 2,
 ) -> dict:
     """Build the checked identity shared by generation and regrading."""
+    if version not in {1, 2}:
+        raise ValueError("Unknown candidate input identity version")
     implementations = {}
     for env in active_envs:
         info = getattr(tool_manager, "_servers", {}).get(env, {})
@@ -119,10 +159,11 @@ def candidate_input_identity(
         source = info.get("source_code")
         if source is None and path.is_file():
             source = path.read_bytes()
+        digest = hashlib.sha256(source).hexdigest() if source is not None else None
+        # Version 1 verifies historical location-sensitive receipts without waiving code checks.
         implementations[env] = {
-            "path": info.get("source_path", str(path)),
-            "sha256": hashlib.sha256(source).hexdigest() if source is not None else None,
-        }
+            "path": info.get("source_path", str(path)), "sha256": digest,
+        } if version == 1 else digest
     components = {
         "opening": opening,
         "query": query,
@@ -135,6 +176,7 @@ def candidate_input_identity(
         "implementations": implementations,
     }
     return {
+        **({"version": version} if version != 1 else {}),
         "algorithm": "sha256",
         "digest": sha256_json(components),
         "component_hashes": {
@@ -146,6 +188,7 @@ def candidate_input_identity(
 def input_identity(gen, context: QueryGenContext, task: Task) -> dict:
     """Fingerprint the immutable inputs consumed by grading."""
     active = gen._active_envs(context)
+    stored = task.construction.get("input_identity") or {}
     return candidate_input_identity(
         gen.tool_manager,
         opening=context.current_turn.init_state,
@@ -156,6 +199,7 @@ def input_identity(gen, context: QueryGenContext, task: Task) -> dict:
         history=render_turns(context.turns),
         opening_time=context.current_time,
         active_envs=active,
+        version=stored.get("version", 1) if stored else 2,
     )
 
 

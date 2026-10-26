@@ -78,6 +78,10 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         return dict(_ZERO_REWARD)
 
     extra_info = _extra_info(sample)
+    if extra_info.get("grade_fcn") and not isinstance(extra_info.get("executed_trajectory"), list):
+        sample.remove_sample = True
+        sample.metadata["reward_error"] = "Missing host-recorded executed_trajectory; refusing transcript-based grading."
+        return dict(_ZERO_REWARD)
     if not extra_info.get("rollout_state"):
         logger.warning(f"⚠️ Sample {sample.index}: no rollout_state; grading trace only.")
 

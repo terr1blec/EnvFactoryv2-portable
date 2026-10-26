@@ -1835,7 +1835,9 @@ class ParcelCarrierOperationsDesk:
         Args:
             warehouse_id: Warehouse id (whs_...).
             carrier_id: Carrier id (car_...).
-            pickup_window: {start_at, end_at} ISO 8601; start_at >= today, end_at <= 15:00 local on ship date.
+            pickup_window: {start_at, end_at} ISO 8601; start_at >= today, end_at <= 15:00 local on one ship date.
+                Portland OR, Louisville KY and Austin TX use their civil timezones, including DST.
+                Other locations require timestamps with one explicit local UTC offset.
             labels: Array of label ids (must all be status completed).
 
         Returns:
@@ -1865,12 +1867,37 @@ class ParcelCarrierOperationsDesk:
         if start < now:
             return self._error("pickup_window_in_past", "The pickup window start must not be in the past.")
 
-        # cutoff check
+        if end <= start:
+            return self._error("field_validation_error", "The pickup window end must follow its start.")
+
+        # Convert UTC instants to the supported warehouse's civil clock before local cutoff.
+        from zoneinfo import ZoneInfo
+        address = wh.address
+        zones = {
+            ("US", "portland", "OR"): "America/Los_Angeles",
+            ("US", "louisville", "KY"): "America/Kentucky/Louisville",
+            ("US", "austin", "TX"): "America/Chicago",
+        }
+        zone = zones.get((address.country_code.upper(), address.city_locality.strip().lower(),
+                          address.state_province.upper()))
+        if zone:
+            local_start = start.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone))
+            local_end = end.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone))
+        else:
+            # Other locations require an explicit local offset; do not guess a geographic zone.
+            local_start = datetime.fromisoformat(start_s.strip().replace("Z", "+00:00"))
+            local_end = datetime.fromisoformat(end_s.strip().replace("Z", "+00:00"))
+            if (local_start.tzinfo is None or local_end.tzinfo is None
+                    or local_start.utcoffset() != local_end.utcoffset()):
+                return self._error("field_validation_error", "Use one explicit local UTC offset for this warehouse.")
+        if local_start.date() != local_end.date():
+            return self._error("field_validation_error", "The pickup window must stay within one local ship date.")
+
         policy = self.config.profile.policy_windows
         cutoff_s = policy.pickup_cutoff_local_time
         ch, cm = cutoff_s.split(":")
-        cutoff_time = int(ch), int(cm)
-        end_time = (end.hour, end.minute)
+        cutoff_time = int(ch), int(cm), 0, 0
+        end_time = (local_end.hour, local_end.minute, local_end.second, local_end.microsecond)
         if end_time > cutoff_time:
             return self._error("pickup_after_cutoff",
                                "The pickup window must end no later than the carrier cutoff (15:00 local) on the ship date.")

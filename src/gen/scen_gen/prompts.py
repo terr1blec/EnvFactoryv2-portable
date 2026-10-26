@@ -270,6 +270,9 @@ calls, wrapper fields, commentary, or tags besides `<seed>`, `<manifest>` and, w
 
 # Corrections
 When the host rejects a seed that parsed, do not resend it. Reply with only edits to your last `<seed>`:
+Translate invalid field names into the supplied schema while preserving their record values
+and identities. Preserve the situation's record sets and comparison evidence; do not remove
+records or clear their goods, owners, relationships or other evidence to silence validation.
 <fix>[{"path": "/ExactEnvironmentName/collection/record_key/field", "value": 1.5},
  {"path": "/ExactEnvironmentName/collection/record_key", "remove": true}]</fix>
 A path sets or adds the value at that pointer (a list takes "-" to append); a missing parent

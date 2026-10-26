@@ -336,6 +336,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Validate the sample and normalise every field the rollout reads
     metadata = to_JSON(sample.metadata, force_return_dict=True)
     sample.metadata = metadata
+    # Only the host appends executed calls and their real, untruncated results.
+    # Never reconstruct reward evidence from assistant-written tool markup.
+    metadata["executed_trajectory"] = []
     for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error"):
         metadata.pop(name, None)
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
@@ -601,6 +604,14 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     )
                 sample.non_generation_time += time.perf_counter() - tool_call_start
                 all_tool_calls[-1] = attempted_tool_calls[-1]
+                if eval_manager is None:
+                    metadata["executed_trajectory"].extend([
+                        {"role": "assistant", "tools": copy.deepcopy(attempted_tool_calls[-1])},
+                        {"role": "tool", "tools": [
+                            {"name": call.name, "result": result}
+                            for call, result in zip(tool_calls, results, strict=True)
+                        ]},
+                    ])
                 user_turn_steps += 1
             results = [_truncate(r, max_tool_response_length, truncate_side) or "" for r in results]
 

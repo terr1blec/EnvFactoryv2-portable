@@ -45,9 +45,10 @@ from src.gen.grade_gen.state import (
     render_mismatch_rationales,
     render_outcomes,
     uncovered_checks,
+    uncovered_scope_checks,
     unwrap_payload,
+    validate_audit_labels,
     validate_context,
-    validate_contrast_labels,
     validate_contrast_unique,
 )
 from src.utils.decorator import provider_failure_kind, retry
@@ -143,21 +144,49 @@ class GradeGen(Gen):
         *,
         sub_id: str,
         feedback: Optional[dict] = None,
+        audit_start: int = 0,
     ) -> str:
         """Implement the accepted outcome contract, or revise confirmed code defects."""
-        def build_prompt() -> str:
-            if feedback is None:
-                return GRADE_AGENT_USER_PROMPT.format(
-                    attempts=render_attempts(context),
-                )
-            return GRADE_REVISE_PROMPT.format(
-                feedback=render_json(feedback.get("feedback", [])),
-                disputes=render_mismatch_rationales(context),
+        revision = GRADE_REVISE_PROMPT.format(
+            feedback=render_json(feedback.get("feedback", [])),
+            disputes=render_mismatch_rationales(context),
+        ) if feedback is not None else ""
+
+        def full_prompt(source: str = "", defect: str = "") -> str:
+            prompt = GRADE_AGENT_USER_PROMPT.format(attempts=render_attempts(context))
+            if source:
+                prompt += "\n\n# Current Implementation\n" + source
+            if revision:
+                prompt += "\n\n" + revision
+            if defect:
+                prompt += "\n\n# Implementation Defect\n" + defect
+            return prompt
+
+        def retain_failed_module(source: str, defect: str) -> None:
+            # Replace, rather than accumulate, failed modules in the restart contract.
+            self.context_manager.clear_prompt_contract(context.id, sub_id)
+            self.context_manager.remember_prompt_contract(context.id, sub_id, full_prompt(source, defect))
+
+        prompt = self.context_manager.get_prompt_contract(context.id, sub_id)
+        if prompt is None and feedback is None:
+            prompt = full_prompt()
+        elif prompt is None:
+            # A continuation already has the module and earlier cases. An overflow restart
+            # has neither: retain a complete repair contract without resending it every turn.
+            restart_prompt = full_prompt(implementation_source(context.grade_fcn))
+            self.context_manager.remember_prompt_contract(
+                context.id, sub_id, restart_prompt,
             )
+            if not await self.context_manager.get_session(context.id, sub_id).get_items(limit=1):
+                prompt = restart_prompt
+            else:
+                prompt = revision
+                if new_trials := context.audit_trials[audit_start:]:
+                    prompt += "\n\n# New Audit Attempts\n" + render_attempts(context, trials=new_trials)
 
         output_json = await self._run_stage(
             self.grade_agent, id=context.id, sub_id=sub_id, context=context,
-            tags=(GRADE_FUNCTION_TAG,), build_prompt=build_prompt, bare_code_tag=GRADE_FUNCTION_TAG,
+            tags=(GRADE_FUNCTION_TAG,), build_prompt=lambda: prompt, bare_code_tag=GRADE_FUNCTION_TAG,
         )
         payload = output_json[GRADE_FUNCTION_TAG]
         if isinstance(payload, list) and payload:
@@ -182,9 +211,9 @@ class GradeGen(Gen):
             grade_fcn = compile_grade_fcn(code, execution_timeout=10.0)
             validate_grade_implementation(context.grade_spec, grade_fcn)
         except Exception as exc:
-            raise AssertionError(
-                f"Your <{GRADE_FUNCTION_TAG}> module is not a valid grader: {type(exc).__name__}: {exc}."
-            ) from exc
+            problem = f"Your <{GRADE_FUNCTION_TAG}> module is not a valid grader: {type(exc).__name__}: {exc}."
+            retain_failed_module(implementation, problem)
+            raise AssertionError(problem) from exc
         # A crash on visible evidence is an output defect: fix it in this session, not with a repair
         attempts = [{"id": "noop", "final_state": context.initial_state}, *development_trials(context)]
         crashes = {
@@ -192,7 +221,10 @@ class GradeGen(Gen):
             if (error := grade_fcn.evaluate(
                 trial.get("trajectory", []), context.initial_state, trial.get("final_state", {})).error)
         }
-        assert not crashes, f"Your module raises on visible attempts; fix these runtime errors: {render_json(crashes)}"
+        if crashes:
+            problem = f"Your module raises on visible attempts; fix these runtime errors: {render_json(crashes)}"
+            retain_failed_module(implementation, problem)
+            raise AssertionError(problem)
         return code
 
     @retry("audit_agent", fresh_session=True)
@@ -203,23 +235,33 @@ class GradeGen(Gen):
         *,
         sub_id: str,
     ) -> None:
-        """Audit the contract, then execute and score proposed counterexamples."""
+        """Execute public counterexamples and score independently judged target failures."""
         if context.audit_case_runner is None:
             raise ValueError("Executable audit requires a public contrast case runner.")
         remaining = context.audit_budget - audit_cases_used(context)
         uncovered_ids = uncovered_checks(context)
+        scope_ids = uncovered_scope_checks(context)
 
         def build_prompt() -> str:
             uncovered = {check.id: check.mistake for check in context.spec.checks if check.id in uncovered_ids}
+            scopes = {
+                check_id: [
+                    {"assertion_id": assertion["id"], "scope": assertion["scope"]}
+                    for assertion in context.evidence[check_id]["binding"]["assertions"]
+                ] for check_id in scope_ids
+            }
             return AUDIT_AGENT_USER_PROMPT.format(
                 implementation=implementation_source(context.grade_fcn),
                 outcomes=render_outcomes(context, grade_fcn),
                 rejections=render_json(context.audit_rejections),
                 uncovered=render_json(uncovered) if uncovered else "None",
+                scopes=render_json(scopes) if scopes else "None",
                 attempts=render_attempts(context),
                 remaining=remaining,
                 required="" if audited(context) else (
-                    " No case has tested this implementation yet: propose at least one."
+                    " Final-source coverage is incomplete: propose at least one realized selection "
+                    "or required scope negative."
+                    if scope_ids else " No case has tested this implementation yet: propose at least one."
                 ),
             )
 
@@ -245,9 +287,13 @@ class GradeGen(Gen):
             raise ValueError("Grade qualification needs QueryGen contract review: " + finding["problem"])
         # An empty answer would re-ask Audit forever while a check still lacks a negative
         assert challenges or (audited(context) and not uncovered_ids), (
-            f"Checks {uncovered_ids} still lack a failing case: propose a \"fail\" case for each."
+            f"Preservation checks {scope_ids} still lack a final-source scope negative: propose a scope case for each."
+            if scope_ids else f"Checks {uncovered_ids} still lack a failing case: propose a \"fail\" case for each."
             if uncovered_ids else "No case has tested this implementation yet: propose at least one."
         )
+        constraint_ids = {check.id for check in context.spec.checks if check.kind == "constraint"}
+        assert all(challenge.get("probe") != "scope" or challenge["check_id"] in constraint_ids
+                   for challenge in challenges), "A scope probe must target a preservation constraint."
         source_hash = sha256_text(context.grade_fcn)
         for challenge in challenges:
             used_ids = {trial["id"] for trial in development_trials(context)}
@@ -259,8 +305,8 @@ class GradeGen(Gen):
             try:
                 trial = await context.audit_case_runner(challenge, case_id)
                 trial.update(id=case_id, audit_instruction=challenge["instruction"], audit_expect=challenge["expect"],
-                             audit_grade_fcn_sha256=source_hash)
-                validate_contrast_labels(trial, set(check_ids))
+                             audit_grade_fcn_sha256=source_hash, audit_probe=challenge.get("probe", "outcome"))
+                validate_audit_labels(trial, set(check_ids), constraint_ids)
                 validate_contrast_unique(trial, [*context.trials, *context.audit_trials])
             except ValueError as exc:
                 if provider_failure_kind(exc):
@@ -304,6 +350,7 @@ class GradeGen(Gen):
         )
 
         implementation_repairs = 0
+        audit_cases_attached = len(context.audit_trials)
 
         def pending_findings() -> list[dict]:
             return [finding for finding in context.validation_findings
@@ -348,8 +395,18 @@ class GradeGen(Gen):
                 uncovered = uncovered_checks(context)
                 if uncovered:
                     raise ValueError(f"Grade function lacks an executed negative for checks: {uncovered}")
+                scope_uncovered = uncovered_scope_checks(context)
+                if scope_uncovered:
+                    raise ValueError(
+                        "Grade function lacks a realized scope Audit negative for preservation checks "
+                        f"against its final implementation: {scope_uncovered}"
+                    )
                 if not audited(context):
-                    raise ValueError("Grade function lacks an admitted Audit case for its final implementation")
+                    raise ValueError(
+                        "Grade function lacks a realized selection Audit negative for its final implementation"
+                        if context.evidence and all("binding" in entry for entry in context.evidence.values())
+                        else "Grade function lacks an admitted Audit case for its final implementation"
+                    )
                 context.grade_feedback = {"accepted": True, "feedback": []}
                 context.trustworthy = True
                 self.logger.logger.info(
@@ -392,7 +449,9 @@ class GradeGen(Gen):
                 context,
                 sub_id=self._agent_sub_id(context, self.grade_agent),
                 feedback=context.grade_feedback,
+                audit_start=audit_cases_attached,
             )
+            audit_cases_attached = len(context.audit_trials)
             implementation_repairs += 1
             # Each permitted repair needs a fresh Audit; max_repairs bounds the extra cases.
             context.audit_budget = max(context.audit_budget, audit_cases_used(context) + 1)

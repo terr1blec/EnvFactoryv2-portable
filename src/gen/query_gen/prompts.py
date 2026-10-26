@@ -2,6 +2,7 @@
 
 from src.gen.task_contract import (
     DIFFICULTY_LEVERS,
+    EVIDENCE_RULES,
     MAX_CHECKS,
     MAX_LEVERS,
     MAX_PRESERVATION_CHECKS,
@@ -47,6 +48,8 @@ the authorized outcome, including its timing and protected scope.
   unchanged protects complete objects/related rows, with narrowly justified ignore_fields.
   If an irreversible effect or timing condition needs events, a final-state unchanged assertion
   alone is insufficient; require an observed event fact as well.
+  Dynamic preservation joins use rows_equal with expected=[] to select actual violations;
+  literal unchanged selectors alone cannot cover newly related records.
 - allowed_variation must preserve every supported route. Reject an unrequested original-record
   or reference-workflow pin, and ambiguous expected facts rather than choosing a convenient one.
   Freeze business subjects and aggregate outcomes, not document/action counts unless the request
@@ -67,10 +70,8 @@ the authorized outcome, including its timing and protected scope.
   remains propose; never weaken the requested outcome to make it measurable.
 - A check for submitting an asynchronous request does not cover a request for its completed
   effect. Flag the uncovered completion outcome; a promise in the reference reply cannot supply it.
-- For notifications, routing/delivery is not proof of required content. Use supported structured
-  evidence or an authoritative template to establish the meaning, preserving equivalent wording.
-  If executable grading cannot verify it, flag the unavailable evidence; never silently replace
-  the obligation with send status, keyword matching or reference-only wording.
+- For an essential unobservable outcome, verdict design. A merely omitted existing structured
+  source or authoritative template remains propose; do not weaken the request to make it gradable.
 - A preservation check's assertions must hold on the unchanged opening state. Protect records and
   fields outside authorized changes, including protected fields on active subjects; put required
   new effects in state checks instead.
@@ -111,7 +112,7 @@ Return <review>{"checks": [{"check_id": str, "verdict": "ok" | "propose" | "desi
  "levers": [{"lever": str, "leak": str}],
  "unchecked_asks": [{"quote": str, "problem": str}]}</review>.
 List every check and every lever exactly once; unchecked_asks may be empty.
-"""
+""" + EVIDENCE_RULES
 
 
 REVIEW_AGENT_USER_PROMPT = """Review the authoritative outcome contract now."""
@@ -202,25 +203,26 @@ When money must move, establish the actual amount and currency against the publi
 a unit-only return adds no money obligation.
 rows_equal compares an exact unordered multiset; rows_include requires declared rows but permits
 extras. Empty expected is allowed only for exact absence. Do not require reference-generated IDs.
+For dynamic preservation joins use rows_equal with expected=[]: scope names the protected subjects,
+opening/final ownership foreign keys, related additions and irreversible events; fields identify
+each actual violation. An empty observed violation set passes the unchanged opening. Retain
+unchanged assertions separately for existing objects where literal selectors fully express them.
 Expected facts describe the requested outcome; a successful reference is only one valid route.
 Freeze business subjects and aggregate outcomes, not document/action counts unless the request
 or public basis requires them. Preserve supported split/batched effects for the same identity
 and currency; retain prohibitions and never net away unauthorized effects.
 In allowed_variation preserve supported recovery routes (including void-and-replace when allowed)
 and equivalent representations. An evolved check that is unchanged
-keeps its parent's binding semantics; changed/new checks are rebound from public discovery.
+keeps its parent's check, public basis and binding verbatim; only request quotation text refreshes
+to cite the child. Changed/new checks are rebound from public discovery.
 For variable timing/ranges or event prohibitions, select a structured decision fact (e.g. within
 the authorized window) with declared input fields and exact policy in scope/basis. That selection
 remains generated code and needs semantic challenges; do not replace missing evidence with a proxy.
-For notifications, routing/delivery is not proof of required content. Use supported structured
-evidence or an authoritative template to establish the meaning, preserving equivalent wording.
-If executable grading cannot verify it, diagnose unavailable evidence; never silently replace
-the obligation with send status, keyword matching or reference-only wording.
+For an essential unobservable outcome reject the Design as inaccessible_evidence.
 A preservation check's assertions must hold on the unchanged opening state. Protect records and
 fields outside authorized changes, including protected fields on active subjects; put required
 new effects in state checks instead.
-If no structured evidence decides a full obligation, reject the design as inaccessible_evidence.
-"""
+""" + EVIDENCE_RULES
 
 def _render_levers() -> str:
     return "\n".join(
@@ -294,6 +296,10 @@ handled the same way is breadth, not difficulty.
 - Each expected value must be settled by the world: a record, documented policy or tool
   documentation that excludes the alternatives. When sources conflict and nothing public
   arbitrates, do not make a check depend on choosing one.
+- Do not make required message meaning a standalone check when the API offers only arbitrary
+  free text with no authoritative template or structured meaning field. Routing/delivery is
+  appropriate only when that is the complete requested outcome. Design a different supported
+  business outcome instead of promising unverifiable notification substance.
 - intent states a concrete, assessable business outcome or prohibition without choosing a record
   or value. Express business ordering in a preservation check or in the relevant intents, and
   distinguish a staged or draft action from the externally visible one.
@@ -440,6 +446,11 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
   workflow, a missed object or incorrect update is a meaningful negative. Reject an inconsequential
   mistake only when no substantive task error remains after binding the design to real records.
 - Verify that each required transition and evidence field is reachable through public tools.
+- Keep a successful probe's prerequisites and effect. Reuse those observations; a refusal caused
+  by your own subsequent writes does not require rediscovering the opening. Use documented or
+  publicly enumerated reference-table names. After an unknown-table response, consult its valid
+  names or the public tool description instead of guessing synonyms. If public policy conflicts
+  with a successful probe, retain both observations and resolve or reject the conflict.
 - No private id, hidden future timestamp, fabricated file metadata or another actor's approval
   may be supplied as if it were known or authorized by the solver.
 - An assignee or owner comes from the user's explicit instruction or a public source, never from a
@@ -482,9 +493,10 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
 - Keep exactly three top-level fields: task, tool_calls, evidence. The task object has exactly
   request and reference_reply. Put tool_calls beside task, never inside it; omit notes and commentary.
 - On a format or binding-shape rejection, correct the named syntax while preserving the request
-  and valid reference calls. Do not drop a legitimate obligation or append exploration calls to
-  an already valid plan merely to repair its output format. Recheck facts through tools after a
-  world reset; change semantic content only when the feedback or new evidence requires it.
+  and unaffected reference calls, arguments and evidence bindings; return the complete packet.
+  Do not drop a legitimate obligation or append exploration calls to an already valid plan merely
+  to repair its output format. Observed opening facts remain usable after a world reset; recheck
+  write-dependent facts. Change semantic content only when feedback or new evidence requires it.
 - A malformed or refused discovery call does not establish that a record or capability is absent.
   Correct the framing and argument types, then use a clean lookup before claiming missing evidence.
 - Reject only a demonstrated problem: inaccessible_evidence, unsupported_transition,

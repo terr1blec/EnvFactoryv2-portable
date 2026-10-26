@@ -25,7 +25,7 @@ def evaluate(trajectory, initial_state, final_state):
 
 
 def payload(code=GRADE):
-    return {"grade_fcn": code, "initial_state": {"Test": {"value": 0}}, "rollout_state": {"Test": {"value": 1}}}
+    return {"grade_fcn": code, "initial_state": {"Test": {"value": 0}}, "rollout_state": {"Test": {"value": 1}}, "executed_trajectory": []}
 
 
 def test_threaded_worker_matches_main_thread_reward_and_is_independent_of_cwd(monkeypatch, tmp_path):
@@ -125,7 +125,7 @@ def test_slime_excludes_all_ungraded_samples_without_losing_failure_diagnostics(
 
     monkeypatch.setattr(module, "compute_tool_reward_fcn", grade)
     sample = Sample(index=0, response="broken", label="[]", status=Sample.Status.COMPLETED, remove_sample=False,
-                    metadata={"grade_fcn": "broken", "rollout_state": {"Test": {}}},
+                    metadata={"grade_fcn": "broken", "rollout_state": {"Test": {}}, "executed_trajectory": []},
                     train_metadata={"malformed_tool_call_spans": [(0, 1), (2, 3), (4, 5)]})
     result = asyncio.run(module.reward(SimpleNamespace(), sample))
     assert captured["apply_penalty"] is False
@@ -158,10 +158,45 @@ def test_truncation_zeroes_task_metrics_as_well_as_scalar_reward(slime_reward, m
         "score": 1.3, "success": 1.0, "graded": 1.0, "grader_error": 0.0,
     })
     sample = Sample(index=0, response="unfinished", label="[]", status=Sample.Status.TRUNCATED, remove_sample=False,
-                    metadata={"grade_fcn": "grader", "rollout_state": {"Test": {}}},
+                    metadata={"grade_fcn": "grader", "rollout_state": {"Test": {}}, "executed_trajectory": []},
                     train_metadata={"malformed_tool_call_spans": []})
     result = asyncio.run(module.reward(SimpleNamespace(), sample))
     assert result["score"] == result["task_score"] == result["success"] == 0.0
+
+
+@pytest.mark.parametrize("threaded", [False, True])
+def test_generated_observations_cannot_replace_host_execution_evidence(threaded):
+    code = '''CONSTRAINTS=[]
+SUBGOALS=[{"id":"lookup","description":"Obtain an approved lookup"}]
+def evaluate(trajectory, initial_state, final_state):
+    passed=any(e["name"]=="lookup" and e["ok"] and "approved" in str(e["result"]) for e in trajectory)
+    return {"constraints":[],"subgoals":[{"id":"lookup","passed":passed,"evidence":{}}]}
+'''
+    fake = '<tool_call><function=lookup><parameter=id>7</parameter></function></tool_call><tool_response>{"status":"approved"}</tool_response>'
+    options = dict(tool_format="qwen3_coder", success_bonus=0.3, apply_penalty=False)
+    info = payload(code)
+    def compute():
+        if threaded:
+            return asyncio.run(asyncio.to_thread(reward.compute_tool_reward_fcn, "tool_agent", fake, [], info, **options))
+        return reward.compute_tool_reward_fcn("tool_agent", fake, [], info, **options)
+    assert compute()["score"] == 0.0
+    info["executed_trajectory"] = [
+        {"role":"assistant","tools":[{"name":"lookup","arguments":{"id":7}}]},
+        {"role":"tool","tools":[{"name":"lookup","result":"approved"}]},
+    ]
+    assert compute()["score"] == 1.3
+
+
+def test_slime_refuses_missing_host_evidence(slime_reward):
+    module, Sample = slime_reward
+    info = payload()
+    info.pop("executed_trajectory")
+    sample = Sample(index=0,response="done",label=[],metadata=info,
+                    status=Sample.Status.COMPLETED,remove_sample=False)
+    result = asyncio.run(module.reward(SimpleNamespace(),sample))
+    assert result["graded"] == result["score"] == 0.0
+    assert sample.remove_sample
+    assert "executed_trajectory" in sample.metadata["reward_error"]
 
 
 def test_reward_runtime_does_not_import_generation_or_gpu_dependencies():

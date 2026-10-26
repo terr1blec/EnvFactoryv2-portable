@@ -373,8 +373,7 @@ def test_required_checker_exception_blocks_publication(fixture, monkeypatch):
     assert fixture.source_path.read_text() == SOURCE
 
 
-def test_decision_wrapper_is_unwrapped(fixture, monkeypatch):
-    gen = _generator(fixture, monkeypatch)
+def test_decision_wrapper_is_unwrapped(fixture):
     raw = {"decision": json.loads(json.dumps(fixture.decision.__dict__))}
     assert parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS).action == "repair"
     assert parse_decision(json.dumps(raw), fixture.folder, {"Counter"}, DEFECT_ACTIONS).environment == "Counter"
@@ -679,7 +678,7 @@ def test_unrelated_registry_change_during_revision_still_publishes(fixture, monk
     assert set(json.loads(fixture.registry.read_text())) >= {"Counter", "Other"}
 
 
-def test_critique_defers_witness_execution_to_candidate_validation(fixture):
+def test_critique_retries_an_invalid_witness_opening_before_code(fixture):
     gen = _bare(fixture.config)
     gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
@@ -687,7 +686,7 @@ def test_critique_defers_witness_execution_to_candidate_validation(fixture):
 
     async def stage(*args, **kwargs):
         gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
-        prompts.append(kwargs["build_prompt"]())
+        prompts.append(gen.context_manager.get_prompt(context.id, "EnvCritiqueAgent") or kwargs["build_prompt"]())
         regression = {**fixture.decision.regression, "initial_state": {"Counter": {"value": "not a number"}}}
         if len(prompts) == 1:
             return {"decision": {**fixture.decision.__dict__, "regression": regression}}
@@ -696,8 +695,10 @@ def test_critique_defers_witness_execution_to_candidate_validation(fixture):
     gen._run_stage = stage
     result = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
-    assert result.action == "repair" and len(prompts) == 1
-    assert result.regression["initial_state"]["Counter"]["value"] == "not a number"
+    assert result.action == "repair" and len(prompts) == 2
+    assert result.regression["initial_state"] == {}
+    assert "int_parsing" in prompts[1] and "Correct the declarative witness" in prompts[1]
+    assert fixture.source_path.read_text() == SOURCE
     gen.context_manager.close_session(context.id)
 
 
@@ -1119,14 +1120,24 @@ TOOL_CLASS = Counter''')
     gen = _bare(fixture.config)
     gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
+    prompts = []
 
-    async def stage(*_args, **_kwargs):
-        return {"decision": {**fixture.decision.__dict__, "regression": regression}}
+    async def stage(*_args, **kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(context.id, "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        opening = {} if len(prompts) == 1 else "saved"
+        return {"decision": {**fixture.decision.__dict__, "regression": {**regression, "initial_state": opening}}}
 
     gen._run_stage = stage
     decision = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": source, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert decision.regression["initial_state"] == world
+    assert len(prompts) == 2
+    assert "preserved assertion already fails" in prompts[1] and "<absent>" in prompts[1]
+    assert 'initial_state: "saved"' in prompts[1]
+    assert decision.regression["scope"] == ["Counter.add"]
+    assert (fixture.folder / "envs/Counter.py").read_text() == source
+    assert json.loads((fixture.folder / "lifecycle.json").read_text())["scenarios"][0]["state"] == world
     candidate = replace(fixture.candidate, source=source.replace("amount + 1", "amount").encode())
     staging = fixture.tmp / "saved_witness"
     staging.mkdir()
@@ -1137,6 +1148,85 @@ TOOL_CLASS = Counter''')
     default_decision = replace(decision, regression={**decision.regression, "initial_state": {}})
     report = validate_candidate(fixture.folder, "Counter", source.encode(), candidate, default_decision, default_staging, [])
     assert not report["passed"] and "preserv" in report["reason"].lower(), report
+    gen.context_manager.close_session(context.id)
+
+
+def test_invalid_witness_exhaustion_never_reaches_code_or_publication(fixture):
+    gen = _bare(replace(fixture.config, max_retries=1))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    calls = []
+
+    async def stage(*_args, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], "EnvCritiqueAgent", "contract")
+        calls.append(True)
+        # This is the observed buggy result, not a correction.
+        regression = {**fixture.decision.regression, "assertions": [
+            {"target": "result", "call": 0, "path": "/value", "equals": 3}]}
+        return {"decision": {**fixture.decision.__dict__, "regression": regression}}
+
+    gen._run_stage = stage
+    gen.revise = lambda **_kwargs: pytest.fail("Invalid witness reached Code")
+    before = _library_bytes(fixture)
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "rejected" and "no valid decision" in result.reason
+    assert "must fail" in result.reason and len(calls) == 2
+    assert _library_bytes(fixture) == before
+    assert not (fixture.folder / "logs/EnvEvo/decision.json").exists()
+
+
+@pytest.mark.parametrize("restore_all", [True, False])
+def test_scope_bounce_carries_complete_frozen_source_and_never_loads_protected_edits(fixture, monkeypatch, restore_all):
+    import src.gen.env_gen as envgen
+
+    baseline = SOURCE.replace("    value: int = 0", "    value: int = 0\n    records: dict = {}").replace(
+        "self.config = CounterState(**(config or {}))", '''self.config = CounterState(**(config or {}))
+        self._seed_state()
+
+    def _seed_state(self) -> None:
+        if not self.config.records:
+            self.config.records = {"default": {"location": "Home"}}''')
+    fixed = baseline.replace("amount + 1", "amount")
+    wrong = fixed.replace('{"default": {"location": "Home"}}',
+                          '{"default": {"location": "Task"}, "task_only": {"location": "Task"}}')
+    partial = wrong.replace('"default": {"location": "Task"}', '"default": {"location": "Home"}')
+    fixture.source_path.write_text(baseline)
+    (fixture.folder / "envs/Counter.py").write_text(baseline)
+    fixture.config = replace(fixture.config, evolve_mode="dry_run")
+    gen = _generator(fixture, monkeypatch)
+    gen.revise = EnvGen.revise.__get__(gen)
+    gen.code_agent = SimpleNamespace(name="CodeAgent")
+    prompts, loaded = [], []
+    validate_file = envgen.validate_env_file
+
+    def load(env, path, **kwargs):
+        loaded.append(Path(path).read_text())
+        return validate_file(env, path, **kwargs)
+
+    async def stage(_agent, *, context, build_prompt, **_kwargs):
+        prompt = build_prompt()
+        prompts.append(prompt)
+        assert "# Frozen Repair Source" in prompt and baseline in prompt
+        assert context.baseline_code == baseline and context.scope == {"Counter.add"}
+        assert context.scope_exact is True
+        if len(prompts) == 2:
+            assert "[Check]" in prompt and "Counter._seed_state" in prompt
+            assert "restore every protected definition in full" in prompt
+        context.code_path.write_text(wrong if len(prompts) == 1 else fixed if restore_all else partial)
+
+    gen._run_stage = stage
+    monkeypatch.setattr(envgen, "validate_env_file", load)
+    before = _library_bytes(fixture)
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert len(prompts) == 2
+    assert _library_bytes(fixture) == before
+    if restore_all:
+        assert result.outcome == "would_publish", result
+        assert loaded == [fixed]
+        report = json.loads((fixture.folder / "logs/EnvEvo/validation.json").read_text())
+        assert report["changed_definitions"] == report["repair_scope"] == ["Counter.add"]
+    else:
+        assert result.outcome == "rejected" and "scope changes after a bounce" in result.reason
+        assert loaded == []
 
 
 def test_a_critique_without_a_valid_decision_is_rejected_not_failed(fixture):

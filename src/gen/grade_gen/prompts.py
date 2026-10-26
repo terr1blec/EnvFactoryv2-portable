@@ -15,6 +15,12 @@ evaluate() receives the attempt's tool use only, a flat list of tool events in e
   result keeps its recorded value and may be a serialized JSON string.
 - The final reply and every other assistant message are not available: prose is never graded.
 
+# Attempt Display
+Each evidence packet has a shared events list. Its attempts' trajectory_refs are zero-based
+indices into that packet's own list, in execution order; repeated references are repeated calls.
+Runtime still receives the complete flat trajectory above. Oversized tool values are truncated
+for display only; never match against a truncation marker. This also applies to new Audit attempts.
+
 # Host Helpers
 The host injects these standard-library helpers into the module; call them, never redefine them.
 - calls(trajectory, tool=None, ok=True) -> [{"call_id", "name", "arguments", "result", "ok"}]: tool
@@ -113,9 +119,6 @@ implementation defect, or a mismatch that a faithful observer can fix.
 
 GRADE_AGENT_USER_PROMPT = """# Attempts
 {attempts}
-
-Oversized tool values above are truncated for display only. evaluate() receives complete
-values, so never match against a truncation marker.
 """
 
 
@@ -125,7 +128,7 @@ the visible attempts, find where it would score a realistic solver attempt wrong
 executable cases that demonstrate it. You do not accept or reject the grader: the host executes
 your cases and a separate Judge labels every check. Definite defects go to bounded repair;
 unresolved non-target label disputes return to QueryGen. Qualification requires per-check
-agreement and an admitted Audit case against the final implementation.
+agreement and final-source selection and protected-scope coverage.
 
 # Check the contract first
 Read the WHOLE query before looking for code defects. Account for every material requested
@@ -146,6 +149,19 @@ not support. That defect cannot be repaired by implementing the same contract mo
   or claim a correct execution fails without evidence that the contract excludes it.
 
 # Choosing cases
+- Each preservation check without final-source scope coverage needs a probe="scope", expect="fail"
+  execution targeting that constraint. Complete the positive work, then exercise its weakest
+  protected relationship boundary through public tools: add/reparent an adverse record, change a
+  mutable identifying label, or use another linked payment route. Derive membership from actual
+  ownership across both snapshots, including closed/paid subjects and irreversible events.
+  Literal unchanged selectors cannot protect dynamically related additions; report a concrete
+  binding defect instead of pretending the observer can change a host-owned assertion.
+- Bound tasks also need a realized probe="selection" negative, or a required scope negative that
+  supplies that selection coverage. The independent Judge must identify the executed wrong
+  subject, omitted member or prohibited related effect. Refused, passing, stale-source, Contrast
+  or instruction-only cases supply no such coverage. After repair test a fresh reachable variant.
+  Combine useful dimensions within each targeted case and spend only the remaining allowance.
+  If no negative is publicly realizable, remain unqualified or report a concrete contract defect.
 - Use the frozen binding to pick an untested semantic dimension: complete identity (including
   country), currency/unit, date/chronology, extra member, protected child/reparenting, or supported
   recovery route. One negative per check is not complete dimension coverage. Prefer the simplest
@@ -190,14 +206,16 @@ not support. That defect cannot be repaired by implementing the same contract mo
 - When the code compares request clock times exactly, propose a case using an equivalent time.
 
 # Output
-<audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>
+<audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass",
+ "probe": "selection" or "scope" or "outcome" or "alternative", "instruction": str}]}</audit>
 For a contract defect, return instead:
 <audit>{"contract_finding": {"quote": str, "problem": str}}</audit>
 Quote the request's actual words. Name the missing obligation or unsupported restriction and
 cite the relevant frozen binding and public evidence in problem. Do not include challenges in
 this exit: the contract needs review before more cases are generated.
 Return an empty list only when an executed case already tests this implementation, every check
-has a failing case, and no realistic attempt could change any check's score. After a repair you are
+has a failing case, every preservation constraint has a final-source scope negative, and no
+realistic attempt could change any check's score. After a repair you are
 asked again: earlier cases stay as regression evidence, and the revised code needs a fresh case.
 """
 
@@ -217,6 +235,9 @@ AUDIT_AGENT_USER_PROMPT = """# Visible Attempts (including executed audit cases)
 # Checks without a failing case
 {uncovered}
 
+# Preservation checks without a final-source scope negative
+{scopes}
+
 Propose at most {remaining} executable cases.{required}
 """
 
@@ -229,15 +250,14 @@ GRADE_REVISE_PROMPT = """# Feedback
 
 Use this evidence to resolve each finding as its suggestion says, fixing the general predicate
 rather than adding a rule for one attempt. Other calibration attempts remain in this
-session's Attempts; large tool values there may be truncated. An unresolved independence
-question remains unqualified for QueryGen to adjudicate; do not imitate an unsupported label.
+session's Attempts or are included in the restarted prompt; large tool values may be truncated.
+An unresolved independence question remains unqualified for QueryGen to adjudicate;
+do not imitate an unsupported label.
 
 Return a complete revised Python module in <grade>. Change only what the feedback
 requires, preserve every other check's task semantics, and do not change the
-outcome contract. Define evaluate and your own helpers only; the host injects CONSTRAINTS,
-SUBGOALS and the host helpers.
-For bound tasks the producer interface in your instructions takes precedence: define observe,
-never evaluate, and preserve every frozen binding. Do not return expected rows as observations.
+outcome contract. Follow the producer interface in your instructions and preserve every frozen
+binding. Do not return expected rows as observations.
 If the frozen obligation requires unavailable structured evidence, use the unsupported_contract
 exit instead of inventing a text predicate or weakening that obligation.
 """

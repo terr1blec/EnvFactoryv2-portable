@@ -666,6 +666,7 @@ class Gen(ABC):
         """The retry loop behind `_run_agent`; `session` stays in kwargs for Runner.run."""
         session = kwargs.get("session")
         timeouts = 0
+        progress = baseline
         for attempt in range(self.config.connection_max_retries + 1):
             try:
                 # Bound case/Judge fan-out as well as task concurrency. Release before backoff.
@@ -679,12 +680,16 @@ class Gen(ABC):
                 litellm.APIError, # Unparseable or empty provider responses; request errors are not subclasses
                 litellm.ServiceUnavailableError,
             ) as e:
-                # An identical request that timed out once will time out again
+                current = len(await session.get_items()) if baseline is not None else None
+                if current is not None and current > progress:
+                    timeouts = 0 # Persisted turns advanced to a different request.
+                progress = current
+                # Retry the same timed-out request only once; new progress resets that guard.
                 timeouts += isinstance(e, APITimeoutError)
                 if attempt == self.config.connection_max_retries or timeouts > 1:
                     raise
 
-                resume = baseline is not None and len(await session.get_items()) > baseline
+                resume = current is not None and current > baseline
                 if resume:
                     kwargs["input"] = [] # Resume generation from session and set input to empty
 

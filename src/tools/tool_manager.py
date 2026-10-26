@@ -12,9 +12,10 @@ import logging
 import os
 import re
 import signal
+import symtable
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, get_args
 
 from pydantic import BaseModel
 from src.utils.data_root import resolve_data_path
@@ -29,6 +30,32 @@ logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 CLOCK_ENV = "Clock"
 # Seed/Advance-only state authoring; hidden from the Solve agent
 AUTHOR_ENV = "Author"
+
+def _snapshot_sources(envs: dict, base_path: Path | None = None, *, require_hash: bool = True) -> list:
+    """Capture sources before import; recorded hashes are always verified."""
+    if not isinstance(envs, dict) or not envs:
+        raise ValueError("Snapshot envs must be a nonempty mapping of environment bindings.")
+    sources, names = [], set()
+    for name, binding in envs.items():
+        if not isinstance(name, str) or not ENVIRONMENT_NAME.fullmatch(name) or name.lower() in names:
+            raise ValueError(f"Invalid or duplicate snapshot environment name: {name!r}")
+        names.add(name.lower())
+        if not isinstance(binding, dict):
+            raise ValueError(f"{name} snapshot binding must contain path and sha256.")
+        path, digest = binding.get("path"), binding.get("sha256")
+        if (not isinstance(path, str) or not path.strip()
+                or (digest is None and require_hash)
+                or (digest is not None and (not isinstance(digest, str)
+                    or not re.fullmatch(r"[0-9a-fA-F]{64}", digest)))):
+            raise ValueError(f"{name} snapshot binding must contain path and a SHA-256 hash.")
+        resolved = str((base_path / path if base_path is not None else Path(resolve_data_path(path))).resolve())
+        source = Path(resolved).read_bytes()
+        actual = hashlib.sha256(source).hexdigest()
+        if digest is not None and actual != digest.lower():
+            raise ValueError(f"{name} snapshot SHA-256 mismatch: {resolved}")
+        sources.append((name, resolved, actual, source))
+    return sorted(sources, key=lambda item: item[0])
+
 
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 15] + " ...(truncated)"
@@ -93,6 +120,7 @@ class ToolManager:
         server_config_path: str = None,
         check_determinism: bool = True,
         builtin_config_path: str = "configs/environment_builtin_config.json",
+        require_snapshot_hashes: bool = False,
     ) -> None:
         """Initialize tool manager from config file."""
         self._servers: Dict[str, Dict[str, Any]] = {}  # server_name -> {tool_class, tool_names, database_schema, module}
@@ -100,6 +128,7 @@ class ToolManager:
         self._tool_schemas: Dict[str, OpenAIFunctionToolSchema] = {}  # full_name -> schema
         self._builtin_servers: List[str] = []  # Registered from environment_builtin_config.json, hidden from the planners
         self._check_determinism = check_determinism
+        self._require_snapshot_hashes = require_snapshot_hashes
 
         bundled = self._load_config(server_config_path) if server_config_path else False
 
@@ -128,15 +157,20 @@ class ToolManager:
 
         loaded = 0
         bundled = "environment_bindings" in servers
+        frozen = {}
         if bundled:
             servers = servers["environment_bindings"]
+            frozen = {name: (path, source) for name, path, _, source
+                      in _snapshot_sources(servers, Path(config_path).parent,
+                                           require_hash=self._require_snapshot_hashes)}
         for server_name, server_info in servers.items():
             path = server_info["path"]
             if bundled:
-                path = str(Path(config_path).parent / path)
+                path = frozen[server_name][0]
             ok = self.register_server(
                 server_name = server_name,
                 server_path = path,
+                source_code = frozen[server_name][1] if bundled else None,
             )
             if ok:
                 if bundled:
@@ -144,6 +178,9 @@ class ToolManager:
                 loaded += 1
                 if hidden or (bundled and server_name in {CLOCK_ENV, AUTHOR_ENV}):
                     self._builtin_servers.append(server_name)
+            elif bundled:
+                self.shutdown()
+                raise ValueError(f"Cannot load frozen environment {server_name}: {path}")
 
         kind = "builtin " if hidden else ""
         logger.info(f"✅ Load {loaded} / {len(servers)} {kind}server(s) from {config_path}.")
@@ -256,7 +293,26 @@ class ToolManager:
         blocks = []
         for server_name in servers:
             database_schema = self._servers[server_name]["database_schema"]
-            body = "\n\n".join(inspect.getsource(model) for model in database_schema)
+            models, seen, rendered = [], set(), set()
+
+            def include(annotation):
+                if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+                    if annotation in seen:
+                        return
+                    seen.add(annotation)
+                    for field in annotation.model_fields.values():
+                        include(field.annotation)
+                    origin = annotation.__pydantic_generic_metadata__.get("origin") or annotation
+                    if origin not in rendered:
+                        rendered.add(origin)
+                        models.append(origin)
+                else:
+                    for argument in get_args(annotation):
+                        include(argument)
+
+            for model in database_schema:
+                include(model)
+            body = "\n\n".join(inspect.getsource(model) for model in models)
             if aliases := self._type_aliases(server_name, body):
                 body = "# Value domains the models name (module type aliases)\n" + aliases + "\n\n" + body
             domains = self._value_domains(server_name)
@@ -282,29 +338,79 @@ class ToolManager:
         return "\n\n".join(blocks)
 
     def _hook_source(self, server_name: str, max_chars: int) -> str:
-        """Source of the module's validation hooks plus the module-level helpers and constants they use."""
+        """Bound hook/helper prose while preserving complete referenced constant definitions."""
         try:
             source = self._servers[server_name]["source_code"].decode("utf-8")
             tree = ast.parse(source)
+            symbols = symtable.symtable(source, server_name, "exec")
         except (KeyError, SyntaxError, UnicodeDecodeError):
             return ""
-        top = {}
+        top, function_scopes = {}, {scope.get_name(): scope for scope in symbols.get_children()
+                                    if scope.get_type() == "function"}
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 top[node.name] = node
             elif isinstance(node, ast.Assign):
                 for target in node.targets:
-                    if isinstance(target, ast.Name) and target.id.lstrip("_").isupper():
+                    if isinstance(target, ast.Name):
                         top[target.id] = node
-        pending, seen = [n for n in ("validate_authoring", "validate_state") if n in top], []
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                if node.value is not None:
+                    top[node.target.id] = node
+
+        def globals_read(scope):
+            names = {symbol.get_name() for symbol in scope.get_symbols()
+                     if symbol.is_global() and symbol.is_referenced()}
+            for child in scope.get_children():
+                names.update(globals_read(child))
+            return names
+
+        def dependencies(name):
+            node = top[name]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                definition_values = [*node.args.defaults, *node.args.kw_defaults, *node.decorator_list]
+                definition_names = {item.id for value in definition_values if value is not None
+                                    for item in ast.walk(value)
+                                    if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Load)}
+                return (globals_read(function_scopes[name]) | definition_names) & top.keys()
+            return {item.id for item in ast.walk(node.value)
+                    if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Load)} & top.keys()
+
+        pending, seen, constant_dependencies = [
+            name for name in ("validate_authoring", "validate_state") if name in top
+        ], set(), set()
         while pending:
             name = pending.pop(0)
             if name in seen:
                 continue
-            seen.append(name)
-            pending += [n.id for n in ast.walk(top[name]) if isinstance(n, ast.Name) and n.id in top]
-        pieces = [ast.get_source_segment(source, top[name]) or "" for name in seen if name != "AUTHORING_POLICY"]
-        return _clip("\n\n".join(piece for piece in pieces if piece), max_chars)
+            seen.add(name)
+            pending.extend(sorted(dependencies(name) - seen))
+        pending = [name for name in seen if isinstance(top[name], (ast.Assign, ast.AnnAssign))]
+        while pending:
+            name = pending.pop(0)
+            if name in constant_dependencies:
+                continue
+            constant_dependencies.add(name)
+            pending.extend(sorted(dependencies(name) - constant_dependencies))
+        # Keep construction helpers with the constants they build; ordinary validator prose is bounded.
+        constants, hooks, emitted = [], [], set()
+        for name, node in top.items():
+            if name not in seen or name == "AUTHORING_POLICY" or id(node) in emitted:
+                continue
+            emitted.add(id(node))
+            piece = ast.get_source_segment(source, node) or ""
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list:
+                decorators = ["@" + (ast.get_source_segment(source, decorator) or ast.unparse(decorator))
+                              for decorator in node.decorator_list]
+                piece = "\n".join([*decorators, piece])
+            if name in constant_dependencies:
+                constants.append(piece)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                hooks.append(piece)
+        return "\n\n".join(filter(None, (
+            "# Complete reference constants used by the invariants\n" + "\n".join(constants) if constants else "",
+            _clip("\n\n".join(piece for piece in hooks if piece), max_chars),
+        )))
 
     def _reference_data(self, server_name: str, max_chars: int) -> str:
         """Compact reference/config/rate tables of the default world, one line per entry; bulk records are left out."""
@@ -348,6 +454,8 @@ class ToolManager:
         def typed(value) -> bool:
             if isinstance(value, ast.BinOp):
                 return isinstance(value.op, ast.BitOr)
+            if isinstance(value, ast.Call):
+                return getattr(value.func, "id", getattr(value.func, "attr", None)) in {"TypeVar", "ParamSpec", "TypeVarTuple"}
             base = value.value if isinstance(value, ast.Subscript) else None
             return getattr(base, "id", getattr(base, "attr", None)) in _ALIAS_BASES
 
@@ -579,25 +687,7 @@ def get_snapshot_tool_manager(envs: dict) -> ToolManager:
     previously loaded version. Eviction releases only the cache's reference: live
     rollouts may still be using that manager.
     """
-    if not isinstance(envs, dict) or not envs:
-        raise ValueError("Snapshot envs must be a nonempty mapping of environment bindings.")
-    sources, names = [], set()
-    for name, binding in envs.items():
-        if not isinstance(name, str) or not ENVIRONMENT_NAME.fullmatch(name) or name.lower() in names:
-            raise ValueError(f"Invalid or duplicate snapshot environment name: {name!r}")
-        names.add(name.lower())
-        if not isinstance(binding, dict):
-            raise ValueError(f"{name} snapshot binding must contain path and sha256.")
-        path, digest = binding.get("path"), binding.get("sha256")
-        if (not isinstance(path, str) or not path.strip() or not isinstance(digest, str)
-                or not re.fullmatch(r"[0-9a-fA-F]{64}", digest)):
-            raise ValueError(f"{name} snapshot binding must contain path and a SHA-256 hash.")
-        resolved = str(Path(resolve_data_path(path)).resolve())
-        source = Path(resolved).read_bytes()
-        if hashlib.sha256(source).hexdigest() != digest.lower():
-            raise ValueError(f"{name} snapshot SHA-256 mismatch: {resolved}")
-        sources.append((name, resolved, digest.lower(), source))
-    sources.sort(key=lambda item: item[0])
+    sources = _snapshot_sources(envs)
     key = tuple((name, path, digest) for name, path, digest, _ in sources)
     with _SNAPSHOT_MANAGER_LOCK:
         if key in _SNAPSHOT_MANAGERS:

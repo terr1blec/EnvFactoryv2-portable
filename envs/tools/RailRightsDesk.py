@@ -793,7 +793,9 @@ class RailRightsDesk:
         """Return a closed reference vocabulary.
 
         Args:
-            table: Vocabulary name.
+            table: One of product_types, fare_products, passenger_types, railcards,
+                delay_causes, journey_statuses, claim_kinds, compensation_rates,
+                booking_statuses, ticket_statuses, or error_codes.
             query: Optional substring filter.
             limit: Maximum rows to return.
 
@@ -840,7 +842,8 @@ class RailRightsDesk:
                             "NOT_COMPARABLE", "INVALID_PASSENGER", "SUBJECT_NOT_FOUND", "TICKET_ALREADY_REFUNDED"],
         }
         if table not in tables:
-            return self._err("UNKNOWN_TABLE", "Unknown reference table.", ["table"])
+            return self._err("UNKNOWN_TABLE", "Unknown reference table. Available tables: "
+                             + ", ".join(tables) + ".", ["table"])
         rows = tables[table]
         if query:
             rows = [r for r in rows if query.lower() in str(r).lower()]

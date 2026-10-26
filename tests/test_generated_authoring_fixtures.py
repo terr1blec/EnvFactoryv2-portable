@@ -1,3 +1,5 @@
+
+from envs.tools.RangelandGrazingDesk import RangelandGrazingDesk
 import json
 from copy import deepcopy
 from datetime import datetime
@@ -551,3 +553,32 @@ def test_domain_hook_rejects_invalid_foreign_key(manager):
     with pytest.raises(ValueError, match="unknown submission"):
         author.apply([{"env": name, "op": "upsert", "path": "/correspondence_messages", "key": "4200", "value": row}])
     assert author.state == {name: baseline}
+
+
+def _grazing_permit(number):
+    return {
+        "permit_id": "prm-1", "permit_number": number, "permittee_id": "pty-010",
+        "base_property_id": "bp-001", "effective_date": "2026-06-01",
+    }
+
+
+def test_imported_office_number_keeps_identity_and_allows_public_creation():
+    supplied = {"permits": {"prm-1": _grazing_permit("CO-05201")}, "permit_seq": 6000}
+    original = deepcopy(supplied)
+    desk = RangelandGrazingDesk(supplied)
+    result = desk.create_permit("pty-010", "bp-001", effective_date="2026-06-01")
+    assert "error" not in result
+    assert desk.config.permits["prm-1"].permit_number == "CO-05201"
+    assert desk.config.permits["prm-2"].permit_number == "0006001"
+    assert supplied == original
+
+
+def test_numeric_serial_floor_and_persisted_counter_survive_client_reopen():
+    desk = RangelandGrazingDesk({"permits": {"prm-1": _grazing_permit("0009000")}, "permit_seq": 451})
+    assert desk.config.permit_seq == 9000
+    desk.create_permit("pty-010", "bp-001", effective_date="2026-06-01")
+    desk.config.permit_seq = 9500
+    reopened = RangelandGrazingDesk(desk.config.model_dump())
+    result = reopened.create_permit("pty-010", "bp-001", effective_date="2026-06-01")
+    assert "error" not in result
+    assert reopened.config.permits["prm-3"].permit_number == "0009501"

@@ -84,11 +84,10 @@ You have access to a set of tools to help answer the user's question. You can in
 </invoke>
 </tool_calls>
 
-String parameters should be specified as is and set `string="true"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string="false"`.
-
-If thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.
-
-Otherwise, output directly after </think> with tool calls or final response.
+String parameters use `string="true"` and literal text. Numbers, booleans, arrays and objects
+use `string="false"` and valid JSON. Write opening <invoke> and <parameter> tags before their
+closing tags; close every parameter, invoke and tool_calls block. Omit unused optional arguments.
+Use this one format for public calls; do not put calls inside the final output packet.
 
 ### Available Tool Schemas
 

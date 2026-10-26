@@ -1,5 +1,9 @@
 """Host grading helpers, their injection, tool-use-only grading and the negative-coverage gate."""
 
+import json
+from copy import deepcopy
+from src.gen.grade_gen.state import factor_attempts, render_json
+
 from datetime import date
 from types import SimpleNamespace
 
@@ -68,7 +72,6 @@ def evaluate(trajectory, initial_state, final_state):
     assert report.constraints[0]["passed"] is False and report.constraints[0]["evidence"] == {"missing": True}
     # Rebinding a bound module (a revision that echoes the prelude) keeps one copy of the helpers
     assert bind_grade_spec(_spec(), code).count("def table(") == 1
-
 
 
 def test_dates_in_grader_evidence_are_saved_as_strings():
@@ -176,3 +179,38 @@ def test_moment_compares_zulu_offset_and_naive_times():
     from src.gen.grade_gen.helpers import moment
     assert moment("2026-08-05T06:00:00Z") == moment("2026-08-05T08:00:00+02:00") == moment("2026-08-05T06:00:00")
     assert moment(None) is None and moment("soon") is None
+
+
+def _expand(packet):
+    return [{
+        **{key: value for key, value in attempt.items() if key != "trajectory_refs"},
+        "trajectory": [packet["events"][index] for index in attempt["trajectory_refs"]],
+    } for attempt in packet["attempts"]]
+
+
+def test_event_factoring_preserves_values_ids_errors_order_and_repeated_occurrences():
+    events = [
+        {"call_id": 2, "name": "Env_write", "arguments": {"value": None}, "result": None, "ok": False},
+        {"call_id": 3, "name": "Env_read", "arguments": {}, "result": '{"value":true}', "ok": True},
+        {"call_id": 3, "name": "Env_read", "arguments": {}, "result": '{"value":1}', "ok": True},
+        {"call_id": 2, "name": "Env_write", "arguments": {}, "result": None, "ok": False},
+    ]
+    attempts = [
+        {"trial_id": "one", "check_results": {"done": False}, "trajectory": [*events, events[0]]},
+        {"trial_id": "two", "judge_evidence": 'Quoted "事实"\nnext', "trajectory": events[:2]},
+        {"trial_id": "empty", "trajectory": []},
+    ]
+    original = deepcopy(attempts)
+    packet = json.loads(render_json(factor_attempts(attempts)))
+    assert len(packet["events"]) == 4
+    assert packet["attempts"][0]["trajectory_refs"] == [0, 1, 2, 3, 0]
+    assert json.dumps(_expand(packet), ensure_ascii=False) == json.dumps(original, ensure_ascii=False)
+    assert attempts == original
+
+
+def test_factoring_keeps_boolean_numeric_and_null_events_distinct():
+    events = [{"call_id": 0, "arguments": {"value": value}} for value in [None, False, 0, True, 1, 1.0]]
+    attempts = [{"trajectory": events}]
+    packet = factor_attempts(attempts)
+    assert len(packet["events"]) == len(events)
+    assert json.dumps(_expand(packet)) == json.dumps(attempts)

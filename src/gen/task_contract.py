@@ -24,6 +24,23 @@ The user request authorizes the work; Design goal IDs organize its verification.
   state does not undo an earlier externally visible action the user required to happen afterward.
 """
 
+EVIDENCE_RULES = """# Evidence Selection and Meaning
+- Resolve subjects from authoritative opening identities and ownership/foreign keys across
+  BOTH opening and final snapshots. Include relevant additions, reparenting, closed/paid records
+  and irreversible events. Solver-written labels, notes or citations cannot exclude a protected
+  subject. Preserve required existing record identity and unrelated authorized activity.
+  A party-wide payment prohibition includes new owned accounts and every linked payment route,
+  even when an order's counterparty label disagrees with its destination's actual owner.
+- Evidence must entail the requested meaning. Order type, dates, citations, timestamps or delivery
+  do not prove required message content or mediation. Require a documented authoritative structured
+  outcome/template; arbitrary stored prose, keywords or a fabricated semantic flag cannot replace it.
+  An essential unobservable outcome is an unsupported contract, never permission to weaken the ask.
+- Compare linked observed facts independently: an accepted quote and its cover must agree on
+  actual amount/currency regardless of compliance or another check. Do not pin supported choices
+  to the reference amount. Normalize clock instants with moment(); equivalent offsets pass,
+  different instants do not. Preserve publicly supported splits, recovery and equivalent routes.
+"""
+
 CHECK_KINDS = ("subgoal", "constraint")
 EVIDENCE_KINDS = ("state", "report", "preservation") # "report" loads legacy packets only
 AUTHORED_EVIDENCE_KINDS = ("state", "preservation") # Graders read tool use and state, never the reply
@@ -214,7 +231,7 @@ def render_design_brief(spec: TaskSpec) -> str:
             {"id": check.id, "evidence_kind": check.evidence_kind, "intent": check.intent}
             for check in spec.checks
         ],
-    }, ensure_ascii=False, indent=2)
+    }, ensure_ascii=False, separators=(",", ":"))
 
 
 def render_checks(spec: TaskSpec | None, *, mistakes: bool = True) -> str:
@@ -224,7 +241,7 @@ def render_checks(spec: TaskSpec | None, *, mistakes: bool = True) -> str:
     fields = ("id", "kind", "evidence_kind", "intent", *(("mistake",) if mistakes else ()))
     return json.dumps(
         [{name: getattr(check, name) for name in fields} for check in spec.checks],
-        ensure_ascii=False, indent=2,
+        ensure_ascii=False, separators=(",", ":"),
     )
 
 

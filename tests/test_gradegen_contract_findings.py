@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.gen import GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
 from src.gen.grade_gen.grade import bind_grade_spec
 from src.gen.grade_gen.state import (
@@ -13,6 +14,7 @@ from src.gen.grade_gen.state import (
     uncovered_checks,
 )
 from src.gen.task_contract import TaskCheck, TaskSpec
+from src.utils.hashing import sha256_text
 
 
 QUERY = "Finish Alice. Ensure no money can move."
@@ -69,6 +71,7 @@ def _case(key, *, passed, provenance="near_miss", method="in_place"):
         "id": key, "provenance": provenance,
         "judge_decision": passed, "check_results": {"finish": passed},
         "target_check_ids": ["finish"],
+        "judge_evidence": "The intended request remains pending while another subject was selected.",
         "trajectory": [{"call_id": 0, "name": "Env_finish", "arguments": {"case": key},
                         "result": {"ok": True}, "ok": True}],
         "final_state": {"Env": {"request": {"done": passed, "method": method}}},
@@ -174,7 +177,7 @@ async def test_missing_clause_or_unsupported_route_stops_qualification_without_r
 @pytest.mark.asyncio
 async def test_normal_bound_challenge_still_qualifies_after_public_execution():
     context = _context()
-    generator, seen = _generator(context, {"challenges": [CHALLENGE]})
+    generator, seen = _generator(context, {"challenges": [{**CHALLENGE, "probe": "selection"}]})
     await generator._generate(context)
     assert context.trustworthy and context.grade_feedback["accepted"] is True
     assert context.validation_findings == []
@@ -208,7 +211,9 @@ async def test_existing_unsupported_exit_stops_contract_contradictions_without_a
     generator = object.__new__(GradeGen)
     generator.config = GradeGenConfig(max_retries=3)
     generator.grade_agent = SimpleNamespace(name="GradeAgent")
-    generator.context_manager = SimpleNamespace(clear_prompt_contract=lambda *_args: None)
+    generator.context_manager = GenContextManager()
+    session = generator.context_manager.get_session(context.id, "GradeAgent")
+    await session.add_items([{"role": "user", "content": "Earlier implementation and cases"}])
     prompts = []
 
     async def run_stage(_agent, **kwargs):
@@ -216,13 +221,74 @@ async def test_existing_unsupported_exit_stops_contract_contradictions_without_a
         return {"grade": {"unsupported_contract": problem}}
 
     generator._run_stage = run_stage
-    with pytest.raises(ValueError, match="Unsupported grade contract: held/completion"):
-        await generator._implement_grade(
-            context, sub_id="GradeAgent",
-            feedback={"feedback": [{"problem": "The preservation check fails on no-op."}]} if repair else None,
-        )
+    try:
+        with pytest.raises(ValueError, match="Unsupported grade contract: held/completion"):
+            await generator._implement_grade(
+                context, sub_id="GradeAgent",
+                feedback={"feedback": [{"problem": "The preservation check fails on no-op."}]} if repair else None,
+            )
+    finally:
+        generator.context_manager.close_session(context.id)
     assert len(prompts) == 1
     assert prompts[0].startswith("# Feedback" if repair else "# Attempts")
     assert not context.trustworthy and not context.grade_fcn
     assert not context.audit_trials and not context.audit_rejections
     assert (asdict(context.spec), context.evidence, context.trials) == before
+
+
+@pytest.mark.parametrize("change", [
+    {"audit_probe": "outcome"}, {"judge_decision": True},
+    {"target_check_ids": []}, {"check_results": {"finish": True}},
+    {"judge_evidence": ""}, {"audit_grade_fcn_sha256": "stale"}, {"trajectory": []},
+])
+def test_bound_audit_requires_realized_current_source_selection(change):
+    context = _context()
+    context.grade_fcn = "current source"
+    trial = {
+        **_case("audit_1", passed=False), "audit_probe": "selection",
+        "audit_grade_fcn_sha256": sha256_text(context.grade_fcn),
+    }
+    context.audit_trials = [trial]
+    assert audited(context)
+    trial.update(change)
+    assert not audited(context)
+
+
+def test_noop_does_not_discharge_selection_coverage():
+    context = _context()
+    context.grade_fcn = "current source"
+    context.audit_trials = [{
+        **_case("noop_attack", passed=False), "audit_probe": "selection",
+        "audit_grade_fcn_sha256": sha256_text(context.grade_fcn), "final_state": context.initial_state,
+    }]
+    assert not audited(context)
+
+
+def test_selection_probe_cannot_be_a_positive_or_unknown_category():
+    for changes in [{"probe": "selection", "expect": "pass"}, {"probe": "invented"}]:
+        with pytest.raises(AssertionError):
+            parse_audit({"challenges": [{**CHALLENGE, **changes}]}, check_ids=["finish"], remaining=1)
+
+
+@pytest.mark.asyncio
+async def test_ordinary_value_negative_does_not_qualify_a_bound_selector():
+    context = _context()
+    generator, seen = _generator(context, {"challenges": [CHALLENGE]})
+    with pytest.raises(ValueError, match="selection Audit negative"):
+        await generator._generate(context)
+    assert not context.trustworthy
+    assert seen.executions and not audited(context)
+
+
+@pytest.mark.asyncio
+async def test_selection_rejection_keeps_complete_case_evidence():
+    context = _context()
+    generator, _ = _generator(context, {
+        "challenges": [{**CHALLENGE, "probe": "selection"}],
+    })
+    await generator._generate(context)
+    assert context.trustworthy
+    case = context.audit_trials[0]
+    assert case["audit_probe"] == "selection"
+    assert case["judge_decision"] is False and case["check_results"]["finish"] is False
+    assert case["judge_evidence"] and case["trajectory"]

@@ -12,7 +12,7 @@ from src.gen.grade_gen.evidence import candidate_input_identity, qualification_p
 from src.gen.grade_gen.grade import compile_grade_fcn
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
-from src.gen.query_gen.query import load_turn, render_turns
+from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
 from src.rewards.grade_runtime import GRADE_TIMEOUT, enforceable_timeout
 from src.tools.tool_manager import ENVIRONMENT_NAME, ToolManager
 from src.utils.data_root import portable_path, resolve_data_path
@@ -166,7 +166,7 @@ def _task_and_attempts(
         if (verdict := assessment_verdict(construction)) in {"disputed", "drop"}:
             reject(f"assessment_{verdict}")
             return None
-        if problem := qualification_problem(task, input_identity):
+        if problem := qualification_problem(task, input_identity, opening=turn.get("init_state") or {}):
             reject(problem)
             return None
     return task, [reference]
@@ -214,6 +214,7 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
                 history=render_turns(committed),
                 opening_time=turn.get("start_time", ""),
                 active_envs=[env for env in sample.get("envs", []) if env in active],
+                version=(construction.get("input_identity") or {}).get("version", 1),
             )
         admitted = _task_and_attempts(turn, require_trust=require_trust, input_identity=identity, reject=reject)
         exportable = []
@@ -224,7 +225,14 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
                 log.counts["skipped_not_selected_phase"] += 1
         result.append((turn, phases, exportable))
         if require_trust:
-            committed.append(load_turn(turn))
+            # Export may attach an assessment to best_task without rewriting the candidate
+            # archive. History needs only the selected public request/reply, not resume loading.
+            selected = turn.get("best_task") or {}
+            reference = selected.get("reference") or {}
+            committed.append(Turn(best_task=Task(
+                query=selected.get("query", ""),
+                reference=Attempt(trajectory=reference.get("trajectory") or []),
+            )))
     return result
 
 

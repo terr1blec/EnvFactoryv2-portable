@@ -55,7 +55,7 @@ def _retry_prompt(error: BaseException, contract: str, *, fresh_session: bool, o
     """The next prompt after a rejected output.
 
     A kept session already holds the task and the rejected output, so it needs only the correction;
-    a fresh session holds neither, so it gets the failure and the full task.
+    a fresh session holds neither, so it gets the full task and then the latest failure.
     """
     if fresh_session:
         if out_of_turns:
@@ -64,7 +64,7 @@ def _retry_prompt(error: BaseException, contract: str, *, fresh_session: bool, o
             failure = "its conversation filled the context window before it finished; write less prose and reach the output in fewer turns"
         else:
             failure = str(error)
-        return f"A previous attempt at this task was rejected: {failure}\nAvoid that failure.\n\n{contract}"
+        return f"{contract}\n\nA previous attempt at this task was rejected: {failure}\nAvoid that failure."
     if out_of_turns:
         return "⚠️ Maximum turns reached. Stop and finalize your output now."
     if "Reply with only" in str(error): # The error already names the reply format

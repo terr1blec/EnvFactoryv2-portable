@@ -21,9 +21,11 @@ from src.gen.evidence import last_payload
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.provenance import run_id, utc_now
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
+from .checks import declared_writers
 from .evidence import build_evidence, cited_tools, environment_context, reference_evidence, tool_refusals
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
-from .validation import baseline_findings, revision_scope, validate_candidate, witness_spec
+from .validation import (_baseline_witness_problem, _manager, _witness, baseline_findings, decompose_problem,
+                         regression_opening, revision_scope, validate_candidate, witness_spec)
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +163,25 @@ def _validation_summary(report: dict) -> dict:
             "path": "logs/EnvEvo/validation.json"}
 
 
+def _witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str) -> str:
+    """Check the critique's witness on an isolated frozen world before asking Code to edit."""
+    try:
+        witness_spec(regression)
+        with TemporaryDirectory(prefix="toolagent-witness-") as temporary:
+            staging = Path(temporary)
+            path = staging / "baseline.py"
+            path.write_bytes(baseline)
+            manager = _manager(folder, env, path, staging, "witness")
+            try:
+                opening = regression_opening(manager, regression)
+                result = _witness(manager, regression, opening, repair_env=env if action == "repair" else None)
+                return _baseline_witness_problem(regression, result, action)
+            finally:
+                manager.shutdown()
+    except Exception as exc:
+        return f"The {action} witness cannot be checked on the frozen baseline: {type(exc).__name__}: {exc}"
+
+
 def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str, ...]) -> EvolutionDecision:
     if isinstance(raw, str):
         try:
@@ -238,11 +259,13 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
                                              '"resolver": "read_tool_resolving_the_id", "resolver_id": "/id"}')
         for projection in spec["tools"].values():
             if (not isinstance(projection, dict) or set(projection) != {"records", "id", "fields"}
-                    or not pointer(projection["records"]) or not isinstance(projection["id"], str) or not projection["id"]
+                    or not pointer(projection["records"]) or not isinstance(projection["id"], str)
+                    or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", projection["id"])
                     or not isinstance(projection["fields"], dict) or not projection["fields"]
                     or projection["id"] in projection["fields"] or not all(
                         isinstance(field, str) and field and pointer(path) for field, path in projection["fields"].items())):
-                raise ModelOutputValidationError("Decompose projection needs a records JSON pointer, an id field, "
+                raise ModelOutputValidationError("Decompose projection needs a records JSON pointer, a distinct simple "
+                                                 "flat id field (not a JSON pointer or a projected old field), "
                                                  "and old field names mapped to resolver JSON pointers")
         decision.regression = None
     return decision
@@ -280,6 +303,23 @@ class EnvEvolution:
                                              f"choose one of its allowed actions: {[*available, 'unchanged']}")
         if decision.regression and decision.regression.get("initial_state") == "saved":
             decision.regression["initial_state"] = saved_world(folder)
+        if decision.action in WITNESSED:
+            before = (folder / "envs" / f"{decision.environment}.py").read_bytes()
+            if problem := await asyncio.to_thread(_witness_problem, folder, decision.environment, before,
+                                                  decision.regression, decision.action):
+                raise ModelOutputValidationError(
+                    f"{problem}\nCorrect the declarative witness, not the environment's fixtures or defaults. "
+                    'For batch-derived records use initial_state: "saved", or supply their authentic state. '
+                    "Keep the repair scope tied to the demonstrated defect; choose unchanged if unsupported.")
+        if decision.action == "decompose":
+            before = (folder / "envs" / f"{decision.environment}.py").read_bytes()
+            writers = declared_writers(environments[decision.environment]["sketch"])
+            if problem := await asyncio.to_thread(decompose_problem, folder, decision.environment, before,
+                                                  decision.decompose, writers):
+                raise ModelOutputValidationError(
+                    f"{problem}\nCorrect the decomposition using the frozen source and saved references; "
+                    "include public bypasses in the decomposition or choose unchanged. "
+                    "Do not change fixtures or defaults to make it applicable.")
         return decision
 
     def _publish_revision(self, folder: Path, env: str, before: bytes, entry: dict, baseline_files: dict,
@@ -408,6 +448,15 @@ class EnvEvolution:
         if rejected := earlier_rejections(folder, {env}, decision=decision).get(env):
             feedback += "\nEarlier revisions of this environment were rejected; avoid their causes:\n" + "\n".join(
                 f"- {reason}" for reason in rejected)
+        if decision.action == "repair":
+            # The original instruction survives scope bounces, unlike the changing candidate source.
+            feedback += (
+                "\n\n# Frozen Repair Source\n"
+                "This is the complete original source, not the current candidate. On a scope bounce, restore "
+                "each protected definition in full from here, removing every addition inside it; restoring only "
+                "one changed value is insufficient. Keep only the declared repair and private helpers. "
+                "Never add fixtures or change defaults to satisfy the witness.\n```python\n"
+                + before.decode("utf-8") + "\n```")
         with TemporaryDirectory(prefix="toolagent-envevo-") as temporary:
             staging = Path(temporary)
             accepted = await asyncio.to_thread(baseline_findings, folder, env, before, sketch, staging)

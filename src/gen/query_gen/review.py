@@ -29,28 +29,28 @@ class ReviewContext:
 def get_review_agent_instructions(context, agent) -> str:
     del agent
     ctx = context.context
-    return f"""# Query
+    return f"""{REVIEW_AGENT_PROMPT}
+
+# Public Tools
+{ctx.tools}
+
+# Query
 {ctx.query}
 
 # Committed Conversation
 {ctx.history}
 
-# Public Tools
-{ctx.tools}
-
 # Design
 {render_design_brief(ctx.spec)}
 
 # Goal-to-Task Evidence
-{json.dumps(ctx.evidence, ensure_ascii=False, indent=2)}
+{json.dumps(ctx.evidence, ensure_ascii=False, separators=(",", ":"))}
 
 # Resolved Opening Sources (not candidate-written readback)
-{json.dumps(ctx.source_facts or {}, ensure_ascii=False, indent=2)}
+{json.dumps(ctx.source_facts or {}, ensure_ascii=False, separators=(",", ":"))}
 
 # Executed Reference Calls
-{json.dumps(ctx.executed_calls, ensure_ascii=False, indent=2)}
-
-{REVIEW_AGENT_PROMPT}"""
+{json.dumps(ctx.executed_calls, ensure_ascii=False, separators=(",", ":"))}"""
 
 
 def parse_review(value: object, spec, request: str) -> dict:
@@ -102,7 +102,10 @@ def parse_review(value: object, spec, request: str) -> dict:
             feedback.append({
                 "check_id": item["check_id"], "owner": item["verdict"], "problem": item["problem"],
                 "suggestion": "Make the request or a cited public basis state this condition."
-                if item["verdict"] == "propose" else "Revise the check so the request decides it.",
+                if item["verdict"] == "propose" else (
+                    "Redesign the unsupported outcome using available evidence while preserving the user's goal. "
+                    "Do not weaken a required obligation or substitute a text proxy."
+                ),
             })
     for lever, item in zip(spec.levers, levers):
         if not item["leak"].strip():
@@ -123,7 +126,10 @@ def parse_review(value: object, spec, request: str) -> dict:
         feedback.append({
             "check_id": "task", "owner": "propose",
             "problem": f"{item['quote']!r} asks for a deliverable no check grades: {item['problem']}",
-            "suggestion": "Remove the ask, or make it a state outcome a check grades.",
+            "suggestion": (
+                "Bind the required outcome to supported evidence. If it is essentially unobservable, "
+                "return to Design; do not delete a legitimate obligation merely to pass Review."
+            ),
         })
     if unquoted:
         raise ModelOutputValidationError(

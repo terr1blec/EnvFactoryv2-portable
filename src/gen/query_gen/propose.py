@@ -57,6 +57,12 @@ async def propose(
     trajectory, _, reason, _ = await run_public_tool_loop(
         gen, context, agent, prompt, sub_id=sub_id,
         use_mailbox=True, raise_on_error=True, budget_hint=True,
+        reset_note=(
+            "The disposable world was reset to the opening state for this retry: earlier writes "
+            "no longer exist. Previously observed opening-state facts remain usable. Recheck only "
+            "facts dependent on those writes or evidence you still lack. A format correction alone "
+            "needs no further exploration; preserve valid calls and evidence bindings."
+        ),
     )
     # Recorded on the task so a kept-session retry keeps the exploration of its earlier run
     exploration = task.construction.setdefault("exploration", {"tools": []})
@@ -127,7 +133,7 @@ def start_plan(parent: Task) -> str:
     return PROPOSE_START_PLAN.format(parent=json.dumps(
         {"request": parent.query, "tool_calls": parent.construction.get("tool_calls", []),
          "evidence": parent.construction.get("evidence", {})},
-        ensure_ascii=False, indent=2,
+        ensure_ascii=False, separators=(",", ":"),
     ))
 
 
@@ -146,7 +152,7 @@ def proposal_feedback(task: Task, failure: str) -> str:
     return (
         f"{failure}\n"
         "# Failed proposal\n"
-        f"{json.dumps(proposal, ensure_ascii=False, indent=2)}"
+        f"{json.dumps(proposal, ensure_ascii=False, separators=(',', ':'))}"
     )
 
 

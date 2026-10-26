@@ -114,7 +114,7 @@ def compute_tool_reward_fcn(
                 "data_source": data_source, "solution_str": solution_str,
                 "ground_truth": ground_truth,
                 # The graded path reads only these fields, not the rollout transcript.
-                "extra_info": {key: extra_info[key] for key in ("grade_fcn", "initial_state", "rollout_state")
+                "extra_info": {key: extra_info[key] for key in ("grade_fcn", "initial_state", "rollout_state", "executed_trajectory")
                                if key in extra_info},
                 "trace_weight": trace_weight, "state_weight": state_weight,
                 "success_bonus": success_bonus, "tool_format": tool_format,
@@ -123,7 +123,14 @@ def compute_tool_reward_fcn(
                 **kwargs,
             })
         grade_fcn = compile_grade_fcn_cache(code, _grade_timeout())
-        trajectory = get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
+        if "executed_trajectory" in extra_info:
+            trajectory = extra_info["executed_trajectory"]
+            if not isinstance(trajectory, list):
+                raise ValueError("executed_trajectory must be the host-recorded tool trajectory")
+        else:
+            # Legacy offline callers have no rollout host; Slime requires the
+            # authoritative field before invoking this shared reward function.
+            trajectory = get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
         initial_state, final_state = get_grade_states(extra_info)
         if not get_state(extra_info):
             logger.warning(

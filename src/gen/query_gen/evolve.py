@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
+from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 from src.gen.grade_gen.helpers import _gg_same
@@ -29,14 +31,22 @@ async def _witness(gen, context: QueryGenContext, parent: Task, child: Task, ope
         gen, context, child.query, parent.construction["tool_calls"], parent.construction["reference_reply"],
         f"{context.id}-evolve:{len(context.turns)}:{child.candidate_index}",
     )
+    witness["parent_attempt"] = asdict(attempt)
     if error: # On the parent's own world its calls must replay; a failure here is not a harder child
         witness["W2_error"] = truncate(error, 500)
         return "W2"
     named = set(operator["check_ids"])
     sub_id = f"{gen.backward_judge_agent.name}:{len(context.turns)}:{child.candidate_index}:parent"
     # A rerun on disagreement rescued 0 of 3 children (gen447) and never fired in gen449-451
-    await execute.judge_backward(gen, context, sub_id=sub_id, task=child, attempt=attempt)
+    gen.context_manager.close_session(context.id, sub_id)
+    try:
+        await execute.judge_backward(gen, context, sub_id=sub_id, task=child, attempt=attempt)
+    finally:
+        witness["parent_attempt"] = asdict(attempt)
+        gen.context_manager.close_session(context.id, sub_id)
     labels = witness["W2"] = dict(attempt.judge.check_results)
+    if set(labels) != {check.id for check in child.spec.checks} or any(type(value) is not bool for value in labels.values()):
+        return "W2"
     kept = all(passed for check_id, passed in labels.items() if check_id not in named)
     return "" if kept and any(labels.get(check_id) is False for check_id in named) else "W2"
 
@@ -85,38 +95,43 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
         if child is None:
             record["outcome"] = "child_failed"
             return parent
-        # Unchanged outcomes retain frozen assertions and source authority. Only request
-        # quote text may refresh to cite the child request.
-        named = set(operator["check_ids"])
-        old_entries = parent.construction.get("evidence", {})
-        new_entries = child.construction.get("evidence", {})
-
-        def semantics(binding):
-            return {"allowed_variation": binding.get("allowed_variation"), "assertions": [
-                {**assertion, "sources": [
-                    {key: value for key, value in source.items()
-                     if key != "quote" or source.get("kind") != "request"}
-                    for source in assertion.get("sources", [])
-                ]}
-                for assertion in binding.get("assertions", [])
-            ]}
-
-        for check_id, entry in old_entries.items():
-            if check_id in named or "binding" not in entry:
-                continue
-            old_binding = entry["binding"]
-            new_binding = new_entries.get(check_id, {}).get("binding", {})
-            if not _gg_same(semantics(old_binding), semantics(new_binding)):
-                record["outcome"] = "unchanged_binding_drift"
-                return parent
         record["child"] = child.candidate_index
         child_profile = reference_profile(child.reference.trajectory)
         witness: dict = {}
-        child.construction["evolution"] = {
+        child.construction.setdefault("evolution", {}).update({
             "role": "child", "parent": parent.candidate_index, "round": record.get("round", 0) + 1,
             "operator": operator, "profile": child_profile,
             "level": difficulty_level(child_profile, len(child.spec.checks)), "witness": witness,
-        }
+        })
+        # Unchanged outcomes retain their check, public basis and full binding.
+        # Request quote text may refresh to cite the child request.
+        named = set(operator["check_ids"])
+        old_entries = parent.construction.get("evidence", {})
+        new_entries = child.construction.get("evidence", {})
+        new_checks = {check.id: check for check in child.spec.checks}
+        for check in parent.spec.checks:
+            kept = new_checks.get(check.id)
+            if check.id not in named and (kept is None or
+                    (check.kind, check.intent, check.evidence_kind) != (kept.kind, kept.intent, kept.evidence_kind)):
+                record["outcome"] = "unchanged_binding_drift"
+                return parent
+
+        def semantics(entry):
+            frozen = deepcopy(entry)
+            if "task_description" in frozen:
+                frozen["task_description"] = ""
+            for assertion in frozen.get("binding", {}).get("assertions", []):
+                for source in assertion.get("sources", []):
+                    if source.get("kind") == "request":
+                        source.pop("quote", None)
+            return frozen
+
+        for check_id, entry in old_entries.items():
+            if check_id in named:
+                continue
+            if check_id not in new_entries or not _gg_same(semantics(entry), semantics(new_entries[check_id])):
+                record["outcome"] = "unchanged_binding_drift"
+                return parent
         failed = await _witness(gen, context, parent, child, operator, witness)
         record["outcome"] = f"witness_failed:{failed}" if failed else "evolved"
         if not failed:

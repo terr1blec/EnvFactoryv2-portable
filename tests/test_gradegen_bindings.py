@@ -318,6 +318,41 @@ def test_review_receives_opening_sources_even_when_candidate_overwrites_them():
     assert value["assertions"][0]["expected"][0]["amount"] == 1500
 
 
+def test_review_and_runtime_resolve_numeric_array_paths_identically():
+    from src.gen.grade_gen.bindings import resolved_binding_sources, validate_binding_paths
+    value = binding()
+    value["assertions"][0]["sources"] = [
+        {"kind": "initial", "env": "Env", "path": ["rows", "0", "amount"], "tool": "env_get"}]
+    evidence = {"pay": {"binding": value}}
+    opening = {"Env": {"rows": [{"amount": 1500}]}}
+    validate_binding_paths(evidence, opening)
+    assert resolved_binding_sources(evidence, opening)["pay"][0]["value"] == 1500
+
+
+def test_candidate_identity_depends_on_frozen_code_not_checkout_location(tmp_path):
+    from types import SimpleNamespace
+    from src.gen.grade_gen.evidence import candidate_input_identity
+    one = tmp_path / "one/Env.py"
+    two = tmp_path / "two/Env.py"
+    for path in [one, two]:
+        path.parent.mkdir()
+        path.write_text("same frozen code")
+    manager = SimpleNamespace(
+        _servers={"Env": {"path": str(one), "source_path": str(one)}},
+        filter_tools=lambda _envs: [{"function": {"name": "env_get"}}],
+    )
+    inputs = dict(opening={"Env": {}}, query="Pay Alice", spec={}, evidence={}, tool_calls=[],
+                  history="", opening_time="2026-08-04", active_envs=["Env"])
+    original = candidate_input_identity(manager, **inputs)
+    legacy = candidate_input_identity(manager, **inputs, version=1)
+    assert "version" not in legacy and original["version"] == 2
+    manager._servers["Env"].update(path=str(two), source_path=str(two))
+    assert candidate_input_identity(manager, **inputs) == original
+    assert candidate_input_identity(manager, **inputs, version=1) != legacy
+    two.write_text("changed code")
+    assert candidate_input_identity(manager, **inputs) != original
+
+
 def test_bound_qualification_checks_frozen_source_and_binding_identity():
     from src.gen.grade_gen.evidence import qualification_problem, qualification_evidence_digest
     from src.utils.hashing import sha256_json, sha256_text
@@ -345,6 +380,57 @@ def test_bound_qualification_checks_frozen_source_and_binding_identity():
     task["grade_fcn"] = code
     task["construction"]["evidence"]["pay"]["binding"]["assertions"][0]["fields"] = ["amount"]
     assert qualification_problem(task, identity) == "binding_mismatch"
+
+
+@pytest.mark.parametrize("cases", [
+    [None], [{"audit_probe": "selection", "trajectory": [None], "judge_decision": False,
+              "judge_evidence": "Wrong record", "target_check_ids": ["pay"], "check_results": {"pay": False}}],
+])
+def test_malformed_selection_receipt_is_rejected_not_fatal(cases):
+    from src.gen.grade_gen.evidence import qualification_problem
+    from src.utils.hashing import sha256_text
+    code = bind_grade_spec(spec(), PRODUCER)
+    task = {
+        "query": "Pay Alice", "grade_status": "successful", "grade_trustworthy": True,
+        "grade_fcn": code, "grade_spec": asdict(spec()),
+        "construction": {
+            "qualification": {"status": "qualified", "policy_version": 6,
+                              "grade_fcn_sha256": sha256_text(code)},
+            "evidence": {"pay": {"binding": binding()}}, "audit_cases": cases,
+        },
+    }
+    assert qualification_problem(task, {}, opening={"Env": {}}) == "selection_audit_missing"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_saved_selection_receipt_has_the_same_state_change_gate(changed):
+    from src.gen.grade_gen.evidence import qualification_problem, qualification_evidence_digest
+    from src.utils.hashing import sha256_json, sha256_text
+    code = bind_grade_spec(spec(), PRODUCER)
+    opening = {"Env": {"amount": 0}}
+    final = {"Env": {"amount": 1 if changed else 0}}
+    identity = {"digest": "receipt"}
+    task = {
+        "query": "Pay Alice", "spec": {"checks": [{"id": "pay"}]},
+        "grade_status": "successful", "grade_trustworthy": True,
+        "grade_fcn": code, "grade_spec": asdict(spec()),
+        "construction": {
+            "input_identity": identity, "evidence": {"pay": {"binding": binding()}},
+            "audit_cases": [{
+                "audit_probe": "selection", "audit_grade_fcn_sha256": sha256_text(code),
+                "judge_decision": False, "judge_evidence": "Wrong subject was written",
+                "target_check_ids": ["pay"], "check_results": {"pay": False},
+                "trajectory": [{"ok": True}], "final_state": final,
+            }],
+        },
+    }
+    task["construction"]["qualification"] = {
+        "status": "qualified", "policy_version": 6, "input_sha256": identity["digest"],
+        "grade_fcn_sha256": sha256_text(code), "contract_sha256": sha256_json(task["spec"]),
+        "grade_spec_sha256": sha256_json(task["grade_spec"]),
+        "evidence_sha256": qualification_evidence_digest(task),
+    }
+    assert qualification_problem(task, identity, opening=opening) == ("" if changed else "selection_audit_missing")
 
 
 @pytest.mark.parametrize("field, value", [

@@ -260,13 +260,17 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
         assistant_tools=[{"function": {"name": "Env_mark"}}],
     )
     context.start_turn()
+    packet = _bound_proposal()
+    malformed = {**packet, "purpose": "An extra non-contract field"}
     explored = [{"role": "assistant", "content": "", "tools": [{"name": "Env_mark"}]},
-                {"role": "assistant", "content": "<proposal>{}</proposal>"}]
-    corrected = [{"role": "assistant", "content": f"<proposal>{json.dumps(_bound_proposal())}</proposal>"}]
+                {"role": "assistant", "content": f"<proposal>{json.dumps(malformed)}</proposal>"}]
+    corrected = [{"role": "assistant", "content": f"<proposal>{json.dumps(packet)}</proposal>"}]
     runs = iter([explored, corrected])
+    notes = []
 
     async def loop(gen, context, agent, prompt, *, sub_id, **_kwargs):
         gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        notes.append(_kwargs["reset_note"])
         return next(runs), {}, "assistant_final", {}
 
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
@@ -278,7 +282,10 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
     task = Task(spec=_design())
     result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
     assert result["task"] == _proposal()["task"]
+    assert result["tool_calls"] == packet["tool_calls"] and result["evidence"] == packet["evidence"]
     assert task.construction["exploration"]["tool_calls"] == 1
+    assert all("Previously observed opening-state facts remain usable" in note for note in notes)
+    assert all("format correction alone needs no further exploration" in note for note in notes)
 
     # Neither run explored, so the retry cannot skip exploration
     runs = iter([corrected, corrected])
@@ -1492,7 +1499,7 @@ def test_executed_audit_catches_semantic_false_pass_then_rechecks_repair():
     assert context.trustworthy and gen._implement_grade.await_count == 2
     assert context.audit_case_runner.await_count == 2 # Retained regression plus a distinct final-source negative
     assert len(prompts) == 2
-    assert '"trial_id": "audit_1"' in gen._implement_grade.await_args.kwargs["feedback"]["feedback"][0]["evidence"]
+    assert json.loads(gen._implement_grade.await_args.kwargs["feedback"]["feedback"][0]["evidence"])["trial_id"] == "audit_1"
     assert context.grade_reports["reference"].success
     assert context.grade_reports["alternative"].success
     assert not context.grade_reports["audit_1"].success
@@ -2000,7 +2007,7 @@ def test_a_grader_overfit_to_the_reference_is_repaired_on_the_visible_alternativ
     assert context.trustworthy and gen._implement_grade.await_count == 2
     # The alternative disagreed before Audit ran, so the repair came first
     repair = gen._implement_grade.await_args.kwargs["feedback"]["feedback"]
-    assert any('"trial_id": "alternative"' in item["evidence"] for item in repair)
+    assert any(json.loads(item["evidence"])["trial_id"] == "alternative" for item in repair)
 
 
 def test_saved_probe_outcomes_of_older_folders_still_classify():

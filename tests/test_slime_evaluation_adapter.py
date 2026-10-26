@@ -162,6 +162,10 @@ def test_snapshot_mapping_loads_once_and_rollout_preserves_state_and_action_mask
     assert result.metadata["rollout_state"] == {"Test": {"value": 1}}
     assert result.metadata["initial_state"] == original["initial_state"]
     assert result.metadata["tool_calls"] == [[{"name": "test_add", "arguments": '{"amount":1}'}], []]
+    from src.utils.trajectory import normalize_trajectory
+    assert normalize_trajectory(result.metadata["executed_trajectory"]) == [
+        {"call_id": 0, "name": "test_add", "arguments": {"amount": 1}, "result": "added", "ok": True},
+    ]
     assert sum(result.loss_mask) == len("adddone")
     assert 0 in result.loss_mask  # Tool observations are excluded from the training loss.
     assert not manager.clients
@@ -539,7 +543,7 @@ def test_failed_training_grader_is_excluded_from_policy_updates(adapter, monkeyp
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "compute_tool_reward_fcn", lambda *args, **kwargs: dict(adapter.DEFAULT_REWARD))
-    sample = Sample({"grade_fcn": "broken", "rollout_state": {"Test": {}}})
+    sample = Sample({"grade_fcn": "broken", "rollout_state": {"Test": {}}, "executed_trajectory": []})
     sample.response = "done"
     sample.status = Sample.Status.COMPLETED
     result = asyncio.run(module.reward(args(False), sample))
@@ -553,7 +557,7 @@ def test_crashing_training_grader_preserves_diagnostics_and_excludes_sample(adap
     spec.loader.exec_module(module)
     crashed = {**adapter.DEFAULT_REWARD, "grader_error": 1.0}
     monkeypatch.setattr(module, "compute_tool_reward_fcn", lambda *args, **kwargs: dict(crashed))
-    sample = Sample({"grade_fcn": "raises", "rollout_state": {"Test": {}}})
+    sample = Sample({"grade_fcn": "raises", "rollout_state": {"Test": {}}, "executed_trajectory": []})
     sample.response = "done"
     sample.status = Sample.Status.COMPLETED
     result = asyncio.run(module.reward(args(False), sample))

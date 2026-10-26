@@ -526,3 +526,93 @@ async def test_lifecycles_on_one_env_evolve_one_at_a_time_and_others_meanwhile(r
     first, second, third = sorted(gen.folder.name for gen in runner.created)
     assert not any({first, second} <= running for running in seen)
     assert any(third in running and len(running) == 2 for running in seen)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("valid_tasks,error,outcome", [
+    (1, "TimeoutError: provider request failed", "failed"),
+    (0, "TimeoutError: provider request failed", "failed"),
+    (1, None, "failed"),
+    (1, "ValueError: finalization failed", "succeeded"),
+])
+async def test_returned_chain_failure_is_not_completion_or_noyield(runner, monkeypatch, valid_tasks, error, outcome):
+    from src.gen.env_gen import EnvGenConfig
+
+    original = runner.fake_scengen.gen
+
+    async def failed_chain(self):
+        await original(self)
+        self.last_batch_summary = {
+            "chains": [{"id": "failed-chain", "outcome": outcome, "error": error}],
+            "lifecycles_completed": 0, "valid_tasks": valid_tasks, "qualified_graders": valid_tasks,
+        }
+        save_status(self.folder, stage="done", outcome="failed", reason_code="pipeline_error", error=error)
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", failed_chain)
+    folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False))
+    assert isinstance(failure, RuntimeError) and not isinstance(failure, run_gen.NoYield)
+    record = read(folder / "run.json")
+    assert record["generation_outcome"] == record["outcome"] == "failed"
+    assert record["valid_tasks"] == record["qualified_graders"] == valid_tasks
+    assert "failed chain" in record["error_message"]
+    assert read(folder / "status.json")["reason_code"] == "pipeline_error"
+    assert (folder / "phase_0").is_dir() and (folder / "lifecycle.json").is_file()
+
+
+@pytest.mark.asyncio
+async def test_failed_chain_with_valid_prefix_is_critiqued_and_later_batches_continue(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
+    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    original = runner.fake_scengen.gen
+    seen = []
+
+    async def failed_first(self):
+        await original(self)
+        if self is runner.created[0]:
+            self.last_batch_summary = {
+                "chains": [{"id": "partial-chain", "outcome": "failed", "error": "RuntimeError: late failure"}],
+                "valid_tasks": 1, "qualified_graders": 0, "lifecycles_completed": 0,
+            }
+
+    class FakeEvo:
+        def __init__(self, _config):
+            pass
+
+        async def evolve(self, folder):
+            seen.append(read(folder / "run.json"))
+            return Result("unchanged", [], "No implementation defect")
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", failed_first)
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
+    with pytest.raises(RuntimeError, match="1/3"):
+        await run_gen.run_scengen()
+    assert len(runner.created) == len(seen) == 3
+    failed = next(record for record in seen if record["generation_outcome"] == "failed")
+    assert failed["valid_tasks"] == 1 and failed["qualified_graders"] == 0
+    assert read(runner.created[0].folder / "run.json")["evolution"]["outcome"] == "unchanged"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("valid_tasks", [0, 1])
+async def test_ordinary_blocked_chain_remains_yield_or_partial_not_infrastructure(runner, monkeypatch, valid_tasks):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    original = runner.fake_scengen.gen
+
+    async def blocked_first(self):
+        await original(self)
+        if self is runner.created[0]:
+            self.last_batch_summary = {
+                "chains": [{"id": "blocked-chain", "outcome": "blocked", "error": None}],
+                "valid_tasks": valid_tasks, "qualified_graders": 0, "lifecycles_completed": 0,
+            }
+            save_status(self.folder, stage="done", outcome="partial" if valid_tasks else "blocked",
+                        reason_code="construction_budget_exhausted")
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", blocked_first)
+    await run_gen.run_scengen()
+    first = runner.created[0].folder
+    record = read(first / "run.json")
+    assert record["generation_outcome"] == "blocked"
+    assert record["valid_tasks"] == valid_tasks and "error_type" not in record
+    assert record["outcome"] == ("partial" if valid_tasks else "failed")
+    assert read(first / "status.json")["reason_code"] == "construction_budget_exhausted"

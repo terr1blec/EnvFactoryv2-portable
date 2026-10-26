@@ -484,7 +484,7 @@ def test_snapshot_export_failure_does_not_replace_dataset(tmp_path, qualified_ta
     registry_path.write_text(json.dumps(registry))
     destination = tmp_path / "train.jsonl"
     destination.write_text("previous export\n")
-    with pytest.raises(ValueError, match="Frozen environment hash mismatch"):
+    with pytest.raises(ValueError, match="snapshot SHA-256 mismatch"):
         process_data.convert_to_slime_data([(str(copied), process_data.load_query_sample(copied))], destination)
     assert destination.read_text() == "previous export\n"
 

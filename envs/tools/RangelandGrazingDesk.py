@@ -343,8 +343,10 @@ class RangelandGrazingDesk:
 
     def _init_id_sequences(self):
         """Advance counters beyond existing seed record ids to avoid collisions."""
-        if self.config.permits:
-            self.config.permit_seq = max(int(p.permit_number) for p in self.config.permits.values())
+        # Imported permits can have office-prefixed numbers outside our numeric serial namespace.
+        numbers = [int(p.permit_number) for p in self.config.permits.values()
+                   if p.permit_number.isascii() and p.permit_number.isdecimal()]
+        self.config.permit_seq = max([self.config.permit_seq, *numbers])
         for d, prefix in [(self.config.authorizations, "ath-"), (self.config.uses, "use-"),
                           (self.config.nonuse, "nu-"), (self.config.transfers, "tr-"),
                           (self.config.renewals, "rn-"), (self.config.terminations, "tm-")]:
@@ -356,10 +358,11 @@ class RangelandGrazingDesk:
                     except ValueError:
                         pass
             if nums:
-                setattr(self.config, {
+                counter = {
                     "ath-": "ath_seq", "use-": "use_seq", "nu-": "nu_seq",
                     "tr-": "tr_seq", "rn-": "rn_seq", "tm-": "tm_seq"
-                }[prefix], max(nums))
+                }[prefix]
+                setattr(self.config, counter, max(getattr(self.config, counter), max(nums)))
             else:
                 # fall back to scanning numeric portion anywhere
                 pass

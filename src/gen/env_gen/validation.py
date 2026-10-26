@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ from uuid import uuid4
 from src.gen.env_gen.evidence import reach, tool_methods
 from src.gen.env_gen.checks import contract_drift, declared_writers, is_read_tool, public_contract, run_checks
 from src.gen.query_gen.execute import replay_public_calls, unopenable_world
-from src.tools.tool_manager import AUTHOR_ENV, ToolManager
+from src.tools.tool_manager import AUTHOR_ENV, ToolManager, _snapshot_sources
 from src.tools.world_author import read as read_pointer, resolve_pointer, validate_authoring_compatibility
 from src.utils.query_sample import load_query_sample
 from src.utils.tool_result import is_tool_error
@@ -140,7 +141,11 @@ def _manager(folder: Path, target: str, target_path: Path, staging: Path, label:
         path = (folder / info["path"]).resolve()
         if not path.is_relative_to(folder.resolve()) or not path.is_file():
             raise ValueError(f"Missing or invalid frozen binding for {name}")
-        bindings[name] = {**info, "path": str(target_path if name == target else path)}
+        bindings[name] = {**info, "path": str(path)}
+    # Authenticate the originals before an intentional revision substitutes its own source.
+    _snapshot_sources(bindings, require_hash=False)
+    bindings[target] = {**bindings[target], "path": str(target_path.resolve()),
+                        "sha256": hashlib.sha256(target_path.read_bytes()).hexdigest()}
     path = staging / f"{label}_registry.json"
     path.write_text(json.dumps({"environment_bindings": bindings}))
     manager = ToolManager(str(path), builtin_config_path="")

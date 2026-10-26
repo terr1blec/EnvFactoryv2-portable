@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from src.gen.task_contract import quotes_request, resolve_path
+from src.gen.task_contract import quotes_request
 from src.utils.decorator import ModelOutputValidationError
 
 
@@ -139,9 +139,10 @@ def bound_evidence(evidence: dict) -> bool:
 
 def resolved_binding_sources(evidence: dict, initial: dict) -> dict:
     """Narrow authoritative opening facts for Review; no solver-written readback."""
+    from src.gen.grade_gen.helpers import _gg_path
     return {
         check_id: [
-            {**source, "value": deepcopy(resolve_path(initial[source["env"]], source["path"]))}
+            {**source, "value": deepcopy(_gg_path(initial, source["env"], source["path"]))}
             for assertion in entry.get("binding", {}).get("assertions", [])
             for source in assertion["sources"] if source["kind"] == "initial"
         ]

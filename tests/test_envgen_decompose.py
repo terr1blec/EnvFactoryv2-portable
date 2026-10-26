@@ -14,6 +14,7 @@ from src.gen.env_gen.evolve import COMPLEXITY_ACTIONS, DEFECT_ACTIONS, Evolution
 from src.gen.env_gen.validation import _manager, decompose_problem, validate_candidate, _baseline_witness_problem, _witness
 from src.gen.query_gen.execute import replay_public_calls
 from src.tools.tool_manager import ToolManager
+from src.utils.decorator import ModelOutputValidationError
 
 HEADER = '''from typing import List
 from pydantic import BaseModel
@@ -145,7 +146,8 @@ def _build(tmp_path, *, reference=False, calls=None):
     registry.parent.mkdir()
     registry.write_text(json.dumps({"Orders": {"path": str(source_path), "mode": "complex",
                                               "code_sha256": hashlib.sha256(BEFORE.encode()).hexdigest()}}))
-    bindings = {"Orders": {"path": "envs/Orders.py", "source_path": str(source_path)}}
+    bindings = {"Orders": {"path": "envs/Orders.py", "source_path": str(source_path),
+                           "sha256": hashlib.sha256(BEFORE.encode()).hexdigest()}}
     (folder / "run.json").write_text(json.dumps({"batch_id": folder.name, "environment_bindings": bindings}))
     (folder / "status.json").write_text(json.dumps({"outcome": "completed", "phases": [{"qualified": True}]}))
     evidence = folder / "phase_0" / "task.json"
@@ -258,13 +260,59 @@ def test_parse_decision_requires_the_decomposed_tools_and_a_resolver(world):
 
 @pytest.mark.parametrize("projection", [
     {}, {**ORDER_PROJECTION, "records": "data"}, {**ORDER_PROJECTION, "id": ""},
+    *[{**ORDER_PROJECTION, "id": value} for value in (
+        None, 17, "/shipment/id", "shipment.id", "shipment/id", "shipment-id", " shipment_id", "shipment_id ")],
     {**ORDER_PROJECTION, "fields": {}}, {**ORDER_PROJECTION, "fields": {"shipment_id": "/id"}},
     {**ORDER_PROJECTION, "fields": {"shipment_status": "status"}},
 ])
 def test_decompose_rejects_incomplete_or_ambiguous_projections(world, projection):
     spec = {**SPLIT, "tools": {"orders_get_order": projection}}
-    with pytest.raises(ValueError, match="Decompose projection"):
+    with pytest.raises(ModelOutputValidationError, match="Decompose projection"):
         parse_decision(_decision_with(world, decompose=spec), world.folder, {"Orders"}, COMPLEXITY_ACTIONS)
+
+
+@pytest.mark.parametrize("records,name", [
+    ("", "communitymediationportal_get_referral"),
+    ("/data", "communitymediationportal_list_referrals"),
+])
+def test_gen466_0012_pointer_id_is_rejected_and_distinct_flat_id_recovers(world, monkeypatch, records, name):
+    from src.gen.env_gen import validation
+
+    court = {"court_id": 21, "court_uuid": "c4b2a1e0-5d6f-4b7c-9a11-1f2e3d4c5b98",
+             "court_name": "U.S. District Court for the District of Minnesota - Civil Division"}
+    old = {"referral_id": "REF-2026-01401", "referring_court": court}
+    in_place = {"referral_id": old["referral_id"], "referring_court": 21}
+    projection = {"records": records, "id": "/referring_court/court_id", "fields": {"referring_court": ""}}
+    resolver = "communitymediationportal_get_court"
+    arguments = {"referral_id": old["referral_id"]} if not records else {}
+    wrap = lambda row: {"page_number": 1, "total_records": 1, "data": [row]} if records else row
+    spec = {"tools": {name: projection}, "resolver": resolver, "resolver_id": "/court_id"}
+    raw = _decision_with(world, environment="CommunityMediationPortal", decompose=spec)
+    with pytest.raises(ModelOutputValidationError, match="flat id field"):
+        parse_decision(raw, world.folder, {"CommunityMediationPortal"}, COMPLEXITY_ACTIONS)
+    reused = {**spec, "tools": {name: {**projection, "id": "referring_court"}}}
+    with pytest.raises(ModelOutputValidationError, match="projected old field"):
+        parse_decision({**raw, "decompose": reused}, world.folder, {"CommunityMediationPortal"}, COMPLEXITY_ACTIONS)
+    with pytest.raises(ValueError, match="still returns projected fields"):
+        validation._recover(None, "CommunityMediationPortal", {}, name, arguments, wrap(old), wrap(in_place),
+                            projection, resolver, "/court_id", ["court_id"], {"court_id": {"type": "integer"}})
+
+    projection = {**projection, "id": "referring_court_id"}
+    spec = {**spec, "tools": {name: projection}}
+    decision = parse_decision({**raw, "decompose": spec}, world.folder, {"CommunityMediationPortal"}, COMPLEXITY_ACTIONS)
+    assert decision.decompose == spec
+    revised = {"referral_id": old["referral_id"], "referring_court_id": 21}
+    calls = []
+
+    def read(_manager, env, _state, tool, args):
+        calls.append((env, tool, args))
+        return court
+
+    monkeypatch.setattr(validation, "_read", read)
+    assert validation._recover(None, "CommunityMediationPortal", {}, name, arguments, wrap(old), wrap(revised),
+                               projection, resolver, "/court_id", ["court_id"], {"court_id": {"type": "integer"}})
+    assert calls == [("CommunityMediationPortal", resolver, {"court_id": 21})]
+    assert old["referring_court"] == court and revised == {"referral_id": old["referral_id"], "referring_court_id": 21}
 
 
 def test_decompose_is_not_a_defect_action(world):
@@ -344,6 +392,142 @@ def test_a_clean_batch_decompose_validates_end_to_end_in_dry_run(referenced):
     assert revised["additive"] is True and "decompose" in revised["feedback"]
     assert referenced.source_path.read_text() == BEFORE
     assert result.validation["reference_replays"] == 1
+
+
+@pytest.mark.parametrize("invalid", ["pointer_id", "records", "missing_references", "corrupt_references"])
+def test_invalid_decompose_retries_before_code_and_valid_flat_id_passes(referenced, invalid):
+    gen = _bare(replace(referenced.config, max_retries=1))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    raw = json.loads(json.dumps(referenced.decision.__dict__))
+    original_lifecycle = (referenced.folder / "lifecycle.json").read_bytes()
+    prompts, revisions = [], []
+    library = {path: path.read_bytes() for path in referenced.source_path.parent.parent.rglob("*") if path.is_file()}
+    library[referenced.config.environment_config_path] = referenced.config.environment_config_path.read_bytes()
+    run_before = (referenced.folder / "run.json").read_bytes()
+
+    async def stage(*_args, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], "EnvCritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        response = json.loads(json.dumps(raw))
+        if len(prompts) == 1:
+            if invalid == "pointer_id":
+                response["decompose"]["tools"]["orders_get_order"]["id"] = "/shipment/id"
+            elif invalid == "records":
+                response["decompose"]["tools"]["orders_get_order"]["records"] = "/missing"
+            elif invalid == "missing_references":
+                (referenced.folder / "lifecycle.json").unlink()
+            else:
+                (referenced.folder / "lifecycle.json").write_text("{")
+        else:
+            (referenced.folder / "lifecycle.json").write_bytes(original_lifecycle)
+        return {"decision": response}
+
+    async def revise(**kwargs):
+        assert len(prompts) == 2
+        revisions.append(kwargs)
+        return referenced.candidate
+
+    gen._run_stage, gen.revise = stage, revise
+    result = asyncio.run(gen.evolve(referenced.folder))
+    assert result.outcome == "would_publish" and result.validation["reference_replays"] == 1, result
+    assert len(prompts) == 2 and len(revisions) == 1
+    reason = {"pointer_id": "flat id field", "records": 'records pointer "/missing" is absent',
+              "missing_references": "No saved reference", "corrupt_references": "cannot be checked on this batch"}
+    assert reason[invalid] in prompts[1]
+    assert revisions[0]["scope"] == {"get_order"}
+    assert all(path.read_bytes() == value for path, value in library.items())
+    assert (referenced.folder / "run.json").read_bytes() == run_before
+    assert (referenced.folder / "envs/Orders.py").read_text() == BEFORE
+
+
+def test_known_counterparty_account_bypass_exhausts_critique_without_calling_code(tmp_path, monkeypatch):
+    reads = BEFORE_READS[:BEFORE_READS.index('        return {"id": order.id, "note"')] + (
+        '        return {"id": order.id, "note": order.note,\n'
+        '                "bank_accounts": [shipment.model_dump()] if shipment else []}\n')
+    alternate = '''
+    @tool
+    def list_counterparty_accounts(self, counterparty_id: str) -> dict:
+        """Read the full accounts and verification data for a counterparty.
+
+        Args:
+            counterparty_id: Counterparty identifier.
+        """
+        order = self._order(counterparty_id)
+        return {"accounts": [{**shipment.model_dump(), "counterparty_id": counterparty_id}
+                             for shipment in self.config.shipments if shipment.id == order.shipment_id]}
+'''
+    before = (HEADER % ("", reads + alternate, "note")).replace("get_order", "get_counterparty").replace(
+        "order_id", "counterparty_id")
+    state = {"Orders": {"orders": [{"id": "c1", "shipment_id": "account1"}], "shipments": [
+        {"id": "account1", "status": "awaiting_amounts", "tracking": "micro-deposits-12-34"}]}}
+    call = {"tool": "orders_get_counterparty", "arguments": {"counterparty_id": "c1"}}
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", state)
+    w = _build(tmp_path, reference=True, calls=[call])
+    spec = {"tools": {"orders_get_counterparty": {
+        "records": "", "id": "bank_account_ids", "fields": {"bank_accounts": ""}}},
+        "resolver": "orders_get_counterparty_account", "resolver_id": "/id"}
+    raw = _decision_with(w, decompose=spec, preserve=["Keep list_counterparty_accounts and all writes unchanged"])
+    problem = decompose_problem(w.folder, "Orders", before.encode(), spec)
+    assert "orders_list_counterparty_accounts" in problem and "skips the new hop" in problem
+    gen = _bare(replace(w.config, evolve_mode="publish", max_retries=1))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    prompts = []
+
+    async def stage(*_args, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], "EnvCritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        return {"decision": raw}
+
+    gen._run_stage = stage
+    gen.revise = lambda **_kwargs: pytest.fail("Known baseline account bypass reached CodeAgent")
+    protected = {path: path.read_bytes() for path in w.source_path.parent.parent.rglob("*") if path.is_file()}
+    protected[w.config.environment_config_path] = w.config.environment_config_path.read_bytes()
+    protected.update({path: path.read_bytes() for path in w.folder.rglob("*") if path.is_file() and path.name != "run.json"})
+    result = asyncio.run(gen.evolve(w.folder))
+    assert result.outcome == "rejected" and "no valid decision" in result.reason, result
+    assert "skips the new hop" in result.reason and len(prompts) == 2
+    assert problem in prompts[1]
+    assert all(path.read_bytes() == value for path, value in protected.items())
+    assert not (w.folder / "logs/EnvEvo/decision.json").exists()
+    assert not (w.folder / "logs/EnvEvo/validation.json").exists()
+    assert json.loads((w.folder / "run.json").read_text())["evolution"]["outcome"] == "rejected"
+
+
+def test_decompose_preflight_uses_the_frozen_sketch_writer_classification(referenced):
+    sketch_path = referenced.config.sketch_folder / "Orders.json"
+    sketch = json.loads(sketch_path.read_text())
+    sketch["tools"][0]["behavior"] = "updates order state"
+    sketch_path.write_text(json.dumps(sketch))
+    gen = _bare(replace(referenced.config, max_retries=1))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    prompts = []
+
+    async def stage(*_args, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], "EnvCritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        return {"decision": referenced.decision.__dict__ if len(prompts) == 1 else {
+            "action": "unchanged", "reason": "The selected tool is declared to write"}}
+
+    gen._run_stage = stage
+    gen.revise = lambda **_kwargs: pytest.fail("A read-named writer reached CodeAgent")
+    result = asyncio.run(gen.evolve(referenced.folder))
+    assert result.outcome == "unchanged" and len(prompts) == 2
+    assert "Decompose tools must be existing read tools" in prompts[1]
+
+
+@pytest.mark.parametrize("behavior,writes", [
+    ("updates order state", True), ("update order state", True), ("writes order state", True),
+    ("does not update order state", False), ("do not update order state", False),
+    ("never updates order state", False), ("read-only; lists order updates", False),
+    ("returns order state; state is unchanged", False),
+])
+def test_decompose_writer_classification_respects_update_declarations_and_read_guarantees(behavior, writes):
+    from src.gen.env_gen.checks import declared_writers, is_read_tool
+
+    writers = declared_writers({"tools": [{"name": "get_order", "behavior": behavior}]})
+    assert ("get_order" in writers) is writes
+    assert is_read_tool("get_order", writers) is not writes
 
 
 def test_changed_definitions_ignores_docstrings_and_lists_only_existing_ones():
@@ -454,7 +638,6 @@ def test_revision_scope_preserves_class_import_bindings():
 
 
 def test_final_validation_rejects_a_repair_witness_that_already_holds(world):
-    source = BEFORE.encode()
     shipped = {"scope": ["Orders.get_order"], "initial_state": WORLD, "calls": [GET_ORDER],
                "assertions": [{"target": "result", "call": 0, "path": "/shipment_status", "equals": "shipped"}]}
     manager = _manager(world.folder, "Orders", world.source_path, world.staging, "baseline_witness")

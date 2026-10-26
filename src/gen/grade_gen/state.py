@@ -14,7 +14,7 @@ from src.gen.grade_gen.grade import (
 from src.gen.grade_gen.prompts import AUDIT_TAG
 from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
-from src.utils.hashing import sha256_text
+from src.utils.hashing import sha256_json, sha256_text
 from src.gen.task_contract import parse_task_spec, quotes_request, validate_evidence
 
 if TYPE_CHECKING:
@@ -27,7 +27,7 @@ BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mi
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 4 # Realized negatives, resolved vectors, and admitted final-source Audit
-BOUND_POLICY_VERSION = 5 # Reviewed bindings and host comparisons, with all v4 qualification gates
+BOUND_POLICY_VERSION = 7 # Final-source selection plus scope negatives for every bound preservation check
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -60,10 +60,82 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
     return [check.id for check in context.spec.checks if check.id not in covered]
 
 
-def audited(context: "GradeGenContext") -> bool:
-    """An admitted Audit case was executed against the current bound grader."""
+def selection_negative(trial: dict) -> bool:
+    """A Judge-labeled target failure classified as selection by Audit."""
+    return _probe_negative(trial, "selection")
+
+
+def scope_negative(trial: dict) -> bool:
+    """A Judge-labeled ordinary target failure classified as scope by Audit, not a proven dimension."""
+    return _probe_negative(trial, "scope")
+
+
+def _probe_negative(trial: dict, probe: str) -> bool:
+    """Successful tool activity plus a classified target negative, not adverse-write attestation."""
+    return (
+        trial.get("audit_probe") == probe
+        and trial.get("judge_decision") is False
+        and bool(str(trial.get("judge_evidence") or "").strip())
+        and any(event.get("ok") is True for event in trial.get("trajectory") or [])
+        and any(trial.get("check_results", {}).get(check_id) is False
+                for check_id in trial.get("target_check_ids") or [])
+    )
+
+
+def audit_coverage(context: "GradeGenContext") -> tuple[bool, list[str]]:
+    """Final-source selection coverage and missing preservation negatives.
+
+    Probe dimensions are Audit/Judge classifications, not deterministic proofs of
+    relationship coverage. Runtime qualification and saved admission share this gate.
+    """
+    if context.spec:
+        check_ids = {check.id for check in context.spec.checks}
+        constraint_ids = {check.id for check in context.spec.checks if check.kind == "constraint"}
+    elif context.grade_spec:
+        constraint_ids = {check.id for check in context.grade_spec.constraints}
+        check_ids = constraint_ids | {check.id for check in context.grade_spec.subgoals}
+    else:
+        return False, []
     source_hash = sha256_text(context.grade_fcn)
-    return any(trial.get("audit_grade_fcn_sha256") == source_hash for trial in context.audit_trials)
+    selected, covered = False, set()
+    for trial in context.audit_trials:
+        try:
+            validate_audit_labels(trial, check_ids, constraint_ids)
+        except ValueError:
+            continue
+        if (
+            trial.get("audit_grade_fcn_sha256") == source_hash
+            and isinstance(trial.get("final_state"), dict)
+            and set(trial["final_state"]) == set(context.initial_state)
+            and all(isinstance(state, dict) for state in trial["final_state"].values())
+            and sha256_json(trial["final_state"]) != sha256_json(context.initial_state)
+        ):
+            selected |= selection_negative(trial) or scope_negative(trial)
+            if scope_negative(trial):
+                covered.update(trial["target_check_ids"])
+    checks = context.spec.checks if context.spec else context.grade_spec.constraints
+    return selected, [check.id for check in checks if check.id in constraint_ids - covered]
+
+
+def uncovered_scope_checks(context: "GradeGenContext") -> list[str]:
+    """Bound constraints need final-source target negatives classified as scope by Audit/Judge."""
+    from src.gen.grade_gen.bindings import bound_evidence
+    if not bound_evidence(getattr(context, "evidence", {})):
+        return []
+    return audit_coverage(context)[1]
+
+
+def audited(context: "GradeGenContext") -> bool:
+    """Require selection and per-constraint scope negatives for bound tasks."""
+    from src.gen.grade_gen.bindings import bound_evidence
+    if bound_evidence(getattr(context, "evidence", {})):
+        selected, missing = audit_coverage(context)
+        return selected and not missing
+    source_hash = sha256_text(context.grade_fcn)
+    return any(
+        trial.get("audit_grade_fcn_sha256") == source_hash
+        for trial in context.audit_trials
+    )
 
 
 def audit_cases_used(context: "GradeGenContext") -> int:
@@ -84,7 +156,7 @@ def unwrap_payload(value: object) -> str:
 
 def render_json(value: object) -> str:
     """Serialize a value for prompt display."""
-    return json.dumps(value, ensure_ascii=False, indent=2)
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def trial_key(trial: dict, index: int) -> str:
@@ -209,6 +281,12 @@ def parse_audit(
         assert challenge["check_id"] in check_ids, (
             f"Your <{tag}>.challenges must reference frozen check ids."
         )
+        assert challenge.get("probe", "outcome") in {"selection", "scope", "outcome", "alternative"}, (
+            f"Your <{tag}>.challenges probe must be selection, scope, outcome or alternative."
+        )
+        assert challenge.get("probe") not in {"selection", "scope"} or challenge["expect"] == "fail", (
+            "A selection or scope probe must propose a failing execution, not a correct alternative."
+        )
     return challenges
 
 
@@ -253,14 +331,32 @@ def truncate_value(value: object, limit: int = ATTEMPT_VALUE_LIMIT) -> object:
     return text[:limit] + f"...[truncated {len(text) - limit} chars]"
 
 
-def render_attempts(context: "GradeGenContext") -> str:
+def factor_attempts(attempts: list[dict]) -> dict:
+    """Share identical displayed events; references retain every occurrence in order."""
+    events, indices, factored = [], {}, []
+    for attempt in attempts:
+        refs = []
+        for event in attempt["trajectory"]:
+            key = json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            if key not in indices:
+                indices[key] = len(events)
+                events.append(event)
+            refs.append(indices[key])
+        factored.append({
+            **{key: value for key, value in attempt.items() if key != "trajectory"},
+            "trajectory_refs": refs,
+        })
+    return {"events": events, "attempts": factored}
+
+
+def render_attempts(context: "GradeGenContext", *, trials: Optional[List[dict]] = None) -> str:
     """Tool use only, as evaluate() receives it; truncate oversized tool values for display."""
     rendered = []
-    for index, trial in enumerate(development_trials(context)):
+    for index, trial in enumerate(development_trials(context) if trials is None else trials):
         rendered.append(
             {
                 "trial_id": trial_key(trial, index),
-                **{key: trial[key] for key in ("audit_instruction", "audit_expect") if key in trial},
+                **{key: trial[key] for key in ("audit_instruction", "audit_expect", "audit_probe") if key in trial},
                 "judge_decision": trial.get("judge_decision"),
                 "check_results": trial.get("check_results"),
                 "judge_evidence": truncate_value(trial.get("judge_evidence", ""), 1200),
@@ -277,7 +373,7 @@ def render_attempts(context: "GradeGenContext") -> str:
                 "state_diff": truncate_value(trial.get("state_diff", "")),
             }
         )
-    return render_json(rendered)
+    return render_json(factor_attempts(rendered))
 
 
 JUDGE_EVIDENCE_LIMIT = 1200 # Longest judge rationale shown per disputed trial
@@ -520,6 +616,18 @@ def validate_contrast_labels(trial: dict, check_ids: set[str]) -> None:
             raise ValueError("A negative contrast must fail every targeted check.")
 
 
+def validate_audit_labels(trial: dict, check_ids: set[str], constraint_ids: set[str]) -> None:
+    """Shared admission contract for new/preloaded Audit and saved policy-7 cases."""
+    if not isinstance(trial, dict):
+        raise ValueError("Audit cases must be objects.")
+    validate_contrast_labels(trial, check_ids)
+    probe = trial.get("audit_probe", "outcome")
+    if not isinstance(probe, str) or probe not in {"selection", "scope", "outcome", "alternative"}:
+        raise ValueError("Audit probe must be selection, scope, outcome or alternative.")
+    if probe == "scope" and not set(trial["target_check_ids"]) <= constraint_ids:
+        raise ValueError("A scope probe must target only preservation constraints.")
+
+
 def validate_context(context: "GradeGenContext") -> None:
     """Validate the task inputs and trials before any agent runs."""
     if context.review.get("accepted") is not True:
@@ -581,4 +689,7 @@ def validate_context(context: "GradeGenContext") -> None:
             raise ValueError(f"Invalid contrast provenance for {trial_key(trial, index)}.")
         validate_contrast_labels(trial, check_ids)
     for index, trial in enumerate(context.audit_trials):
+        validate_audit_labels(
+            trial, check_ids, {check.id for check in context.spec.checks if check.kind == "constraint"},
+        )
         validate_contrast_unique(trial, [*context.trials, *context.audit_trials[:index]])

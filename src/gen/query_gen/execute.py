@@ -589,6 +589,7 @@ async def run_public_tool_loop(
     gen, context: QueryGenContext, agent: Agent, prompt: str, *, sub_id: str,
     shown: Optional[str] = None,
     use_mailbox: bool = False, raise_on_error: bool = False, budget_hint: bool = False,
+    reset_note: str = WORLD_RESET_NOTE,
 ) -> Tuple[List[dict], Dict[str, dict], str, dict]:
     """Run an agent on disposable public-tool clients of the frozen opening."""
     if use_mailbox:
@@ -596,7 +597,7 @@ async def run_public_tool_loop(
         retry_prompt = gen.context_manager.get_prompt(context.id, sub_id)
         if retry_prompt is not None:
             # The session survives a retry but every run opens fresh world clients
-            prompt = f"{WORLD_RESET_NOTE}\n\n{retry_prompt}"
+            prompt = f"{reset_note}\n\n{retry_prompt}"
     session = gen.context_manager.get_session(id=context.id, sub_id=sub_id)
     init_state = context.current_turn.init_state
     trajectory = [{"role": "user", "content": shown or prompt}]

@@ -513,6 +513,12 @@ Preserve every cross-call invariant during the revision.
 
 # Improvement Feedback
 Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix. Address every listed item in this revision, and after each fix search the file for other occurrences of the same faulty pattern; in a scoped revision, fix only occurrences inside its allowed bindings.
+For a scope bounce, restore every protected definition in full from the Frozen Repair Source
+in the original contract (or the original '-' lines in the baseline diff). Remove all unauthorized
+additions inside those definitions, including fixtures, not just the value named in the feedback.
+The Current Implementation section may be a rejected candidate; it is not the frozen baseline.
+Keep the original witness and scope. Missing witness records require critique correction, never
+new seed fixtures, changed defaults, or broader repair scope.
 {feedback}
 
 Start with an `edit_code` call: plan inside your edits, not in prose.
@@ -747,7 +753,10 @@ For extend, omit scope; its existing behavior is already frozen. Exercise the mi
 in the sequence that motivated it, including existing records and relevant later changes; a
 fresh record alone does not prove a saved snapshot reader works after its source changes.
 Regression initial_state may be {} to use frozen default worlds, or "saved" for the batch's
-latest saved next/final world, or the seeded opening when there are no phases; prefer these to writing a state. Calls are ordinary public
+latest saved next/final world, or the seeded opening when there are no phases; prefer these to writing a state.
+{} is NOT the task's seeded opening: it loads only the published environment's default fixtures.
+For task-derived ids, locations, clocks and policy values, use "saved" unless evidence establishes
+the complete prerequisite combination in the default world. Calls are ordinary public
 tools, never Author tools; an extend witness calls the new tool. Assertions use JSON pointers
 (empty path means the whole value), with exact intended values derived from the existing
 contract, not guessed desired outputs. When calls use records from the saved batch, use "saved"
@@ -763,8 +772,13 @@ At least one correction assertion must fail before editing, or baseline executio
 existing state invariant that the candidate restores; candidate assertions and world validity must
 all pass. A constructor exception on a schema- and domain-valid opening also demonstrates a repair:
 the candidate must initialize the same opening without changing it, then pass every assertion.
-Witness execution happens during candidate validation, not during critique; reproducing the reported
-constructor crash does not invalidate a repair proposal. A shared helper repair must cover its affected
+The host preflights the witness on the frozen baseline during critique, before Code runs. A rejected
+opening, preserved assertion or already-passing correction is witness feedback: correct the
+declarative state, calls or assertions using authentic evidence, never ask Code to manufacture the
+preconditions or broaden scope. The host does not automatically substitute a saved or mutated world.
+Reproducing the reported constructor crash on a valid opening does not invalidate a repair proposal.
+Candidate validation still requires the same opening and all candidate assertions to pass.
+A shared helper repair must cover its affected
 neighboring paths and relevant boundary or refusal behavior; omit auxiliary edits the witness does not
 support. A new write tool's witness
 asserts the state it changes and preserved failure atomicity where applicable. Never emit Python.

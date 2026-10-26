@@ -774,7 +774,11 @@ class AcmeMarketplaceDesk:
         """Return enum values used to validate inputs.
 
         Args:
-            table: Reference table name.
+            table: Exact reference table name: account_type, business_type, capability,
+                requirement_keys, requirement_error_codes, payment_intent_status, capture_method,
+                refund_reason, refund_status, payout_status, payout_method, reconciliation_status,
+                balance_transaction_reporting_category, balance_transaction_type, decline_code,
+                review_reason, review_closed_reason, card_brand, currency or mcc.
 
         Returns:
             Dictionary with reference table entries.

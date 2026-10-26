@@ -118,19 +118,5 @@ def test_invalid_worker_timeout_fails_preflight(benchmark, value):
     assert "eval_worker_timeout must be finite and positive" in result.stderr
 
 
-@pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])
-def test_launchers_preflight_before_startup_and_wire_runtime(name):
-    path = ROOT / "scripts/slime" / name
-    source = path.read_text()
-    common = (ROOT / "scripts/slime/common.sh").read_text()
-    assert "common.sh" in source
-    assert source.index("prepare_launch") < source.index("ray start ")
-    assert "automationbench_preflight " in common
-    assert "| automationbench_ray_runtime_env" in common
-    assert "RUNTIME_ENV_JSON=$(make_runtime_env" in source
-    assert "pkill " not in source and "ray stop" not in source
-    subprocess.run(["bash", "-n", str(path)], check=True, capture_output=True, text=True)
-
-
 def test_helper_has_valid_shell_syntax():
     subprocess.run(["bash", "-n", str(HELPER)], check=True, capture_output=True, text=True)

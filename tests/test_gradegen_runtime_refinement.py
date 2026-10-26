@@ -1,4 +1,6 @@
 """Regression checks for the transport and accounting used by bounded GradeGen resumes."""
+
+from src.utils.decorator import ContextOverflowError
 import asyncio
 import json
 from types import SimpleNamespace
@@ -98,7 +100,9 @@ async def test_new_implementation_audit_drops_stale_session_and_retry_contract(m
     generator.logger = SimpleNamespace(logger=SimpleNamespace(info=lambda *_args: None))
     context = GradeGenContext(
         id='snapshot', run_id='current',
-        spec=SimpleNamespace(checks=[SimpleNamespace(id='done', evidence_kind='state', mistake='Skip it')]),
+        spec=SimpleNamespace(checks=[SimpleNamespace(
+            id='done', kind='subgoal', evidence_kind='state', mistake='Skip it',
+        )]),
         trials=[{
             'id': 'current_trial', 'judge_decision': True, 'check_results': {'done': True},
             'trajectory': [{'call_id': 0, 'name': 'Env_act', 'arguments': None,
@@ -124,7 +128,7 @@ async def test_new_implementation_audit_drops_stale_session_and_retry_contract(m
         context.validation_findings = next(rounds)
 
     monkeypatch.setattr('src.gen.grade_gen.evaluate_trials', evaluate)
-    monkeypatch.setattr('src.gen.grade_gen.validate_contrast_labels', lambda *_args: None)
+    monkeypatch.setattr('src.gen.grade_gen.validate_audit_labels', lambda *_args: None)
     monkeypatch.setattr('src.gen.grade_gen.validate_contrast_unique', lambda *_args: None)
     monkeypatch.setattr('src.gen.grade_gen.render_outcomes', lambda *_args: 'Current check outcomes')
     versions = iter(['implementation_1', 'implementation_2'])
@@ -197,3 +201,139 @@ async def test_repair_that_leaves_the_same_findings_stops_early(monkeypatch):
         await generator._generate(context)
     # The first implementation and one repair; the second identical round stops
     assert len(implementations) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["continuation", "overflow", "fresh"])
+async def test_grade_repair_attaches_new_cases_and_restarts_with_source_and_all_cases(monkeypatch, mode):
+    generator = object.__new__(GradeGen)
+    generator.config = SimpleNamespace(max_retries=1, max_agent_turns=3)
+    generator.context_manager = GenContextManager()
+    generator.grade_agent = SimpleNamespace(name="GradeAgent")
+    source = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({})"
+    context = GradeGenContext(
+        id="repair", grade_fcn=source,
+        trials=[{"id": "reference", "trajectory": [], "state_diff": "base evidence"}],
+        audit_trials=[
+            {"id": "audit_1", "trajectory": [], "state_diff": "previous evidence"},
+            {"id": "audit_2", "trajectory": [], "state_diff": "new evidence"},
+        ],
+    )
+    sub_id = "grade"
+    prior = generator.context_manager.get_session(context.id, sub_id)
+    if mode != "fresh":
+        await prior.add_items([{"role": "user", "content": "Base and previous evidence"},
+                               {"role": "assistant", "content": source}])
+    received, sessions, contracts = [], [], []
+
+    async def run(_agent, *, input, session, **_kwargs):
+        received.append(input)
+        sessions.append(session)
+        contracts.append(generator.context_manager.get_prompt_contract(context.id, sub_id))
+        if mode == "overflow" and len(sessions) == 1:
+            raise ContextOverflowError("No room for a completion")
+        await session.add_items([{"role": "user", "content": input}])
+        return SimpleNamespace(final_output=f"<grade>{source}</grade>")
+
+    async def log(**_kwargs):
+        return {"grade": source}
+
+    generator._run_agent, generator.log = run, log
+    monkeypatch.setattr("src.gen.grade_gen.bind_grade_spec", lambda _spec, implementation: implementation)
+    monkeypatch.setattr("src.gen.grade_gen.compile_grade_fcn", lambda *_args, **_kwargs: SimpleNamespace(
+        evaluate=lambda *_args: SimpleNamespace(error=None)))
+    monkeypatch.setattr("src.gen.grade_gen.validate_grade_implementation", lambda *_args: None)
+    feedback = {"feedback": [{"problem": "Repair the selector"}]}
+    try:
+        assert await generator._implement_grade(
+            context, sub_id=sub_id, feedback=feedback, audit_start=1,
+        ) == source
+        assert all(source in contract and "base evidence" in contract
+                   and "previous evidence" in contract and "new evidence" in contract for contract in contracts)
+        if mode != "fresh":
+            assert "# New Audit Attempts" in received[0] and "new evidence" in received[0]
+            assert "base evidence" not in received[0] and "previous evidence" not in received[0]
+            assert source not in received[0]
+        if mode == "overflow":
+            assert sessions[0] is not sessions[1]
+            assert received[1].startswith("# Attempts\n")
+            assert source in received[1] and "base evidence" in received[1]
+        if mode == "fresh":
+            assert source in received[0] and "previous evidence" in received[0]
+        previous_source = source
+        source = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({'done': (True, {})})"
+        context.grade_fcn = source
+        feedback = {"feedback": [{"problem": "Repair the currency"}]}
+        received.clear()
+        contracts.clear()
+        await generator._implement_grade(
+            context, sub_id=sub_id, feedback=feedback, audit_start=2,
+        )
+        assert len(received) == 1 and "# New Audit Attempts" not in received[0]
+        assert "new evidence" not in received[0]
+        assert source in contracts[0] and previous_source not in contracts[0]
+        assert "Repair the currency" in contracts[0] and "Repair the selector" not in contracts[0]
+    finally:
+        generator.context_manager.close_session(context.id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repair", [False, True])
+@pytest.mark.parametrize("defect", ["syntax", "runtime"])
+async def test_overflow_after_invalid_module_preserves_the_latest_source_and_feedback(monkeypatch, repair, defect):
+    generator = object.__new__(GradeGen)
+    generator.config = SimpleNamespace(max_retries=2, max_agent_turns=3)
+    generator.context_manager = GenContextManager()
+    generator.grade_agent = SimpleNamespace(name="GradeAgent")
+    previous = "def evaluate(t, i, f):\n    return verdict({})"
+    rejected = (
+        "def evaluate(trajectory, initial_state, final_state):\n    return verdict({'done':"
+        if defect == "syntax" else
+        "def evaluate(trajectory, initial_state, final_state):\n    return unknown_value"
+    )
+    corrected = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({})"
+    context = GradeGenContext(
+        id="output-overflow", grade_fcn=previous if repair else "",
+        trials=[{"id": "reference", "trajectory": [], "state_diff": "Complete regression evidence"}],
+    )
+    session = generator.context_manager.get_session(context.id, "grade")
+    if repair:
+        await session.add_items([{"role": "assistant", "content": previous}])
+    received = []
+
+    async def run(_agent, *, input, session, **_kwargs):
+        received.append(input)
+        if len(received) == 2:
+            raise ContextOverflowError("Conversation full")
+        if len(received) == 3:
+            assert await session.get_items() == []
+            assert rejected in input and previous not in input
+            assert "Complete regression evidence" in input
+            assert ("SyntaxError" if defect == "syntax" else "NameError") in input
+            if repair:
+                assert "Preserve the unaffected check" in input
+        source = rejected if len(received) == 1 else corrected
+        await session.add_items([{"role": "user", "content": input},
+                                 {"role": "assistant", "content": source}])
+        return SimpleNamespace(final_output=source)
+
+    async def log(*, output, **_kwargs):
+        return {"grade": output.final_output}
+
+    def compile_module(source, **_kwargs):
+        compile(source, "<grader>", "exec")
+        return SimpleNamespace(evaluate=lambda *_args: SimpleNamespace(
+            error="NameError: unknown_value" if source == rejected else None))
+
+    generator._run_agent, generator.log = run, log
+    monkeypatch.setattr("src.gen.grade_gen.bind_grade_spec", lambda _spec, source: source)
+    monkeypatch.setattr("src.gen.grade_gen.compile_grade_fcn", compile_module)
+    monkeypatch.setattr("src.gen.grade_gen.validate_grade_implementation", lambda *_args: None)
+    try:
+        assert await generator._implement_grade(
+            context, sub_id="grade",
+            feedback={"feedback": [{"problem": "Preserve the unaffected check"}]} if repair else None,
+        ) == corrected
+        assert len(received) == 3 and context.grade_fcn == (previous if repair else "")
+    finally:
+        generator.context_manager.close_session(context.id)

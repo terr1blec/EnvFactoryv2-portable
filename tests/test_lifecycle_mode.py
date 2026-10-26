@@ -1,11 +1,18 @@
+
+import hashlib
+from pathlib import Path
+from src.tools.tool_manager import ToolManager
+from src.utils.hashing import sha256_json
+from src.utils.query_sample import load_query_sample
 import json
 import logging
+from copy import deepcopy
 from dataclasses import asdict
 from types import MethodType, SimpleNamespace
 
 import pytest
 
-from src.gen import GenContextManager
+from src.gen import Gen, GenContextManager
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
 from src.gen.query_gen.query import (
     Attempt,
@@ -13,7 +20,9 @@ from src.gen.query_gen.query import (
     Phase,
     Scenario,
     Task,
+    Turn,
     load_scenario,
+    load_turn,
     render_ladder,
     validate_scenario_progress,
 )
@@ -366,6 +375,104 @@ def test_discard_blocks_the_whole_ladder(tmp_path):
         for item in scenario.phases if item.status == "skipped"
     )
     assert context.current_turn is None
+    diagnostic = json.loads((generator.task_folder(context) / "phase_1" / "construction.json").read_text())
+    assert diagnostic["id"] == context.id and diagnostic["phase"] == "order"
+    assert diagnostic["tasks"][0] == asdict(task)
+    assert diagnostic["candidates"][0]["candidate_index"] == task.candidate_index
+    assert not (generator.task_folder(context) / "phase_1" / "task.json").exists()
+
+
+@pytest.mark.parametrize("committed_prefix", [False, True])
+def test_rejected_turn_keeps_all_candidates_for_audit_and_envevo_without_committing(tmp_path, committed_prefix):
+    from src.gen.env_gen.evidence import build_evidence
+    from src.utils.query_sample import load_query_sample
+
+    generator = _query_gen(tmp_path)
+    context = _lifecycle_context(tmp_path)
+    if committed_prefix:
+        turn = context.start_turn()
+        accepted = Task(candidate_index=0, covered=["research"], validity_status="valid",
+                        reference=Attempt(final_state=deepcopy(turn.init_state)))
+        turn.tasks.append(accepted)
+        turn.best_task = accepted
+        context.commit_turn()
+    turn = context.start_turn()
+    phase = context.current_scenario.pending_phases[0]
+    for index in range(23):
+        turn.tasks.append(Task(
+            candidate_index=index, query=f"Attempt {index}", covered=[phase.id], validity_status="defect",
+            construction={"exploration": [{"call": "EnvA_tool", "result": f"failed {index}"}],
+                          "rejection": {"reason": "unsupported_transition", "evidence": f"EnvA_tool refused candidate {index}"}},
+            reference=Attempt(trajectory=[{"role": "user", "content": f"Attempt {index}"}],
+                              termination_reason="plan_error"),
+        ))
+    expected = [asdict(task) for task in turn.tasks]
+    generator._discard_turn(context, turn.current_task, "construction_budget_exhausted")
+    generator._save_sample(context, status="finalized", outcome="blocked")
+    folder = generator.task_folder(context)
+    phase_folder = folder / f"phase_{int(committed_prefix)}"
+    diagnostic = json.loads((phase_folder / "construction.json").read_text())
+    assert diagnostic["tasks"] == expected
+    assert [candidate["candidate_index"] for candidate in diagnostic["candidates"]] == list(range(23))
+    assert diagnostic["init_state"] == turn.init_state
+    assert diagnostic["best_task"] is None and diagnostic["phase"] == phase.id
+    assert asdict(load_turn(diagnostic)) == asdict(turn)
+    saved = load_query_sample(folder)
+    assert saved["current_turn"] is None
+    assert saved["metrics"]["turns"] == saved["metrics"]["phases_done"] == int(committed_prefix)
+    assert len(load_scenario(saved["scenarios"][0]).turns) == int(committed_prefix)
+    assert not (phase_folder / "task.json").exists() and not (phase_folder / "task.md").exists()
+    packet = build_evidence(folder, 100000)
+    rows = json.loads(packet[f"{phase_folder.name}/construction.json"])
+    locations = {row["location"] for row in rows}
+    assert "candidates[0].construction.rejection" in locations
+    assert "candidates[22].construction.rejection" in locations
+    assert saved["metrics"]["diagnostic_only"] == int(committed_prefix)
+
+
+def test_rejected_turn_stays_live_if_diagnostic_persistence_fails(tmp_path, monkeypatch):
+    generator = _query_gen(tmp_path)
+    context = _lifecycle_context(tmp_path)
+    turn = context.start_turn()
+    turn.tasks.append(Task(candidate_index=7, query="Authentic attempt", covered=["research"]))
+    phases = deepcopy(context.current_scenario.phases)
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("src.gen.query_gen.run.atomic_write", fail)
+    with pytest.raises(OSError, match="disk full"):
+        generator._discard_turn(context, turn.current_task, "construction_budget_exhausted")
+    assert context.current_turn is turn and turn.current_task.candidate_index == 7
+    assert not context.turns
+    assert context.current_scenario.phases == phases
+
+
+def test_load_turn_restores_selected_candidate_identity_and_evolution_evidence():
+    parent = Task(candidate_index=4, query="Parent")
+    child = Task(candidate_index=9, query="Child", construction={"evolution": {
+        "parent": 4, "witness": {"parent_attempt": asdict(Attempt())},
+    }})
+    raw = asdict(Turn(tasks=[parent, child], best_task=child))
+    loaded = load_turn(raw)
+    assert loaded.best_task is loaded.tasks[1]
+    assert loaded.best_task.construction == child.construction
+    assert loaded.tasks[0].candidate_index == loaded.best_task.construction["evolution"]["parent"]
+
+
+@pytest.mark.parametrize("defect", ["duplicate", "conflict", "boolean_index", "float_best", "negative_best"])
+def test_load_turn_rejects_ambiguous_candidate_identity(defect):
+    raw = asdict(Turn(tasks=[Task(candidate_index=0)], best_task=Task(candidate_index=0)))
+    if defect == "duplicate":
+        raw["tasks"].append(deepcopy(raw["tasks"][0]))
+    elif defect == "boolean_index":
+        raw["tasks"][0]["candidate_index"] = False
+    elif defect in {"float_best", "negative_best"}:
+        raw["best_task"]["candidate_index"] = 0.0 if defect == "float_best" else -1
+    else:
+        raw["best_task"]["query"] = "Conflicting selected task"
+    with pytest.raises(ValueError, match="candidate"):
+        load_turn(raw)
 
 
 def test_checkpoint_validation_requires_every_phase_entry_event(tmp_path):
@@ -431,3 +538,190 @@ async def test_resolved_context_persists_without_reproposing(tmp_path):
     assert saved["outcome"] == "blocked"
     assert saved["metrics"]["phases_done"] == 0
     assert saved["metrics"]["phases_skipped"] == 4
+
+
+def test_plan_override_does_not_lower_seed_or_default_effort(monkeypatch):
+    generator = object.__new__(ScenGen)
+    generator.config = ScenGenConfig(
+        agent_settings={"plan": {"effort": "low", "max_tokens": 32768}},
+        reasoning_effort="high", max_tokens=131072,
+    )
+    generator.template = SimpleNamespace(native_tool_calls=False)
+    generator.plan_model = generator.seed_model = "test-model"
+    monkeypatch.setattr("src.gen.scen_gen.Agent", lambda **kwargs: SimpleNamespace(**kwargs))
+    monkeypatch.setattr("src.gen.scen_gen.web_tools", lambda *_args: [])
+    generator.load_agents()
+    assert generator.plan_agent.model_settings.extra_body["reasoning_effort"] == "low"
+    assert generator.plan_agent.model_settings.max_tokens == 32768
+    assert generator.seed_agent.model_settings.extra_body["reasoning_effort"] == "high"
+    assert generator.seed_agent.model_settings.max_tokens == 131072
+    assert Gen._load_model_setting(generator).max_tokens == 131072
+
+
+def seeded_chain(tmp_path):
+    chain = QueryGenContext(
+        config=QueryGenConfig(save_folder=tmp_path / "tasks"),
+        id="seeded-chain", envs=["Workspace"], persona="The workspace operator.",
+        scenarios=[Scenario(
+            narrative="Work arrived.", start_time="2026-08-04T13:00:00Z",
+            phases=[Phase(id="phase_1", envs=["Workspace"], event=Event(
+                description="A record arrived.", scheduled_at="2026-08-04T13:00:00Z",
+            ))],
+        )],
+    )
+    source = b"class Workspace: pass\n"
+    manager = SimpleNamespace(
+        builtin_servers=[],
+        _servers={"Workspace": {"path": "Workspace.py", "source_code": source}},
+    )
+    folder = tmp_path / "tasks" / "original-attempt"
+    query = SimpleNamespace(
+        _task_folders={chain.id: folder}, tool_manager=manager,
+        config=chain.config, task_folder=lambda context: folder,
+        logger=SimpleNamespace(logger=logging.getLogger("seed-checkpoint")),
+    )
+    query._save_sample = MethodType(QueryGen._save_sample, query)
+    generator = object.__new__(ScenGen)
+    generator.query_gen = query
+
+    async def seed(context):
+        context.current_scenario.state = {"Workspace": {"record": {"id": "r1", "status": "pending"}}}
+        context.current_scenario.seed_receipt = {
+            "status": "seeded", "envs": ["Workspace"], "manifest": [],
+            "automatic_counter_adjustments": {}, "state_sha256": sha256_json(context.init_state),
+        }
+
+    generator.seed = seed
+    return generator, chain, folder, source
+
+
+@pytest.mark.asyncio
+async def test_validated_seed_is_resumable_before_any_task_or_model_call(tmp_path):
+    generator, chain, folder, source = seeded_chain(tmp_path)
+    await generator._seed_chain(chain)
+    saved = load_query_sample(folder)
+    restored = load_scenario(saved["scenarios"][0])
+    assert restored.state == chain.init_state
+    assert restored.seed_receipt == chain.current_scenario.seed_receipt
+    assert restored.turns == [] and restored.phases[0].status == "pending"
+    assert saved["current_turn"] is None
+    assert saved["metrics"]["turns"] == saved["metrics"]["grader_qualified"] == 0
+    assert not list(folder.glob("phase_*"))
+    header = json.loads((folder / "lifecycle.json").read_text())
+    assert header["environment_bindings"]["Workspace"]["sha256"] == hashlib.sha256(source).hexdigest()
+    assert (folder / "envs/Workspace.py").read_bytes() == source
+    status = json.loads((folder / "status.json").read_text())
+    assert status["stage"] == "query" and status["outcome"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_failed_seed_never_creates_a_resumable_opening(tmp_path):
+    generator, chain, folder, _ = seeded_chain(tmp_path)
+
+    async def rejected(context):
+        raise ValueError("Invalid seed")
+
+    generator.seed = rejected
+    with pytest.raises(ValueError, match="Invalid seed"):
+        await generator._seed_chain(chain)
+    assert not (folder / "lifecycle.json").exists()
+    assert json.loads((folder / "status.json").read_text())["stage"] == "seed"
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_write_failure_does_not_report_query_progress(tmp_path):
+    generator, chain, folder, _ = seeded_chain(tmp_path)
+
+    def failed_write(*args, **kwargs):
+        raise OSError("Checkpoint unavailable")
+
+    generator.query_gen._save_sample = failed_write
+    with pytest.raises(OSError, match="Checkpoint unavailable"):
+        await generator._seed_chain(chain)
+    assert chain.init_state["Workspace"]["record"]["id"] == "r1"
+    assert not (folder / "lifecycle.json").exists()
+    assert json.loads((folder / "status.json").read_text())["stage"] == "seed"
+
+
+def real_seed_resume(tmp_path):
+    manager = ToolManager(None, builtin_config_path=None)
+    root = Path(__file__).resolve().parents[1]
+    for name in ("Clock", "Author"):
+        assert manager.register_server(name, str(root / f"envs/tools/{name}.py"))
+    manager._builtin_servers = ["Clock", "Author"]
+    opening = {"Clock": manager.canonicalize_config("Clock", {"current_time": "2026-08-04T13:00:00Z"})}
+    chain = QueryGenContext(
+        config=QueryGenConfig(save_folder=tmp_path / "tasks"), id="real-seed",
+        envs=["Clock", "Author"], persona="The operator.",
+        scenarios=[Scenario(
+            narrative="A dated workflow.", start_time="2026-08-04T13:00:00Z", state=opening,
+            phases=[
+                Phase(id="phase_1", envs=["Clock"], event=Event(
+                    description="An update arrived.", scheduled_at="2026-08-04T13:00:00Z",
+                )),
+                Phase(id="phase_2", envs=["Clock", "Author"], event=Event(
+                    description="Another update arrived.", scheduled_at="2026-08-05T13:00:00Z",
+                )),
+            ],
+            seed_receipt={
+                "status": "seeded", "envs": ["Clock"], "automatic_counter_adjustments": {},
+                "state_sha256": sha256_json(opening), "manifest": [],
+            },
+        )],
+    )
+    folder = tmp_path / "tasks" / "original"
+    query = object.__new__(QueryGen)
+    query.config = chain.config
+    query.tool_manager = manager
+    query.batch_folder = folder
+    query._task_folders = {chain.id: folder}
+    query.logger = SimpleNamespace(logger=logging.getLogger("real-seed"), task_logs={})
+    query.context_manager = SimpleNamespace(close_session=lambda _: None)
+    query._save_sample(chain, status="generating", outcome="incomplete", error=None)
+    reached = []
+
+    async def construct(context):
+        reached.append(context)
+        context.current_scenario.block_pending("ladder_blocked:test: stop after real resume")
+
+    async def dump(*args):
+        pass
+
+    query.construct = construct
+    query.dump_log = dump
+    return query, chain, folder, reached, manager
+
+
+@pytest.mark.asyncio
+async def test_real_resume_validates_seed_and_preserves_both_builtin_sources(tmp_path):
+    query, chain, folder, reached, original_manager = real_seed_resume(tmp_path)
+    try:
+        resumed = await query.gen(ckpt_path=folder)
+        assert reached == [resumed]
+        assert resumed.init_state == chain.init_state
+        assert resumed.turns == []
+        assert resumed.error is None
+        assert query.tool_manager.builtin_servers == ["Author", "Clock"]
+        header = json.loads((folder / "lifecycle.json").read_text())
+        assert set(header["environment_bindings"]) == {"Clock", "Author"}
+        assert header["metrics"]["turns"] == header["metrics"]["grader_qualified"] == 0
+        assert not list(folder.glob("phase_*"))
+    finally:
+        query.tool_manager.shutdown()
+        original_manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_real_resume_rejects_changed_frozen_bytes_without_overwriting_header(tmp_path):
+    query, _, folder, reached, original_manager = real_seed_resume(tmp_path)
+    original_header = (folder / "lifecycle.json").read_bytes()
+    source = folder / "envs/Clock.py"
+    source.write_bytes(source.read_bytes() + b"\n# Changed after the opening was saved.\n")
+    try:
+        with pytest.raises(ValueError, match="SHA-256 mismatch"):
+            await query.gen(ckpt_path=folder)
+        assert reached == []
+        assert (folder / "lifecycle.json").read_bytes() == original_header
+        assert not list(folder.glob("phase_*"))
+    finally:
+        original_manager.shutdown()

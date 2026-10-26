@@ -141,6 +141,37 @@ async def test_other_connection_errors_still_use_every_attempt(monkeypatch):
     assert len(calls) == 3
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("progress", [0, 1, 2])
+async def test_timeout_guard_tracks_the_failed_request_after_persisted_progress(monkeypatch, progress):
+    manager = GenContextManager()
+    session = manager.get_session("run", "A")
+    received = []
+
+    async def run(_agent, **kwargs):
+        received.append(kwargs["input"])
+        if len(received) <= 2:
+            if len(received) <= progress:
+                await session.add_items([{"role": "assistant", "content": f"Completed turn {len(received)}"}])
+            raise litellm.Timeout("slow", model="m", llm_provider="litellm")
+        return "finished"
+
+    monkeypatch.setattr("src.gen.Runner.run", run)
+    try:
+        call = _gen_for_attempts()._run_agent_attempts(
+            SimpleNamespace(name="A"), 0, session=session, input="Original task",
+        )
+        if progress == 2:
+            assert await call == "finished"
+            assert received == ["Original task", [], []]
+        else:
+            with pytest.raises(openai.APITimeoutError):
+                await call
+            assert received == ["Original task", [] if progress else "Original task"]
+    finally:
+        manager.close_session("run")
+
+
 def test_timeouts_are_overridable_from_the_environment(monkeypatch):
     monkeypatch.setenv("GEN_REQUEST_TIMEOUT", "3600")
     monkeypatch.setenv("GEN_IDLE_TIMEOUT", "120")

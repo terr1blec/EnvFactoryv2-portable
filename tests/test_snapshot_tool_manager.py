@@ -105,6 +105,58 @@ def test_all_files_are_verified_before_importing_any(tmp_path):
     assert not marker.exists()
 
 
+def test_bundle_verifies_all_sources_before_registration(tmp_path):
+    marker = tmp_path / "imported"
+    first = binding(tmp_path / "envs/Desk.py", f"from pathlib import Path\nPath({str(marker)!r}).touch()\n".encode() + SOURCE)
+    second = binding(tmp_path / "envs/Other.py")
+    registry = tmp_path / "lifecycle.json"
+    registry.write_text(json.dumps({"environment_bindings": {
+        "Desk": {**first, "path": "envs/Desk.py", "source_path": "Desk.py"},
+        "Other": {**second, "path": "envs/Other.py", "source_path": "Other.py", "sha256": "0" * 64},
+    }}))
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        managers.ToolManager(str(registry), builtin_config_path="")
+    assert not marker.exists()
+
+
+def test_bundle_import_uses_verified_bytes_even_if_disk_changes(tmp_path, monkeypatch):
+    path = tmp_path / "envs/Desk.py"
+    entry = binding(path)
+    registry = tmp_path / "lifecycle.json"
+    registry.write_text(json.dumps({"environment_bindings": {
+        "Desk": {**entry, "path": "envs/Desk.py", "source_path": "Desk.py"},
+    }}))
+    register = managers.ToolManager.register_server
+
+    def change_before_register(self, name=None, path=None, **kwargs):
+        Path(kwargs["server_path"]).write_bytes(SOURCE.replace(b"amount * 1", b"amount * 9"))
+        return register(self, **kwargs)
+
+    monkeypatch.setattr(managers.ToolManager, "register_server", change_before_register)
+    manager = managers.ToolManager(str(registry), builtin_config_path="")
+    try:
+        assert increment(manager, "verified") == 1
+        assert manager._servers["Desk"]["source_code"] == SOURCE
+    finally:
+        manager.shutdown()
+
+
+def test_hashless_staging_bundle_is_readable_but_not_a_verified_resume(tmp_path):
+    path = tmp_path / "envs/Desk.py"
+    binding(path)
+    registry = tmp_path / "staging.json"
+    registry.write_text(json.dumps({"environment_bindings": {
+        "Desk": {"path": "envs/Desk.py", "source_path": "Desk.py"},
+    }}))
+    manager = managers.ToolManager(str(registry), builtin_config_path="")
+    try:
+        assert increment(manager, "staging") == 1
+    finally:
+        manager.shutdown()
+    with pytest.raises(ValueError, match="SHA-256 hash"):
+        managers.ToolManager(str(registry), builtin_config_path="", require_snapshot_hashes=True)
+
+
 @pytest.mark.parametrize("envs", [{}, [], {"Desk": {}}, {"bad_name": {}}, {"Desk": {"path": "x", "sha256": "bad"}}])
 def test_incomplete_bindings_are_rejected(envs):
     with pytest.raises(ValueError):

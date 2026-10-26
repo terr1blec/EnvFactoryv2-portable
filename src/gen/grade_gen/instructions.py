@@ -12,7 +12,7 @@ from src.gen.grade_gen.prompts import (
     TRAJECTORY_CONTRACT,
 )
 from src.gen.grade_gen.state import render_json
-from src.gen.task_contract import OUTCOME_CONTRACT, render_checks
+from src.gen.task_contract import EVIDENCE_RULES, OUTCOME_CONTRACT, render_checks
 
 
 def shared_task_context(ctx) -> str:
@@ -29,17 +29,21 @@ Missing required business facts in a complete capture fail; broken capture or ev
 error, not a business verdict. An essential unobservable obligation is an unsupported contract,
 never permission to omit it.
 
-# Initial State
-{render_json(ctx.initial_state)}
-
 # State Input Contract
-initial_state and final_state map exact environment names to state dictionaries, as above.
+initial_state and final_state map exact environment names to state dictionaries.
 Use explicit environment keys; do not infer namespaces or adapt unsupported input shapes.
+
+{TRAJECTORY_CONTRACT}
+
+{OUTCOME_CONTRACT}
+
+{EVIDENCE_RULES}
 
 # Evidence Schema
 {ctx.evidence_schema}
 
-{TRAJECTORY_CONTRACT}"""
+# Initial State
+{render_json(ctx.initial_state)}"""
 
 
 def query_block(ctx) -> str:
@@ -54,7 +58,6 @@ def query_block(ctx) -> str:
         "\n\n# Expected Untouched-State Check Results\n"
         + render_json(ctx.noop_check_results)
     )
-    block += f"\n\n{OUTCOME_CONTRACT}"
     if ctx.noop_evidence:
         block += f"\n\n# Untouched-State Judge Rationale\n{ctx.noop_evidence}"
     return block
@@ -74,6 +77,10 @@ Return a LIST of dictionaries containing the frozen fields for that assertion.
 The host owns evaluate, comparison operators, expected rows and per-check aggregation.
 Do NOT define evaluate, verdict replacements, CONSTRAINTS or SUBGOALS.
 unchanged assertions execute entirely in the host; observe is never called for them.
+Their literal where equalities cannot express a dynamic ownership join. If the request protects
+new related records that such a frozen selector omits, return unsupported_contract for QueryGen
+rebinding. A rows_equal assertion with expected=[] can already represent a dynamically selected
+set of prohibited additions/events; return every actual violation row, not a fabricated empty set.
 For other assertions select the COMPLETE observed scope from authentic state/events, using the
 declared subject/joins, including relevant added, removed or reparented members. Return actual
 stored values, never expected literals or only the good rows after filtering adverse members.

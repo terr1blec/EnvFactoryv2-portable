@@ -246,12 +246,17 @@ def load_turn(data: dict) -> Turn:
     if not isinstance(raw_tasks, list):
         raise ValueError("Turn checkpoint tasks must be a list.")
     turn.tasks = [_load_task(item) for item in raw_tasks]
+    indices = [task.candidate_index for task in turn.tasks]
+    if any(type(index) is not int or index < 0 for index in indices) or len(set(indices)) != len(indices):
+        raise ValueError("Turn checkpoint candidate indices must be unique non-negative integers.")
     raw_best = data["best_task"]
     if raw_best is not None:
-        turn.best_task = next(
-            (task for raw, task in zip(raw_tasks, turn.tasks) if raw == raw_best),
-            _load_task(raw_best),
-        )
+        selected = _load_task(raw_best)
+        if type(selected.candidate_index) is not int or selected.candidate_index < 0:
+            raise ValueError("Turn checkpoint best_task needs a non-negative integer candidate index.")
+        turn.best_task = next((task for task in turn.tasks if task.candidate_index == selected.candidate_index), selected)
+        if turn.best_task != selected:
+            raise ValueError("Turn checkpoint best_task conflicts with its candidate identity.")
     return turn
 
 

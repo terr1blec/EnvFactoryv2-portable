@@ -195,12 +195,27 @@ async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, 
             summary = getattr(gen, "last_batch_summary", None) or {}
             for key in ("lifecycles_completed", "valid_tasks", "qualified_graders"):
                 record[key] = summary.get(key, 0)
+            chains = summary.get("chains") or []
+            chain_error = summary.get("error") or next(
+                (chain.get("error") or f"chain {chain.get('id', '?')} returned failed"
+                 for chain in chains if chain.get("error") or chain.get("outcome") == "failed"),
+                None,
+            )
+            if chain_error and not timed_out:
+                generation_error = RuntimeError(f"ScenGen returned a failed chain: {chain_error}")
+                record.update(error_type=type(generation_error).__name__, error_message=str(generation_error)[:500])
+                _save_failure_status(folder, "chain_failed", generation_error, stage="query")
             record["generation_outcome"] = "completed" if record["valid_tasks"] else "failed"
-            if timed_out:
+            if generation_error:
+                record["generation_outcome"] = "failed"
+            elif timed_out:
                 record["generation_outcome"] = "timeout"
                 save_status(folder, stage="done", outcome="partial" if record["valid_tasks"] else "failed",
                             reason_code="batch_timeout", error=f"TimeoutError: over {_batch_timeout():.0f}s")
-            if not record["valid_tasks"]:
+            elif unfinished := next((chain.get("outcome") for chain in chains
+                                     if chain.get("outcome") in {"blocked", "incomplete"}), None):
+                record["generation_outcome"] = unfinished
+            if not record["valid_tasks"] and generation_error is None:
                 generation_error = NoYield("batch timed out without a valid task" if timed_out
                                            else "batch produced no valid tasks")
                 if not timed_out:
@@ -219,7 +234,8 @@ async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, 
             logger.exception("Batch %d generation failed", index)
         finally:
             _shutdown(gen)
-        record["outcome"] = "failed" if generation_error else "completed"
+        record["outcome"] = ("failed" if generation_error else "partial"
+                             if record["generation_outcome"] in {"blocked", "incomplete"} else "completed")
     return folder, generation_error
 
 

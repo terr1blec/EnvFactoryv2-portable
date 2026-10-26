@@ -1,11 +1,15 @@
 """Regression admission uses paired worlds and requires a valid resulting state."""
+import hashlib
 import json
 from types import SimpleNamespace
 
 import pytest
 
-from src.gen.env_gen.validation import baseline_findings, changed_definitions, validate_candidate
+from src.gen.env_gen.validation import _manager, baseline_findings, changed_definitions, validate_candidate
 from src.gen.env_gen import CandidateRevision
+from src.gen.env_gen.evolve import _witness_problem
+from src.gen.query_gen.execute import replay_public_calls
+from src.tools.tool_manager import ToolManager
 
 
 SOURCE = '''from typing import List
@@ -54,6 +58,7 @@ def _validate(tmp_path, baseline, revised, *, initial=None, expected=2, argument
     (folder / "run.json").write_text(json.dumps({
         "environment_bindings": {"Counter": {
             "path": "envs/Counter.py", "source_path": str(folder / "envs" / "Counter.py"),
+            "sha256": hashlib.sha256(baseline.encode()).hexdigest(),
         }},
     }))
     staging = tmp_path / "staging"
@@ -69,6 +74,52 @@ def _validate(tmp_path, baseline, revised, *, initial=None, expected=2, argument
     })
     accepted = baseline_findings(folder, "Counter", baseline.encode(), candidate.sketch, staging)
     return validate_candidate(folder, "Counter", baseline.encode(), candidate, decision, staging, accepted)
+
+
+def test_changed_candidate_with_hashed_frozen_binding_passes_validation(tmp_path):
+    report = _validate(tmp_path, SOURCE, FIXED)
+    assert report["passed"], report
+    assert report["checks"]["interface"] == "passed"
+    assert report["regression"]["baseline"]["results"] == [{"value": 3}]
+    assert report["regression"]["candidate"]["results"] == [{"value": 2}]
+    folder = tmp_path / "task"
+    metadata = json.loads((folder / "run.json").read_text())
+    original = metadata["environment_bindings"]["Counter"]
+    staged = json.loads((tmp_path / "staging/candidate_registry.json").read_text())
+    assert original["sha256"] == hashlib.sha256(SOURCE.encode()).hexdigest()
+    assert staged["environment_bindings"]["Counter"]["sha256"] == hashlib.sha256(FIXED.encode()).hexdigest()
+    assert staged["environment_bindings"]["Counter"]["source_path"] == original["source_path"]
+    assert (folder / "envs/Counter.py").read_bytes() == SOURCE.encode()
+    manager = ToolManager(str(folder / "run.json"), builtin_config_path="", require_snapshot_hashes=True)
+    try:
+        trajectory = [{"role": "assistant", "tools": [{"name": "counter_add", "arguments": {"amount": 2}}]},
+                      {"role": "tool", "tools": [{"result": '{"value": 3}'}]}]
+        assert replay_public_calls(manager, {"Counter": {"value": 0}}, ["Counter"], "frozen",
+                                   trajectory, {"Counter": {"value": 3}}, 3) == ""
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("corrupt", ["Counter", "Other"])
+def test_candidate_staging_cannot_hide_a_corrupted_original_snapshot(tmp_path, corrupt):
+    folder = tmp_path / "task"
+    (folder / "envs").mkdir(parents=True)
+    bindings = {}
+    for name in ("Counter", "Other"):
+        path = folder / "envs" / f"{name}.py"
+        path.write_text(SOURCE)
+        bindings[name] = {"path": f"envs/{name}.py", "source_path": str(path),
+                          "sha256": hashlib.sha256(SOURCE.encode()).hexdigest()}
+    (folder / "run.json").write_text(json.dumps({"environment_bindings": bindings}))
+    (folder / "envs" / f"{corrupt}.py").write_text(FIXED)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    candidate = staging / "candidate.py"
+    candidate.write_text(FIXED)
+    original = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    with pytest.raises(ValueError, match=f"{corrupt} snapshot SHA-256 mismatch"):
+        _manager(folder, "Counter", candidate, staging, "candidate")
+    assert {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()} == original
 
 
 @pytest.mark.parametrize("initial", [{}, {"Counter": {}}])
@@ -223,7 +274,6 @@ def test_invalid_baseline_world_is_evidence_for_a_real_repair(tmp_path, invarian
 def test_absent_key_satisfies_a_null_assertion():
     from src.gen.env_gen.validation import _witness
     from types import SimpleNamespace
-    calls = []
     manager = SimpleNamespace(
         resolve_server=lambda name: "Env", get_or_create_client=lambda client, state: None,
         get_config=lambda client: {}, call_tool=lambda client, name, args: '{"data": {"ok": true}}',
@@ -308,3 +358,90 @@ def test_incomplete_frozen_runtime_is_closed_before_rejection(tmp_path, monkeypa
     with pytest.raises(ValueError, match="Not all frozen environments loaded"):
         validation._manager(tmp_path, "Counter", source, tmp_path, "incomplete")
     assert closed == [True]
+
+
+def _preflight(tmp_path, baseline=SOURCE, *, initial=None, assertions=None, calls=None, action="repair"):
+    folder = tmp_path / "batch"
+    (folder / "envs").mkdir(parents=True)
+    (folder / "envs/Counter.py").write_text(baseline)
+    (folder / "run.json").write_text(json.dumps({
+        "environment_bindings": {"Counter": {
+            "path": "envs/Counter.py", "source_path": str(folder / "envs/Counter.py"),
+        }},
+    }))
+    regression = {"initial_state": initial if initial is not None else {},
+                  "calls": calls or [{"tool": "counter_add", "arguments": {"amount": 2}}],
+                  "assertions": assertions or [
+                      {"target": "result", "call": 0, "path": "/value", "equals": 2}]}
+    original = json.dumps(regression, sort_keys=True)
+    frozen = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    problem = _witness_problem(folder, "Counter", baseline.encode(), regression, action)
+    assert json.dumps(regression, sort_keys=True) == original
+    assert {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()} == frozen
+    return problem
+
+
+@pytest.mark.parametrize("assertions,problem", [
+    ([{"target": "result", "call": 0, "path": "/value", "equals": 2}], ""),
+    ([{"target": "result", "call": 0, "path": "/value", "equals": 3}], "must fail"),
+    ([{"target": "result", "call": 0, "path": "/value", "equals": 2, "preserve": True}],
+     "preserved assertion already fails"),
+    ([{"target": "result", "call": 0, "path": "/value", "equals": 3, "preserve": True}],
+     "corrected behavior"),
+])
+def test_witness_preflight_uses_the_same_baseline_correction_and_preservation_rules(tmp_path, assertions, problem):
+    actual = _preflight(tmp_path, assertions=assertions)
+    assert (problem in actual if problem else actual == ""), actual
+    if "preserved" in problem:
+        assert '"observed": 3' in actual
+
+
+@pytest.mark.parametrize("initial,baseline,problem", [
+    ({"Counter": {"value": "invalid"}}, SOURCE, "int_parsing"),
+    ({"Counter": {"value": -1}}, SOURCE + DOMAIN_HOOK, "Counter value cannot be negative"),
+    ({"Unknown": {}}, SOURCE, "unknown environments"),
+    ({"Counter": {"serial": "CO-020-0451"}}, SERIAL_SOURCE, ""),
+], ids=["schema_invalid", "domain_invalid", "unknown_environment", "valid_constructor_crash"])
+def test_witness_preflight_rejects_bad_openings_but_keeps_valid_constructor_repairs(tmp_path, initial, baseline, problem):
+    actual = _preflight(tmp_path, baseline, initial=initial)
+    assert (problem in actual if problem else actual == ""), actual
+
+
+def test_witness_preflight_accepts_a_real_world_invariant_failure(tmp_path):
+    baseline = FIXED.replace('        return {"value": self.config.value}', INVALID_WRITE) + DOMAIN_HOOK
+    assert _preflight(tmp_path, baseline, assertions=[
+        {"target": "result", "call": 0, "path": "/value", "equals": 2, "preserve": True}]) == ""
+
+
+def test_extension_preflight_allows_its_missing_tool_on_a_valid_opening(tmp_path):
+    assert _preflight(tmp_path, initial={"Counter": {"value": 4}}, action="extend",
+                      calls=[{"tool": "counter_get_parity", "arguments": {}}],
+                      assertions=[{"target": "result", "call": 0, "path": "/even", "equals": True}]) == ""
+
+
+@pytest.mark.parametrize("fail_opening", [False, True])
+def test_witness_preflight_closes_its_runtime_on_success_and_failure(tmp_path, monkeypatch, fail_opening):
+    import sys
+    import src.gen.env_gen.evolve as evolve
+
+    managers = []
+    make_manager = evolve._manager
+
+    def track_manager(*args):
+        manager = make_manager(*args)
+        shutdown = manager.shutdown
+        manager.closed = False
+
+        def close():
+            shutdown()
+            manager.closed = True
+
+        manager.shutdown = close
+        managers.append(manager)
+        return manager
+
+    monkeypatch.setattr(evolve, "_manager", track_manager)
+    _preflight(tmp_path, initial={"Counter": {"value": "invalid"}} if fail_opening else {})
+    assert len(managers) == 1 and managers[0].closed
+    assert managers[0]._clients == {}
+    assert all(info["module"].__name__ not in sys.modules for info in managers[0]._servers.values())

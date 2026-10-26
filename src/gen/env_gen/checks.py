@@ -34,12 +34,14 @@ _READ_VERBS = ("get", "list", "search", "find", "lookup", "view", "describe", "q
 _WRITE_PHRASES = ("check_in", "check_out") # Read verbs that also start a write tool's name
 # A sketch that says a read-named tool writes (or that it changes nothing) outranks the name
 _DECLARES_WRITE = re.compile(
-    r"\b(?:assigns?|assess(?:es)?|persists?|writes?|materiali[sz]es?|transitions?|stores?|saves?)\b|\bsets? [\w.\[\]]+\s*=",
+    r"\b(?:assigns?|assess(?:es)?|persists?|writes?|updates?|materiali[sz]es?|transitions?|stores?|saves?)\b|"
+    r"\bsets? [\w.\[\]]+\s*=",
     re.IGNORECASE,
 )
 _DECLARES_READ = re.compile(
     r"\bno (state |side[- ]?effects?|mutations?|writes?)|state (is )?unchanged|pure(ly)? (a )?read|read-only|"
-    r"never (writes|mutates|modifies)|(does|do) not (write|modify|mutate|change|persist|store)|leaves? (the )?state unchanged",
+    r"never (writes|mutates|modifies|updates)|(does|do) not (write|modify|mutate|change|persist|store|update)|"
+    r"leaves? (the )?state unchanged",
     re.IGNORECASE,
 )
 _DATE_WORDS = {"date", "at", "on", "time", "datetime", "timestamp", "utc", "deadline", "until", "since", "day"}

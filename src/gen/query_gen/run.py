@@ -56,6 +56,7 @@ from src.gen.grade_gen.evidence import qualification_evidence_digest
 from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION, BOUND_POLICY_VERSION
 from src.gen.grade_gen.bindings import bound_evidence
 from src.utils.hashing import sha256_json, sha256_text
+from src.utils.run_metadata import atomic_write
 
 
 load_dotenv()
@@ -353,6 +354,11 @@ class QueryGen(Gen):
             await self._grade_for_commit(context, task)
             if task is not parent and task.grade_trustworthy is not True and task.grade_status != "infra_error":
                 # An evolved child GradeGen could not qualify falls back to its judged parent
+                parent_index = task.construction.get("evolution", {}).get("parent")
+                parent = next(
+                    (item for item in context.current_turn.tasks if item.candidate_index == parent_index),
+                    parent,
+                )
                 parent.construction.setdefault("evolution", {})["outcome"] = "child_not_qualified"
                 self.logger.logger.info("🧬 Evolve | child %d not qualified; grading parent %d",
                                         task.candidate_index, parent.candidate_index)
@@ -409,6 +415,8 @@ class QueryGen(Gen):
                 # Child rejections test the evolved spec, not the environment: EnvGen evidence skips them
                 construction={"evolution": {"role": "child"}} if fixed else {},
             )
+            if fixed and turn.best_task is not None:
+                task.construction["evolution"]["parent"] = turn.best_task.candidate_index
             turn.tasks.append(task)
             fixable = False # A mechanical plan failure or a propose-owned judge finding
             try:
@@ -907,7 +915,27 @@ class QueryGen(Gen):
         evidence = evidence or (
             task.reference.judge.evidence if task and task.reference else ""
         )
-        blocked = context.current_scenario.block_pending(
+        blocked = next((phase for phase in context.current_scenario.phases if phase.status == "pending"), None)
+        if context.current_turn is not None and blocked is not None:
+            phase_index = context.current_scenario.phases.index(blocked)
+            diagnostic = asdict(context.current_turn)
+            # Keep the complete turn; empty grade fields must not crowd out
+            # rejection evidence in EnvEvo's bounded candidate excerpts.
+            diagnostic["candidates"] = [
+                {key: value for key, value in candidate.items()
+                 if key not in {"grade_error", "grade_trustworthy"} or value not in (None, "")}
+                for candidate in diagnostic["tasks"]
+            ]
+            diagnostic.update(
+                id=context.id, phase=blocked.id,
+                construction={"rejection": {"reason": reason, "evidence": evidence}},
+            )
+            # Diagnostic-only: no task.json and no entry in the committed turns.
+            atomic_write(
+                self.task_folder(context) / f"phase_{phase_index}" / "construction.json",
+                diagnostic, durable=True, default=str,
+            )
+        context.current_scenario.block_pending(
             f"ladder_blocked:{reason}: {truncate(str(evidence), self.config.max_tool_response_len)}",
         )
         self.logger.logger.info(
@@ -1003,6 +1031,13 @@ class QueryGen(Gen):
         *,
         finalize: bool = False,
     ) -> QueryGenContext:
+        # Authenticate frozen sources before adopting or finalizing over the original checkpoint.
+        ckpt = load_query_sample(ckpt_path) if ckpt_path else None
+        checkpoint_manager = None
+        if ckpt is not None:
+            registry = Path(ckpt["environment_config_path"])
+            if registry.name == "lifecycle.json" or str(registry) != str(self.config.environment_config_path):
+                checkpoint_manager = ToolManager(str(registry), require_snapshot_hashes=True)
         context = context or QueryGenContext(config=self.config, id=uuid4().hex)
         batch_folder = self.batch_folder
         if batch_folder is not None:
@@ -1014,8 +1049,7 @@ class QueryGen(Gen):
 
         # Run standalone: restore a checkpoint or take an already-planned context, then finalize
         try:
-            if ckpt_path:
-                ckpt = load_query_sample(ckpt_path)
+            if ckpt is not None:
                 registry = Path(ckpt["environment_config_path"])
                 # A whole task resumes in place; a selected phase branches into a new task
                 if not ckpt.get("task_selection"):
@@ -1027,9 +1061,9 @@ class QueryGen(Gen):
                         self.use_task_folder(context.id, registry.parent)
                     elif batch_folder is not None:
                         self.use_task_folder(context.id, batch_folder)
-                if ckpt["environment_config_path"] != str(self.config.environment_config_path):
+                if checkpoint_manager is not None:
                     from src.gen.lifecycle import LifecycleRuntime
-                    self.tool_manager = ToolManager(ckpt["environment_config_path"])
+                    self.tool_manager = checkpoint_manager
                     self.lifecycle_runtime = LifecycleRuntime(self.tool_manager)
                     self._replace_config(environment_config_path=ckpt["environment_config_path"])
                 context.envs = ckpt["envs"]
