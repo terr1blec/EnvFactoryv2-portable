@@ -60,6 +60,10 @@ def table(state, name, env=None):
     state = state or {}
     # A state maps envs to payloads; a payload maps collections to records
     payloads = [state.get(env)] if env is not None else [state, *state.values()]
+    if env is None and name not in state:
+        owners = [key for key, payload in state.items() if isinstance(payload, dict) and name in payload]
+        if len(owners) > 1:
+            raise ValueError(f"table({name!r}) exists in several environments {owners}; pass env=")
     for payload in payloads:
         rows = payload.get(name) if isinstance(payload, dict) else None
         if isinstance(rows, dict):
@@ -206,7 +210,7 @@ def _gg_compare_rows(assertion, actual):
     }
 
 
-def _gg_evaluate(bindings, observer, trajectory, initial, final):
+def _gg_evaluate(bindings, observer, trajectory, initial, final, allowed=None):
     results = {}
     for check_id, binding in bindings.items():
         facts, passed = {}, True
@@ -221,7 +225,91 @@ def _gg_evaluate(bindings, observer, trajectory, initial, final):
             facts[assertion["id"]] = {"passed": good, **evidence}
             passed = passed and good
         results[check_id] = (passed, facts)
-    return verdict(results)
+    out = verdict(results)
+    if allowed is not None:
+        good, evidence = _gg_collateral(allowed, initial, final)
+        out["collateral"] = {"passed": good, "evidence": evidence}
+    return out
+
+
+# Bookkeeping fields an authorized read or write may refresh on any record
+_GG_VOLATILE = ("updated_at", "modified_at", "accessed_at", "viewed_at", "last_activity_at", "last_seen_at", "read_at")
+_GG_READ_FLAGS = {"read", "is_read", "unread", "seen", "is_seen"} # reading a message may flip these
+# Append-only logs any public call may extend; new rows there are never collateral
+_GG_LOGS = ("log", "logs", "events", "history", "audit", "audit_entries", "audit_trail", "journal",
+            "activity", "notifications", "messages", "trail")
+_GG_NEW = "*new" # Allowlist marker: accepted solutions added records to this collection
+
+
+def _gg_records(payload):
+    """{collection: {record_key: record}} for the id-keyed record collections of one env payload."""
+    out = {}
+    for name, rows in (payload or {}).items() if isinstance(payload, dict) else ():
+        if isinstance(rows, dict) and rows and all(isinstance(row, dict) for row in rows.values()):
+            out[name] = {str(key): row for key, row in rows.items()}
+        elif isinstance(rows, list) and rows and all(isinstance(row, dict) and "id" in row for row in rows):
+            out[name] = {str(row["id"]): row for row in rows}
+    return out
+
+
+def _gg_stable(row):
+    return {key: value for key, value in row.items()
+            if not str(key).endswith(_GG_VOLATILE) and key not in _GG_READ_FLAGS}
+
+
+def _gg_touched(initial, final):
+    """{env: {collection: {key: [fields]}}} of pre-existing records a final state changed ("*": removed)."""
+    touched = {}
+    for env, payload in (initial or {}).items():
+        before, after = _gg_records(payload), _gg_records((final or {}).get(env))
+        for name, rows in before.items():
+            new = after.get(name, {})
+            for key, row in rows.items():
+                if key not in new:
+                    fields = ["*"]
+                else:
+                    old, current = _gg_stable(row), _gg_stable(new[key])
+                    fields = sorted(field for field in set(old) | set(current)
+                                    if field not in old or field not in current or not _gg_same(old[field], current[field]))
+                if fields:
+                    touched.setdefault(env, {}).setdefault(name, {})[key] = fields
+    return touched
+
+
+def _gg_added(initial, final):
+    """{env: [collections]} where a final state holds new records, outside append-only logs."""
+    added = {}
+    for env, payload in (final or {}).items():
+        before = _gg_records((initial or {}).get(env))
+        for name, rows in _gg_records(payload).items():
+            if any(part in _GG_LOGS for part in str(name).lower().split("_")) or str(name).lower() in _GG_LOGS:
+                continue
+            if set(rows) - set(before.get(name, {})):
+                added.setdefault(env, []).append(name)
+    return added
+
+
+def _gg_collateral(allowed, initial, final):
+    """Unrequested changes fail the attempt: a field of a pre-existing record that no Judge-accepted
+    solution changed (allowlist {env: {collection: {key: [fields]}}}; "*" permits removal), or new
+    records in a collection no Judge-accepted solution added to (key "*new").
+
+    Extra new records in a collection accepted solutions also add to are left to the checks,
+    because supported routes may split or reissue them.
+    """
+    unrequested = []
+    for env, collections in _gg_touched(initial, final).items():
+        for name, records in collections.items():
+            permitted = (allowed.get(env) or {}).get(name) or {}
+            for key, fields in records.items():
+                # Accepted solutions changed only these fields of this record; "*" permits removal
+                extra = sorted(set(fields) - set(permitted.get(key) or ()))
+                if extra and "*" not in (permitted.get(key) or ()):
+                    unrequested.append({"env": env, "collection": name, "id": key, "fields": extra})
+    for env, names in _gg_added(initial, final).items():
+        unrequested.extend({"env": env, "collection": name, "id": _GG_NEW} for name in names
+                           if _GG_NEW not in ((allowed.get(env) or {}).get(name) or {}))
+    return not unrequested, {"unrequested_changes": unrequested[:20]}
 
 
 def delta(initial, final, name, env=None):

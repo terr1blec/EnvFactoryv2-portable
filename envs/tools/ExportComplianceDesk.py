@@ -338,6 +338,14 @@ class ExportLicense(BaseModel):
     status: str = Field(default="draft", description="draft, submitted, under_review, approved, denied, or returned_without_action.")
 
 
+class AgencyDecision(BaseModel):
+    """A BIS decision on a submitted application, issued by the agency (environment-owned)."""
+    decision_id: str = Field(default="", description="Decision identity.")
+    license_id: str = Field(default="", description="Application the agency decided.")
+    outcome: str = Field(default="approved", description="approved, denied, or returned_without_action.")
+    issued_at: Optional[str] = Field(default=None, description="Date the agency issued the decision.")
+
+
 class ExportComplianceDeskState(BaseModel):
     """Top-level state model holding the entire export compliance desk state."""
     current_time: str = Field(default="2025-05-14T09:12:03Z", description="Current time as an ISO-8601 string")
@@ -347,6 +355,7 @@ class ExportComplianceDeskState(BaseModel):
     shipments: Dict[str, ExportShipment] = Field(default={}, description="Export shipment records by shipment_id.")
     eeifilings: Dict[str, EeiFiling] = Field(default={}, description="EEI filing records by filing_id.")
     licenses: Dict[str, ExportLicense] = Field(default={}, description="Export license records by license_id.")
+    agency_decisions: Dict[str, AgencyDecision] = Field(default={}, description="BIS decisions by decision_id; an approval needs one.")
     product_seq: int = Field(default=104, ge=0, description="Next product id sequence suffix.")
     party_seq: int = Field(default=105, ge=0, description="Next party id sequence suffix.")
     shipment_seq: int = Field(default=211, ge=0, description="Next shipment id sequence suffix.")
@@ -356,7 +365,8 @@ class ExportComplianceDeskState(BaseModel):
 
 
 DATABASE_SCHEMA = [
-    DeskProfile, Product, Party, ExportShipment, EeiFiling, ExportLicense, ExportComplianceDeskState,
+    DeskProfile, Product, Party, ExportShipment, EeiFiling, ExportLicense, AgencyDecision,
+    ExportComplianceDeskState,
 ]
 
 
@@ -367,8 +377,8 @@ def validate_authoring(before: dict, after: dict, mode: str) -> None:
 
 
 AUTHORING_POLICY = {
-    "seed": ["/desk", "/products", "/parties", "/shipments", "/eeifilings", "/licenses"],
-    "advance": [],
+    "seed": ["/desk", "/products", "/parties", "/shipments", "/eeifilings", "/licenses", "/agency_decisions"],
+    "advance": ["/agency_decisions"],
     "protected": ["/desk/desk_id", "/desk/automated_filing_window_days", "/desk/eei_value_threshold"],
     "collections": {
         "/products": {"key": "product_id", "counter": "/product_seq"},
@@ -376,6 +386,7 @@ AUTHORING_POLICY = {
         "/shipments": {"key": "shipment_id", "counter": "/shipment_seq"},
         "/eeifilings": {"key": "filing_id", "counter": "/filing_seq"},
         "/licenses": {"key": "license_id", "counter": "/license_seq"},
+        "/agency_decisions": {"key": "decision_id"},
     },
 }
 
@@ -1114,6 +1125,13 @@ class ExportComplianceDesk:
         if lic.status != "submitted":
             return {"error": {"type": "not_submitted", "message": f"Cannot record decision: application {license_id} is not in submitted status.", "code": "LIC_NOT_SUBMITTED"}}
         if outcome == "approved":
+            # An approval is the agency's act: it must already be on record in the environment.
+            if not any(d.license_id == license_id and d.outcome == "approved"
+                       for d in self.config.agency_decisions.values()):
+                return {"error": {"type": "no_agency_decision",
+                                  "message": f"No BIS approval on record for application {license_id}; "
+                                             "the agency has not issued one.",
+                                  "code": "LIC_NO_AGENCY_DECISION"}}
             try:
                 issue = _parse_date(issued_at)
             except (TypeError, ValueError):

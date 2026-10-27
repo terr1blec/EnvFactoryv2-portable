@@ -63,6 +63,8 @@ class GradeReport:
     success: bool = False
     error: str = ""
     timed_out: bool = False
+    # Host collateral check: {"passed", "evidence"}; empty for graders without an allowlist
+    collateral: dict = field(default_factory=dict)
 
     @property
     def failed_constraint_ids(self) -> List[str]:
@@ -79,6 +81,7 @@ class GradeReport:
             "reward": self.reward,
             "success": self.success,
             "error": self.error,
+            **({"collateral": self.collateral} if self.collateral else {}),
         }
 
 
@@ -224,7 +227,11 @@ class GradeFCN:
                 self.subgoals,
                 "SUBGOALS",
             )
-            constraints_ok = all(item["passed"] for item in constraints)
+            collateral = raw.get("collateral") or {}
+            if collateral and not isinstance(collateral.get("passed"), bool):
+                raise ValueError("evaluate result collateral.passed must be boolean")
+            # An unrequested change to a pre-existing record fails like a violated constraint
+            constraints_ok = all(item["passed"] for item in constraints) and collateral.get("passed", True)
 
             passed = sum(item["passed"] for item in subgoals)
             reward = (passed / len(subgoals)) if constraints_ok and subgoals else 0.0
@@ -234,6 +241,7 @@ class GradeFCN:
                 subgoals=subgoals,
                 reward=reward,
                 success=success,
+                collateral=json.loads(json.dumps(collateral, default=str)) if collateral else {},
             )
         except _GradeExecutionTimeout:
             return GradeReport(

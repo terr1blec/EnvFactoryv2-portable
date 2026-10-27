@@ -368,7 +368,9 @@ class FreightShipOperationsDesk:
         # Seed the profile default carrier accounts if empty with the fixtures.
         if not self.config.profile.default_carrier_accounts:
             self.config.profile.default_carrier_accounts = list(self.config.carrier_accounts.keys())
-        # Keep counters above the largest seeded suffix so IDs never collide.
+
+    def _advance_counters(self) -> None:
+        """Keep counters above the largest seeded suffix so IDs never collide (run on allocation)."""
         for counter_attr, prefix in (
             ("carrier_account_counter", "ca_"),
             ("address_counter", "adr_"),
@@ -400,6 +402,7 @@ class FreightShipOperationsDesk:
     # ---------- ID helpers ---------------------------------------------------
 
     def _next_id(self, counter_attr: str, prefix: str, taken: List[str]) -> str:
+        self._advance_counters()
         n = getattr(self.config, counter_attr)
         while f"{prefix}{n}" in taken:
             n += 1

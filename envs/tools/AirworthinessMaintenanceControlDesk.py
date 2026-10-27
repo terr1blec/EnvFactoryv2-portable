@@ -1612,14 +1612,8 @@ class AirworthinessMaintenanceControlDesk:
 
     def __init__(self, config: dict):
         """Initialise the desk; ALL state lives in self.config."""
+        # Opening never rewrites state: reads derive airworthiness and days remaining live.
         self.config = MainModel(**config)
-        today = self._today()
-        for deferral in self.config.mel_deferrals.values():
-            due = _parse_iso(deferral.due_date)
-            if due is not None:
-                deferral.days_remaining = (due - today).days
-        for acft in sorted(self.config.aircraft.values(), key=lambda a: a.aircraft_id):
-            self._refresh_aircraft(acft)
 
     # ------------------------------------------------------------------
     # internal helpers

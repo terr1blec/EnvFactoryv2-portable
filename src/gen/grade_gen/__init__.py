@@ -8,6 +8,7 @@ from agents import Agent
 
 from src.gen import Gen, GenConfig
 from src.gen.task_contract import TaskSpec
+from src.gen.grade_gen.bindings import bound_evidence
 from src.gen.grade_gen.instructions import (
     get_audit_agent_instructions,
     get_grade_agent_instructions,
@@ -19,6 +20,7 @@ from src.gen.grade_gen.grade import (
     bind_grade_spec,
     compile_grade_fcn,
     grade_spec_from_contract,
+    implementation_digest,
     implementation_source,
     validate_grade_implementation,
 )
@@ -34,6 +36,7 @@ from src.gen.grade_gen.state import (
     MAX_AUDIT_CASES,
     audit_cases_used,
     audited,
+    collateral_allowlist,
     development_trials,
     evaluate_trials,
     implementation_feedback,
@@ -45,14 +48,12 @@ from src.gen.grade_gen.state import (
     render_mismatch_rationales,
     render_outcomes,
     uncovered_checks,
-    uncovered_scope_checks,
     unwrap_payload,
     validate_audit_labels,
     validate_context,
     validate_contrast_unique,
 )
 from src.utils.decorator import provider_failure_kind, retry
-from src.utils.hashing import sha256_text
 
 
 @dataclass
@@ -94,6 +95,7 @@ class GradeGenContext:
     audit_trials: List[dict] = field(default_factory=list)
     audit_budget: int = MAX_AUDIT_CASES # grows by the checks Contrast left without a near-miss
     audit_rejections: List[dict] = field(default_factory=list) # executed cases without usable labels
+    collateral_seed: Dict[str, Dict[str, Dict[str, List[str]]]] = field(default_factory=dict) # fields the envs change on open
     # QueryGen supplies the existing disposable public execution / replay / Judge path.
     audit_case_runner: Optional[Callable[[dict, str], Awaitable[dict]]] = None
 
@@ -105,6 +107,23 @@ class GradeGenContext:
     validation_findings: List[dict] = field(default_factory=list)
 
     trustworthy: bool = False
+
+
+def _bound(context: GradeGenContext) -> bool:
+    return bound_evidence(getattr(context, "evidence", None) or {})
+
+
+def bind_with_allowlist(context: GradeGenContext, implementation: str) -> str:
+    """Bind the frozen spec, with the current collateral allowlist for bound tasks."""
+    if not _bound(context):
+        return bind_grade_spec(context.grade_spec, implementation)
+    return bind_grade_spec(context.grade_spec, implementation, allowed=collateral_allowlist(context))
+
+
+def refresh_allowlist(context: GradeGenContext) -> None:
+    """Rebind a bound grader so its allowlist covers every case judged so far; unbound ones are unchanged."""
+    if _bound(context):
+        context.grade_fcn = bind_with_allowlist(context, implementation_source(context.grade_fcn))
 
 
 class GradeGen(Gen):
@@ -207,7 +226,7 @@ class GradeGen(Gen):
             )
             raise ValueError(f"Unsupported grade contract: {reason.strip()}")
         try:
-            code = bind_grade_spec(context.grade_spec, implementation)
+            code = bind_with_allowlist(context, implementation)
             grade_fcn = compile_grade_fcn(code, execution_timeout=10.0)
             validate_grade_implementation(context.grade_spec, grade_fcn)
         except Exception as exc:
@@ -240,29 +259,17 @@ class GradeGen(Gen):
             raise ValueError("Executable audit requires a public contrast case runner.")
         remaining = context.audit_budget - audit_cases_used(context)
         uncovered_ids = uncovered_checks(context)
-        scope_ids = uncovered_scope_checks(context)
 
         def build_prompt() -> str:
             uncovered = {check.id: check.mistake for check in context.spec.checks if check.id in uncovered_ids}
-            scopes = {
-                check_id: [
-                    {"assertion_id": assertion["id"], "scope": assertion["scope"]}
-                    for assertion in context.evidence[check_id]["binding"]["assertions"]
-                ] for check_id in scope_ids
-            }
             return AUDIT_AGENT_USER_PROMPT.format(
                 implementation=implementation_source(context.grade_fcn),
                 outcomes=render_outcomes(context, grade_fcn),
                 rejections=render_json(context.audit_rejections),
                 uncovered=render_json(uncovered) if uncovered else "None",
-                scopes=render_json(scopes) if scopes else "None",
                 attempts=render_attempts(context),
                 remaining=remaining,
-                required="" if audited(context) else (
-                    " Final-source coverage is incomplete: propose at least one realized selection "
-                    "or required scope negative."
-                    if scope_ids else " No case has tested this implementation yet: propose at least one."
-                ),
+                required="" if audited(context) else " No case has tested this implementation yet: propose at least one.",
             )
 
         check_ids = [check.id for check in context.spec.checks]
@@ -287,14 +294,10 @@ class GradeGen(Gen):
             raise ValueError("Grade qualification needs QueryGen contract review: " + finding["problem"])
         # An empty answer would re-ask Audit forever while a check still lacks a negative
         assert challenges or (audited(context) and not uncovered_ids), (
-            f"Preservation checks {scope_ids} still lack a final-source scope negative: propose a scope case for each."
-            if scope_ids else f"Checks {uncovered_ids} still lack a failing case: propose a \"fail\" case for each."
+            f"Checks {uncovered_ids} still lack a failing case: propose a \"fail\" case for each."
             if uncovered_ids else "No case has tested this implementation yet: propose at least one."
         )
-        constraint_ids = {check.id for check in context.spec.checks if check.kind == "constraint"}
-        assert all(challenge.get("probe") != "scope" or challenge["check_id"] in constraint_ids
-                   for challenge in challenges), "A scope probe must target a preservation constraint."
-        source_hash = sha256_text(context.grade_fcn)
+        source_hash = implementation_digest(context.grade_fcn)
         for challenge in challenges:
             used_ids = {trial["id"] for trial in development_trials(context)}
             used_ids.update(item.get("trial_id") for item in context.audit_rejections)
@@ -305,8 +308,8 @@ class GradeGen(Gen):
             try:
                 trial = await context.audit_case_runner(challenge, case_id)
                 trial.update(id=case_id, audit_instruction=challenge["instruction"], audit_expect=challenge["expect"],
-                             audit_grade_fcn_sha256=source_hash, audit_probe=challenge.get("probe", "outcome"))
-                validate_audit_labels(trial, set(check_ids), constraint_ids)
+                             audit_grade_fcn_sha256=source_hash)
+                validate_audit_labels(trial, set(check_ids))
                 validate_contrast_unique(trial, [*context.trials, *context.audit_trials])
             except ValueError as exc:
                 if provider_failure_kind(exc):
@@ -318,8 +321,12 @@ class GradeGen(Gen):
                     "audit_grade_fcn_sha256": source_hash,
                 })
                 continue
-            # An admitted case is scored on its Judge labels, whatever the challenge expected
+            # An admitted case is scored on its Judge labels; an unmet request surfaces as a contract gap
             context.audit_trials.append(trial)
+        if _bound(context):
+            # The new cases may widen the allowlist; score them with the rebound grader
+            refresh_allowlist(context)
+            grade_fcn = compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
         evaluate_trials(context, grade_fcn)
 
     async def gen(self, context: GradeGenContext) -> str:
@@ -356,6 +363,9 @@ class GradeGen(Gen):
             return [finding for finding in context.validation_findings
                     if finding["kind"] in BLOCKING_KINDS or finding["kind"] == "label_dispute"]
 
+        def contract_gaps() -> list[dict]:
+            return [finding for finding in context.validation_findings if finding["kind"] == "contract_gap"]
+
         previous_blocking = None
         previous_results: dict = {}
         previous_errors: dict = {}
@@ -363,7 +373,8 @@ class GradeGen(Gen):
             if (sha256_json(asdict(context.grade_spec)) != frozen_spec
                     or sha256_json(context.evidence) != frozen_evidence):
                 raise ValueError("Reviewed bindings changed during implementation; rebind in QueryGen")
-            # _implement_grade already proved the module compiles and runs on visible evidence
+            # _implement_grade already proved the module compiles; the allowlist follows the judged cases
+            refresh_allowlist(context)
             grade_fcn = compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
             try:
                 evaluate_trials(context, grade_fcn)
@@ -371,12 +382,24 @@ class GradeGen(Gen):
                 raise RuntimeError(f"GradeGen trial evaluation infrastructure failure: {exc}") from exc
 
             # Earlier cases stay regressions; the accepted source needs its own admitted Audit.
-            while (not pending_findings() and audit_cases_used(context) < context.audit_budget
+            # A known contract gap already ends qualification; do not spend Audit cases first
+            while (not pending_findings() and not contract_gaps() and audit_cases_used(context) < context.audit_budget
                    and (not audited(context) or uncovered_checks(context))):
                 audit_sub_id = self._agent_sub_id(context, self.audit_agent)
                 self.context_manager.reset_session(context.id, audit_sub_id)
                 self.context_manager.clear_prompt_contract(context.id, audit_sub_id)
                 await self._audit_grade(context, grade_fcn, sub_id=audit_sub_id)
+                if _bound(context):
+                    grade_fcn = compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
+
+            if gaps := contract_gaps():
+                # Checks cannot be added here: an unmet request clause goes back to the QueryGen contract
+                context.trustworthy = False
+                context.grade_feedback = {
+                    "accepted": False,
+                    "feedback": [{**gap, "kind": "contract_defect", "owner": "query_gen"} for gap in gaps],
+                }
+                raise ValueError("Grade qualification needs QueryGen contract review: " + gaps[0]["problem"])
 
             for finding in context.validation_findings:
                 key = (finding.get("trial_id"), finding.get("check_id"))
@@ -395,18 +418,8 @@ class GradeGen(Gen):
                 uncovered = uncovered_checks(context)
                 if uncovered:
                     raise ValueError(f"Grade function lacks an executed negative for checks: {uncovered}")
-                scope_uncovered = uncovered_scope_checks(context)
-                if scope_uncovered:
-                    raise ValueError(
-                        "Grade function lacks a realized scope Audit negative for preservation checks "
-                        f"against its final implementation: {scope_uncovered}"
-                    )
                 if not audited(context):
-                    raise ValueError(
-                        "Grade function lacks a realized selection Audit negative for its final implementation"
-                        if context.evidence and all("binding" in entry for entry in context.evidence.values())
-                        else "Grade function lacks an admitted Audit case for its final implementation"
-                    )
+                    raise ValueError("Grade function lacks an admitted Audit case for its final implementation")
                 context.grade_feedback = {"accepted": True, "feedback": []}
                 context.trustworthy = True
                 self.logger.logger.info(

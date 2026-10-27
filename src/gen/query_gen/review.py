@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 
 from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
@@ -24,6 +25,16 @@ class ReviewContext:
     history: str
     tools: str
     source_facts: dict | None = None
+    previous: list | None = None # Blocking findings on the candidate this one repairs
+
+
+def request_sentences(request: str) -> list[str]:
+    """The request split into sentences and list items; Review maps each one to its checks."""
+    parts = []
+    for line in request.splitlines():
+        line = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s+", "", line).strip()
+        parts.extend(part.strip() for part in re.split(r"(?<=[.!?;])\s+(?=[A-Z0-9\"'(])", line) if part.strip())
+    return [part for part in parts if len(part.split()) >= 2]
 
 
 def get_review_agent_instructions(context, agent) -> str:
@@ -36,6 +47,12 @@ def get_review_agent_instructions(context, agent) -> str:
 
 # Query
 {ctx.query}
+
+# Numbered Request Sentences
+{chr(10).join(f"{index}. {sentence}" for index, sentence in enumerate(request_sentences(ctx.query), 1))}
+
+# Previous Review Findings (this candidate repairs them)
+{json.dumps(getattr(ctx, "previous", None), ensure_ascii=False) if getattr(ctx, "previous", None) else "None: first review of this Design."}
 
 # Committed Conversation
 {ctx.history}
@@ -67,10 +84,10 @@ def parse_review(value: object, spec, request: str) -> dict:
             raise ModelOutputValidationError(
                 f"Review must contain valid JSON: {exc.msg} at {json_error_context(raw, exc)}."
             ) from exc
-    assert isinstance(value, dict) and set(value) == {"checks", "levers", "unchecked_asks"}, (
-        "Review must be a JSON object with exactly checks, levers and unchecked_asks."
+    assert isinstance(value, dict) and set(value) == {"checks", "levers", "clauses"}, (
+        "Review must be a JSON object with exactly checks, levers and clauses."
     )
-    checks, levers, asks = value["checks"], value["levers"], value["unchecked_asks"]
+    checks, levers, clauses = value["checks"], value["levers"], value["clauses"]
     assert isinstance(checks, list) and all(
         isinstance(item, dict) and set(item) == {"check_id", "verdict", "problem"} for item in checks
     ), "Review.checks items need exactly check_id, verdict and problem."
@@ -85,11 +102,19 @@ def parse_review(value: object, spec, request: str) -> dict:
     assert [item["lever"] for item in levers] == expected, (
         f"Review.levers must list every Design lever once, in order: {expected}."
     )
-    assert isinstance(asks, list) and all(
-        isinstance(item, dict) and set(item) == {"quote", "problem"}
-        and all(isinstance(item[key], str) and item[key].strip() for key in ("quote", "problem"))
-        for item in asks
-    ), "Review.unchecked_asks items need a nonempty quote and problem."
+    sentences = request_sentences(request)
+    check_ids = {check.id for check in spec.checks}
+    assert isinstance(clauses, list) and all(
+        isinstance(item, dict) and set(item) == {"sentence", "kind", "checks", "why", "problem", "violation"}
+        and item["kind"] in {"obligation", "prohibition", "context"}
+        and isinstance(item["checks"], list) and set(item["checks"]) <= check_ids
+        and all(isinstance(item[key], str) for key in ("why", "problem", "violation"))
+        for item in clauses
+    ), (f"Review.clauses items need exactly sentence, kind (obligation, prohibition or context), "
+        f"checks (ids from {sorted(check_ids)}), why, problem and violation.")
+    assert [item["sentence"] for item in clauses] == list(range(1, len(sentences) + 1)), (
+        f"Review.clauses must list every numbered request sentence once, in order: 1 to {len(sentences)}."
+    )
     feedback, unquoted = [], []
     for item in checks:
         assert isinstance(item["verdict"], str) and item["verdict"] in {"ok", "propose", "design"}, (
@@ -119,24 +144,35 @@ def parse_review(value: object, spec, request: str) -> dict:
                        f"by stating: {item['leak']!r}",
             "suggestion": "Reword those words so the solver must still discover or derive this; keep the user's goal.",
         })
-    for item in asks:
-        if not quotes_request(item["quote"], request):
-            unquoted.append(f"unchecked_asks.quote {item['quote'][:200]!r}")
+    advisories = []
+    for item in clauses:
+        sentence = sentences[item["sentence"] - 1]
+        ungraded = item["kind"] != "context" and not item["checks"]
+        if not ungraded and item["problem"].strip() and not item["violation"].strip():
+            # A precision note without a concrete passing violation is recorded, not blocking
+            advisories.append({"sentence": sentence, "problem": item["problem"].strip()})
+            continue
+        if not (ungraded or item["violation"].strip()):
             continue
         feedback.append({
-            "check_id": "task", "owner": "propose",
-            "problem": f"{item['quote']!r} asks for a deliverable no check grades: {item['problem']}",
+            "check_id": ",".join(item["checks"]) or "task", "owner": "propose",
+            "problem": f"Request sentence {sentence!r} is "
+                       + ("graded by no check" if ungraded else "only partly graded")
+                       + (f": {item['problem'].strip()}" if item["problem"].strip() else ".")
+                       + (f" A solver could {item['violation'].strip()} and still pass every check."
+                          if item["violation"].strip() else ""),
             "suggestion": (
-                "Bind the required outcome to supported evidence. If it is essentially unobservable, "
-                "return to Design; do not delete a legitimate obligation merely to pass Review."
+                "Add or widen an assertion of an existing check so a solver who ignores this sentence "
+                "fails (rows_equal over the whole scope for 'only'/'no other'). If it is essentially "
+                "unobservable, return to Design; do not delete a legitimate obligation merely to pass Review."
             ),
         })
     if unquoted:
         raise ModelOutputValidationError(
-            "Each leak and unchecked-ask quote must be an exact span of the request. These are not: "
+            "Each leak quote must be an exact span of the request. These are not: "
             + "; ".join(unquoted) + "."
         )
-    return {"accepted": not feedback, "feedback": feedback, "items": value}
+    return {"accepted": not feedback, "feedback": feedback, "advisories": advisories, "items": value}
 
 
 def executed_calls(task: Task, max_len: int) -> list[dict]:
@@ -152,6 +188,18 @@ def executed_calls(task: Task, max_len: int) -> list[dict]:
         }
         for step, event in zip(task.construction["tool_calls"], events)
     ]
+
+
+def previous_findings(context, task: Task) -> list:
+    """Blocking Review findings on the latest earlier candidate of the same Design, which this one repairs."""
+    earlier = getattr(getattr(context, "current_turn", None), "tasks", None) or []
+    for item in reversed([candidate for candidate in earlier if candidate is not task]):
+        review_result = (item.construction.get("judges") or {}).get("review") or {}
+        if item.spec == task.spec and review_result.get("feedback"):
+            return [finding["problem"] for finding in review_result["feedback"]]
+        if item.spec != task.spec:
+            break
+    return []
 
 
 @retry("review_agent", fresh_session=True)
@@ -171,6 +219,7 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         history=render_turns(context.turns),
         # Outcomes, state and phase scope belong to the Backward Judge; Review owns coverage, levers and asks
         tools=render_tools(gen.tool_manager.filter_tools(active), mode="md"),
+        previous=previous_findings(context, task),
     )
     result = await gen._run_stage(
         gen.review_agent,

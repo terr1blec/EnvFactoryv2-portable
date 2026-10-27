@@ -1218,10 +1218,8 @@ class LabelerModerationDesk:
 
     def __init__(self, config: dict):
         """Initialise the desk; ALL state lives in self.config."""
+        # Opening never rewrites state: routing and subject rollups run only on tool calls.
         self.config = DeskState(**config)
-        self._route_open_reports()
-        for key in sorted(self.config.subject_statuses.keys()):
-            self._recompute_subject(key)
 
     # ------------------------------------------------------------------
     # internal helpers

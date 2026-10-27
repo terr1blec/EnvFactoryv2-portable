@@ -267,6 +267,16 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Excepti
     return RuntimeError(result.reason or "Environment evolution failed") if result.outcome == "failed" else None
 
 
+def _check_registry_paths(registry_path) -> None:
+    """A checkout copied with another checkout's absolute env paths would silently run that checkout's envs."""
+    root = CONFIG_FOLDER.parents[1]
+    registry = json.loads(Path(registry_path).read_text(encoding="utf-8"))
+    outside = sorted(env for env, entry in registry.items() if isinstance(entry, dict) and "path" in entry
+                     and not Path(entry["path"]).resolve().is_relative_to(root))
+    if outside:
+        raise ValueError(f"{registry_path} points outside {root} for {outside}; use paths relative to the checkout")
+
+
 async def run_scengen() -> None:
     """A rolling pool keeps GEN_BATCHES_PER_ROUND batches generating; finished lifecycles evolve outside it."""
     batches, pool = _batch_counts()
@@ -274,6 +284,7 @@ async def run_scengen() -> None:
         **_shared_overrides(), **_enabled_override())
     # A previous process may have stopped mid-publication; restore before any library load.
     recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
+    _check_registry_paths(evo_config.environment_config_path)
     # Each batch freezes the envs it loaded, so a publication never changes a running lifecycle
     slots, env_locks = asyncio.Semaphore(pool), {}
     # Set by an interrupt or an unreachable provider: running batches finish, no new one starts

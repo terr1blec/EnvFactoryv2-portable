@@ -198,15 +198,14 @@ class MainModel(BaseModel):
     def _today(self):
         return _parse_date(self.current_time)
 
-    def eval_overdue(self):
-        """Compute the current status for each use record against current_time."""
-        today = self._today()
-        for u in self.uses.values():
-            if u.status in ("billed", "overdue"):
-                if u.due_date and _parse_date(u.due_date) < today:
-                    u.status = "overdue"
-                else:
-                    u.status = "billed"
+    def use_status(self, u) -> str:
+        """Current status of a use record; billed bills past due read as overdue without being rewritten."""
+        if u.status in ("billed", "overdue"):
+            return "overdue" if u.due_date and _parse_date(u.due_date) < self._today() else "billed"
+        return u.status
+
+    def use_view(self, u) -> dict:
+        return {**u.model_dump(), "status": self.use_status(u)}
 
 
 def validate_authoring(before: dict, after: dict, mode: str) -> None:
@@ -339,7 +338,7 @@ class RangelandGrazingDesk:
         base.setdefault("current_time", "2026-06-01")
         self.config = MainModel(**base)
         self._init_id_sequences()
-        self.config.eval_overdue()
+        # Overdue is derived on read (use_status); only advance() rewrites stored statuses.
 
     def _init_id_sequences(self):
         """Advance counters beyond existing seed record ids to avoid collisions."""
@@ -651,7 +650,6 @@ class RangelandGrazingDesk:
         p = self.config.permits.get(permit_id)
         if not p:
             return {"error": {"code": "NOT_FOUND", "message": f"Permit {permit_id} not found.", "details": []}}
-        self.config.eval_overdue()
         auths = sorted([a for a in self.config.authorizations.values() if a.permit_id == permit_id],
                        key=lambda a: a.allotment_id)
         uses = [u for u in self.config.uses.values() if u.permit_id == permit_id]
@@ -659,7 +657,7 @@ class RangelandGrazingDesk:
         result = p.model_dump()
         result["authorizations"] = [a.model_dump() for a in auths]
         if latest:
-            result["latest_use"] = latest.model_dump()
+            result["latest_use"] = self.config.use_view(latest)
         else:
             result["latest_use"] = None
         result["nonuse"] = [n.model_dump() for n in
@@ -879,8 +877,7 @@ class RangelandGrazingDesk:
                                gross_fee_usd=gross, bill_number=bill_number, bill_date=bill_date,
                                due_date=due, status="billed")
         self.config.uses[uid] = use
-        self.config.eval_overdue()
-        return use.model_dump()
+        return self.config.use_view(use)
 
     @tool
     def compute_grazing_fee(self, use_id: str) -> dict:
@@ -892,7 +889,6 @@ class RangelandGrazingDesk:
         Returns:
             fee_year, rate, billed_aum, and gross fee.
         """
-        self.config.eval_overdue()
         u = self.config.uses.get(use_id)
         if not u:
             return {"error": {"code": "NOT_FOUND", "message": f"Billing {use_id} not found.", "details": []}}
@@ -917,13 +913,12 @@ class RangelandGrazingDesk:
         Returns:
             Envelope with data and meta.
         """
-        self.config.eval_overdue()
         valid = ("pending", "billed", "paid", "overdue", "waived")
         if status is not None and status not in valid:
             return {"error": {"code": "INVALID_PARAMETER", "message": "Invalid status filter.", "details": []}}
         rows = list(self.config.uses.values())
         if status:
-            rows = [u for u in rows if u.status == status]
+            rows = [u for u in rows if self.config.use_status(u) == status]
         if grazing_year is not None:
             rows = [u for u in rows if u.grazing_year == grazing_year]
         if due_before:
@@ -933,7 +928,7 @@ class RangelandGrazingDesk:
         rows = rows[offset:offset + limit]
         return {"data": [{"use_id": u.use_id, "permit_number": u.permit_number, "grazing_year": u.grazing_year,
                           "billed_aum": u.billed_aum, "gross_fee_usd": u.gross_fee_usd,
-                          "due_date": u.due_date, "status": u.status} for u in rows],
+                          "due_date": u.due_date, "status": self.config.use_status(u)} for u in rows],
                 "meta": {"limit": limit, "offset": offset, "total": total}}
 
     @tool
@@ -946,11 +941,10 @@ class RangelandGrazingDesk:
         Returns:
             The full AnnualGrazingUse record.
         """
-        self.config.eval_overdue()
         u = self.config.uses.get(use_id)
         if not u:
             return {"error": {"code": "NOT_FOUND", "message": f"Billing {use_id} not found.", "details": []}}
-        return u.model_dump()
+        return self.config.use_view(u)
 
     @tool
     def pay_grazing_fee(self, use_id: str, payment_amount: float, paid_date: Optional[str] = None) -> dict:
@@ -964,7 +958,6 @@ class RangelandGrazingDesk:
         Returns:
             The updated bill (paid).
         """
-        self.config.eval_overdue()
         u = self.config.uses.get(use_id)
         if not u:
             return {"error": {"code": "NOT_FOUND", "message": f"Billing {use_id} not found.", "details": []}}
@@ -1064,8 +1057,7 @@ class RangelandGrazingDesk:
                 use.nonuse_aum = round(use.nonuse_aum + new_nu, 2)
                 use.billed_aum = round(use.billed_aum - new_nu, 2)
                 use.gross_fee_usd = round(use.billed_aum * use.fee_rate_per_aum_usd, 2)
-                self.config.eval_overdue()
-                return {"nonuse": nu.model_dump(), "use": use.model_dump()}
+                return {"nonuse": nu.model_dump(), "use": self.config.use_view(use)}
         return {"nonuse": nu.model_dump(), "use": None}
 
     @tool
@@ -1291,7 +1283,6 @@ class RangelandGrazingDesk:
 
     # ----------------- deadline synthesis -----------------
     def _synthesize_deadlines(self):
-        self.config.eval_overdue()
         today = self._today()
         dl = []
         # billing deadlines
@@ -1392,7 +1383,6 @@ class RangelandGrazingDesk:
         Returns:
             Findings list with violation codes and remedies.
         """
-        self.config.eval_overdue()
         today = as_of or self.config.current_time
         try:
             t = _parse_date(today)
@@ -1406,7 +1396,7 @@ class RangelandGrazingDesk:
             tnum = p.permit_number
             # NV-1 nonpayment
             for u in self.config.uses.values():
-                if u.permit_id == p.permit_id and u.status == "overdue":
+                if u.permit_id == p.permit_id and self.config.use_status(u) == "overdue":
                     findings.append(self._finding(p, "NV-1"))
                     break
             # NV-3 overuse: billed_aum > authorized_aum impossible; check total authorizations vs capacity

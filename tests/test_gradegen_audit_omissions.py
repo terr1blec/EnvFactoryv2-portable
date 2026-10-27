@@ -6,6 +6,7 @@ from copy import deepcopy
 
 import pytest
 
+from src.gen.grade_gen.grade import implementation_digest
 from src.gen.grade_gen.state import parse_audit
 
 
@@ -76,7 +77,7 @@ def test_audit_requires_realized_negative_for_current_implementation(monkeypatch
     source = "current"
     trials = [] if revision is None else [{
         "id": "audit_1", "judge_decision": False, "target_check_ids": ["finish"],
-        "check_results": {"finish": False}, "audit_grade_fcn_sha256": sha256_text(revision),
+        "check_results": {"finish": False}, "audit_grade_fcn_sha256": implementation_digest(revision),
     }]
 
     prompts = []

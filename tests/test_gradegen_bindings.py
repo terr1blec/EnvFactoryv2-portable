@@ -353,26 +353,35 @@ def test_candidate_identity_depends_on_frozen_code_not_checkout_location(tmp_pat
     assert candidate_input_identity(manager, **inputs) != original
 
 
-def test_bound_qualification_checks_frozen_source_and_binding_identity():
-    from src.gen.grade_gen.evidence import qualification_problem, qualification_evidence_digest
+def _saved_bound_task(code, value, grade_spec, identity, audit_cases):
+    from src.gen.grade_gen.evidence import qualification_evidence_digest
     from src.utils.hashing import sha256_json, sha256_text
-    value = binding()
-    grade_spec = spec(value)
-    code = bind_grade_spec(grade_spec, PRODUCER)
-    identity = {"digest": "checked-inputs"}
     task = {
         "query": "Pay Alice", "spec": {"checks": [{"id": "pay"}]},
         "grade_status": "successful", "grade_trustworthy": True,
         "grade_fcn": code, "grade_spec": asdict(grade_spec),
-        "construction": {"input_identity": identity,
+        "construction": {"input_identity": identity, "audit_cases": audit_cases,
                          "evidence": {"pay": {"task_description": "Pay Alice", "binding": value}}},
     }
     task["construction"]["qualification"] = {
-        "status": "qualified", "policy_version": 5, "input_sha256": identity["digest"],
+        "status": "qualified", "policy_version": 8, "input_sha256": identity["digest"],
         "grade_fcn_sha256": sha256_text(code), "contract_sha256": sha256_json(task["spec"]),
         "grade_spec_sha256": sha256_json(task["grade_spec"]),
         "evidence_sha256": qualification_evidence_digest(task),
     }
+    return task
+
+
+def test_bound_qualification_checks_frozen_source_allowlist_and_binding_identity():
+    from src.gen.grade_gen.evidence import qualification_problem
+    from src.gen.grade_gen.grade import implementation_digest
+    from src.utils.hashing import sha256_text
+    value = binding()
+    grade_spec = spec(value)
+    code = bind_grade_spec(grade_spec, PRODUCER, allowed={"Env": {"payments": ["p1"]}})
+    identity = {"digest": "checked-inputs"}
+    task = _saved_bound_task(code, value, grade_spec, identity,
+                             [{"audit_grade_fcn_sha256": implementation_digest(code)}])
     assert qualification_problem(task, identity) == ""
     task["grade_fcn"] = code.replace("'amount': 1500", "'amount': 7")
     task["construction"]["qualification"]["grade_fcn_sha256"] = sha256_text(task["grade_fcn"])
@@ -382,55 +391,14 @@ def test_bound_qualification_checks_frozen_source_and_binding_identity():
     assert qualification_problem(task, identity) == "binding_mismatch"
 
 
-@pytest.mark.parametrize("cases", [
-    [None], [{"audit_probe": "selection", "trajectory": [None], "judge_decision": False,
-              "judge_evidence": "Wrong record", "target_check_ids": ["pay"], "check_results": {"pay": False}}],
-])
-def test_malformed_selection_receipt_is_rejected_not_fatal(cases):
+def test_saved_policy8_qualification_needs_an_allowlist_and_a_current_audit_case():
     from src.gen.grade_gen.evidence import qualification_problem
-    from src.utils.hashing import sha256_text
-    code = bind_grade_spec(spec(), PRODUCER)
-    task = {
-        "query": "Pay Alice", "grade_status": "successful", "grade_trustworthy": True,
-        "grade_fcn": code, "grade_spec": asdict(spec()),
-        "construction": {
-            "qualification": {"status": "qualified", "policy_version": 6,
-                              "grade_fcn_sha256": sha256_text(code)},
-            "evidence": {"pay": {"binding": binding()}}, "audit_cases": cases,
-        },
-    }
-    assert qualification_problem(task, {}, opening={"Env": {}}) == "selection_audit_missing"
-
-
-@pytest.mark.parametrize("changed", [False, True])
-def test_saved_selection_receipt_has_the_same_state_change_gate(changed):
-    from src.gen.grade_gen.evidence import qualification_problem, qualification_evidence_digest
-    from src.utils.hashing import sha256_json, sha256_text
-    code = bind_grade_spec(spec(), PRODUCER)
-    opening = {"Env": {"amount": 0}}
-    final = {"Env": {"amount": 1 if changed else 0}}
-    identity = {"digest": "receipt"}
-    task = {
-        "query": "Pay Alice", "spec": {"checks": [{"id": "pay"}]},
-        "grade_status": "successful", "grade_trustworthy": True,
-        "grade_fcn": code, "grade_spec": asdict(spec()),
-        "construction": {
-            "input_identity": identity, "evidence": {"pay": {"binding": binding()}},
-            "audit_cases": [{
-                "audit_probe": "selection", "audit_grade_fcn_sha256": sha256_text(code),
-                "judge_decision": False, "judge_evidence": "Wrong subject was written",
-                "target_check_ids": ["pay"], "check_results": {"pay": False},
-                "trajectory": [{"ok": True}], "final_state": final,
-            }],
-        },
-    }
-    task["construction"]["qualification"] = {
-        "status": "qualified", "policy_version": 6, "input_sha256": identity["digest"],
-        "grade_fcn_sha256": sha256_text(code), "contract_sha256": sha256_json(task["spec"]),
-        "grade_spec_sha256": sha256_json(task["grade_spec"]),
-        "evidence_sha256": qualification_evidence_digest(task),
-    }
-    assert qualification_problem(task, identity, opening=opening) == ("" if changed else "selection_audit_missing")
+    value, grade_spec, identity = binding(), spec(), {"digest": "checked-inputs"}
+    without = bind_grade_spec(grade_spec, PRODUCER)
+    assert qualification_problem(_saved_bound_task(without, value, grade_spec, identity, []), identity) == "audit_missing"
+    code = bind_grade_spec(grade_spec, PRODUCER, allowed={})
+    stale = [{"audit_grade_fcn_sha256": "an earlier implementation"}]
+    assert qualification_problem(_saved_bound_task(code, value, grade_spec, identity, stale), identity) == "audit_missing"
 
 
 @pytest.mark.parametrize("field, value", [
@@ -448,7 +416,7 @@ def test_malformed_saved_bound_qualification_is_rejected_not_fatal(field, value)
         "query": "Pay Alice", "grade_status": "successful", "grade_trustworthy": True,
         "grade_spec": asdict(spec()),
         "construction": {
-            "qualification": {"status": "qualified", "policy_version": 5},
+            "qualification": {"status": "qualified", "policy_version": 8},
             "evidence": {"pay": {"binding": binding()}},
         },
     }

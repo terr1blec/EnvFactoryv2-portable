@@ -1,14 +1,18 @@
 """Frozen training tools keep their qualified source and isolate rollout state."""
+import gc
 import hashlib
 import json
 import os
 import py_compile
+import sys
 from pathlib import Path
 
 import pytest
 
 from src.tools import tool_manager as managers
 from src.tools import tool_validation
+from src.tools.tool_manager import ToolManager
+from src.tools.tool_validation import ToolValidationError, load_module_from_path, release_module, validate_env_file
 
 
 SOURCE = b'''from pydantic import BaseModel
@@ -251,3 +255,45 @@ def test_shutdown_discards_unserializable_worlds_and_releases_modules(tmp_path, 
     manager.shutdown()
     assert manager._clients == {}
     assert module_name not in sys.modules
+
+
+def test_stray_tool_names_return_error_strings_not_exceptions():
+    manager = ToolManager("configs/environment_config.json", check_determinism=False)
+    client = "HRRecords-guard"
+    manager.get_or_create_client(client, manager.default_world("HRRecords"))
+    try:
+        # A judge or solver that emits prose like "tool name ..." must get an error result, never a KeyError
+        assert manager.call_tool(client, "hrrecords_tool name", {}).startswith("Error calling")
+        assert manager.call_tool(client, "tool name", {}).startswith("Error calling")
+    finally:
+        manager.close_client(client)
+
+
+def test_released_and_failed_env_modules_leave_sys_modules(tmp_path):
+    source = tmp_path / "Example.py"
+    source.write_text("VALUE = 1\n")
+    module = load_module_from_path("Example", str(source))
+    assert sys.modules[module.__name__] is module
+    manager = ToolManager.__new__(ToolManager)
+    manager._clients, manager._servers = {}, {"Example": {"module": module}}
+    manager.shutdown()
+    assert module.__name__ not in sys.modules
+    release_module(None)
+
+    # A manager nobody shuts down releases its modules when it is collected
+    module = load_module_from_path("Example", str(source))
+    manager = ToolManager.__new__(ToolManager)
+    manager._clients, manager._servers = {}, {"Example": {"module": module}}
+    del manager
+    gc.collect()
+    assert module.__name__ not in sys.modules
+
+    broken = tmp_path / "Broken.py"
+    broken.write_text("raise RuntimeError('broken env')\n")
+    before = set(sys.modules)
+    with pytest.raises(ToolValidationError):
+        validate_env_file("Broken", str(broken))
+    # A module that imports but fails validation is released too
+    with pytest.raises(ToolValidationError):
+        validate_env_file("Example", str(source))
+    assert set(sys.modules) == before

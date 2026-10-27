@@ -461,9 +461,11 @@ class ConsumerCreditCardServicingDesk:
 
     def __init__(self, config: dict):
         self.config = MainModel(**config)
-        if not self.config.bank_profile.business_day_calendar:
-            self.config.bank_profile.business_day_calendar = _build_business_calendar()
-        REFERENCE_TABLES["business_day_calendar"] = self.config.bank_profile.business_day_calendar
+        # Opening never rewrites state: the default calendar is derived on use, not stored.
+        REFERENCE_TABLES["business_day_calendar"] = self._calendar()
+
+    def _calendar(self) -> List[str]:
+        return self.config.bank_profile.business_day_calendar or _build_business_calendar()
 
     # ------------------------------------------------------------------ helpers
 
@@ -477,7 +479,7 @@ class ConsumerCreditCardServicingDesk:
         return _ct_date(self.config.current_time)
 
     def _holiday_set(self) -> set:
-        bdays = {_d(x) for x in self.config.bank_profile.business_day_calendar}
+        bdays = {_d(x) for x in self._calendar()}
         holidays = set()
         cur = date(2026, 1, 1)
         end = date(2026, 12, 31)
@@ -708,7 +710,7 @@ class ConsumerCreditCardServicingDesk:
             "charge_off_days": bp.charge_off_days, "min_payment_floor_usd": bp.min_payment_floor_usd,
             "min_payment_percent": bp.min_payment_percent, "grace_days_default": bp.grace_days_default,
             "fee_dispute_freeze": bp.fee_dispute_freeze,
-            "business_day_calendar": bp.business_day_calendar,
+            "business_day_calendar": self._calendar(),
         }
 
     @tool

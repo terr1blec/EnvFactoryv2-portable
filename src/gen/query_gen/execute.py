@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 from agents import Agent
 
 from src.gen.task_contract import (
+    quotes_request,
     render_checks,
     resolve_path,
     validate_check_results,
@@ -21,7 +22,7 @@ from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
-from src.utils.parser import truncate
+from src.utils.parser import strip_code_fences, truncate
 from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
 from src.gen.query_gen.query import Task, Attempt, render_turns
 from src.gen.query_gen.prompts import (
@@ -63,6 +64,29 @@ def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
     return decision, evidence.strip()
 
 
+def _parse_request_verdict(output: dict, request: str, checks_pass: bool) -> Tuple[Optional[bool], Dict[str, str]]:
+    """The Judge's whole-request verdict and gap; a malformed answer is recorded as unknown, never retried."""
+    raw = last_payload(output.get("request_satisfied"))
+    text = str(raw).strip().lower() if raw is not None else ""
+    satisfied = raw if isinstance(raw, bool) else {"true": True, "false": False}.get(text)
+    gap: Dict[str, str] = {}
+    if satisfied is False and checks_pass:
+        value = last_payload(output.get("request_gap"))
+        try:
+            value = json.loads(strip_code_fences(str(value))) if not isinstance(value, dict) else value
+        except (TypeError, ValueError):
+            value = {"problem": str(value or "")}
+        if not isinstance(value, dict): # A bare JSON string, number or list is the problem text
+            value = {"problem": "" if value is None else str(value)}
+        quote = str(value.get("quote") or "").strip()
+        gap = {
+            # A gap must point at the request's own words; an unquoted one is kept only as a problem
+            "quote": quote if quote and quotes_request(quote, request) else "",
+            "problem": str(value.get("problem") or "").strip(),
+        }
+    return satisfied, gap
+
+
 def _tool_call_key(name: str, arguments, result: str) -> Tuple[str, str, str]:
     """Return a stable key for detecting an exactly repeated tool call."""
     return name, canonical_arguments(arguments), result
@@ -86,7 +110,11 @@ def _call_public_tool(
         return f"Error calling {name}: unknown tool."
     if env not in clients:
         # Registered only once created, so cleanup never meets a client that does not exist
-        tool_manager.get_or_create_client(f"{env}-{prefix}", init_state[env])
+        try:
+            tool_manager.get_or_create_client(f"{env}-{prefix}", init_state[env])
+        except Exception as exc:
+            # A constructor that rejects this world fails the call, not the lifecycle
+            return f"Error calling {name}: the {env} environment cannot open this world: {type(exc).__name__}: {exc}"
         clients[env] = f"{env}-{prefix}"
         if on_open is not None:
             on_open(env, clients[env])
@@ -818,6 +846,9 @@ async def judge_backward(
     attempt.judge.check_results = validate_check_results(
         last_payload(output_json.get("check_results")), task.spec, decision,
     )
+    attempt.judge.request_satisfied, attempt.judge.request_gap = _parse_request_verdict(
+        output_json, task.query, decision,
+    )
     if route_owner:
         owner = str(last_payload(output_json.get("owner", ""))).strip().lower()
         if not decision and owner not in {"design", "propose"}:
@@ -950,6 +981,7 @@ async def judge_candidate(
         "evidence": task.reference.judge.evidence,
         "check_results": dict(task.reference.judge.check_results),
         "owner": task.reference.judge.owner,
+        "request_satisfied": task.reference.judge.request_satisfied,
     }
     if isinstance(backward_error, Exception):
         backward["decision"] = False
@@ -986,6 +1018,17 @@ async def judge_candidate(
         findings.append({
             "judge": "backward", "owner": "infrastructure", "check_id": "",
             "evidence": f"{type(backward_error).__name__}: {backward_error}",
+        })
+    elif backward["decision"] and task.reference.judge.request_satisfied is False:
+        gap = task.reference.judge.request_gap or {}
+        findings.append({
+            "judge": "backward", "owner": "propose", "check_id": "task",
+            "evidence": (
+                "Every check passes, but the reference leaves the request unmet"
+                + (f" at {gap['quote']!r}" if gap.get("quote") else "") + f": {gap.get('problem') or backward['evidence']}"
+                + " Complete the request in the reference, and bind that clause to a check assertion "
+                  "so a solver who skips it fails."
+            ),
         })
     elif not backward["decision"]:
         failed_checks = sorted(

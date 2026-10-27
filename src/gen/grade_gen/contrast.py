@@ -259,7 +259,7 @@ async def execute_contrast_case(
     except Exception as exc:
         # Without a verdict the labels are unverified
         unverified = evidence.trial(
-            attempt, case_id, provenance, label_source="unverified",
+            attempt, case_id, provenance,
             target_check_ids=target_check_ids,
         )
         message = f"{type(exc).__name__}: {exc}"
@@ -273,7 +273,7 @@ async def execute_contrast_case(
             repairable=unfinished or isinstance(exc, ModelOutputError), env_refused=refused,
         ) from exc
     case = evidence.trial(
-        attempt, case_id, provenance, label_source="contract_audit",
+        attempt, case_id, provenance,
         target_check_ids=target_check_ids,
     )
     case["executor"] = "edit" if edit is not None else "rollout"

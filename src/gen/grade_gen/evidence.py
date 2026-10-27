@@ -53,8 +53,11 @@ def qualification_evidence_digest(task: Task | dict) -> str:
     })
 
 
-def qualification_problem(task: Task | dict, identity: dict | None, *, opening: dict | None = None) -> str:
-    """Check saved qualification integrity without expiring older audit policies."""
+def qualification_problem(
+    task: Task | dict, identity: dict | None, *, min_policy: int | None = None,
+) -> str:
+    """Check saved qualification integrity; graders below `min_policy` (default: current) are stale."""
+    from src.gen.grade_gen.state import BOUND_POLICY_VERSION
     value = asdict(task) if is_dataclass(task) else task
     construction = value.get("construction") or {}
     qualification = construction.get("qualification") or {}
@@ -62,12 +65,14 @@ def qualification_problem(task: Task | dict, identity: dict | None, *, opening: 
     if (value.get("grade_status") != "successful" or value.get("grade_trustworthy") is not True
             or qualification.get("status") != "qualified"):
         return "untrusted"
-    policy_version = qualification.get("policy_version")
-    bound_policy = type(policy_version) is int and policy_version >= 5
-    if bound_policy:
+    policy_version = qualification.get("policy_version") or 0 # receipts before versioning are policy 0
+    if type(policy_version) is not int or policy_version < (BOUND_POLICY_VERSION if min_policy is None else min_policy):
+        return "stale_policy"
+    if policy_version >= 5:
         from src.gen.grade_gen.bindings import bound_evidence, validate_binding
-        from src.gen.grade_gen.grade import GradeSpec, CheckSpec, bind_grade_spec
+        from src.gen.grade_gen.grade import GradeSpec, CheckSpec, allowlist_of, bind_grade_spec, implementation_digest
         entries = construction.get("evidence") or {}
+        grade_fcn = value.get("grade_fcn", "")
         try:
             if not bound_evidence(entries):
                 return "binding_missing"
@@ -78,48 +83,19 @@ def qualification_problem(task: Task | dict, identity: dict | None, *, opening: 
                 key: [CheckSpec(**check) for check in saved_spec.get(key, [])]
                 for key in ("constraints", "subgoals")
             })
+            allowed = allowlist_of(grade_fcn) if policy_version >= 8 else None
+            # policy 5-7 graders embed older helpers, so only policy 8 is re-rendered; bindings and hashes still bind
             if {check.id: check.binding for check in bound_spec.constraints + bound_spec.subgoals} != {
                 key: entry["binding"] for key, entry in entries.items()
-            } or bind_grade_spec(bound_spec, value.get("grade_fcn", "")) != value.get("grade_fcn"):
+            } or (policy_version >= 8 and bind_grade_spec(bound_spec, grade_fcn, allowed=allowed) != grade_fcn):
                 return "binding_mismatch"
+            if policy_version >= 8 and (allowed is None or not any(
+                case.get("audit_grade_fcn_sha256") == implementation_digest(grade_fcn)
+                for case in construction.get("audit_cases") or []
+            )):
+                return "audit_missing"
         except (ValueError, TypeError, KeyError, AttributeError, SyntaxError):
             return "binding_mismatch"
-    # Policy 6 retains its historical selection gate; policy 7 additionally requires scope.
-    if bound_policy and policy_version >= 6:
-        from src.gen.grade_gen.state import (
-            audit_coverage, selection_negative, validate_audit_labels,
-        )
-        cases = construction.get("audit_cases")
-        if not isinstance(cases, list) or not isinstance(opening, dict):
-            return "selection_audit_missing"
-        try:
-            if policy_version >= 7:
-                constraint_ids = {check.id for check in bound_spec.constraints}
-                check_ids = constraint_ids | {check.id for check in bound_spec.subgoals}
-                for case in cases:
-                    validate_audit_labels(case, check_ids, constraint_ids)
-                # Reference captures the fixed GradeGen environment scope, not the full world.
-                scope = set((value.get("reference") or {}).get("final_state") or opening)
-                verified, missing_scope = audit_coverage(GradeGenContext(
-                    id="saved-qualification", grade_fcn=value.get("grade_fcn", ""),
-                    grade_spec=bound_spec, initial_state={env: opening[env] for env in scope}, audit_trials=cases,
-                ))
-            else:
-                verified = any(
-                    selection_negative(case)
-                    and case.get("audit_grade_fcn_sha256") == qualification.get("grade_fcn_sha256")
-                    and isinstance(case.get("final_state"), dict)
-                    and set(case["final_state"]) <= set(opening)
-                    and sha256_json(case["final_state"]) != sha256_json(
-                        {env: opening[env] for env in case["final_state"]})
-                    for case in cases
-                )
-            if not verified:
-                return "selection_audit_missing"
-            if policy_version >= 7 and missing_scope:
-                return "scope_audit_missing"
-        except (AttributeError, KeyError, TypeError, ValueError):
-            return "selection_audit_missing"
     if not identity or identity != stored or qualification.get("input_sha256") != identity.get("digest"):
         # Name the drifted components, e.g. tools when an env changed after qualification
         current, saved = (identity or {}).get("component_hashes") or {}, stored.get("component_hashes") or {}
@@ -134,6 +110,22 @@ def qualification_problem(task: Task | dict, identity: dict | None, *, opening: 
     ):
         return "hash_mismatch"
     return ""
+
+
+def open_drift(tool_manager: ToolManager, opening: dict, envs: List[str], prefix: str) -> dict:
+    """Records an environment changes merely by being opened and dumped; reads may cause them."""
+    from src.gen.grade_gen.state import changed_records
+    dumped = {}
+    for env in envs:
+        if env not in opening:
+            continue
+        client_id = f"{env}-{prefix}:open"
+        try:
+            tool_manager.get_or_create_client(client_id, deepcopy(opening[env]))
+            dumped[env] = tool_manager.close_client(client_id)
+        except Exception:
+            continue # An env that cannot be opened here contributes no allowance
+    return changed_records({env: opening[env] for env in dumped}, dumped)
 
 
 def candidate_input_identity(
@@ -208,7 +200,6 @@ def trial(
     trial_id: str,
     provenance: str,
     *,
-    label_source: str = "judge",
     target_check_ids: Optional[List[str]] = None,
 ) -> dict:
     return {
@@ -221,7 +212,8 @@ def trial(
         "judge_decision": bool(attempt.judge.decision),
         "judge_evidence": attempt.judge.evidence,
         "check_results": dict(attempt.judge.check_results),
-        "label_source": label_source,
+        "request_satisfied": attempt.judge.request_satisfied,
+        "request_gap": dict(attempt.judge.request_gap),
         "target_check_ids": list(target_check_ids or []),
     }
 
@@ -232,7 +224,7 @@ def reference_trial(task: Task) -> dict:
     if attempt is None:
         raise ValueError("A judged reference is required for grading.")
     return trial(
-        attempt, "reference", "reference", label_source="contract_audit",
+        attempt, "reference", "reference",
         target_check_ids=list(attempt.judge.check_results),
     )
 
@@ -358,6 +350,10 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         review={"accepted": task.validity_status == "valid"},
     )
     grade_context.audit_case_runner = partial(run_audit_case, gen, context, task, grade_context)
+    grade_context.collateral_seed = open_drift(
+        gen.tool_manager, initial_state, task_envs, f"{context.id}-{grade_context.run_id}",
+    )
+    task.construction["collateral_seed"] = deepcopy(grade_context.collateral_seed)
 
     try:
         await gen.grade_gen.gen(grade_context)

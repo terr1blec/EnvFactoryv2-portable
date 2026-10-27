@@ -92,6 +92,9 @@ class Judge:
     evidence: str = ""
     owner: str = "" # design | propose for a rejected construction reference
     check_results: Dict[str, bool] = field(default_factory=dict)
+    # Whole-request verdict beside the per-check labels; None when not asked
+    request_satisfied: Optional[bool] = None
+    request_gap: Dict[str, str] = field(default_factory=dict) # {quote, problem} when checks all pass but the request does not
 
     # Agent-as-Judge
     trajectory: List[Message] = field(default_factory=list)
@@ -161,15 +164,18 @@ class Turn:
         return self.tasks[-1] if self.tasks else None
 
 
+ADDED_FIELDS = {"request_satisfied", "request_gap"} # Judge fields older checkpoints lack; defaults apply
+
+
 def _checkpoint_values(data: dict, model, *, nested: set[str] = frozenset()) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"{model.__name__} checkpoint must be an object.")
     expected = {item.name for item in fields(model)}
-    if not expected <= set(data): # Keys from retired fields are ignored
+    if not expected - ADDED_FIELDS <= set(data): # Keys from retired fields are ignored
         raise ValueError(
-            f"{model.__name__} checkpoint must contain {sorted(expected - set(data))}."
+            f"{model.__name__} checkpoint must contain {sorted(expected - ADDED_FIELDS - set(data))}."
         )
-    return {name: data[name] for name in expected - nested}
+    return {name: data[name] for name in expected - nested if name in data}
 
 
 def load_phase(data: dict) -> Phase:

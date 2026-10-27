@@ -75,8 +75,9 @@ def test_a_failed_client_open_is_not_registered():
 
     manager.get_or_create_client = refuse
     clients = {}
-    with pytest.raises(RuntimeError, match="invalid state"):
-        _call_public_tool(manager, clients, {"Env": {}}, {"Env"}, "p", "Env_get", "{}")
+    # The refusal fails this call as a tool error; it does not abort the caller's lifecycle
+    result = _call_public_tool(manager, clients, {"Env": {}}, {"Env"}, "p", "Env_get", "{}")
+    assert result.startswith("Error calling Env_get") and "invalid state" in result
     assert clients == {}
 
 

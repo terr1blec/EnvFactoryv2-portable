@@ -135,7 +135,8 @@ round that keeps its parent ends evolution:
    candidate is tagged, so EnvGen's evidence skips them.
 
 **Older folders.** Batches from Oct 12–16 may hold `construction.json` `assessments` (solver
-trial runs) and `assessment_review` (`{verdict: keep|drop, note, at}`). Export still honors them:
+trial runs) and `assessment_review` (`{verdict: keep|drop, note, at, grade_fcn_sha256?}`; with the hash, a
+regrade voids the review). Export still honors them:
 a parent whose current grader has a disputed trial is quarantined (`assessment_disputed`) unless
 a review kept it, and `drop` excludes it (`assessment_drop`). Their saved probe and assessment
 results stay under `metrics`, not the difficulty level.

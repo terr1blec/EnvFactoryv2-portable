@@ -168,10 +168,12 @@ EVOLUTION_KEYS = ("assessments", "assessment_review")
 
 def assessment_verdict(construction: dict) -> str:
     """A reviewer's keep/drop, else "disputed" once a trial disputed the current grader, else ""."""
-    if verdict := (construction.get("assessment_review") or {}).get("verdict"):
-        return verdict
-    # A regraded task leaves disputes of its replaced grader behind
     current = (construction.get("qualification") or {}).get("grade_fcn_sha256")
+    review = construction.get("assessment_review") or {}
+    # A review binds to the grader it read; a regrade voids it, and an unknown verdict is a drop
+    if (verdict := review.get("verdict")) and review.get("grade_fcn_sha256") in (None, current):
+        return verdict if verdict in {"keep", "drop"} else "drop"
+    # A regraded task leaves disputes of its replaced grader behind
     trials = (trial for run in construction.get("assessments") or []
               if (run.get("identity") or {}).get("grade_fcn_sha256") in (None, current)
               for trial in run.get("trials") or [])

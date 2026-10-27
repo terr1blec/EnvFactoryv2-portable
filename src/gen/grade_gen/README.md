@@ -104,12 +104,21 @@ Error-returning calls retain their environment state in the fixed evidence scope
 must be complete; changed state outside that scope is rejected rather than silently removed.
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
-Bound qualifications use `policy_version: 5`; legacy unbound regeneration uses version 4.
-Saved qualification integrity checks preserve older policies, including missing versions,
-without automatically rewriting or requalifying the task. Version 5 additionally requires
-canonical host-bound source and matching reviewed bindings/GradeSpec at export.
-Export also replays the reference and no-op with bounded execution; historical compatibility
-does not establish that an old reward meets current semantic qualification requirements.
+Bound qualifications use `policy_version: 8`; legacy unbound regeneration uses version 4.
+Version 8 adds two checks outside the frozen checks:
+- **Collateral allowlist.** Each bound grader carries `_gg_allowed`, the pre-existing records that
+  the environments change on open plus those changed by every case the Backward Judge accepted
+  without a whole-request gap. At run time any other changed or removed pre-existing record fails
+  the attempt like a violated constraint (`GradeReport.collateral`); new records are reported only.
+  The Audit digest (`implementation_digest`) excludes the allowlist, which grows as cases are judged.
+- **Whole-request gaps.** The Backward Judge returns `request_satisfied` beside the check vector. A
+  reference with a gap goes back to Propose; an admitted case that passes every check and the
+  collateral check while the request is unmet is a `contract_gap`, which stops qualification for
+  QueryGen contract review.
+Export rejects qualifications below the current policy as `stale_policy` (override with
+`process_data.py --min_policy`), re-binds the stored source with its allowlist, and requires an
+admitted Audit case on the stored implementation. Export also replays the reference and no-op
+with bounded execution. A reviewer's `assessment_review` verdict binds to the grader hash it records (`grade_fcn_sha256`).
 
 Standalone callers must provide `GradeGenContext.audit_case_runner` using a verified
 public execution path; [resume_gradegen.py](../../../scripts/gen/resume_gradegen.py) does so

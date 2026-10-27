@@ -75,6 +75,7 @@ def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
 HELPER_NAMES = ("calls", "table", "same_records", "delta", "day", "moment", "verdict")
 TEXT_MATCHING_MODULES = {"re", "regex", "fnmatch", "difflib"} # Graders compare structured values, never solver prose
 _HOST_START = "# --- Host-provided helpers and frozen checks (injected; do not edit) ---"
+ALLOWED_PREFIX = "_gg_allowed = "
 
 
 def parse_module(source: str) -> ast.Module:
@@ -89,8 +90,12 @@ def parse_module(source: str) -> ast.Module:
         raise SyntaxError(f"{exc.msg} at line {row}:\n{shown}") from exc
 
 
-def bind_grade_spec(spec: GradeSpec, code: str) -> str:
-    """Prepend the host helpers and canonical frozen-spec definitions to the model's module."""
+def bind_grade_spec(spec: GradeSpec, code: str, allowed: dict | None = None) -> str:
+    """Prepend the host helpers and canonical frozen-spec definitions to the model's module.
+
+    `allowed` is the qualified collateral allowlist {env: {collection: [record ids]}}; bound
+    graders with one also fail pre-existing records changed outside it.
+    """
     validate_grade_spec(spec)
     tree = parse_module(implementation_source(code))
     bindings = {check.id: check.binding for check in spec.constraints + spec.subgoals if check.binding}
@@ -157,14 +162,27 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
         f"CONSTRAINTS = {constraints!r}",
         f"SUBGOALS = {subgoals!r}",
         *([f"_gg_bindings = {bindings!r}",
+           f"{ALLOWED_PREFIX}{allowed!r}",
            "def evaluate(trajectory, initial_state, final_state):\n"
-           "    return _gg_evaluate(_gg_bindings, observe, trajectory, initial_state, final_state)"]
+           "    return _gg_evaluate(_gg_bindings, observe, trajectory, initial_state, final_state, _gg_allowed)"]
           if bindings else []),
         _HOST_END,
     ])
     module = ast.unparse(ast.fix_missing_locations(tree)).strip()
     prefix = ast.unparse(ast.Module(body=future, type_ignores=[])).strip()
     return "\n\n".join(part for part in (prefix, host, module) if part) + "\n"
+
+
+def implementation_digest(code: str) -> str:
+    """Hash of a bound grader without its collateral allowlist, which grows as cases are judged."""
+    from src.utils.hashing import sha256_text
+    return sha256_text("\n".join(line for line in code.splitlines() if not line.startswith(ALLOWED_PREFIX)))
+
+
+def allowlist_of(code: str) -> dict | None:
+    """The collateral allowlist frozen into a bound grader, or None."""
+    line = next((line for line in code.splitlines() if line.startswith(ALLOWED_PREFIX)), None)
+    return ast.literal_eval(line[len(ALLOWED_PREFIX):]) if line else None
 
 
 def implementation_source(code: str) -> str:

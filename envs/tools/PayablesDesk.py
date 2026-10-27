@@ -497,8 +497,7 @@ class PayablesDesk:
         if not merged.get("vendors"):
             merged["vendors"] = _build_default_vendors()
         self.config = PayablesDeskState(**merged)
-        # Derive/refresh derived balances on load so the fixture reconciles deterministically
-        self._refresh_vendor_balances()
+        # Opening never rewrites state: derived vendor balances are computed on read.
 
     # ------------------------------------------------------------------
     # Helpers
@@ -550,18 +549,22 @@ class PayablesDesk:
             "time": self._now(),
         }
 
+    def _vendor_balance(self, vendor: Vendor) -> float:
+        """Open balance derived from open bills and remaining credits."""
+        open_bill = sum(
+            b.balance for b in self.config.bills.values()
+            if b.vendor_ref == vendor.vendor_id and b.status == "open"
+        )
+        rem_credit = sum(
+            c.remaining_credit for c in self.config.vendor_credits.values()
+            if c.vendor_ref == vendor.vendor_id and c.status == "open"
+        )
+        return round(open_bill - rem_credit, 2)
+
     def _refresh_vendor_balances(self) -> None:
         """Recompute vendor.balance from open bills and remaining credits."""
         for vendor in self.config.vendors.values():
-            open_bill = sum(
-                b.balance for b in self.config.bills.values()
-                if b.vendor_ref == vendor.vendor_id and b.status == "open"
-            )
-            rem_credit = sum(
-                c.remaining_credit for c in self.config.vendor_credits.values()
-                if c.vendor_ref == vendor.vendor_id and c.status == "open"
-            )
-            vendor.balance = round(open_bill - rem_credit, 2)
+            vendor.balance = self._vendor_balance(vendor)
 
     COUNTER_FIELDS = {
         "purchase_order": "po_counter",
@@ -694,7 +697,7 @@ class PayablesDesk:
             ql = q.lower()
             vendors = [v for v in vendors if ql in v.display_name.lower() or ql in v.company_name.lower()]
         if balance_due_gt is not None:
-            vendors = [v for v in vendors if v.balance > balance_due_gt]
+            vendors = [v for v in vendors if self._vendor_balance(v) > balance_due_gt]
         vendors.sort(key=lambda v: v.vendor_id)
         vendors = vendors[:limit]
         rows = []
@@ -705,7 +708,7 @@ class PayablesDesk:
                 "CompanyName": v.company_name,
                 "Vendor1099": v.vendor_1099,
                 "Active": v.active,
-                "Balance": round(v.balance, 2),
+                "Balance": self._vendor_balance(v),
             })
         return {
             "QueryResponse": {
@@ -755,7 +758,7 @@ class PayablesDesk:
                 "Phone": v.phone,
                 "TaxIdMasked": v.tax_id_masked,
                 "Active": v.active,
-                "Balance": round(v.balance, 2),
+                "Balance": self._vendor_balance(v),
                 "OpenBillsSummary": {
                     "count": len(open_bills),
                     "total_balance": total,
@@ -1010,7 +1013,7 @@ class PayablesDesk:
             "Phone": v.phone,
             "TaxIdMasked": v.tax_id_masked,
             "Active": v.active,
-            "Balance": round(v.balance, 2),
+            "Balance": self._vendor_balance(v),
         }
         if verbose:
             open_bills = [b for b in self.config.bills.values()
@@ -2579,25 +2582,7 @@ class PayablesDesk:
                 })
 
         for v in vendors:
-            # vendor balance mismatch
-            open_bill = sum(
-                b.balance for b in self.config.bills.values()
-                if b.vendor_ref == v.vendor_id and b.status in ("open",)
-            )
-            rem_credit = sum(
-                c.remaining_credit for c in self.config.vendor_credits.values()
-                if c.vendor_ref == v.vendor_id and c.status == "open"
-            )
-            expected = round(open_bill - rem_credit, 2)
-            if abs(expected - v.balance) > 1e-6 + 0.001:
-                violations.append({
-                    "severity": "error",
-                    "category": "vendor_balance_mismatch",
-                    "vendor_id": v.vendor_id,
-                    "message": f"Vendor balance {v.balance} != sum open bills {round(open_bill,2)} - remaining credits {round(rem_credit,2)}",
-                    "code": "10003",
-                })
-
+            # Vendor balances are derived on read, so they cannot drift from bills and credits
             # overdue bills
             for b in self.config.bills.values():
                 if b.vendor_ref != v.vendor_id:

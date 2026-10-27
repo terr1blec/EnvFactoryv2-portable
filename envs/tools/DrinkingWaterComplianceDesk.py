@@ -920,6 +920,8 @@ class StateReport(BaseModel):
     acknowledgement_reference: Optional[str] = Field(default=None, description="Portal acknowledgement")
     notes: Optional[str] = Field(default=None, description="Submission note")
     status: Literal["due", "submitted_on_time", "submitted_late"] = Field(default="due", description="Submission status")
+    result_ids_used: List[str] = Field(default_factory=list, description="Lab results the submitted report is based on")
+    result_values_used: Dict[str, Union[float, str]] = Field(default_factory=dict, description="Value or text of each result used, keyed by result id")
 
 
 # --------------------------------------------------------------------------------------
@@ -1633,8 +1635,18 @@ class DrinkingWaterComplianceDesk:
         return sorted((r for r in self.config.results.values() if r.sample_id == sample_id),
                       key=lambda r: r.result_id)
 
+    def _drop_superseded(self, results: List[LabResult]) -> List[LabResult]:
+        """Drop results replaced by a later amended result for the same sample and analyte."""
+        latest: Dict[tuple, str] = {}
+        for r in sorted(results, key=lambda x: x.result_id):
+            if r.result_status == "amended":
+                latest[(r.sample_id, r.contaminant_code)] = r.result_id
+        return [r for r in results
+                if latest.get((r.sample_id, r.contaminant_code), r.result_id) == r.result_id]
+
     def _final_results_for(self, sample_id: str) -> List[LabResult]:
-        return [r for r in self._results_for(sample_id) if r.result_status != "preliminary"]
+        return self._drop_superseded(
+            [r for r in self._results_for(sample_id) if r.result_status != "preliminary"])
 
     def _is_positive(self, result: LabResult) -> bool:
         if result.contaminant_code not in COLIFORM_CONTAMINANTS:
@@ -3528,11 +3540,12 @@ class DrinkingWaterComplianceDesk:
             return "single_sample_maximum"
         return None
 
-    def _final_results_in(self, rule: str, contaminant: str, begin: date, end: date,
+    def _final_results_in(self, rule: str, contaminant: Optional[str], begin: date, end: date,
                           site_id: Optional[str] = None) -> List[LabResult]:
         out = []
-        for r in sorted(self.config.results.values(), key=lambda x: x.result_id):
-            if r.result_status == "preliminary" or r.contaminant_code != contaminant:
+        # Superseded originals are excluded; a null amendment stays and withdraws its original.
+        for r in self._drop_superseded(sorted(self.config.results.values(), key=lambda x: x.result_id)):
+            if r.result_status == "preliminary" or (contaminant is not None and r.contaminant_code != contaminant):
                 continue
             sample = self.config.samples.get(r.sample_id)
             if sample is None or sample.rule_code != rule:
@@ -4950,8 +4963,8 @@ class DrinkingWaterComplianceDesk:
                         "Deliver the existing report or regenerate for a different year.")
 
         by_contaminant: Dict[str, List[float]] = {}
-        for r in sorted(self.config.results.values(), key=lambda x: x.result_id):
-            if r.result_status != "final" or r.result_value is None:
+        for r in self._drop_superseded(sorted(self.config.results.values(), key=lambda x: x.result_id)):
+            if r.result_status == "preliminary" or r.result_value is None:
                 continue
             sample = self.config.samples.get(r.sample_id)
             if sample is None or sample.status in ("invalidated", "cancelled"):
@@ -5174,6 +5187,10 @@ class DrinkingWaterComplianceDesk:
             due = end + timedelta(days=req.due_offset_days)
         late = sdate > due
 
+        # Record exactly which effective results back the filing (withdrawn ones carry no value).
+        used = [r for r in self._final_results_in(req.rule_code, None, begin, end)
+                if r.result_value is not None or r.result_text is not None]
+
         rid = self._new_report_id()
         report = StateReport(
             report_id=rid, report_type=report_type, rule_code=req.rule_code,
@@ -5181,7 +5198,10 @@ class DrinkingWaterComplianceDesk:
             due_date=due.isoformat(), submitted_date=sdate.isoformat(),
             submission_method=submission_method or "state_e_reporting_portal",
             acknowledgement_reference=attachment_reference or f"DWER-{end.year}-{rid[-4:]}",
-            notes=notes, status="submitted_late" if late else "submitted_on_time")
+            notes=notes, status="submitted_late" if late else "submitted_on_time",
+            result_ids_used=[r.result_id for r in used],
+            result_values_used={r.result_id: (r.result_value if r.result_value is not None else r.result_text)
+                                for r in used})
         self.config.state_reports[rid] = report
 
         violation_created = None

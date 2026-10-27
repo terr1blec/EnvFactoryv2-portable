@@ -493,17 +493,36 @@ class PropertyManagementDesk:
         dd = min(due_day, last_day)
         return self._fmt(date(year, month, dd))
 
+    def _natural_period_end(self, ps: date, frequency: str) -> date:
+        """Last day of the full rent period that starts at ps."""
+        if frequency == "Weekly":
+            return ps + timedelta(days=6)
+        if frequency == "Quarterly":
+            m = ps.month + 3
+            return date(ps.year + (m - 1) // 12, (m - 1) % 12 + 1, 1) - timedelta(days=1)
+        if frequency == "Semi-Monthly" and ps.day <= 15:
+            return date(ps.year, ps.month, 15)
+        nxt = date(ps.year + (1 if ps.month == 12 else 0), 1 if ps.month == 12 else ps.month + 1, 1)
+        return nxt - timedelta(days=1)
+
     def _build_rent_charges(self, lease: Lease) -> List[RentCharge]:
         terms = self._rent_schedule_terms(lease.start_date, lease.end_date, lease.rent_frequency)
         rows = []
-        for ps, pe in terms:
+        for idx, (ps, pe) in enumerate(terms):
             due = self._rent_due_date(self._fmt(ps))
             grace = self._add_days(due, self._policy("late_fee_grace_days"))
             rc_id = f"RentCharge-{self._alloc('RentCharge-', 'rent_charge_seq')}"
+            amount = lease.rent
+            if idx == len(terms) - 1:
+                # A final period cut short by end_date is prorated by days, not billed in full.
+                full_days = (self._natural_period_end(ps, lease.rent_frequency) - ps).days + 1
+                used_days = (pe - ps).days + 1
+                if used_days < full_days:
+                    amount = round(lease.rent * used_days / full_days, 2)
             rc = RentCharge(
                 id=rc_id, lease_id=lease.id,
                 period_start=self._fmt(ps), period_end=self._fmt(pe),
-                due_date=due, amount=lease.rent, grace_through=grace,
+                due_date=due, amount=amount, grace_through=grace,
             )
             self.config.rent_charges[rc_id] = rc
             rows.append(rc)

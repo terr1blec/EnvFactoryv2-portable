@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -14,6 +14,7 @@ import src.gen.query_gen.design as design_stage
 import src.gen.query_gen.execute as execute_stage
 import src.gen.query_gen.propose as propose_stage
 import src.gen.query_gen.review as review_stage
+from src.gen.grade_gen.grade import implementation_digest
 from src.data.process_data import _gold_tool_calls
 from src.gen import GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenContext
@@ -35,10 +36,13 @@ from src.gen.query_gen.query import (
 )
 from src.gen.query_gen.run import QueryGen, QueryGenContext
 from src.gen.task_contract import (
-    MAX_CHECKS, load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
+    MAX_CHECKS, TaskCheck, TaskSpec, load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
 )
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
 from src.utils.parser import parse_structured_output
+from src.gen.env_gen.checks import is_read_tool
+from src.gen.query_gen.complexity import count_tool_calls, reference_profile
+from src.gen.query_gen.execute import _parse_judge_verdict
 
 
 _LEVERS = [
@@ -391,11 +395,14 @@ def test_agent_ownership_is_split_between_querygen_and_gradegen(monkeypatch):
     assert not hasattr(grade, "review_agent")
 
 
-def _review(verdict="ok", problem="", leak="", asks=()):
+def _review(verdict="ok", problem="", leak="", clauses=None):
     return {
         "checks": [{"check_id": "finish", "verdict": verdict, "problem": problem}],
         "levers": [{"lever": "implicit_reference", "leak": leak}, {"lever": "affected_set", "leak": ""}],
-        "unchecked_asks": list(asks),
+        "clauses": clauses if clauses is not None else [
+            {"sentence": 1, "kind": "obligation", "checks": ["finish"], "why": "finish marks Alice done", "problem": "",
+             "violation": ""},
+        ],
     }
 
 
@@ -490,16 +497,33 @@ def test_review_prefers_a_parsed_payload_over_a_later_prose_tag():
     assert result["accepted"] and result["items"] == _review()
 
 
-def test_review_leaks_and_asks_need_exact_request_quotes():
-    request = "Mark Alice (record R-7) done and send me a rundown."
-    result = parse_review(
-        _review(leak="record R-7", asks=[{"quote": "send me a rundown", "problem": "reply only"}]),
-        _design(), request,
-    )
+def test_review_leaks_need_exact_request_quotes_and_ungraded_sentences_are_propose_findings():
+    request = "Mark Alice (record R-7) done. Send me a rundown."
+    clauses = [
+        {"sentence": 1, "kind": "obligation", "checks": ["finish"], "why": "finish", "problem": "", "violation": ""},
+        {"sentence": 2, "kind": "obligation", "checks": [], "why": "", "problem": "reply only", "violation": ""},
+    ]
+    result = parse_review(_review(leak="record R-7", clauses=clauses), _design(), request)
     assert [item["owner"] for item in result["feedback"]] == ["propose", "propose"]
     assert "implicit_reference" in result["feedback"][0]["problem"]
+    assert "graded by no check" in result["feedback"][1]["problem"]
     with pytest.raises(ModelOutputValidationError):
-        parse_review(_review(leak="record R-9"), _design(), request)
+        parse_review(_review(leak="record R-9", clauses=clauses), _design(), request)
+
+
+def test_review_must_map_every_request_sentence_in_order():
+    request = "Mark Alice done. Leave Bob as is."
+    with pytest.raises(AssertionError, match="every numbered request sentence"):
+        parse_review(_review(), _design(), request)
+    clauses = [{"sentence": 1, "kind": "obligation", "checks": ["finish"], "why": "finish", "problem": "", "violation": ""},
+               {"sentence": 2, "kind": "prohibition", "checks": ["finish"], "why": "", "problem": "Bob is not protected",
+                "violation": "close Bob too"}]
+    result = parse_review(_review(clauses=clauses), _design(), request)
+    assert "only partly graded" in result["feedback"][0]["problem"] and "close Bob too" in result["feedback"][0]["problem"]
+    # A precision note without a concrete passing violation is advisory
+    clauses[1]["violation"] = ""
+    advisory = parse_review(_review(clauses=clauses), _design(), request)
+    assert advisory["accepted"] and advisory["advisories"][0]["problem"] == "Bob is not protected"
 
 
 def test_review_instructions_accept_agent_sdk_context_keyword():
@@ -1467,8 +1491,6 @@ def evaluate(trajectory, initial_state, final_state):
 
 
 def test_executed_audit_catches_semantic_false_pass_then_rechecks_repair():
-    from src.utils.hashing import sha256_text
-
     context = _audit_test_context()
     gen = _test_grade_gen(context)
     weak = 'final_state["Env"]["done"]'
@@ -1504,8 +1526,8 @@ def test_executed_audit_catches_semantic_false_pass_then_rechecks_repair():
     assert context.grade_reports["alternative"].success
     assert not context.grade_reports["audit_1"].success
     assert not context.grade_reports["audit_2"].success
-    assert context.audit_trials[0]["audit_grade_fcn_sha256"] != sha256_text(context.grade_fcn)
-    assert context.audit_trials[1]["audit_grade_fcn_sha256"] == sha256_text(context.grade_fcn)
+    assert context.audit_trials[0]["audit_grade_fcn_sha256"] != implementation_digest(context.grade_fcn)
+    assert context.audit_trials[1]["audit_grade_fcn_sha256"] == implementation_digest(context.grade_fcn)
     assert "999.0.0" in prompts[1]
 
 
@@ -2635,3 +2657,99 @@ def test_a_malformed_call_is_the_solvers_mistake_not_a_tool_crash():
     assert not is_tool_crash("Error calling desk_list: Desk.list() got an unexpected keyword argument 'when'")
     assert is_tool_crash("Error calling desk_quote: could not convert string to float: 'txn_1'")
     assert not is_tool_crash('{"error": "not found"}')
+
+
+def test_a_repaired_candidate_is_reviewed_against_its_predecessor_findings():
+    design = _design()
+    old = Task(query="Mark Alice done.", spec=design, construction={"judges": {"review": {
+        "feedback": [{"problem": "Bob is not protected"}]}}})
+    other = Task(query="Other", spec=replace(design, goal="Different goal"))
+    new = Task(query="Mark Alice done.", spec=design)
+    context = SimpleNamespace(current_turn=SimpleNamespace(tasks=[other, old, new]))
+    assert review_stage.previous_findings(context, new) == ["Bob is not protected"]
+    fresh = Task(query="Other", spec=replace(design, goal="Third goal"))
+    assert review_stage.previous_findings(SimpleNamespace(current_turn=SimpleNamespace(tasks=[old, fresh])), fresh) == []
+
+
+def _trajectory(results):
+    steps = [{"role": "user", "content": "Do the work."}]
+    for index, result in enumerate(results):
+        steps.extend([
+            {
+                "role": "assistant",
+                "content": "",
+                "tools": [{
+                    "name": "app_lookup",
+                    "arguments": json.dumps({"id": index}),
+                }],
+            },
+            {
+                "role": "tool",
+                "content": "",
+                "tools": [{"name": "app_lookup", "result": result}],
+            },
+        ])
+    steps.append({"role": "assistant", "content": "Done.", "tools": []})
+    return steps
+
+
+def test_tool_calls_count_every_assistant_call():
+    assert count_tool_calls(_trajectory(["ok", "ok", "Error calling app_lookup: unknown tool."])) == 3
+    assert count_tool_calls(_trajectory([])) == 0
+
+
+def test_a_completed_reference_is_solvability_evidence():
+    reference = Attempt(termination_reason="assistant_final", judge=Judge(decision=True))
+    assert Task(reference=reference, validity_status="valid").solvable
+    assert not Task(reference=reference, validity_status="defect").solvable
+    assert not Task(validity_status="valid").solvable
+
+
+@pytest.mark.parametrize("serialized", [False, True])
+def test_plaid_profile_excludes_cached_reads_but_counts_sync_refresh_and_verification(serialized):
+    calls = [
+        ("accounts_get", {"item_id": "item-123"}),
+        ("get_balance", {"item_id": "item-123", "live": False}),
+        ("transactions_sync", {"item_id": "item-123", "count": 100}),
+        ("refresh_balance", {"item_id": "item-123", "account_ids": ["acct-123"]}),
+        ("verify_micro_deposits", {"verification_id": "verification-123", "amounts": ["0.07", "0.15"]}),
+    ]
+    trajectory = [{"role": "assistant", "tools": [
+        {"name": f"plaidopenbankingdesk_{name}", "arguments": json.dumps(arguments) if serialized else arguments}
+        for name, arguments in calls
+    ]}]
+
+    assert reference_profile(trajectory) == {"calls": 5, "writes": 3, "write_values": 7}
+
+
+def test_cached_endpoint_exception_keeps_declared_writer_override_and_other_operations():
+    assert is_read_tool("accounts_get")
+    assert not is_read_tool("accounts_get", frozenset({"accounts_get"}))
+    for name in ("transactions_sync", "refresh_balance", "accounts_update", "check_in"):
+        assert not is_read_tool(name)
+
+
+def _spec():
+    return TaskSpec(
+        goal="Finish Alice and preserve Bob", rationale="Separate requested outcomes", levers=[],
+        checks=[
+            TaskCheck("finish", "subgoal", "Alice is done", "state", "Leave Alice pending"),
+            TaskCheck("preserve", "constraint", "Bob stays open", "preservation", "Close Bob"),
+        ],
+        required_evidence=[],
+    )
+
+
+def test_ordinary_judge_rejects_global_decision_that_contradicts_check_map():
+    payload = {
+        "decision": "true", "evidence": "The disputed check passes.",
+        "check_results": {"finish": True, "preserve": False},
+    }
+    decision, _ = _parse_judge_verdict(payload)
+    with pytest.raises(ModelOutputValidationError, match="conjunction"):
+        validate_check_results(payload["check_results"], _spec(), decision)
+
+
+def test_ordinary_judge_requires_boolean_summary():
+    with pytest.raises(AssertionError, match="decision"):
+        _parse_judge_verdict({"evidence": "Recorded facts.", "check_results": {"finish": True, "preserve": False}})

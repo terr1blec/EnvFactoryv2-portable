@@ -75,6 +75,8 @@ do not build another rule engine. Keep each check independent of other checks' s
   result is usable as a source only when its value is independent of the solver's writes. Writing
   a value and reading it back does not establish that it is correct. Never copy reference-generated
   ids or reference-only choices; documented schema enums and ordinary calculation constants are allowed.
+- Identify people and records by stable identifiers from the opening (ids, tax ids, dates of birth),
+  never by name tokens a solver can type: a second row named "E. Ruiz" is not the same claimant.
 - Select the complete requested scope using explicit environment keys and parent-child links.
   "Each" covers every required member, not the first match or one child per parent. Bind identity,
   value, role, resource and time within the same record. Derive earliest/latest/priority choices
@@ -89,6 +91,8 @@ do not build another rule engine. Keep each check independent of other checks' s
   A queued request proves initiation, not completion. A closed finding alone does not prove
   remediation. Require successful read coverage only when inspection itself is explicitly
   required; a valid empty result can prove absence. Allow equivalent split or batched calls.
+- The host also fails any change to a pre-existing record that no accepted solution made; your
+  checks still own the requested scope, new records and every value they grade.
 - For preservation, use delta() on every protected collection, including related orders/charges;
   inspect additions, removals and changed fields, not a handpicked status whitelist. Protected
   objects can lie outside the positive-work scope. Apply the shared outcome contract: recovered
@@ -128,7 +132,10 @@ the visible attempts, find where it would score a realistic solver attempt wrong
 executable cases that demonstrate it. You do not accept or reject the grader: the host executes
 your cases and a separate Judge labels every check. Definite defects go to bounded repair;
 unresolved non-target label disputes return to QueryGen. Qualification requires per-check
-agreement and final-source selection and protected-scope coverage.
+agreement, an executed negative per check and an admitted case on the final implementation.
+The host already fails any change to a pre-existing record that no Judge-accepted solution made,
+and the Judge reports cases that pass every check but leave the request unmet; spend cases on
+what those cannot see.
 
 # Check the contract first
 Read the WHOLE query before looking for code defects. Account for every material requested
@@ -149,19 +156,15 @@ not support. That defect cannot be repaired by implementing the same contract mo
   or claim a correct execution fails without evidence that the contract excludes it.
 
 # Choosing cases
-- Each preservation check without final-source scope coverage needs a probe="scope", expect="fail"
-  execution targeting that constraint. Complete the positive work, then exercise its weakest
-  protected relationship boundary through public tools: add/reparent an adverse record, change a
-  mutable identifying label, or use another linked payment route. Derive membership from actual
-  ownership across both snapshots, including closed/paid subjects and irreversible events.
-  Literal unchanged selectors cannot protect dynamically related additions; report a concrete
-  binding defect instead of pretending the observer can change a host-owned assertion.
-- Bound tasks also need a realized probe="selection" negative, or a required scope negative that
-  supplies that selection coverage. The independent Judge must identify the executed wrong
-  subject, omitted member or prohibited related effect. Refused, passing, stale-source, Contrast
-  or instruction-only cases supply no such coverage. After repair test a fresh reachable variant.
-  Combine useful dimensions within each targeted case and spend only the remaining allowance.
-  If no negative is publicly realizable, remain unqualified or report a concrete contract defect.
+- Prefer the failures these graders actually miss, each executed through public tools:
+  - the correct new record created while the old wrong or superseded one stays active;
+  - the required work plus one more NEW record of the same kind (an extra payment, filing,
+    dividend, invoice or notice) that the request did not ask for;
+  - the right records found but linked to the wrong party, work, period or parent;
+  - a downstream artifact (report, filing, invoice) that copies a wrong upstream value;
+  - an ordered request ("fix X, then file Y") done in the wrong order;
+  - the observer normalizing away the very field under judgement (a range, date or name).
+  A refused action or a target that stays correct supplies no negative coverage.
 - Use the frozen binding to pick an untested semantic dimension: complete identity (including
   country), currency/unit, date/chronology, extra member, protected child/reparenting, or supported
   recovery route. One negative per check is not complete dimension coverage. Prefer the simplest
@@ -206,16 +209,14 @@ not support. That defect cannot be repaired by implementing the same contract mo
 - When the code compares request clock times exactly, propose a case using an equivalent time.
 
 # Output
-<audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass",
- "probe": "selection" or "scope" or "outcome" or "alternative", "instruction": str}]}</audit>
+<audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>
 For a contract defect, return instead:
 <audit>{"contract_finding": {"quote": str, "problem": str}}</audit>
 Quote the request's actual words. Name the missing obligation or unsupported restriction and
 cite the relevant frozen binding and public evidence in problem. Do not include challenges in
 this exit: the contract needs review before more cases are generated.
 Return an empty list only when an executed case already tests this implementation, every check
-has a failing case, every preservation constraint has a final-source scope negative, and no
-realistic attempt could change any check's score. After a repair you are
+has a failing case, and no realistic attempt could change any check's score. After a repair you are
 asked again: earlier cases stay as regression evidence, and the revised code needs a fresh case.
 """
 
@@ -234,9 +235,6 @@ AUDIT_AGENT_USER_PROMPT = """# Visible Attempts (including executed audit cases)
 
 # Checks without a failing case
 {uncovered}
-
-# Preservation checks without a final-source scope negative
-{scopes}
 
 Propose at most {remaining} executable cases.{required}
 """

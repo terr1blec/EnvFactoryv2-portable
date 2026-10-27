@@ -4223,6 +4223,15 @@ class PharmacyBenefitAdjudicationDesk:
             return _err("remittance_not_payable",
                         f"Remittance {remittance_id} already has status 'paid'.", "remittance_id",
                         etype="conflict_error")
+        # A remittance covering a reversed claim must not be paid out.
+        reversed_ids = [cid for cid in remittance.claim_ids
+                        if cid in self.config.claims
+                        and self.config.claims[cid].adjudication_status == "reversed"]
+        if reversed_ids:
+            return _err("remittance_not_payable",
+                        f"Remittance {remittance_id} includes reversed claim(s) "
+                        f"{', '.join(reversed_ids)}; regenerate the remittance before paying.",
+                        "remittance_id", etype="conflict_error")
         if payment_method not in _table_codes("remittance_payment_methods"):
             return _err("invalid_request",
                         f"payment_method {payment_method!r} is not supported; accepted: "

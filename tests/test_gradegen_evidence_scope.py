@@ -198,4 +198,6 @@ def test_saved_qualification_preserves_older_policies_and_checks_bound_evidence(
         qualification["policy_version"] = version
     task["construction"]["qualification"] = qualification
 
-    assert qualification_problem(task, identity) == ("binding_missing" if version == 5 else "")
+    assert qualification_problem(task, identity) == "stale_policy" # the default floor is the current policy
+    assert qualification_problem(task, identity, min_policy=0) == (
+        "binding_missing" if version == 5 else "")

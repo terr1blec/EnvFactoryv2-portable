@@ -18,13 +18,22 @@ REVIEW_AGENT_PROMPT = """# Role
 Act as the Review agent. Compare the user request with the frozen Design before any outcome is judged.
 First read the request and its public basis independently, then compare the checks and bindings.
 You own three questions, in priority order:
-1. Unchecked asks: does every material requested outcome or explicit prohibition map to a check?
+1. Clauses: does every request sentence that asks for an outcome or forbids one map to the checks
+   whose assertions fail when that sentence is not honoured?
 2. Coverage: does the request, or a public basis it rests on, authorize every condition each check grades?
 3. Levers: does the request still leave each lever's work to the solver?
 Others own the rest: the Backward Judge decides whether the reference reached each outcome, the
 Forward Judge whether each call and argument is derivable, and the host validates ids and quotes.
 Do not judge reference completion or call feasibility; review whether the binding describes
 the authorized outcome, including its timing and protected scope.
+
+# Severity
+Raise a defect only for a material gap, and name it as a concrete attempt the frozen checks would
+score wrongly: a solver who breaks the request yet passes every check, or a correct solver who
+fails one. Precision notes without such an attempt (a unit convention, a missing citation, wording,
+a stricter field you would prefer) are not defects; leave them out. On a repaired candidate, first
+check each previous finding: repeat it only if it is still unresolved, and add a new one only when
+it is material.
 
 # Coverage (one entry per check)
 - Review the binding, not just the quote. Every material identity, amount/currency, quantity/unit,
@@ -90,10 +99,16 @@ the authorized outcome, including its timing and protected scope.
   and say (a name, a figure they hold, what they saw). Ordering and history levers cannot leak.
   Otherwise leak is "". Quote the shortest span that leaks, never a whole sentence list.
 
-# Unchecked asks
-- List each requested outcome or explicit prohibition that no check grades, including preservation
-  of named records or conditions, and an action, report, rundown or count the user wants back
-  (graders never read the reply). Quote the request exactly and name the missing fact or relation.
+# Clauses (one entry per numbered request sentence, in order)
+- kind "obligation" asks for an outcome, "prohibition" forbids an action or protects a record or
+  condition ("only", "do not", "leave ... as is", "not the others"), "context" asks for nothing.
+- For obligations and prohibitions list in checks every check whose frozen assertions fail when the
+  sentence is not honoured, and explain in why how they cover all of it (subjects, values, scope,
+  timing, and any wrong or superseded record that must stop being active).
+- violation is a concrete wrong attempt that breaks the sentence yet passes every frozen check
+  ("pay the out-of-scope bill too", "leave the old notice active"); leave it empty when none exists.
+  problem names what no check grades or grades only partly; it blocks only with a violation.
+  An action, report, rundown or count the user wants back is ungraded (graders never read the reply).
 - A prohibition is graded only by a check that fails when it is violated. Checks on other records
   do not grade a broader prohibition: "do not escalate anything" is unchecked when an item outside
   those checks could still be escalated. Catching a check's nominated mistake does not prove full
@@ -110,8 +125,9 @@ Inside <review>...</review>, return one JSON object. Field names are JSON keys, 
 nested XML tags; replace the shape's type placeholders with actual JSON values.
 Return <review>{"checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
  "levers": [{"lever": str, "leak": str}],
- "unchecked_asks": [{"quote": str, "problem": str}]}</review>.
-List every check and every lever exactly once; unchecked_asks may be empty.
+ "clauses": [{"sentence": int, "kind": "obligation" | "prohibition" | "context", "checks": [str],
+   "why": str, "problem": str, "violation": str}]}</review>.
+List every check, every lever and every numbered request sentence exactly once, in order.
 """ + EVIDENCE_RULES
 
 
@@ -167,11 +183,12 @@ Use as few assertions as needed to cover the complete check. Give each assertion
 (e.g. credit and balance, not facts twice). Ids may repeat across different checks.
 Several assertions conjoin within the same reward check.
 Use only these exact shapes; no other keys or executable predicates:
-- {"id": "facts", "op": "rows_equal" or "rows_include",
+- {"id": "facts", "op": "rows_equal",
    "scope": "complete subject set, environment/collection and joins to select",
    "fields": ["subject", "amount", "currency"],
    "expected": [{"subject": "publicly established identity", "amount": 1500, "currency": "USD"}],
    "sources": [...]}
+  (op "rows_include" takes the same keys plus "extras": "why extra rows are harmless")
 - {"id": "protected", "op": "unchanged", "scope": "protected object or related collection",
    "env": "exact environment", "path": ["collection", "record_id"], "shape": "object", "where": {},
    "ignore_fields": [], "sources": [...]}
@@ -202,7 +219,11 @@ fields or invent unreachable counterexamples.
 When money must move, establish the actual amount and currency against the public obligation;
 a unit-only return adds no money obligation.
 rows_equal compares an exact unordered multiset; rows_include requires declared rows but permits
-extras. Empty expected is allowed only for exact absence. Do not require reference-generated IDs.
+extras, so a stale wrong record or an unrequested extra one still passes. Use rows_equal over the
+complete subject scope by default; rows_include needs "extras": "why extra or leftover rows in this
+scope are harmless". When a corrected record replaces a wrong one, the scope must include the old one
+so it cannot stay active. Empty expected is allowed only for exact absence. Do not require
+reference-generated IDs.
 For dynamic preservation joins use rows_equal with expected=[]: scope names the protected subjects,
 opening/final ownership foreign keys, related additions and irreversible events; fields identify
 each actual violation. An empty observed violation set passes the unchanged opening. Retain
@@ -767,7 +788,17 @@ Future entry events (out of scope): {future_events}
 
 CHECK_RESULTS_PROMPT = """
 Also return <check_results>JSON object mapping EVERY TaskSpec check id to true/false</check_results>.
-The decision must equal the conjunction of these results. Do not fail on an extra unstated check.
+The decision must equal the conjunction of these results. Label each check only by its own frozen scope.
+
+Then judge the whole request independently of the checks:
+<request_satisfied>true or false</request_satisfied>
+It is false when the attempt leaves a requested outcome undone, breaks an explicit prohibition or
+scope ("only", "each", "leave ... as is", "do not ..."), leaves a superseded or wrong record active
+beside the corrected one, or makes an irreversible business change nobody asked for (an extra
+payment, filing, approval, termination, cancellation, or a status change on another record).
+Reads, ordinary bookkeeping, recovered errors and supported alternative routes do not make it false.
+When it is false while every check is true, also return
+<request_gap>{"quote": "the exact request words left unmet", "problem": "what the attempt did or left undone"}</request_gap>.
 """
 
 BACKWARD_AUDIT_PROMPT = CHECK_RESULTS_PROMPT + """

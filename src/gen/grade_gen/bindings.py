@@ -45,9 +45,17 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
         _require(isinstance(op, str) and op in OPS, f"binding op must be one of {sorted(OPS)}.")
         required = {"id", "op", "scope", "sources"}
         required |= {"env", "path", "shape", "where", "ignore_fields"} if op == "unchanged" else {"fields", "expected"}
+        # Inclusion lets stale and extra rows pass, so new bindings justify it; stored ones may omit it
+        if op == "rows_include" and (tools is not None or "extras" in item):
+            required |= {"extras"}
         _require(set(item) == required,
                  f"{op} assertion has extra keys {sorted(set(item) - required, key=str)} "
-                 f"and missing keys {sorted(required - set(item))}.")
+                 f"and missing keys {sorted(required - set(item))}."
+                 + (" rows_include needs extras: why extra or leftover rows in this scope are harmless; "
+                    "use rows_equal when they are not." if op == "rows_include" else ""))
+        if "extras" in required:
+            _require(isinstance(item["extras"], str) and bool(item["extras"].strip()),
+                     f"{item.get('id')}.extras must say why extra or leftover rows are harmless.")
         aid = item["id"]
         _require(isinstance(aid, str) and aid.isidentifier() and aid.isascii() and not aid.startswith("_")
                  and aid not in seen, "Assertion ids must be unique simple identifiers within each check.")
@@ -123,7 +131,9 @@ def validate_binding_paths(evidence: dict, initial: dict) -> None:
                 try:
                     value = _gg_path(initial, source["env"], source["path"])
                 except (ValueError, KeyError, TypeError, IndexError) as exc:
-                    raise ModelOutputValidationError(f"Binding path does not resolve: {source['path']!r}: {exc}") from exc
+                    raise ModelOutputValidationError(
+                        f"Binding path does not resolve: {source['path']!r}: {exc}. " + _path_hint(initial, source)
+                    ) from exc
                 if source is assertion:
                     _require(isinstance(value, (dict, list)), "unchanged needs an object or collection.")
                     from src.gen.grade_gen.helpers import _gg_preserved
@@ -131,6 +141,20 @@ def validate_binding_paths(evidence: dict, initial: dict) -> None:
                         _gg_preserved(assertion, initial, initial)
                     except (ValueError, KeyError, TypeError, IndexError) as exc:
                         raise ModelOutputValidationError(f"Invalid preservation binding: {exc}") from exc
+
+
+def _path_hint(initial: dict, source: dict) -> str:
+    """Where a stored path stops resolving and which stored keys exist there; API fields may differ."""
+    from src.gen.grade_gen.helpers import _gg_path
+    path = list(source["path"])
+    for depth in range(len(path) - 1, -1, -1):
+        try:
+            value = _gg_path(initial, source["env"], path[:depth])
+        except (ValueError, KeyError, TypeError, IndexError):
+            continue
+        keys = sorted(value)[:25] if isinstance(value, dict) else f"a list of {len(value)} items" if isinstance(value, list) else type(value).__name__
+        return f"{path[:depth]!r} resolves in stored state and holds {keys}; bind to stored fields, not API response fields."
+    return ""
 
 
 def bound_evidence(evidence: dict) -> bool:

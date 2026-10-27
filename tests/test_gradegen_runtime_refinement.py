@@ -239,7 +239,7 @@ async def test_grade_repair_attaches_new_cases_and_restarts_with_source_and_all_
         return {"grade": source}
 
     generator._run_agent, generator.log = run, log
-    monkeypatch.setattr("src.gen.grade_gen.bind_grade_spec", lambda _spec, implementation: implementation)
+    monkeypatch.setattr("src.gen.grade_gen.bind_grade_spec", lambda _spec, implementation, **_kwargs: implementation)
     monkeypatch.setattr("src.gen.grade_gen.compile_grade_fcn", lambda *_args, **_kwargs: SimpleNamespace(
         evaluate=lambda *_args: SimpleNamespace(error=None)))
     monkeypatch.setattr("src.gen.grade_gen.validate_grade_implementation", lambda *_args: None)
@@ -326,7 +326,7 @@ async def test_overflow_after_invalid_module_preserves_the_latest_source_and_fee
             error="NameError: unknown_value" if source == rejected else None))
 
     generator._run_agent, generator.log = run, log
-    monkeypatch.setattr("src.gen.grade_gen.bind_grade_spec", lambda _spec, source: source)
+    monkeypatch.setattr("src.gen.grade_gen.bind_grade_spec", lambda _spec, source, **_kwargs: source)
     monkeypatch.setattr("src.gen.grade_gen.compile_grade_fcn", compile_module)
     monkeypatch.setattr("src.gen.grade_gen.validate_grade_implementation", lambda *_args: None)
     try:

@@ -10,6 +10,7 @@ from types import MethodType, SimpleNamespace
 
 import pytest
 
+from src.gen.grade_gen.grade import implementation_digest
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
 from src.gen.grade_gen.grade import (
     CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn,
@@ -149,7 +150,7 @@ async def test_one_realized_final_revision_audit_is_enough_for_normal_acceptance
     assert context.validation_findings == []
     assert len(seen.executions) == audit_cases_used(context) == 1
     assert context.audit_budget == MAX_AUDIT_CASES
-    assert context.audit_trials[0]["audit_grade_fcn_sha256"] == sha256_text(code)
+    assert context.audit_trials[0]["audit_grade_fcn_sha256"] == implementation_digest(code)
 
 
 def _preservation_context():
@@ -278,8 +279,8 @@ async def test_repaired_source_requires_a_distinct_current_revision_negative():
     code = await generator._generate(context)
     assert context.trustworthy and len(seen.implementations) == 2
     assert len(seen.executions) == audit_cases_used(context) == 2
-    assert context.audit_trials[0]["audit_grade_fcn_sha256"] == sha256_text(seen.implementations[0])
-    assert context.audit_trials[1]["audit_grade_fcn_sha256"] == sha256_text(code)
+    assert context.audit_trials[0]["audit_grade_fcn_sha256"] == implementation_digest(seen.implementations[0])
+    assert context.audit_trials[1]["audit_grade_fcn_sha256"] == implementation_digest(code)
     assert sha256_text(seen.implementations[0]) != sha256_text(code)
     assert context.grade_reports["audit_1"].reward == context.grade_reports["audit_2"].reward == 0
 
@@ -297,8 +298,8 @@ async def test_a_repair_after_a_spent_budget_gets_one_fresh_case_for_the_repaire
     code = await generator._generate(context)
     assert context.trustworthy and len(seen.implementations) == 2
     assert context.audit_budget == len(seen.executions) == audit_cases_used(context) == MAX_AUDIT_CASES + 1
-    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == sha256_text(code)
-    assert all(trial["audit_grade_fcn_sha256"] != sha256_text(code) for trial in context.audit_trials[:-1])
+    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
+    assert all(trial["audit_grade_fcn_sha256"] != implementation_digest(code) for trial in context.audit_trials[:-1])
 
 
 @pytest.mark.asyncio
@@ -314,7 +315,7 @@ async def test_the_last_allowed_repair_requires_and_receives_a_fresh_audit():
     await generator._generate(context)
     assert context.trustworthy and len(seen.implementations) == 2 and len(seen.stages) == 2
     assert context.audit_budget == len(seen.executions) == MAX_AUDIT_CASES + 1
-    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == sha256_text(context.grade_fcn)
+    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(context.grade_fcn)
     assert context.validation_findings == []
 
 
@@ -353,8 +354,8 @@ async def test_a_later_repair_after_the_extra_audit_receives_its_own_fresh_case(
     code = await generator._generate(context)
     assert context.trustworthy and len(seen.implementations) == 3
     assert audit_cases_used(context) == context.audit_budget == MAX_AUDIT_CASES + 2
-    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == sha256_text(code)
-    assert all(trial["audit_grade_fcn_sha256"] != sha256_text(code) for trial in context.audit_trials[:-1])
+    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
+    assert all(trial["audit_grade_fcn_sha256"] != implementation_digest(code) for trial in context.audit_trials[:-1])
 
 
 @pytest.mark.parametrize("fresh_admitted", [True, False])
@@ -383,7 +384,7 @@ async def test_repair_headroom_stays_bounded_and_requires_an_admitted_final_case
     if fresh_admitted:
         code = await generator._generate(context)
         assert context.trustworthy and context.validation_findings == []
-        assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == sha256_text(code)
+        assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
     else:
         with pytest.raises(ValueError, match="final implementation"):
             await generator._generate(context)
@@ -398,7 +399,7 @@ async def test_audit_for_identical_bound_source_can_be_reused_without_more_execu
     expected_code = bind_grade_spec(GradeSpec(subgoals=[CheckSpec("finish", QUERY)]), CORRECT)
     context.audit_trials = [{
         **_case("audit_1", passed=False), "audit_expect": "fail",
-        "audit_grade_fcn_sha256": sha256_text(expected_code),
+        "audit_grade_fcn_sha256": implementation_digest(expected_code),
     }]
     generator, seen = _generator(context, rounds=[[]], cases={})
     code = await generator._generate(context)
@@ -437,7 +438,7 @@ async def test_preloaded_audit_evidence_must_pass_the_case_contract(invalid):
     code = bind_grade_spec(GradeSpec(subgoals=[CheckSpec("finish", QUERY)]), CORRECT)
     trial = {
         **_case("audit_1", passed=False), "audit_expect": "fail",
-        "audit_grade_fcn_sha256": sha256_text(code),
+        "audit_grade_fcn_sha256": implementation_digest(code),
     }
     if invalid == "missing_label":
         trial["check_results"] = {}
@@ -467,7 +468,7 @@ async def test_realized_negative_counts_even_if_audit_predicted_a_positive():
     code = await generator._generate(context)
     assert context.trustworthy and len(seen.executions) == 1
     assert context.audit_trials[0]["audit_expect"] == "pass"
-    assert context.audit_trials[0]["audit_grade_fcn_sha256"] == sha256_text(code)
+    assert context.audit_trials[0]["audit_grade_fcn_sha256"] == implementation_digest(code)
 
 
 STAFFED = (
@@ -537,7 +538,7 @@ async def test_a_repair_regression_still_gets_code_feedback_and_a_fresh_audit():
         ("reference", True, False), ("alternative", True, False),
     }
     assert len(seen.executions) == 2
-    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == sha256_text(code)
+    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
 
 
 @pytest.mark.asyncio

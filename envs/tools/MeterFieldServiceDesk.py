@@ -1686,6 +1686,8 @@ class MeterFieldServiceDesk:
         counted = self._counted_reads(cycle.cycle_id)
         meters_read = sorted({r.meter_id for r in counted})
         unresolved = [r for r in counted if r.status == "exception"]
+        # no_read placeholders must be estimated, re-read or amended before billing.
+        no_reads = [r for r in counted if r.read_type == "no_read" and r.status != "exception"]
         exceptions = [r for r in counted if r.exception_codes]
         summary: Dict[str, int] = {}
         for read in counted:
@@ -1706,6 +1708,8 @@ class MeterFieldServiceDesk:
         reasons = []
         if unresolved:
             reasons.append(f"{len(unresolved)} unresolved exceptions")
+        if no_reads:
+            reasons.append(f"{len(no_reads)} no_read placeholder reads have no billable value")
         if missing:
             reasons.append(f"{len(missing)} meters have neither a read nor an accepted estimate")
         if manual_missing:
@@ -1720,6 +1724,7 @@ class MeterFieldServiceDesk:
             "exportable": cycle.status != "exported" and not reasons,
             "blocking_reasons": reasons,
             "unresolved_read_ids": sorted(r.read_id for r in unresolved),
+            "no_read_ids": sorted(r.read_id for r in no_reads),
             "missing_meter_ids": sorted(missing),
         }
 
@@ -2409,8 +2414,9 @@ class MeterFieldServiceDesk:
             data["blocking_subjects"] = {"read_ids": [], "missing_meter_ids": []}
             return data
         stats = self._cycle_stats(cycle)
-        data.update({k: v for k, v in stats.items() if k not in ("unresolved_read_ids", "missing_meter_ids")})
-        data["blocking_subjects"] = {"read_ids": stats["unresolved_read_ids"],
+        data.update({k: v for k, v in stats.items()
+                     if k not in ("unresolved_read_ids", "missing_meter_ids", "no_read_ids")})
+        data["blocking_subjects"] = {"read_ids": stats["unresolved_read_ids"] + stats["no_read_ids"],
                                      "missing_meter_ids": stats["missing_meter_ids"]}
         return data
 
@@ -2737,6 +2743,13 @@ class MeterFieldServiceDesk:
             return self._err("ALREADY_RESOLVED", "This read exception has already been resolved.", 409)
         if resolution not in ("accept", "estimate", "create_reread_order"):
             return self._invalid("resolution", "resolution must be accept, estimate or create_reread_order")
+        # A no_read placeholder carries no value, so it cannot be accepted as a valid read.
+        if resolution == "accept" and read.read_type == "no_read":
+            return self._err("NO_READ_NOT_ACCEPTABLE",
+                             "A no_read placeholder has no usable value; it cannot be accepted.", 409,
+                             [{"field": "resolution",
+                               "issue": f"{read.read_id} is a no_read; estimate it, order a re-read or "
+                                        f"amend it with an actual value.", "rule": "R5 export gate"}])
         if resolution == "create_reread_order":
             meter = self.config.meters.get(read.meter_id)
             if meter is None or not meter.service_address_id:
@@ -2814,6 +2827,10 @@ class MeterFieldServiceDesk:
                 details.append({"field": "unresolved_exception_count",
                                 "issue": f"{stats['unresolved_exception_count']} reads still carry "
                                          f"unresolved exceptions.", "rule": "R5 export gate"})
+            if stats["no_read_ids"]:
+                details.append({"field": "read_type",
+                                "issue": f"{len(stats['no_read_ids'])} reads are no_read placeholders "
+                                         f"with no billable value.", "rule": "R5 export gate"})
             if stats["missing_meter_ids"]:
                 details.append({"field": "reads_received",
                                 "issue": f"{stats['reads_received']} of {stats['reads_expected']} "
@@ -2823,7 +2840,7 @@ class MeterFieldServiceDesk:
             return self._err("READ_CYCLE_NOT_EXPORTABLE",
                              "The read cycle cannot be exported while reads are unresolved or missing.",
                              409, details,
-                             blocking_subjects={"read_ids": stats["unresolved_read_ids"],
+                             blocking_subjects={"read_ids": stats["unresolved_read_ids"] + stats["no_read_ids"],
                                                 "missing_meter_ids": stats["missing_meter_ids"]})
         counted = self._counted_reads(cycle.cycle_id)
         for read in counted:

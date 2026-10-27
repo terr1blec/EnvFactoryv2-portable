@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.gen.grade_gen.grade import implementation_digest
 from src.gen import GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
 from src.gen.grade_gen.grade import bind_grade_spec
@@ -236,59 +237,36 @@ async def test_existing_unsupported_exit_stops_contract_contradictions_without_a
     assert (asdict(context.spec), context.evidence, context.trials) == before
 
 
-@pytest.mark.parametrize("change", [
-    {"audit_probe": "outcome"}, {"judge_decision": True},
-    {"target_check_ids": []}, {"check_results": {"finish": True}},
-    {"judge_evidence": ""}, {"audit_grade_fcn_sha256": "stale"}, {"trajectory": []},
-])
-def test_bound_audit_requires_realized_current_source_selection(change):
+def test_audit_coverage_needs_an_admitted_case_on_the_current_implementation():
     context = _context()
     context.grade_fcn = "current source"
-    trial = {
-        **_case("audit_1", passed=False), "audit_probe": "selection",
-        "audit_grade_fcn_sha256": sha256_text(context.grade_fcn),
-    }
+    trial = {**_case("audit_1", passed=False), "audit_grade_fcn_sha256": implementation_digest(context.grade_fcn)}
     context.audit_trials = [trial]
     assert audited(context)
-    trial.update(change)
+    trial["audit_grade_fcn_sha256"] = "stale"
     assert not audited(context)
 
 
-def test_noop_does_not_discharge_selection_coverage():
-    context = _context()
-    context.grade_fcn = "current source"
-    context.audit_trials = [{
-        **_case("noop_attack", passed=False), "audit_probe": "selection",
-        "audit_grade_fcn_sha256": sha256_text(context.grade_fcn), "final_state": context.initial_state,
-    }]
-    assert not audited(context)
-
-
-def test_selection_probe_cannot_be_a_positive_or_unknown_category():
-    for changes in [{"probe": "selection", "expect": "pass"}, {"probe": "invented"}]:
-        with pytest.raises(AssertionError):
-            parse_audit({"challenges": [{**CHALLENGE, **changes}]}, check_ids=["finish"], remaining=1)
+def test_a_legacy_probe_field_is_ignored_not_required():
+    challenges = parse_audit({"challenges": [{**CHALLENGE, "probe": "selection"}]}, check_ids=["finish"], remaining=1)
+    assert challenges[0]["check_id"] == "finish"
 
 
 @pytest.mark.asyncio
-async def test_ordinary_value_negative_does_not_qualify_a_bound_selector():
+async def test_an_admitted_case_that_passes_every_check_but_not_the_request_is_a_contract_gap():
     context = _context()
     generator, seen = _generator(context, {"challenges": [CHALLENGE]})
-    with pytest.raises(ValueError, match="selection Audit negative"):
+    runner = context.audit_case_runner
+
+    async def unmet_request(challenge, case_id):
+        case = await runner(challenge, case_id)
+        case.update(judge_decision=True, check_results={"finish": True}, request_satisfied=False,
+                    request_gap={"quote": "Ensure no money can move.", "problem": "a linked remittance was paid"})
+        return case
+
+    context.audit_case_runner = unmet_request
+    with pytest.raises(ValueError, match="QueryGen contract review"):
         await generator._generate(context)
     assert not context.trustworthy
-    assert seen.executions and not audited(context)
-
-
-@pytest.mark.asyncio
-async def test_selection_rejection_keeps_complete_case_evidence():
-    context = _context()
-    generator, _ = _generator(context, {
-        "challenges": [{**CHALLENGE, "probe": "selection"}],
-    })
-    await generator._generate(context)
-    assert context.trustworthy
-    case = context.audit_trials[0]
-    assert case["audit_probe"] == "selection"
-    assert case["judge_decision"] is False and case["check_results"]["finish"] is False
-    assert case["judge_evidence"] and case["trajectory"]
+    assert context.grade_feedback["feedback"][0]["kind"] == "contract_defect"
+    assert context.grade_feedback["feedback"][0]["quote"] == "Ensure no money can move."

@@ -141,6 +141,9 @@ def unlocked_envs(phases: list, turn: dict, init_state: dict) -> list:
     return [env for env in init_state if env in active]
 
 
+MIN_POLICY: int | None = None # Oldest exportable qualification policy; None means the current one
+
+
 def _task_and_attempts(
     turn: dict,
     *,
@@ -166,7 +169,7 @@ def _task_and_attempts(
         if (verdict := assessment_verdict(construction)) in {"disputed", "drop"}:
             reject(f"assessment_{verdict}")
             return None
-        if problem := qualification_problem(task, input_identity, opening=turn.get("init_state") or {}):
+        if problem := qualification_problem(task, input_identity, min_policy=MIN_POLICY):
             reject(problem)
             return None
     return task, [reference]
@@ -777,11 +780,16 @@ def parse_args():
                         help="Fraction of lifecycles used for training; default: all training.")
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--min_policy", type=int, default=None,
+                        help="Oldest qualification policy to export; default: the current policy only.")
     return parser.parse_args()
 
 
 def main():
+    global MIN_POLICY
     args = parse_args()
+    if args.min_policy is not None:
+        MIN_POLICY = args.min_policy
     if args.slime_output_val_path and not args.slime_output_train_path:
         raise ValueError("--slime_output_val_path requires --slime_output_train_path")
     destinations = [Path(path).resolve() for path in (
