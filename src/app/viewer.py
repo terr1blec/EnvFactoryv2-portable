@@ -1,4 +1,5 @@
-"""Unified viewer app: GenLogger logs at /logs, query samples at /data.
+"""Unified viewer: workflow at /pipeline, evolution at /env-evo,
+GenLogger logs at /logs, query samples at /data.
 
 QueryGen writes a log and a sample under the same timestamped basename, so the
 two blueprints cross-link: a run header links to its sample (and per-sub_id
@@ -17,8 +18,10 @@ def _register_blueprints(app: Flask) -> None:
     # Lazy imports keep the pipeline viewer usable when optional heavy deps
     # (torch-backed data helpers) are slow to load.
     from pipeline_viewer import pipeline_bp
+    from env_evo_viewer import env_evo_bp
 
     app.register_blueprint(pipeline_bp, url_prefix='/pipeline')
+    app.register_blueprint(env_evo_bp, url_prefix='/env-evo')
     try:
         from log_viewer import log_bp
         from data_viewer import data_bp
@@ -48,6 +51,7 @@ def _gzip_response(resp):
 
 def create_app():
     app = Flask(__name__)
+    app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024
     _register_blueprints(app)
     app.after_request(_gzip_response)
 

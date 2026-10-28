@@ -1,0 +1,154 @@
+"""History semantics and artifact boundaries, independent of generation dependencies."""
+import json
+from pathlib import Path
+
+import pytest
+
+from src.app.env_evo_viewer import create_app, normalize_documents
+
+
+def revision(**changes):
+    return {
+        "action": "repair", "reason": "Expose valid table names",
+        "before_sha256": "before", "after_sha256": "after",
+        "edit_id": "edit-1", "trigger_batch": "batch-1",
+        "validation": {"passed": True, "checks": {"interface": "passed", "references": "skipped"}},
+        **changes,
+    }
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.fixture
+def client(tmp_path):
+    write(tmp_path / "configs/environment_config.json", {
+        "Desk": {"code_sha256": "after-2", "admitted_at": "2026-10-28T00:00:00Z"},
+        "NoHistory": {"version": "v3"},
+    })
+    write(tmp_path / "envs/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(published_at="2026-10-28T00:00:00Z"),
+        revision(before_sha256="gap", after_sha256="after-2", edit_id="edit-2",
+                 trigger_batch="batch-2", published_at="2026-10-27T00:00:00Z"),
+    ]})
+    app = create_app(root=tmp_path)
+    app.testing = True
+    return app.test_client()
+
+
+def artifact_url(client, step=1):
+    return client.get("/env-evo/api/catalog").json["environments"][0]["revisions"][step - 1]["artifact_url"]
+
+
+def test_catalog_keeps_publication_order_and_distinguishes_gaps_from_current_match(client):
+    catalog = client.get("/env-evo/api/catalog").json
+    desk, no_history = catalog["environments"]
+    assert desk["baseline_sha256"] == "before"
+    assert desk["revisions"][0]["raw"]["edit_id"] == "edit-1"  # Not sorted by timestamp
+    assert desk["revisions"][1]["gap_before"] is True
+    assert desk["gap_count"] == 1
+    assert desk["current_matches_latest"] is True
+    assert no_history["revisions"] == []
+    assert catalog["stats"] == {
+        "environments": 2, "evolved": 1, "revisions": 2, "actions": {"repair": 2},
+    }
+
+
+def test_skipped_missing_and_failed_checks_are_not_conflated(client):
+    checks = client.get("/env-evo/api/catalog").json["environments"][0]["revisions"][0]["checks"]
+    assert checks == {"interface": "passed", "runtime": "unknown", "regression": "unknown", "references": "skipped"}
+    result = normalize_documents([{"data": {"env_name": "Desk", "revisions": [
+        revision(validation={"checks": {"runtime": False, "regression": "error"}}),
+    ]}}])
+    assert result["environments"][0]["revisions"][0]["checks"]["runtime"] == "failed"
+    assert result["environments"][0]["revisions"][0]["passed"] is None
+
+
+def test_import_history_only_is_ephemeral_and_cannot_fetch_local_artifacts(client):
+    response = client.post("/env-evo/api/import", json={"documents": [
+        {"name": "History.json", "data": {"env_name": "ImportedDesk", "revisions": [revision()]}},
+    ]})
+    env = response.json["environments"][0]
+    assert response.status_code == 200
+    assert env["registry"] is None
+    assert "artifact_url" not in env["revisions"][0]
+    assert response.json["imported"] is True
+    assert "ImportedDesk" not in [e["name"] for e in client.get("/env-evo/api/catalog").json["environments"]]
+
+
+def test_bad_document_does_not_hide_good_document_and_all_bad_import_fails(client, tmp_path):
+    (tmp_path / "envs/evolution/broken.json").write_text("{", encoding="utf-8")
+    assert client.get("/env-evo/api/catalog").json["stats"]["evolved"] == 1
+    assert client.get("/env-evo/api/catalog").json["warnings"]
+    response = client.post("/env-evo/api/import", json={"documents": [
+        {"name": "bad.json", "data": {"env_name": "Bad", "revisions": [None]}},
+        {"name": "good.json", "data": {"env_name": "Good", "revisions": []}},
+    ]})
+    assert response.status_code == 200 and len(response.json["warnings"]) == 1
+    assert client.post("/env-evo/api/import", json={"documents": [{"data": []}]}).status_code == 400
+    assert client.post("/env-evo/api/import", json={"documents": [None]}).status_code == 400
+
+
+def test_page_and_assets(client):
+    assert client.get("/env-evo/").status_code == 200
+    assert 'href="/logs/"' not in client.get("/env-evo/").get_data(as_text=True)
+    for asset in ("env_evo_viewer.css", "env_evo_viewer.js"):
+        assert client.get("/env-evo/assets/" + asset).status_code == 200
+
+
+def test_local_attachments_and_missing_history(client, tmp_path):
+    folder = tmp_path / "tasks/batch-1/logs/EnvEvo"
+    write(folder / "decision.json", {"environment": "Desk", "action": "repair", "required_behavior": ["Valid names"]})
+    write(folder / "validation.json", {"regression": {"baseline": {"passed": False}, "candidate": {"passed": True}}})
+    write(folder / "result.json", {"edit_id": "edit-1"})
+    (folder / "revision.diff").write_text("--- old\n+++ new\n-guess\n+valid names\n", encoding="utf-8")
+    result = client.get(artifact_url(client)).json
+    assert result["decision"]["required_behavior"] == ["Valid names"]
+    assert result["validation"]["regression"]["baseline"]["passed"] is False
+    assert "+valid names" in result["diff"]
+    assert result["warnings"] == []
+    missing = client.get(artifact_url(client, 2)).json
+    assert missing["diff"] is None and missing["warnings"]
+
+
+def test_unknown_revision_and_stale_reference_are_rejected(client):
+    assert client.get("/env-evo/api/environments/Unknown/revisions/1/artifacts").status_code == 404
+    assert client.get("/env-evo/api/environments/Desk/revisions/0/artifacts").status_code == 404
+    assert client.get("/env-evo/api/environments/Desk/revisions/1/artifacts?ref=old").status_code == 409
+
+
+def test_artifacts_do_not_follow_external_batch_or_file_symlinks(client, tmp_path):
+    outside = tmp_path / "outside"
+    write(outside / "logs/EnvEvo/decision.json", {"environment": "Desk"})
+    (tmp_path / "tasks").mkdir()
+    (tmp_path / "tasks/batch-1").symlink_to(outside, target_is_directory=True)
+    assert client.get(artifact_url(client)).json["decision"] is None
+    (tmp_path / "tasks/batch-1").unlink()
+    folder = tmp_path / "tasks/batch-1/logs/EnvEvo"
+    folder.mkdir(parents=True)
+    (folder / "decision.json").symlink_to(outside / "logs/EnvEvo/decision.json")
+    assert client.get(artifact_url(client)).json["decision"] is None
+
+
+def test_rerun_artifact_for_another_edit_is_not_misattributed(client, tmp_path):
+    folder = tmp_path / "tasks/batch-1/logs/EnvEvo"
+    write(folder / "decision.json", {"environment": "Desk", "action": "repair"})
+    write(folder / "result.json", {"edit_id": "different-edit"})
+    (folder / "revision.diff").write_text("+unrelated", encoding="utf-8")
+    result = client.get(artifact_url(client)).json
+    assert result["diff"] is None
+    assert "do not match" in result["warnings"][0]
+
+
+def test_registry_only_and_independent_history_directory(tmp_path):
+    registry = tmp_path / "registry.json"
+    write(registry, {"Desk": {"code_sha256": "current"}})
+    history = tmp_path / "history"
+    history.mkdir()
+    app = create_app(registry=registry, evolution_dir=history)
+    client = app.test_client()
+    assert client.get("/env-evo/api/catalog").json["environments"][0]["revisions"] == []
+    write(history / "Other.json", {"env_name": "Other", "revisions": [revision()]})
+    assert client.get("/env-evo/api/catalog").json["stats"]["environments"] == 2
