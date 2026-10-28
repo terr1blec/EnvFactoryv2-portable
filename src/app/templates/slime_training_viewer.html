@@ -108,12 +108,10 @@
         .tabs { display:inline-flex; gap:3px; padding:4px; background:#e9edf3; border-radius:7px; }
         .tabs button { background:transparent; border:0; color:#738195; padding:7px 11px; font-size:11px; }
         .tabs button.active { background:white; color:#223a50; box-shadow:0 1px 3px #23344e14; }
-        .charts { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:18px; margin-bottom:18px; }
-        .chart-panel { padding:19px 20px 12px; --chart-color:#09877d; }
-        .chart-panel:nth-child(2) { --chart-color:#697ec4; }
+        .chart-panel { padding:19px 20px 12px; margin-bottom:18px; --chart-color:#09877d; }
         .chart-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
         .chart-head h3 { color:var(--muted); font-size:10px; font-weight:550; margin:0;  letter-spacing:1px; }
-        .chart-head select { max-width:78%; padding:6px 8px; font-size:11px; border-color:#edf0f4; }
+        .chart-head select { max-width:60%; min-width:220px; padding:6px 8px; font-size:11px; border-color:#edf0f4; }
         .chart-value { margin:13px 0 0; font:550 23px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; letter-spacing:-.5px; color:var(--ink); }
         svg { display:block; width:100%; height:auto; margin-top:2px; }
         svg text { font:10px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; fill:#8995a5; }
@@ -131,6 +129,9 @@
         th:first-child { z-index:2; background:#f8fafc; }
         tbody tr:last-child td { border-bottom:0; }
         tbody tr:hover td { background:#f7fafb; }
+        thead .group-row th { top:0; height:30px; padding:8px 16px; text-align:left; font-weight:600; letter-spacing:.5px; color:#5e7987; border-left:1px solid #e4e9ef; }
+        thead .group-row th:first-child { border-left:0; }
+        thead .col-row th { top:30px; }
         .empty { padding:35px 20px; color:var(--muted); text-align:center; font-size:12px; }
         .config-panel { padding:18px 20px; }
         .config-panel>details+details { border-top:1px solid var(--line); margin-top:16px; padding-top:16px; }
@@ -150,7 +151,7 @@
         .footer { border-top:1px solid var(--line); margin-top:28px; padding:15px 0 0; font-size:10px; color:#8c98a7; line-height:1.8; overflow-wrap:anywhere; }
         @media(min-width:1860px) { main { margin-left:calc(204px + (100vw - 1860px)/2); } }
         @media(max-width:1180px) { .rail { width:170px; padding:28px 17px; } main { margin-left:170px; padding:28px; } .cards .card { padding:18px; } .card strong { font-size:26px; } .config-grid { grid-template-columns:1fr; gap:22px; } .config-group { border-right:0; padding-right:0; } }
-        @media(max-width:900px) { .rail { display:none; } main { margin:0; padding:25px; } .charts { grid-template-columns:1fr; } .cards { grid-template-columns:repeat(2,minmax(0,1fr)); } .card:nth-child(2) { border-right:0; } .card:nth-child(-n+2) { border-bottom:1px solid var(--line); } .section-head { align-items:flex-start; } .source-badge { font-size:10px; } }
+        @media(max-width:900px) { .rail { display:none; } main { margin:0; padding:25px; } .cards { grid-template-columns:repeat(2,minmax(0,1fr)); } .card:nth-child(2) { border-right:0; } .card:nth-child(-n+2) { border-bottom:1px solid var(--line); } .section-head { align-items:flex-start; } .source-badge { font-size:10px; } }
         @media(max-width:540px) { main { padding:20px 16px; } h1 { font-size:26px; } .page-head { gap:8px; } .source-badge { margin-top:4px; } .toolbar { padding:12px; gap:10px; } .toolbar>label:first-child { display:none; } #runs { min-width:150px; } .auto-label { width:100%; } .section-head { flex-wrap:wrap; } .section-head .tabs { width:100%; } .tabs button { flex:1; padding:8px 6px; } .card strong { font-size:26px; } .chart-panel { padding:16px 13px 8px; } }
         @media(prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } }
     </style>
@@ -190,10 +191,7 @@
         </section>
         <section id="dynamics-section" class="section">
             <div class="section-head"><div class="section-heading"><span class="section-number">03</span><h2>Training Dynamics</h2></div><div class="tabs" role="group" aria-label="Metric series"><button data-kind="rollout" class="active">Training Rollouts</button><button data-kind="eval">Evaluation</button><button data-kind="train">Optimizer Steps</button></div></div>
-            <div class="charts">
-                <section class="panel chart-panel"><div class="chart-head"><h3>Outcome</h3><select id="metric-a" aria-label="First chart metric"></select></div><div class="chart-value" id="chart-value-a">—</div><div id="chart-a"></div></section>
-                <section class="panel chart-panel"><div class="chart-head"><h3>Diagnostics</h3><select id="metric-b" aria-label="Second chart metric"></select></div><div class="chart-value" id="chart-value-b">—</div><div id="chart-b"></div></section>
-            </div>
+            <section class="panel chart-panel"><div class="chart-head"><h3 id="chart-title">Metric</h3><select id="metric" aria-label="Chart metric"></select></div><div class="chart-value" id="chart-value">—</div><div id="chart"></div></section>
             <div class="panel"><div class="table-head"><h3 id="table-title">Training Dynamics</h3><p class="muted" id="table-note"></p></div><div class="scroll" id="table"></div></div>
         </section>
     </div>
@@ -202,20 +200,39 @@
 <script>
     const $ = id => document.getElementById(id);
     const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const spec = (key, label, unit='') => ({key,label:label===key ? label : label.replace(/\b[a-z]/g,c => c.toUpperCase()),unit});
+    const S = (group, key, label, unit='', derive=null) => ({group,key,label,unit,derive});
+    // Sum of the per-reward-value zero-std counters, whose key suffix varies by run.
+    const zeroStd = values => { const found = Object.entries(values).filter(([k,v]) => k.startsWith('rollout/zero_std/count_') && Number.isFinite(v)); return found.length ? found.reduce((a,[,v]) => a+v,0) : null; };
     const columns = {
-        rollout: [spec('rollout/raw_reward','Reward'),spec('rollout/task_score','Task reward'),spec('rollout/success','Success','%'),
-            spec('rollout/truncated','Truncated','%'),spec('rollout/penalty','Scalar penalty'),spec('rollout/penalty_length','Length penalty'),
-            spec('rollout/penalty_format','Format weight'),spec('rollout/malformed_call_count','Malformed calls / sample'),
-            spec('rollout/grader_error','Grader errors','%'),spec('rollout/response_len/mean','Generated tokens'),
-            spec('perf/rollout_time','Generation','min')],
-        eval: [spec('eval/automationbench','Strict success','%'),spec('eval/automationbench/partial_credit','Partial credit','%'),
-            spec('eval/automationbench-truncated_ratio','Truncated','%'),spec('eval/automationbench/num_samples','Samples'),
-            spec('eval/automationbench/error_rate','Grader errors','%'),spec('eval/automationbench/response_len/mean','Generated tokens')],
-        train: [spec('train/loss','Loss'),spec('train/grad_norm','Gradient Norm (pre-clip)'),spec('train/ess_ratio','ESS ratio'),
-            spec('train/pg_clipfrac','Policy clip fraction','%'),spec('train/kl_loss','KL loss'),spec('train/ppo_kl','PPO KL'),
-            spec('train/train_rollout_logprob_abs_diff','Train / serving log-prob difference'),spec('train/lr-pg_0','Learning rate')]
+        rollout: [
+            S('Outcome','rollout/raw_reward','Reward'),S('Outcome','rollout/task_score','Task reward'),S('Outcome','rollout/success','Success','%'),
+            S('Outcome','rollout/truncated','Truncated','%'),S('Outcome','rollout/grader_error','Grader errors','%'),
+            S('Penalties','rollout/penalty','Scalar penalty'),S('Penalties','rollout/penalty_length','Length penalty'),
+            S('Penalties','rollout/penalty_format','Format weight'),S('Penalties','rollout/malformed_call_count','Malformed calls / sample'),
+            S('Behaviour','rollout/turns','Turns / sample'),S('Behaviour','rollout/tool_calls','Tool calls / sample'),
+            S('Behaviour','rollout/parse_failures','Parse failures / sample'),S('Behaviour','rollout/content_after_call','Prose after call / sample'),
+            S('Behaviour','rollout/hallucinated_responses','Hallucinated responses / sample'),
+            S('Length','rollout/response_len/mean','Generated tokens (mean)'),S('Length','rollout/response_len/median','Generated tokens (median)'),
+            S('Length','rollout/response_len/max','Generated tokens (max)'),S('Length','rollout/response_lengths','Response tokens incl. tool output'),
+            S('Length','rollout/total_lengths','Total tokens (input + response)'),
+            S('Groups','zero_std_groups','Zero-variance groups','',zeroStd),S('Groups','rollout/dynamic_filter/drop_no_valid_reward_variance','Groups dropped (no variance)'),
+            S('Throughput','perf/rollout_time','Generation','min'),S('Throughput','perf/tokens_per_gpu_per_sec','Tokens / GPU / s'),
+            S('Throughput','rollout/prefix_cache_hit_rate','Prefix cache hit','%'),S('Throughput','rollout/repetition_frac','Repetition','%')],
+        eval: [
+            S('Outcome','eval/automationbench','Strict success','%'),S('Outcome','eval/automationbench/partial_credit','Partial credit','%'),
+            S('Outcome','eval/automationbench-truncated_ratio','Truncated','%'),S('Outcome','eval/automationbench/error_rate','Grader errors','%'),
+            S('Outcome','eval/automationbench/num_samples','Samples'),
+            S('Length','eval/automationbench/response_len/mean','Generated tokens (mean)'),S('Length','eval/automationbench/response_len/median','Generated tokens (median)'),
+            S('Length','eval/automationbench/response_len/max','Generated tokens (max)'),S('Length','eval/automationbench/repetition_frac','Repetition','%')],
+        train: [
+            S('Loss','train/loss','Loss'),S('Loss','train/pg_loss','Policy loss'),S('Loss','train/entropy_loss','Entropy loss'),S('Loss','train/kl_loss','KL loss'),
+            S('Stability','train/grad_norm','Gradient Norm (pre-clip)'),S('Stability','train/ess_ratio','ESS ratio'),S('Stability','train/pg_clipfrac','Policy clip fraction','%'),
+            S('Stability','train/ppo_kl','PPO KL'),S('Stability','train/train_rollout_kl','Train / serving KL'),
+            S('Stability','train/train_rollout_logprob_abs_diff','Train / serving log-prob difference'),S('Optimizer','train/lr-pg_0','Learning rate')]
     };
+    const rawMetric = key => ({group:'Other (raw keys)',key,label:key,unit:'',derive:null});
+    const valueOf = (row, metric) => { const v = metric.derive ? metric.derive(row.values) : row.values[metric.key]; return v === undefined ? null : v; };
+    const hasData = (rows, metric) => rows.some(r => Number.isFinite(valueOf(r, metric)));
     const groups = {
         'Model & Precision': ['hf_checkpoint','params_dtype','bf16','fp32_lm_head','sglang_enable_fp32_lm_head','optimizer_cpu_offload'],
         'Sequence & Sampling': ['rollout_max_context_len','rollout_max_response_len','max_interaction_turns','eval_max_context_len','eval_max_response_len','eval_max_interaction_turns','rollout_temperature','eval_temperature'],
@@ -229,10 +246,11 @@
         if (metric.unit === 'min') return (value/60).toFixed(2)+' min';
         return Number.isInteger(value) ? value.toLocaleString() : Number(value.toPrecision(5)).toString();
     }
-    function lastValue(series, key) {
-        const row = [...series].reverse().find(r => Object.hasOwn(r.values,key));
-        return row ? {value:row.values[key],id:row.id} : {value:null,id:'—'};
+    function lastValue(series, metric) {
+        const row = [...series].reverse().find(r => valueOf(r, metric) !== null);
+        return row ? {value:valueOf(row, metric),id:row.id} : {value:null,id:'—'};
     }
+    const column = (kind, key) => columns[kind].find(c => c.key === key);
     function renderConfig() {
         $('config-summary').innerHTML = Object.entries(groups).map(([name,keys]) => `<div class="config-group"><h3>${esc(name)}</h3><table aria-label="${esc(name)}"><tbody>`+
             keys.map(key => `<tr><th scope="row">${esc(key.replaceAll('_',' '))}</th><td>${esc(data.config[key] ?? '—')}</td></tr>`).join('')+'</tbody></table></div>').join('');
@@ -255,10 +273,10 @@
         $('run-state-note').textContent=status.state==='unknown' ? 'No Status Recorded' : status.terminal ? 'Terminal Outcome Recorded By Ray' : 'Log-Derived · Live Status Unverified';
     }
     function renderCards() {
-        const items = [['Training Reward','rollout',columns.rollout[0]],['Task Success','rollout',columns.rollout[2]],
-            ['Eval Partial Credit','eval',columns.eval[1]],['Gradient Norm','train',columns.train[1]]];
+        const items = [['Training Reward','rollout',column('rollout','rollout/raw_reward')],['Task Success','rollout',column('rollout','rollout/success')],
+            ['Eval Partial Credit','eval',column('eval','eval/automationbench/partial_credit')],['Gradient Norm','train',column('train','train/grad_norm')]];
         $('cards').innerHTML = items.map(([label,scope,metric]) => {
-            const found = lastValue(data.series[scope],metric.key);
+            const found = lastValue(data.series[scope],metric);
             return `<div class="card"><span>${label}</span><strong>${esc(format(found.value,metric))}</strong><span class="card-meta">${scope === 'train' ? 'OPTIMIZER STEP' : 'ROLLOUT'} ${found.id} · LATEST LOGGED</span></div>`;
         }).join('');
     }
@@ -373,14 +391,14 @@
     function renderTimeline() {
         if (data) drawTimeline();
     }
-    function drawChart(host, key) {
-        const metric = columns[kind].find(c => c.key === key) || spec(key,key);
+    function drawChart(metric) {
         const rows = data.series[kind];
-        const points = rows.filter(r => Number.isFinite(r.values[key]));
-        $('chart-value-'+host.slice(-1)).textContent=format(rows.at(-1)?.values[key],metric);
-        if (!points.length) { $(host).innerHTML = '<div class="empty">No recorded values for this metric.</div>'; return; }
-        const W=640,H=245,L=78,R=18,T=22,B=42;
-        const xs=rows.map(r => r.id), vals=points.map(r => r.values[key]);
+        const val = r => valueOf(r, metric);
+        const points = rows.filter(r => Number.isFinite(val(r)));
+        $('chart-value').textContent=rows.length ? format(val(rows.at(-1)),metric) : '—';
+        if (!points.length) { $('chart').innerHTML = '<div class="empty">No recorded values for this metric.</div>'; return; }
+        const W=1200,H=300,L=78,R=18,T=22,B=42;
+        const xs=rows.map(r => r.id), vals=points.map(val);
         const xmin=Math.min(...xs),xmax=Math.max(...xs);
         const minimum=Math.min(...vals), maximum=Math.max(...vals);
         const padding=(maximum-minimum || Math.abs(minimum) || 1)*.05;
@@ -401,35 +419,41 @@
         }
         let path='', connected=false;
         rows.forEach(row => {
-            const v=row.values[key];
+            const v=val(row);
             if (!Number.isFinite(v)) { connected=false; return; }
             path+=`${connected ? 'L' : 'M'}${x(row.id)},${y(v)} `; connected=true;
         });
         svg+=`<path class="trend" d="${path}"/>`;
-        points.forEach(row => { svg+=`<circle class="dot" cx="${x(row.id)}" cy="${y(row.values[key])}" r="3"><title>ID ${row.id}: ${esc(format(row.values[key],metric))} · ${esc(row.time)}</title></circle>`; });
+        points.forEach(row => { svg+=`<circle class="dot" cx="${x(row.id)}" cy="${y(val(row))}" r="3"><title>ID ${row.id}: ${esc(format(val(row),metric))} · ${esc(row.time)}</title></circle>`; });
         const tickIds=[...new Set([xmin,Math.round((xmin+xmax)/2),xmax])];
         tickIds.forEach(id => { svg+=`<text x="${x(id)}" y="${H-23}" text-anchor="middle">${id}</text>`; });
         svg+=`<text x="${W/2}" y="${H-4}" text-anchor="middle">${kind === 'train' ? 'Optimizer step' : 'Logged rollout ID'}</text>`;
-        $(host).innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(metric.label)} trend">${svg}</svg>`;
+        $('chart').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(metric.label)} trend">${svg}</svg>`;
+    }
+    // Catalogued metrics that this run logged, then any other logged key under its raw name.
+    function metricOptions(rows) {
+        const known=columns[kind].filter(c => hasData(rows,c));
+        const covered=new Set(columns[kind].flatMap(c => c.derive ? [] : [c.key]));
+        const keys=new Set(rows.flatMap(r => Object.keys(r.values)));
+        return [...known,...[...keys].filter(k => !covered.has(k)).sort().map(rawMetric)];
     }
     function renderDynamics() {
-        const rows=data.series[kind], available=new Set(rows.flatMap(r => Object.keys(r.values)));
-        const options=[...columns[kind].filter(c => available.has(c.key)), ...[...available].sort().filter(k => !columns[kind].some(c => c.key===k)).map(k => spec(k,k))];
-        ['a','b'].forEach((slot,i) => {
-            const selected=choices[kind+slot] || options[i===0 ? 0 : Math.min(2,options.length-1)]?.key;
-            $('metric-'+slot).innerHTML=options.map(m => `<option value="${esc(m.key)}">${esc(m.label)}</option>`).join('');
-            if (available.has(selected)) $('metric-'+slot).value=selected;
-            drawChart('chart-'+slot,$('metric-'+slot).value);
-        });
+        const rows=data.series[kind], options=metricOptions(rows), shown=columns[kind].filter(c => hasData(rows,c));
+        const groupsInOrder=[...new Set(options.map(m => m.group))];
+        $('metric').innerHTML=groupsInOrder.map(g => `<optgroup label="${esc(g)}">`+options.filter(m => m.group===g).map(m => `<option value="${esc(m.key)}">${esc(m.label)}</option>`).join('')+'</optgroup>').join('');
+        const selected=options.find(m => m.key===choices[kind]) || options[0];
+        if (selected) $('metric').value=selected.key;
+        $('chart-title').textContent=selected ? selected.group : 'Metric';
+        if (selected) drawChart(selected); else { $('chart-value').textContent='—'; $('chart').innerHTML='<div class="empty">No metrics logged yet for this series.</div>'; }
         document.querySelectorAll('[data-kind]').forEach(b => b.classList.toggle('active',b.dataset.kind===kind));
         const labels={rollout:'Training Rollouts',eval:'Evaluation Checkpoints',train:'Optimizer Steps'};
         $('table-title').textContent=labels[kind]+` (${rows.length})`;
-        $('table-note').textContent=kind==='train' ? 'One row per logged optimizer step. Gradient Norm is measured before clipping; ESS is a diagnostic.' :
+        $('table-note').textContent=(kind==='train' ? 'One row per logged optimizer step. Gradient Norm is measured before clipping; ESS is a diagnostic.' :
             kind==='eval' ? 'Logged rollout ID 0 can be the initial evaluation. Strict success and partial credit are separate metrics; the table shows AutomationBench overall results.' :
-            'One row per rollout ID. A rollout record does not confirm optimizer completion. Format weight is local token feedback in refined runs, not a scalar reward deduction. Task reward may include the success bonus and truncation handling.';
-        // Keep expected columns, even when an older log never recorded one.
-        $('table').innerHTML=rows.length ? '<table><thead><tr><th>ID</th><th>Last Metric Time</th>'+columns[kind].map(c => `<th title="${esc(c.key)}">${esc(c.label)}</th>`).join('')+'</tr></thead><tbody>'+
-            [...rows].reverse().map(row => `<tr><td>${row.id}</td><td>${esc(row.time || '—')}</td>`+columns[kind].map(c => `<td>${esc(format(row.values[c.key],c))}</td>`).join('')+'</tr>').join('')+'</tbody></table>' : '<div class="empty">No metrics logged yet for this series.</div>';
+            'One row per rollout ID. A rollout record does not confirm optimizer completion. Per-sample behaviour counters (turns, tool calls) are only present in runs launched after they were added to the log. Format weight is local token feedback in refined runs, not a scalar reward deduction. Task reward may include the success bonus and truncation handling.')+' Columns this run never logged are hidden.';
+        const spans=shown.reduce((acc,c) => (acc.at(-1)?.[0]===c.group ? acc.at(-1)[1]++ : acc.push([c.group,1]), acc),[]);
+        $('table').innerHTML=rows.length && shown.length ? '<table><thead><tr class="group-row"><th colspan="2"></th>'+spans.map(([g,n]) => `<th colspan="${n}">${esc(g)}</th>`).join('')+'</tr><tr class="col-row"><th>ID</th><th>Last Metric Time</th>'+shown.map(c => `<th title="${esc(c.key)}">${esc(c.label)}</th>`).join('')+'</tr></thead><tbody>'+
+            [...rows].reverse().map(row => `<tr><td>${row.id}</td><td>${esc(row.time || '—')}</td>`+shown.map(c => `<td>${esc(format(valueOf(row,c),c))}</td>`).join('')+'</tr>').join('')+'</tbody></table>' : '<div class="empty">No metrics logged yet for this series.</div>';
     }
     async function fetchJSON(url) {
         const response=await fetch(url,{cache:'no-store'}), result=await response.json();
@@ -502,7 +526,7 @@
     let timelineResize;
     window.addEventListener('resize',() => { clearTimeout(timelineResize); timelineResize=setTimeout(() => { if (data) drawTimeline(); },150); });
     document.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click',() => { kind=b.dataset.kind; if (data) renderDynamics(); }));
-    ['a','b'].forEach(slot => $('metric-'+slot).addEventListener('change',() => { choices[kind+slot]=$('metric-'+slot).value; drawChart('chart-'+slot,$('metric-'+slot).value); }));
+    $('metric').addEventListener('change',() => { choices[kind]=$('metric').value; renderDynamics(); });
     setInterval(() => { if ($('auto').checked && !document.hidden) loadRun(); },30000);
     loadRuns();
 </script>
