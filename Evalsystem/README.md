@@ -181,22 +181,30 @@ python -m Evalsystem summarize --run-dir Evalsystem/output/runs/check
 
 服务器目录为 `/data/001/ToolAgent`；正式运行目录 `Evalsystem/output/runs/qwen35_slime_pass8_1014/`，smoke 为同名 `_smoke/`，服务日志在 `Evalsystem/output/services/qwen35_slime_pass8_1014/`。本机和服务器代码基线均为 `15b225b`，修改保留未提交。同步前的服务器源码和补丁在 `tmp/qwen_pass8_sync_1014/`，本机同步包和检查日志在 `tmp/qwen_pass8_1014/`。
 
+当时使用专用脚本在 Clusterx GPU 作业内部署 SGLang、先 smoke 再整批评测。该历史启动脚本已清理；当前先部署支持上述模型与上下文预算的 SGLang 服务，再从 ToolAgent 根目录使用统一评测入口：
+
 ```bash
-# 在 ailab1 开发容器提交；runner 在 GPU 作业内先 smoke，再整批求解和原始 Grade
-source /data/001/cluster/env.sh
-clusterx-exec --cwd /data/001/ToolAgent -- run \
-  -J qwen35-slime-p8-1014 -N 1 --gpus-per-task 2 --cpus-per-task 16 \
-  --memory-per-task 192 --shm-size-gib 32 --priority 1 --no-env \
-  -e EVAL_CONFIG=Evalsystem/configs/slime_20261014_qwen35_pass8.yaml \
-  -e EVAL_RUN_DIR=/data/001/ToolAgent/Evalsystem/output/runs/qwen35_slime_pass8_1014 \
-  bash /data/001/ToolAgent/scripts/gen/run_enveval_sglang.sh
+export QWEN_CHECKPOINT=/data/002/models/Qwen3.5-35B-A3B
+export QWEN_ENDPOINT=http://127.0.0.1:30000
+export TOOLAGENT_ROOT="$PWD/Evalsystem/evaldata/toolagent_slime_rl_20261014-1"
+.venv/bin/python -m Evalsystem \
+  --config Evalsystem/configs/slime_20261014_qwen35_pass8.yaml \
+  --run-dir Evalsystem/output/runs/qwen35_new --display progress
 ```
 
 ## HPC3 DS V4 Flash pass@8（2026-10-15）
 
-初始配置为 [slime_20261015_ds4_flash_pass8.yaml](configs/slime_20261015_ds4_flash_pass8.yaml)，启动入口为 [run_enveval_hpc3_api.sh](../scripts/gen/run_enveval_hpc3_api.sh)。10月15日按用户要求，将调度并发从 2 提至 10，当前配置为 [slime_20261015_ds4_flash_pass8_c10.yaml](configs/slime_20261015_ds4_flash_pass8_c10.yaml)。沿用上述 Qwen 实验的同一数据包：121 条 train + 7 条 val，各 8 次，共 1,024 次正式 rollout；64 轮、完整工具返回、单轮 65,536／累计 131,072 生成 tokens、原始 Grade、重试及 pass@1／pass@8 统计均未改变。val row 0 的一题一次 smoke 单独保存，不进入正式分母。
+初始配置为 [slime_20261015_ds4_flash_pass8.yaml](configs/slime_20261015_ds4_flash_pass8.yaml)，当时使用专用 HPC3 API 启动脚本。该脚本已清理，当前使用 `python -m Evalsystem`。10月15日按用户要求，将调度并发从 2 提至 10，当前配置为 [slime_20261015_ds4_flash_pass8_c10.yaml](configs/slime_20261015_ds4_flash_pass8_c10.yaml)。沿用上述 Qwen 实验的同一数据包：121 条 train + 7 条 val，各 8 次，共 1,024 次正式 rollout；64 轮、完整工具返回、单轮 65,536／累计 131,072 生成 tokens、原始 Grade、重试及 pass@1／pass@8 统计均未改变。val row 0 的一题一次 smoke 单独保存，不进入正式分母。
 
-Solver 通过 `http://ACD1-8:30000/v1` 调用 `DeepSeek-V4-Flash`，使用原生工具调用并显式开启 thinking。temperature=1.0、top_p=0.95、top_k=20、presence_penalty=1.5、min_p=0、repetition_penalty=1 与 Qwen 配置一致；SGLang 扩展参数通过 API 的 `extra_body` 传递。内部服务无需认证，启动脚本设置 SDK 所需的占位 key，不改现有 `.env`。
+Solver 通过 `http://ACD1-8:30000/v1` 调用 `DeepSeek-V4-Flash`，使用原生工具调用并显式开启 thinking。temperature=1.0、top_p=0.95、top_k=20、presence_penalty=1.5、min_p=0、repetition_penalty=1 与 Qwen 配置一致；SGLang 扩展参数通过 API 的 `extra_body` 传递。内部服务无需认证，启动环境设置 SDK 所需的占位 key，不改现有 `.env`。
+
+```bash
+export HPC3_DS4_API_KEY=local-no-auth
+export TOOLAGENT_ROOT="$PWD/Evalsystem/evaldata/toolagent_slime_rl_20261014-1"
+.venv-hpc3/bin/python -m Evalsystem \
+  --config Evalsystem/configs/slime_20261015_ds4_flash_pass8_c10.yaml \
+  --run-dir Evalsystem/output/runs/ds4_flash_new --display progress
+```
 
 **上下文限制：**现有服务报告 checkpoint `/data/user/mxubh/models/DeepSeek/DeepSeek-V4-Flash-0731`，实际 context_length=131,072。按用户选择，评测配置仍保留 262,144 上限，不缩小采样或生成预算。10月15日上午已出现8个未恢复的上下文超限HTTP400采样位；缺少有效判分时整批pass@8仍为空。重新核对的[官方0731配置](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731/blob/main/config.json)中 max_position_embeddings=1,048,576，模型规格不止128K；当前私有checkpoint的config.json读取被拒绝，未确认其是否另有修改。[SGLang启动参数](https://docs.sglang.io/docs/advanced_features/server_arguments)可设置 `--context-length 262144`，但[0.5.17动态配置接口](https://github.com/sgl-project/sglang/blob/v0.5.17/python/sglang/srt/managers/scheduler.py#L3912-L3927)不支持热改context_length。扩容需要部署方调整配置、重启并验证显存／并发；本轮只读取信息，未改服务或当前评测设置。
 
@@ -236,7 +244,16 @@ task-0003两模型原Grade1.0、LLM均通过；task-0066两模型原Grade0.5、L
 
 用户授权清理smoke并判两模型全部128×8条轨迹。HPC3活跃runs中的8个历史smoke目录、两组试跑Judge目录与本次试跑tmp，共11个目录/1,833文件，已移到`Evalsystem/output/archive/`；清单为该目录的`smoke_cleanup_20261015.json`。原正式run与Grade保留。
 
-入口为[run_enveval_judge_hpc3.sh](../scripts/gen/run_enveval_judge_hpc3.sh)，配置为[judge_hpc3_ds4.yaml](configs/judge_hpc3_ds4.yaml)。读取指定api.md，沿用试跑API、提示词和预算，各追加1,024条判分。客户端为ACD-Login-3后台进程；按用户明确的“每个Judge并发10”，13:57:49重启为**每组10、总并发20**。新启动进程PID为2277286、2277294，runtime与真实运行记录均确认各10条Judge并行。
+当时使用专用 HPC3 Judge 启动脚本，配置为[judge_hpc3_ds4.yaml](configs/judge_hpc3_ds4.yaml)。读取指定api.md，沿用试跑API、提示词和预算，各追加1,024条判分。客户端为ACD-Login-3后台进程；按用户明确的“每个Judge并发10”，13:57:49重启为**每组10、总并发20**。新启动进程PID为2277286、2277294，runtime与真实运行记录均确认各10条Judge并行。
+
+该历史脚本已清理。当前按 `api.md` 设置 `HPC3_JUDGE_MODEL`、`HPC3_JUDGE_ENDPOINT` 和 `HPC3_JUDGE_API_KEY` 后，使用统一重判入口：
+
+```bash
+.venv-hpc3/bin/python -m Evalsystem judge \
+  --run-dir Evalsystem/output/runs/qwen35_new \
+  --judge-mode llm --judge-id primary \
+  --judge-config Evalsystem/configs/judge_hpc3_ds4.yaml --display progress
+```
 
 13:59:52–14:05:28连续观察5.61分钟，11次健康检查均200、服务总请求数24–27、等待队列始终0，已结束的Judge记录中API失败事件为0。相比此前每组5的5分钟窗口，合计处理速度从10.0升至11.1条/分钟；本窗口58条有效判分、4条判分错误，有效速度10.3条/分钟。单条完整Judge平均耗时从约53秒增至91秒（含多轮取证，非单次API延迟）。新错误为2条输出截断、2条判定格式错误。短时运行可承受20并发，但提速有限；前后任务和共享服务负载不同，不能视为严格性能对照，也未完成长时间容量验证。
 
@@ -267,19 +284,19 @@ GPU 通过 Clusterx 作业申请；开发容器没有 GPU 不表示集群没有 
 
 **Qwen3.5-35B-A3B 已完成真实测量：**原三个 query、每题四次，12/12 正常求解；Grade 2/12（16.7%），LLM Judge 3/12（25.0%），两种判分均完整有效，1 条分歧。[同三题合并分析与限制](output/runs/qwen35_iter6_pass4_0930/README.md)。模型使用服务器已有完整 BF16 checkpoint `/data/002/models/Qwen3.5-35B-A3B`；14 个分片与官方清单大小一致，无需重复下载约 67 GiB 权重。
 
-当时的 [run_enveval_sglang.sh](../scripts/gen/run_enveval_sglang.sh) 在 Clusterx 作业内启动独立 SGLang，先一题一次 Grade smoke，再原三题四次 rollout 和 Grade。当前 runner 默认改为上节新版数据的 pass@8；复现三题须显式传入原配置和数据根目录。实际为 2×A100 80GB、SGLang 0.5.17、Torch 2.11.0 / CUDA 13.0、TP=2；服务参数与公开输入已核对，原评分器未修改。[iter6_qwen35_pass4.yaml](configs/iter6_qwen35_pass4.yaml) 保留 API 基线的采样和预算。训练流程仍独立于本次评测。
+当时的专用 GPU 启动脚本在 Clusterx 作业内启动独立 SGLang，先一题一次 Grade smoke，再原三题四次 rollout 和 Grade。该历史脚本已清理；当前部署服务后使用统一评测入口，复现三题须显式传入原配置和数据根目录。实际为 2×A100 80GB、SGLang 0.5.17、Torch 2.11.0 / CUDA 13.0、TP=2；服务参数与公开输入已核对，原评分器未修改。[iter6_qwen35_pass4.yaml](configs/iter6_qwen35_pass4.yaml) 保留 API 基线的采样和预算。训练流程仍独立于本次评测。
 
-推理依赖在 `.venv-sglang-server`，评测复用共享 `.venv`，runner 在作业内检查当前所需依赖的导入并保存实际版本。GPU 节点没有外网，不在线安装依赖，不执行 API Judge；LiteLLM 的价格表直接使用包内备份。服务日志在 `output/services/<运行目录名>/`，结果在 `output/runs/<运行目录名>/`。SGLang 0.5.18 的 NVIDIA RC 依赖下载失败及首次 GPU 依赖安装失败已保留于执行证据。
+当时推理依赖在 `.venv-sglang-server`，评测复用共享 `.venv`，启动脚本在作业内检查所需依赖的导入并保存实际版本。GPU 节点没有外网，不在线安装依赖，不执行 API Judge；LiteLLM 的价格表直接使用包内备份。服务日志在 `output/services/<运行目录名>/`，结果在 `output/runs/<运行目录名>/`。SGLang 0.5.18 的 NVIDIA RC 依赖下载失败及首次 GPU 依赖安装失败已保留于执行证据。
 
-新建一次独立运行时，在 ailab1 使用现有 Clusterx 配置：
+新建一次独立运行时，先在 GPU 作业中部署 SGLang，再从 ToolAgent 根目录评测：
 
 ```bash
-source /data/001/cluster/env.sh
-clusterx-exec --cwd /data/001/ToolAgent -- run \
-  -J toolagent-qwen35-new -N 1 --gpus-per-task 2 --cpus-per-task 16 \
-  --memory-per-task 192 --shm-size-gib 32 --priority 1 --no-env \
-  -e EVAL_RUN_DIR=/data/001/ToolAgent/Evalsystem/output/runs/qwen35_new \
-  bash /data/001/ToolAgent/scripts/gen/run_enveval_sglang.sh
+export QWEN_CHECKPOINT=/data/002/models/Qwen3.5-35B-A3B
+export QWEN_ENDPOINT=http://127.0.0.1:30000
+export TOOLAGENT_ROOT="$PWD/Evalsystem/evaldata/toolagent_slime_rl_20261014-1"
+.venv/bin/python -m Evalsystem \
+  --config Evalsystem/configs/slime_20261014_qwen35_pass8.yaml \
+  --run-dir Evalsystem/output/runs/qwen35_new --display progress
 ```
 
 GPU 完成后，将整个运行目录同步到能访问 Judge API 的主机，在 ToolAgent 根目录对保存的轨迹判分；不会重采样。此次服务器开发端也无法连接 API，因此本机完成了 local_api 判分，配置与 API 基线 compact_context 逐项相同。
