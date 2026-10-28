@@ -9,6 +9,7 @@ import yaml
 from flask import Flask
 from src.app import data_viewer, log_viewer
 from src.app.pipeline_viewer import pipeline_bp
+from src.gen.env_gen.evolve import PRODUCTION_ACTIONS
 
 @pytest.fixture
 def client():
@@ -185,7 +186,7 @@ def test_offline_evolution_actions_are_distinct_from_production_defaults(client)
     model=client.get('/pipeline/api/pipeline').json
     nodes={node['id']:node for node in model['nodes']}
     config_path=Path(__file__).resolve().parents[1]/'configs/gen/env_gen.yaml'
-    production=set(yaml.safe_load(config_path.read_text())['evolve_actions'])
+    production=set(yaml.safe_load(config_path.read_text()).get('evolve_actions',PRODUCTION_ACTIONS))
     for action in {'repair','clarify','extend','request','decompose'}:
         hint=nodes['envevo/'+action].get('hint','')
         assert ('Offline opt-in' in hint)==(action not in production)

@@ -185,6 +185,67 @@ async def test_requested_admission_keeps_publication_if_matching_fails(runner, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("first_match_fails", [False, True])
+async def test_each_requested_action_is_matched_without_losing_other_publications(runner, monkeypatch, first_match_fails):
+    from src.gen.env_gen import EnvGenConfig
+    from src.gen.env_gen.evolve import EvolutionResult
+
+    folder = run_gen._new_batch_folder(0)
+    actions = [
+        {"action": "repair", "outcome": "published", "changed_environments": ["ExistingDesk"]},
+        {"action": "request", "outcome": "published", "changed_environments": ["FirstDesk"],
+         "validation": {"admitted": True}},
+        {"action": "request", "outcome": "published", "changed_environments": ["SecondDesk"],
+         "validation": {"admitted": True}},
+    ]
+    result = EvolutionResult("published", "Three independent actions", changed_environments=[
+        "ExistingDesk", "FirstDesk", "SecondDesk"], actions=actions)
+    evolve = AsyncMock(return_value=result)
+    match = AsyncMock(side_effect=[OSError("First match unavailable") if first_match_fails else ["WorldOne"],
+                                  ["WorldTwo"]])
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
+    monkeypatch.setattr(run_gen, "EcosystemGen", lambda _config: SimpleNamespace(match_new_environment=match))
+    config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
+    error = await run_gen._evolve(0, folder, config)
+    assert isinstance(error, OSError) if first_match_fails else error is None
+    assert [call.args[0] for call in match.await_args_list] == ["FirstDesk", "SecondDesk"]
+    saved = read(folder / "run.json")["evolution"]
+    assert saved["outcome"] == "published"
+    assert saved["changed_environments"] == ["ExistingDesk", "FirstDesk", "SecondDesk"]
+    assert all(action["outcome"] == "published" for action in saved["actions"])
+    first, second = saved["actions"][1:]
+    assert first["validation"]["admitted"] and second["validation"]["admitted"]
+    assert second["validation"]["ecosystems"] == ["WorldTwo"]
+    if first_match_fails:
+        assert first["validation"]["ecosystem_pending"]
+        assert first["validation"]["ecosystem_error"] == "First match unavailable"
+    else:
+        assert first["validation"]["ecosystems"] == ["WorldOne"]
+
+
+@pytest.mark.asyncio
+async def test_evolution_exception_keeps_transactionally_saved_actions(runner, monkeypatch):
+    from src.gen.env_gen import EnvGenConfig
+
+    folder = run_gen._new_batch_folder(0)
+    published = {"outcome": "published", "action": "repair", "environment": "ExistingDesk",
+                 "changed_environments": ["ExistingDesk"], "edit_id": "committed-edit"}
+
+    async def evolve(path):
+        merge_run_metadata(path, evolution={"outcome": "published", "actions": [published],
+                                            "changed_environments": ["ExistingDesk"]})
+        raise OSError("Later action could not finish")
+
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
+    config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
+    assert isinstance(await run_gen._evolve(0, folder, config), OSError)
+    saved = read(folder / "run.json")["evolution"]
+    assert saved["outcome"] == "failed"
+    assert saved["actions"] == [published]
+    assert saved["changed_environments"] == ["ExistingDesk"]
+
+
+@pytest.mark.asyncio
 async def test_failed_generation_stays_local_is_eligible_for_critique_and_next_batch_continues(runner, monkeypatch):
     monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
     monkeypatch.setenv("ENV_EVO_ENABLED", "true")

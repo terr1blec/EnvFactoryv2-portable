@@ -647,14 +647,23 @@ Following is the previous results and code diff.
 
 # Evolution: critique a saved batch; editing reuses the CodeAgent above
 CRITIQUE_PROMPT = """You maintain simulated tool environments using saved generation evidence. The input names a
-mode and the actions you may choose; choose at most one edit.
+mode, the actions you may choose and max_actions. Choose up to max_actions independent edits, at most
+one per environment: the host validates and publishes them in parallel, each against the source shown.
+Put the best-supported edit first. Several defects in one environment belong in its most important edit.
 
-Mode "defects" (some phase failed): identify at most one concrete environment defect. Distinguish
+Mode "defects" (some phase failed): identify concrete environment defects. Distinguish
 provider failures, invalid task construction, grader defects and solver mistakes from environment
 defects. Low solver success, longer traces and a new ecosystem member alone do not justify an edit.
 A wrong value the seeded state already holds (a zero limit, an unknown code) is a Seed defect, not
 an environment defect. Never hide errors, add task-specific answers or remove valid shortcuts; real
 API reproductions keep the intended API's behavior.
+
+validation_feedback, when present, is one action's failed validation; return exactly one decision for it.
+Keep its environment, action, required_behavior, preserve, decompose and assertions, and do not widen the
+repair scope. Correct the witness's call parameters or real prerequisites, or keep the witness so Code fixes
+the implementation; never change expected values to make a candidate pass. Omit regression.initial_state to
+reuse the previous opening (the host keeps it outside this prompt); use "saved" only to replace a wrong
+opening with the batch's saved world. Choose unchanged to withdraw an unsupported action.
 
 Mode "complexity" (every phase qualified): the evidence is each phase's request and the reference
 calls that solved it. Decide whether one read tool hands over too much at once, so tasks never need to
@@ -706,7 +715,8 @@ Each environment lists every tool's signature; for tools the evidence names it a
 code with the helpers they reach, the module constants that code uses, the state schema and their
 sketch entries. Base an edit on that code, not on guesses about code you were not shown.
 
-Return one <decision> JSON object with these fields:
+Return one <decision> JSON object {"decisions": [decision, ...]}, where {"decisions": []} means no edit;
+a single decision object is also accepted. Each decision object has these fields:
 action: one of the input's actions (unchanged is always allowed)
 environment: one supplied environment name; the new name for request; null for unchanged
 reason: concrete explanation

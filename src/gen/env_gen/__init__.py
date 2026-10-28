@@ -163,6 +163,8 @@ class EnvGenConfig(GenConfig):
     evolve_actions: List[str] = field(default_factory=lambda: list(PRODUCTION_ACTIONS))
     # publish edits the shared library; dry_run validates without publishing; critique_only stops at the decision.
     evolve_mode: str = "publish"
+    max_evolve_actions: int = 3
+    max_evolve_repairs: int = 1
     max_evidence_chars: int = 60000
 
     def __post_init__(self):
@@ -179,6 +181,10 @@ class EnvGenConfig(GenConfig):
             raise ValueError(f"evolve_actions must be a subset of {ACTIONS}")
         if self.evolve_mode not in MODES:
             raise ValueError(f"evolve_mode must be one of {MODES}")
+        if type(self.max_evolve_actions) is not int or self.max_evolve_actions < 1:
+            raise ValueError("max_evolve_actions must be a positive integer")
+        if type(self.max_evolve_repairs) is not int or self.max_evolve_repairs < 0:
+            raise ValueError("max_evolve_repairs must be a nonnegative integer")
         if type(self.max_evidence_chars) is not int or self.max_evidence_chars < 2000:
             raise ValueError("At least 2000 evidence characters required")
 

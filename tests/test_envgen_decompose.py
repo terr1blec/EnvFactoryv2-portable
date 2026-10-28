@@ -171,7 +171,8 @@ def _build(tmp_path, *, reference=False, calls=None):
     config = EnvGenConfig(
         evolve=True, evolve_mode="dry_run", environment_config_path=registry, log_folder=folder / "logs" / "EnvEvo",
         tool_folder=shared / "tools", sketch_folder=shared / "sketches", research_folder=shared / "research",
-        judge_folder=shared / "judges", temp_folder=tmp_path / "temp", rejected_folder=tmp_path / "rejected")
+        judge_folder=shared / "judges", temp_folder=tmp_path / "temp", rejected_folder=tmp_path / "rejected",
+        max_evolve_actions=1, max_evolve_repairs=0)
     decision = EvolutionDecision(
         "decompose", "Orders", "get_order embeds the shipment status",
         [{"path": "phase_0/task.json", "detail": "one get_order call answers the shipment question"}],
@@ -339,9 +340,9 @@ def test_clean_batch_is_critiqued_in_complexity_mode_with_only_decompose(world):
     gen = _bare(world.config)
     seen = {}
 
-    async def critique(context, folder, packet, environments, actions, mode):
+    async def critique(context, folder, packet, environments, actions, mode, **_kwargs):
         seen.update(actions=actions, packet=packet, environments=set(environments), mode=mode)
-        return EvolutionDecision("unchanged", reason="Nothing is shortcut")
+        return [EvolutionDecision("unchanged", reason="Nothing is shortcut")]
 
     gen._critique = critique
     gen.revise = lambda **_: pytest.fail("an unchanged decision revised")
@@ -376,9 +377,9 @@ def test_the_critique_prompt_carries_the_mode_and_actions(world):
 def test_a_clean_batch_decompose_validates_end_to_end_in_dry_run(referenced):
     gen = _bare(referenced.config)
 
-    async def critique(context, folder, packet, environments, actions, mode):
+    async def critique(context, folder, packet, environments, actions, mode, **_kwargs):
         assert actions == ("decompose",) and mode == "complexity"
-        return parse_decision(json.loads(json.dumps(referenced.decision.__dict__)), folder, set(environments), actions)
+        return [parse_decision(json.loads(json.dumps(referenced.decision.__dict__)), folder, set(environments), actions)]
 
     revised = {}
 
@@ -1290,9 +1291,9 @@ def test_a_clean_batch_with_a_tool_refusal_may_also_be_repaired(world):
     gen = _bare(world.config)
     seen = {}
 
-    async def critique(context, folder, packet, environments, actions, mode):
+    async def critique(context, folder, packet, environments, actions, mode, **_kwargs):
         seen.update(actions=actions, packet=packet, mode=mode)
-        return EvolutionDecision("unchanged", reason="The refusal is intended")
+        return [EvolutionDecision("unchanged", reason="The refusal is intended")]
 
     gen._critique = critique
     assert asyncio.run(gen.evolve(world.folder)).outcome == "unchanged"

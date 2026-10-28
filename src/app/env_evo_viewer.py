@@ -148,11 +148,17 @@ def local_catalog():
 
 
 def _artifact_folder(raw):
-    """Only a known revision's batch under this checkout's tasks directory."""
+    """Only a known revision's artifact folder under its local batch's EnvEvo logs."""
     root, _, _ = _paths()
     tasks = (root / "tasks").resolve()
     batch = raw.get("trigger_batch")
     if not _name(batch) or batch in (".", ".."):
+        return None
+    artifact = raw.get("artifact_path", "logs/EnvEvo")
+    if not isinstance(artifact, str) or not artifact or any(c in artifact for c in ("\\", "\0")):
+        return None
+    relative = Path(artifact)
+    if relative.is_absolute() or ".." in relative.parts or relative.parts[:2] != ("logs", "EnvEvo"):
         return None
     candidates = [tasks / batch]
     recorded = raw.get("trigger_batch_path")
@@ -161,8 +167,11 @@ def _artifact_folder(raw):
         if candidate.is_absolute() and candidate.name == batch:
             candidates.append(candidate)
     for candidate in candidates:
-        folder = (candidate / "logs/EnvEvo").resolve()
-        if folder.is_relative_to(tasks) and folder.is_dir():
+        batch_folder = candidate.resolve()
+        base = (candidate / "logs/EnvEvo").resolve()
+        folder = (candidate / relative).resolve()
+        if (batch_folder.is_relative_to(tasks) and base.is_relative_to(batch_folder)
+                and folder.is_relative_to(base) and folder.is_dir()):
             return folder
     return None
 

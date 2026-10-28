@@ -142,6 +142,61 @@ def test_rerun_artifact_for_another_edit_is_not_misattributed(client, tmp_path):
     assert "do not match" in result["warnings"][0]
 
 
+def test_each_action_reads_its_own_artifacts_in_the_same_batch(client, tmp_path):
+    revisions = []
+    for index, action in enumerate(("repair", "extend")):
+        relative = f"logs/EnvEvo/actions/{index:03d}"
+        edit = f"action-{index}"
+        revisions.append(revision(action=action, edit_id=edit, artifact_path=relative))
+        folder = tmp_path / "tasks/batch-1" / relative
+        write(folder / "decision.json", {"environment": "Desk", "action": action})
+        write(folder / "validation.json", {"reference_replays": index})
+        write(folder / "result.json", {"edit_id": edit})
+        (folder / "revision.diff").write_text(f"+{action} result", encoding="utf-8")
+    write(tmp_path / "envs/evolution/Desk.json", {"env_name": "Desk", "revisions": revisions})
+    write(tmp_path / "tasks/batch-1/logs/EnvEvo/decision.json", {"environment": "WrongDesk"})
+    for step, action in enumerate(("repair", "extend"), 1):
+        result = client.get(artifact_url(client, step)).json
+        assert result["decision"]["action"] == action
+        assert result["result"]["edit_id"] == f"action-{step - 1}"
+        assert result["validation"]["reference_replays"] == step - 1
+        assert result["diff"] == f"+{action} result"
+        assert result["warnings"] == []
+
+
+@pytest.mark.parametrize("artifact", [None, "/tmp", "logs/EnvEvo/../EnvEvo", "logs/Elsewhere/actions/000"])
+def test_invalid_action_artifact_path_never_falls_back_to_batch_root(client, tmp_path, artifact):
+    write(tmp_path / "envs/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(artifact_path=artifact),
+    ]})
+    write(tmp_path / "tasks/batch-1/logs/EnvEvo/decision.json", {"environment": "Desk"})
+    result = client.get(artifact_url(client)).json
+    assert result["decision"] is None
+    assert result["warnings"]
+
+
+@pytest.mark.parametrize("linked_part", ["logs", "logs/EnvEvo", "logs/EnvEvo/actions/000"])
+def test_artifact_directories_cannot_link_to_another_batch(client, tmp_path, linked_part):
+    write(tmp_path / "tasks/batch-2/logs/EnvEvo/actions/000/decision.json", {"environment": "Desk", "action": "repair"})
+    write(tmp_path / "envs/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(artifact_path="logs/EnvEvo/actions/000"),
+    ]})
+    linked = tmp_path / "tasks/batch-1" / linked_part
+    linked.parent.mkdir(parents=True)
+    linked.symlink_to(tmp_path / "tasks/batch-2" / linked_part, target_is_directory=True)
+    result = client.get(artifact_url(client)).json
+    assert result["decision"] is None and result["warnings"]
+
+
+def test_artifacts_allow_a_symlinked_tasks_root(client, tmp_path):
+    storage = tmp_path / "task-storage"
+    storage.mkdir()
+    (tmp_path / "tasks").symlink_to(storage, target_is_directory=True)
+    write(storage / "batch-1/logs/EnvEvo/decision.json", {"environment": "Desk", "action": "repair"})
+    result = client.get(artifact_url(client)).json
+    assert result["decision"]["environment"] == "Desk"
+
+
 def test_registry_only_and_independent_history_directory(tmp_path):
     registry = tmp_path / "registry.json"
     write(registry, {"Desk": {"code_sha256": "current"}})

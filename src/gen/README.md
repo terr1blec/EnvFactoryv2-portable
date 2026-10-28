@@ -50,7 +50,10 @@ within one SDK run. `max_interaction_steps` limits host interaction rounds, whil
 one additional in-place repair beyond `max_repairs` for a fixable failure.
 `max_evidence_item_chars` bounds rendered evidence; `max_tool_result_chars` bounds
 live tool results. `max_history_chars` triggers session compaction. Zero disables
-the last two limits.
+the last two limits. Compaction preserves user instructions and the latest tool
+results; native reasoning, calls and results from older rounds are evicted together
+when needed, leaving a short list of the evicted calls so writes are not repeated.
+An oversized latest round stays intact and logs a budget warning.
 
 ## Generate tasks from an existing ecosystem
 
@@ -125,7 +128,9 @@ python scripts/gen/run_envgen.py --requests tasks   # build systems evolution re
 ```
 
 See [evolution](env_gen/EVOLVE.md) for actions (repair, clarify, extend, request, decompose),
-validation and publication.
+validation and publication. One critique proposes up to `max_evolve_actions` (default 3)
+edits, at most one per environment, which are validated and published in parallel. Failed
+validation can feed back for `max_evolve_repairs` corrections (default 1); other actions are unaffected.
 
 The five evolution actions are `repair`, `clarify`, `extend`, `request`, and `decompose`.
 In publish mode, `request` runs EnvGen to build and admit the missing system, then run_gen

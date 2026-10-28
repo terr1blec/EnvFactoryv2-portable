@@ -1,6 +1,6 @@
 """Offline integration checks with real tool loading/execution and stubbed LLM stages."""
 import asyncio
-from dataclasses import replace
+from dataclasses import asdict, replace
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +15,7 @@ import src.gen.env_gen.library as library
 from src.gen.env_gen.evolve import (DEFECT_ACTIONS, EvolutionDecision, EvolutionResult, EvolveContext, parse_decision,
                                     saved_world)
 from src.gen.env_gen.library import pending_receipt, recover_pending_publication
+from src.utils.decorator import ModelOutputError, ModelOutputValidationError
 from src.gen.env_gen.validation import validate_candidate
 from src.tools.tool_manager import ToolManager
 
@@ -81,7 +82,8 @@ def fixture(tmp_path):
     evidence.write_text('{"tool": "counter_add", "amount": 2, "actual": 3, "intended": 2}')
     config = EnvGenConfig(evolve=True, environment_config_path=registry, log_folder=folder / "logs" / "EnvEvo",
         tool_folder=shared / "tools", sketch_folder=shared / "sketches", research_folder=shared / "research",
-        judge_folder=shared / "judges", temp_folder=tmp_path / "temp", rejected_folder=tmp_path / "rejected")
+        judge_folder=shared / "judges", temp_folder=tmp_path / "temp", rejected_folder=tmp_path / "rejected",
+        max_evolve_actions=1, max_evolve_repairs=0)
     decision = EvolutionDecision("repair", "Counter", "add increments by one too much",
         [{"path": "logs/QueryGen/tool.json", "detail": "2 became 3 against the documented increment"}],
         ["Adding 2 increases value by exactly 2"], ["Reject negative increments and preserve get"],
@@ -114,8 +116,8 @@ def _bare(config):
 def _generator(f, monkeypatch, candidate=None):
     gen = _bare(f.config)
 
-    async def critique(*_args):
-        return parse_decision(json.loads(json.dumps(f.decision.__dict__)), f.folder, {"Counter"}, DEFECT_ACTIONS)
+    async def critique(*_args, **_kwargs):
+        return [parse_decision(json.loads(json.dumps(f.decision.__dict__)), f.folder, {"Counter"}, DEFECT_ACTIONS)]
 
     async def revise(**kwargs):
         assert kwargs["source"] == SOURCE.encode()
@@ -139,7 +141,7 @@ def test_critique_uses_context_and_retries_invalid_output(fixture):
             return {"decision": "invalid JSON"}
         return {"decision": {"action": "unchanged", "reason": "No environment defect"}}
     gen._run_stage = stage
-    result = asyncio.run(gen._critique(context, fixture.folder, {}, {
+    [result] = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert result.action == "unchanged" and len(calls) == 2
     gen.context_manager.close_session(context.id)
@@ -207,24 +209,6 @@ def test_wrong_witness_or_unadmitted_candidate_never_publishes(fixture, monkeypa
     assert fixture.source_path.read_text() == SOURCE
     assert {path.name for path in fixture.shared.iterdir()} == LIBRARY
     assert not (fixture.shared / "evolution" / "Counter.json").exists()
-
-
-def test_clarify_cannot_change_runtime_behavior(fixture):
-    staging = fixture.tmp / "staging"
-    staging.mkdir()
-    decision = replace(fixture.decision, action="clarify", regression=None)
-    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), fixture.candidate, decision, staging, [])
-    assert not report["passed"] and "docstrings only" in report["reason"]
-
-
-def test_clarify_only_correction_preserves_executable_behavior(fixture):
-    staging = fixture.tmp / "staging"
-    staging.mkdir()
-    decision = replace(fixture.decision, action="clarify", regression=None)
-    candidate = replace(fixture.candidate, source=SOURCE.replace(
-        "Read the current counter without mutation.", "Return the current value; state is unchanged.").encode())
-    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
-    assert report["passed"], report
 
 
 def test_publication_keeps_detailed_evidence_in_task_logs_and_sketch_unchanged(fixture, monkeypatch):
@@ -296,7 +280,7 @@ def test_malformed_decision_fields_use_output_retries(fixture, field, value):
         return {"decision": {"action": "unchanged", "reason": "Corrected response"}}
 
     gen._run_stage = stage
-    result = asyncio.run(gen._critique(context, fixture.folder, {}, {
+    [result] = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert result.action == "unchanged" and len(calls) == 2
     gen.context_manager.close_session(context.id)
@@ -693,7 +677,7 @@ def test_critique_retries_an_invalid_witness_opening_before_code(fixture):
         return {"decision": fixture.decision.__dict__}
 
     gen._run_stage = stage
-    result = asyncio.run(gen._critique(context, fixture.folder, {}, {
+    [result] = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert result.action == "repair" and len(prompts) == 2
     assert result.regression["initial_state"] == {}
@@ -721,6 +705,28 @@ RESET = {"initial_state": {"Counter": {"value": 4}}, "calls": [{"tool": "counter
          "assertions": [{"target": "state", "path": "/Counter/value", "equals": 0}]}
 
 
+SQRT = ("from math import sqrt\n" + SOURCE).replace('return {"value": self.config.value}',
+                                                 'return {"value": sqrt(self.config.value)}')
+
+
+@pytest.mark.parametrize("baseline,source,problem", [
+    (SOURCE, FIXED, "docstrings only"),
+    (SOURCE, SOURCE.replace("Read the current counter without mutation.",
+                            "Return the current value; state is unchanged."), None),
+    (SOURCE, SOURCE.replace("def add(self, amount: int)", "def add(self, amount: Annotated[int, Field(ge=0)])").replace(
+        "from typing import List", "from typing import Annotated, List\nfrom pydantic import Field"), "docstrings only"),
+    (SQRT, SQRT.replace("from math import sqrt", "from math import floor as sqrt"), "imports"),
+    (SOURCE, SOURCE.replace("def get(self) -> dict:", "def get(self) -> object:"), "annotations"),
+], ids=["behavior", "docstring", "narrowed_input", "import_binding", "return_annotation"])
+def test_clarify_changes_docstrings_only(fixture, baseline, source, problem):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    decision = replace(fixture.decision, action="clarify", regression=None)
+    candidate = replace(fixture.candidate, source=source.encode())
+    report = validate_candidate(fixture.folder, "Counter", baseline.encode(), candidate, decision, staging, [])
+    assert report["passed"] if problem is None else not report["passed"] and problem in report["reason"], report
+
+
 @pytest.mark.parametrize("action,source,witness,passed", [
     ("extend", EXTENDED, PARITY, True),
     ("repair", EXTENDED, PARITY, False),
@@ -738,39 +744,6 @@ def test_only_extend_adds_tools_read_or_write(fixture, action, source, witness, 
     if passed:
         assert report["regression"]["baseline"]["passed"] is False
 
-
-
-def test_clarify_cannot_narrow_previously_valid_inputs(fixture):
-    staging = fixture.tmp / "staging"
-    staging.mkdir()
-    decision = replace(fixture.decision, action="clarify", regression=None)
-    candidate = replace(fixture.candidate, source=SOURCE.replace(
-        "def add(self, amount: int)", "def add(self, amount: Annotated[int, Field(ge=0)])").replace(
-        "from typing import List", "from typing import Annotated, List\nfrom pydantic import Field").encode())
-    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
-    assert not report["passed"] and "docstrings only" in report["reason"], report
-
-
-def test_clarify_cannot_change_an_import_binding(fixture):
-    staging = fixture.tmp / "staging"
-    staging.mkdir()
-    decision = replace(fixture.decision, action="clarify", regression=None)
-    baseline = ("from math import sqrt\n" + SOURCE).replace(
-        'return {"value": self.config.value}', 'return {"value": sqrt(self.config.value)}')
-    candidate = replace(fixture.candidate, source=baseline.replace(
-        "from math import sqrt", "from math import floor as sqrt").encode())
-    report = validate_candidate(fixture.folder, "Counter", baseline.encode(), candidate, decision, staging, [])
-    assert not report["passed"] and "imports" in report["reason"], report
-
-
-def test_clarify_cannot_change_a_return_annotation(fixture):
-    staging = fixture.tmp / "staging"
-    staging.mkdir()
-    decision = replace(fixture.decision, action="clarify", regression=None)
-    candidate = replace(fixture.candidate, source=SOURCE.replace(
-        "def get(self) -> dict:", "def get(self) -> object:").encode())
-    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
-    assert not report["passed"] and "annotations" in report["reason"], report
 
 
 @pytest.mark.parametrize("admit", [True, False])
@@ -1029,10 +1002,10 @@ def test_exhausted_decomposition_does_not_block_a_repair(fixture, monkeypatch):
     gen = _generator(fixture, monkeypatch)
     original = gen._critique
 
-    async def critique(context, folder, packet, environments, actions, mode):
+    async def critique(context, folder, packet, environments, actions, mode, **kwargs):
         assert actions == ("repair", "extend")
         assert environments["Counter"]["actions"] == actions
-        return await original(context, folder, packet, environments, actions, mode)
+        return await original(context, folder, packet, environments, actions, mode, **kwargs)
 
     gen._critique = critique
     assert asyncio.run(gen.evolve(fixture.folder)).outcome == "published"
@@ -1045,10 +1018,10 @@ def test_a_published_decomposition_does_not_block_a_later_repair(fixture, monkey
     monkeypatch.setattr(gen, "_decomposed_this_run", lambda env: env == "Counter")
     original = gen._critique
 
-    async def critique(context, folder, packet, environments, actions, mode):
+    async def critique(context, folder, packet, environments, actions, mode, **kwargs):
         assert actions == ("repair", "extend")
         assert environments["Counter"]["actions"] == actions
-        return await original(context, folder, packet, environments, actions, mode)
+        return await original(context, folder, packet, environments, actions, mode, **kwargs)
 
     gen._critique = critique
     assert asyncio.run(gen.evolve(fixture.folder)).outcome == "published"
@@ -1069,7 +1042,7 @@ def test_critique_retries_a_decomposition_unavailable_for_this_environment(fixtu
         return {"decision": raw if len(prompts) == 1 else {"action": "unchanged", "reason": "No supported repair"}}
 
     gen._run_stage = stage
-    result = asyncio.run(gen._critique(context, fixture.folder, {}, {
+    [result] = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": SOURCE, "sketch": fixture.sketch, "actions": ("repair",)}},
         ("decompose", "repair"), "complexity"))
     assert result.action == "unchanged" and len(prompts) == 2
@@ -1129,7 +1102,7 @@ TOOL_CLASS = Counter''')
         return {"decision": {**fixture.decision.__dict__, "regression": {**regression, "initial_state": opening}}}
 
     gen._run_stage = stage
-    decision = asyncio.run(gen._critique(context, fixture.folder, {}, {
+    [decision] = asyncio.run(gen._critique(context, fixture.folder, {}, {
         "Counter": {"source": source, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert decision.regression["initial_state"] == world
     assert len(prompts) == 2
@@ -1253,3 +1226,320 @@ def test_evidence_about_only_a_since_published_env_skips_the_critique(fixture):
     gen._critique = critique
     result = asyncio.run(gen.evolve(fixture.folder))
     assert result.outcome == "unchanged"
+
+
+def _multiple_generator(fixture, decisions, candidates, *, mode="publish", repairs=0, parallel=False):
+    """One critique returns ``decisions``; ``candidates`` lists each environment's revisions."""
+    config = replace(fixture.config, max_evolve_actions=len(decisions), max_evolve_repairs=repairs, evolve_mode=mode)
+    gen = _bare(config)
+    revisions, contexts, started = {env: iter(items) for env, items in candidates.items()}, [], []
+
+    async def critique(context, folder, packet, environments, actions, mode, **_kwargs):
+        contexts.append(context)
+        return [parse_decision(asdict(raw), folder, set(environments), actions) for raw in decisions]
+
+    async def revise(**kwargs):
+        started.append(kwargs["env_name"])
+        if parallel: # Each revision waits for the other, so a sequential run would time out
+            await asyncio.wait_for(_until(lambda: len(started) >= len(decisions)), 5)
+        candidate = next(revisions[kwargs["env_name"]])
+        if isinstance(candidate, Exception):
+            raise candidate
+        return candidate
+
+    gen._critique, gen.revise = critique, revise
+    return gen, contexts
+
+
+async def _until(condition):
+    while not condition():
+        await asyncio.sleep(0.01)
+
+
+def _gauge(fixture):
+    """A second frozen, shared environment and a validated repair of it."""
+    source, fixed = SOURCE.replace("Counter", "Gauge"), FIXED.replace("Counter", "Gauge")
+    (fixture.folder / "envs/Gauge.py").write_text(source)
+    gauge = fixture.config.tool_folder / "Gauge.py"
+    gauge.write_text(source)
+    sketch = {**fixture.sketch, "name": "Gauge"}
+    (fixture.config.sketch_folder / "Gauge.json").write_text(json.dumps(sketch))
+    registry = json.loads(fixture.registry.read_text())
+    registry["Gauge"] = {"path": str(gauge), "code_sha256": hashlib.sha256(source.encode()).hexdigest()}
+    fixture.registry.write_text(json.dumps(registry))
+    metadata = json.loads((fixture.folder / "run.json").read_text())
+    metadata["environment_bindings"]["Gauge"] = {"path": "envs/Gauge.py", "source_path": str(gauge)}
+    (fixture.folder / "run.json").write_text(json.dumps(metadata))
+    regression = {"scope": ["Gauge.add"], "initial_state": {},
+                  "calls": [{"tool": "gauge_add", "arguments": {"amount": 2}}],
+                  "assertions": [{"target": "result", "call": 0, "path": "/value", "equals": 2}]}
+    decision = replace(fixture.decision, environment="Gauge", regression=regression)
+    return decision, CandidateRevision("Gauge", fixed.encode(), sketch, {"admitted": True}), gauge, fixed
+
+
+@pytest.mark.parametrize("mode", ["publish", "dry_run"])
+def test_one_critique_validates_and_publishes_independent_environments_in_parallel(fixture, mode):
+    decision, candidate, gauge, fixed = _gauge(fixture)
+    gen, contexts = _multiple_generator(fixture, [fixture.decision, decision],
+                                        {"Counter": [fixture.candidate], "Gauge": [candidate]}, mode=mode, parallel=True)
+    before, metadata = _library_bytes(fixture), (fixture.folder / "run.json").read_bytes()
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == ("published" if mode == "publish" else "would_publish"), result
+    assert len(contexts) == 1 and result.action is None
+    assert result.changed_environments == ["Counter", "Gauge"]
+    assert [item["environment"] for item in result.actions] == ["Counter", "Gauge"]
+    assert "initial_state" not in json.dumps(result.actions)
+    for item in result.actions:
+        artifact = fixture.folder / item["artifact_path"]
+        assert json.loads((artifact / "validation.json").read_text())["passed"]
+        assert (artifact / "decision.json").is_file() and (artifact / "revision.diff").is_file()
+    if mode == "publish":
+        assert fixture.source_path.read_text() == FIXED and gauge.read_text() == fixed
+        histories = [json.loads((fixture.shared / f"evolution/{env}.json").read_text())["revisions"]
+                     for env in ("Counter", "Gauge")]
+        assert [history[0]["artifact_path"] for history in histories] == [item["artifact_path"] for item in result.actions]
+        assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["actions"] == result.actions
+    else:
+        assert _library_bytes(fixture) == before
+        assert (fixture.folder / "run.json").read_bytes() == metadata
+
+
+@pytest.mark.parametrize("output", ["duplicate", "too_many"])
+def test_critique_returns_at_most_one_bounded_edit_per_environment(fixture, output):
+    gen = _bare(replace(fixture.config, max_evolve_actions=2, output_max_retries=0))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    clarify = {**asdict(fixture.decision), "action": "clarify", "regression": None}
+    decisions = [clarify, clarify] if output == "duplicate" else [clarify, clarify, clarify]
+
+    async def stage(_agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        assert json.loads(kwargs["build_prompt"]())["max_actions"] == 2
+        return {"decision": {"decisions": decisions}}
+
+    gen._run_stage = stage
+    with pytest.raises(ModelOutputError, match="one decision per environment" if output == "duplicate" else "at most 2"):
+        asyncio.run(gen._critique(EvolveContext(fixture.folder.name), fixture.folder, {}, {
+            "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
+
+
+def test_a_rejected_parallel_action_keeps_the_other_publication(fixture):
+    decision, _candidate, gauge, _fixed = _gauge(fixture)
+    failed = replace(fixture.candidate, admission={"admitted": False})
+    gen, _ = _multiple_generator(fixture, [fixture.decision, decision], {"Counter": [fixture.candidate], "Gauge": [failed]})
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "published", result
+    assert [item["outcome"] for item in result.actions] == ["published", "rejected"]
+    assert result.changed_environments == ["Counter"] and fixture.source_path.read_text() == FIXED
+    assert gauge.read_text() == SOURCE.replace("Counter", "Gauge")
+    assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["actions"] == result.actions
+
+
+def test_an_exception_in_one_parallel_action_preserves_the_published_one(fixture, monkeypatch):
+    decision, candidate, _gauge_path, _fixed = _gauge(fixture)
+    gen, _ = _multiple_generator(fixture, [fixture.decision, decision],
+                                 {"Counter": [fixture.candidate], "Gauge": [candidate]})
+    record = evo_module._action_record
+
+    def broken(result, decision, artifact):
+        if decision.environment == "Gauge":
+            raise OSError("action record failed")
+        return record(result, decision, artifact)
+
+    monkeypatch.setattr(evo_module, "_action_record", broken)
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "failed" and "action record failed" in result.reason
+    assert result.changed_environments == ["Counter"] and fixture.source_path.read_text() == FIXED
+    assert [item["environment"] for item in result.actions] == ["Counter"]
+    assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["actions"] == result.actions
+
+
+def test_final_validation_feedback_corrects_code_with_the_same_witness(fixture):
+    gen = _bare(replace(fixture.config, max_evolve_repairs=1))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    prompts, feedbacks = [], []
+
+    async def stage(_agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        prompts.append(json.loads(kwargs["build_prompt"]()))
+        raw = asdict(fixture.decision)
+        if len(prompts) == 2:
+            raw["regression"].pop("initial_state")
+        return {"decision": raw}
+
+    async def revise(**kwargs):
+        feedbacks.append(kwargs["feedback"])
+        return (replace(fixture.candidate, source=FIXED.replace("self.config.value += amount", "self.config.value += amount + 2").encode())
+                if len(feedbacks) == 1 else fixture.candidate)
+
+    gen._run_stage, gen.revise = stage, revise
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "published", result
+    assert len(result.actions) == 1 and len(result.actions[0]["attempts"]) == 2
+    assert "validation_feedback" in prompts[1] and "Previous validation failed" in feedbacks[1]
+    assert prompts[1]["max_actions"] == 1
+    assert prompts[1]["validation_feedback"]["validation"]["failure_stage"] == "regression"
+    artifact = fixture.folder / "logs/EnvEvo/attempts"
+    assert not json.loads((artifact / "000/validation.json").read_text())["passed"]
+    assert json.loads((artifact / "001/validation.json").read_text())["passed"]
+    assert fixture.source_path.read_text() == FIXED
+
+
+WRONG = FIXED.replace("self.config.value += amount", "self.config.value += amount + 2")
+
+
+@pytest.mark.parametrize("correction", ["empty", "empty_then_valid", "withdrawn"])
+def test_a_failed_correction_is_retried_or_keeps_the_validation_rejection(fixture, correction):
+    retry_succeeds = correction == "empty_then_valid"
+    gen = _bare(replace(fixture.config, max_evolve_repairs=1, output_max_retries=int(retry_succeeds)))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    calls, revisions = [], []
+
+    async def stage(_agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        calls.append(kwargs["sub_id"])
+        if len(calls) == 2:
+            return {"decision": {"decisions": []} if correction != "withdrawn" else
+                    {"action": "unchanged", "reason": "The witness cannot be fixed"}}
+        return {"decision": asdict(fixture.decision)}
+
+    async def revise(**kwargs):
+        revisions.append(kwargs)
+        return replace(fixture.candidate, source=WRONG.encode()) if len(revisions) == 1 else fixture.candidate
+
+    gen._run_stage, gen.revise = stage, revise
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == ("published" if retry_succeeds else "rejected"), result
+    assert len(result.actions) == 1 and len(result.actions[0]["attempts"]) == 2
+    if retry_succeeds:
+        assert calls == ["EnvCritiqueAgent", "EnvCritiqueAgent-0", "EnvCritiqueAgent-0"]
+        assert fixture.source_path.read_text() == FIXED
+    else:
+        first, second = result.actions[0]["attempts"]
+        assert result.reason == first["reason"] and result.validation["passed"] is False
+        assert ("Correction withdrawn" if correction == "withdrawn" else "exactly one decision") in second["reason"]
+        assert len(revisions) == 1 and fixture.source_path.read_text() == SOURCE
+
+
+@pytest.mark.parametrize("change", ["calls", "inherit_opening", "saved_opening", "assertion", "scope", "opening",
+                                    "behavior"])
+def test_a_correction_may_fix_its_witness_but_not_its_target(fixture, change):
+    raw = asdict(fixture.decision)
+    regression = raw["regression"]
+    if change == "calls":
+        regression["calls"][0]["arguments"]["amount"] = 3
+    elif change == "inherit_opening":
+        del regression["initial_state"]
+    elif change == "saved_opening":
+        regression["initial_state"] = "saved"
+    elif change == "assertion":
+        regression["assertions"][0]["equals"] = 4
+    elif change == "scope":
+        regression["scope"].append("Counter.get")
+    elif change == "opening":
+        regression["initial_state"] = {"Counter": {"value": -2}}
+    else:
+        raw["required_behavior"] = ["Something else"]
+    parse = lambda: parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS, previous=fixture.decision)
+    if change in ("calls", "inherit_opening", "saved_opening"):
+        expected = "saved" if change == "saved_opening" else fixture.decision.regression["initial_state"]
+        assert parse().regression["initial_state"] == expected
+    else:
+        with pytest.raises(ModelOutputValidationError, match="validation correction"):
+            parse()
+
+
+def test_a_refused_publication_is_not_sent_back_for_correction(fixture):
+    gen, contexts = _multiple_generator(fixture, [fixture.decision], {"Counter": [fixture.candidate]}, repairs=1)
+    gen._publish_revision = lambda *_args, **_kwargs: EvolutionResult(
+        "rejected", "Stale edit: Counter changed in the shared library during revision", "repair",
+        validation={"passed": True})
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "rejected" and "Stale edit" in result.reason
+    assert len(contexts) == len(result.actions[0]["attempts"]) == 1
+
+
+def test_rejected_actions_remain_discoverable_in_multi_action_records(fixture):
+    batch = fixture.folder.with_name("batch_0001")
+    (batch / "envs").mkdir(parents=True)
+    (batch / "envs/Counter.py").write_text(FIXED)
+    decision = {"action": "repair", "environment": "Counter", "regression": {"scope": ["Counter.get"]}}
+    record = {"outcome": "rejected", "action": "repair", "reason": "getter regression", "decision": decision,
+              "source_hashes": {"Counter": {"before": hashlib.sha256(SOURCE.encode()).hexdigest()}}}
+    (batch / "run.json").write_text(json.dumps({"evolution": {"outcome": "published", "actions": [record]}}))
+    assert evo_module.earlier_rejections(fixture.folder, {"Counter"}) == {"Counter": ["repair: getter regression"]}
+    record["source_hashes"]["Counter"]["before"] = hashlib.sha256(FIXED.encode()).hexdigest()
+    (batch / "run.json").write_text(json.dumps({"evolution": {"outcome": "published", "actions": [record]}}))
+    assert evo_module.earlier_rejections(fixture.folder, {"Counter"}) == {}
+
+
+def test_recovery_never_inherits_an_earlier_pass_record(fixture, monkeypatch):
+    run_path = fixture.folder / "run.json"
+    earlier = {"outcome": "published", "edit_id": "earlier-pass", "changed_environments": ["Other"],
+               "actions": [{"outcome": "published", "action": "repair", "changed_environments": ["Other"]}]}
+    run_path.write_text(json.dumps({**json.loads(run_path.read_text()), "evolution": earlier}))
+    real = library.atomic_bytes
+
+    def crash_after_source(path, value):
+        if path == fixture.registry.resolve():
+            raise SystemExit("simulated process death")
+        real(path, value)
+
+    monkeypatch.setattr(library, "atomic_bytes", crash_after_source)
+    monkeypatch.setattr(library, "_restore", lambda *_: (_ for _ in ()).throw(SystemExit("killed")))
+    with pytest.raises(SystemExit):
+        asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    receipt = json.loads(fixture.receipt.read_text())
+    monkeypatch.undo()
+    assert recover_pending_publication(fixture.registry, fixture.config.tool_folder)
+    saved = json.loads(run_path.read_text())["evolution"]
+    assert saved["outcome"] == "failed" and saved["actions"] == [] and saved["changed_environments"] == []
+    assert saved["edit_id"] == saved["recovered_edit_id"] == receipt["edit_id"]
+
+
+def test_recovery_preserves_the_previous_successful_action(tmp_path, monkeypatch):
+    tools = tmp_path / "envs/tools"
+    tools.mkdir(parents=True)
+    first, second = tools / "First.py", tools / "Second.py"
+    first.write_bytes(b"first already published\n")
+    second.write_bytes(b"second original\n")
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"First": {"version": 2}, "Second": {"version": 1}}))
+    batch = tmp_path / "tasks/batch"
+    batch.mkdir(parents=True)
+    action = {"outcome": "published", "action": "repair", "environment": "First",
+              "changed_environments": ["First"], "edit_id": "first-edit"}
+    previous = {"outcome": "published", "changed_environments": ["First"], "edit_id": "first-edit", "actions": [action]}
+    (batch / "run.json").write_text(json.dumps({"batch_id": "batch", "evolution": previous}))
+    real_atomic = library.atomic_bytes
+
+    def die_before_registry(path, value):
+        if path == registry.resolve():
+            raise SystemExit("process died")
+        real_atomic(path, value)
+
+    def cannot_restore(*_):
+        raise SystemExit("process killed during rollback")
+
+    monkeypatch.setattr(library, "atomic_bytes", die_before_registry)
+    monkeypatch.setattr(library, "_restore", cannot_restore)
+    with pytest.raises(SystemExit):
+        library.commit(tools, registry,
+                       {second: b"second uncommitted\n", batch / "run.json": b'{"evolution": {"outcome": "published"}}'},
+                       lambda current: {**current, "Second": {"version": 2}},
+                       batch_folder=batch, edit_id="second-edit")
+    assert second.read_bytes() == b"second uncommitted\n"
+    assert library.pending_receipt(tools).is_file()
+    monkeypatch.undo()
+
+    assert library.recover_pending_publication(registry, tools)
+    assert first.read_bytes() == b"first already published\n"
+    assert second.read_bytes() == b"second original\n"
+    assert json.loads(registry.read_text())["Second"]["version"] == 1
+    saved = json.loads((batch / "run.json").read_text())
+    assert saved["batch_id"] == "batch"
+    assert saved["evolution"]["outcome"] == "failed"
+    assert saved["evolution"]["changed_environments"] == ["First"]
+    assert saved["evolution"]["actions"] == [action]
+    assert saved["evolution"]["edit_id"] == "first-edit"
+    assert saved["evolution"]["recovered_edit_id"] == "second-edit"
+    assert not library.pending_receipt(tools).exists()

@@ -17,7 +17,7 @@ from uuid import uuid4
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from src.data.task_bundle import save_status
-from src.utils.run_metadata import merge_run_metadata
+from src.utils.run_metadata import merge_run_metadata, read_run_metadata
 from src.gen import BATCH_SOFT_DEADLINE, LOG_BATCH, Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.grade_gen import GradeGenConfig
@@ -244,26 +244,36 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Excepti
     if not evo_config.evolve:
         merge_run_metadata(folder, evolution={"outcome": "disabled", "changed_environments": []})
         return None
-    result = None
     try:
         result = await EnvGen.for_evolution(replace(evo_config, log_folder=folder / "logs" / "EnvEvo")).evolve(folder)
-        if result.action == "request" and result.outcome in {"published", "unchanged"}:
-            config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **_scen_overrides(),
-                                    log_folder=folder / "logs" / "EnvEvo" / "EcosystemMatch")
-            matcher = EcosystemGen(config)
-            for env in result.changed_environments:
-                matched = await matcher.match_new_environment(env)
-                result.validation.update(ecosystems=matched, ecosystem_pending=not bool(matched))
     except Exception as exc:
-        failure = {"outcome": "failed", "reason": str(exc)[:500], "error_type": type(exc).__name__}
-        if result is not None and result.action == "request" and result.outcome == "published":
-            failure = asdict(result)
-            failure["validation"].update(ecosystem_pending=True, ecosystem_error=str(exc)[:500])
-        merge_run_metadata(folder, evolution=failure)
+        # Publish mode may already have saved finished actions transactionally; keep them.
+        merge_run_metadata(folder, evolution={**(read_run_metadata(folder).get("evolution") or {}), "outcome": "failed",
+                                              "reason": str(exc)[:500], "error_type": type(exc).__name__})
         logger.exception("Batch %d environment evolution failed", index)
         return exc
+    record, matcher, matching_error = asdict(result), None, None
+    requests = [item for item in (record.get("actions") or [record])
+                if item.get("action") == "request" and item.get("outcome") in {"published", "unchanged"}]
+    for item in requests:
+        validation = item.setdefault("validation", {})
+        try:
+            matcher = matcher or EcosystemGen(Gen.load_config(
+                ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **_scen_overrides(),
+                log_folder=folder / "logs" / "EnvEvo" / "EcosystemMatch"))
+            for env in item.get("changed_environments", []):
+                matched = await matcher.match_new_environment(env)
+                validation.update(ecosystems=matched, ecosystem_pending=not bool(matched))
+        except Exception as exc:
+            validation.update(ecosystem_pending=True, ecosystem_error=str(exc)[:500])
+            matching_error = matching_error or exc
+            logger.exception("Batch %d ecosystem matching failed", index)
+    if record.get("action") == "request" and requests: # A single action is mirrored at the top level
+        record["validation"] = requests[0]["validation"]
     # Publish mode already saved it transactionally; this also covers read-only modes.
-    merge_run_metadata(folder, evolution=asdict(result))
+    merge_run_metadata(folder, evolution=record)
+    if matching_error:
+        return matching_error
     return RuntimeError(result.reason or "Environment evolution failed") if result.outcome == "failed" else None
 
 

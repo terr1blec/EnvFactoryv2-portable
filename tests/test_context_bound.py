@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from copy import deepcopy
 from types import SimpleNamespace
 
 import litellm
@@ -17,7 +18,7 @@ from src.gen.query_gen.execute import bound_history, shown_tool_result
 from src.gen.query_gen.query import Event, Phase, Scenario
 from src.gen.query_gen.run import QueryGen, QueryGenContext
 from src.gen.task_contract import parse_task_spec
-from src.tools.tool_parser import DeepSeek_V4ToolParser
+from src.tools.tool_parser import DeepSeek_V4ToolParser, ResponsesToolParser
 from src.utils.decorator import ContextOverflowError, provider_failure_kind
 from src.utils.litellm import DegenGuardLitellmModel
 
@@ -124,11 +125,107 @@ def test_history_shortens_long_messages_once_no_result_is_left_to_drop():
     result = {"role": "user", "content": parser.format_tool_responses(["r" * 1000])}
     session = _session([{"role": "user", "content": "contract"}, _assistant(rambling), result])
 
-    assert asyncio.run(bound_history(session, parser, "pending", 20000)) == 2
+    assert asyncio.run(bound_history(session, parser, "pending", 20000)) == 1
     items = asyncio.run(session.get_items())
     kept = items[1]["content"][0]["text"]
     assert len(kept) <= 4000 and kept.endswith("</tool_calls>")
-    assert "[Earlier result omitted" in items[2]["content"]
+    assert items[2] == result
+
+
+def test_native_history_evicts_whole_old_rounds_and_keeps_fresh_parallel_results():
+    contract = {"role": "user", "content": "complete proposal contract"}
+    repair = {"role": "user", "content": "Keep the latest repair instruction too."}
+    old = [
+        {"type": "reasoning", "id": "old", "summary": [{"type": "summary_text", "text": "t" * 20000}]},
+        {"type": "function_call", "name": "env_read", "arguments": "{}", "call_id": "old_call"},
+        {"type": "function_call_output", "call_id": "old_call", "output": "old record" * 500},
+    ]
+    fresh = [
+        {"type": "reasoning", "id": "new", "encrypted_content": "opaque", "summary": []},
+        {"type": "function_call", "name": "env_read", "arguments": '{"id": 1}', "call_id": "new_1"},
+        {"type": "function_call", "name": "env_read", "arguments": '{"id": 2}', "call_id": "new_2"},
+        {"type": "function_call_output", "call_id": "new_1", "output": "fresh record 1"},
+        {"type": "function_call_output", "call_id": "new_2", "output": "fresh record 2"},
+    ]
+    session = _session([contract, *old, repair, *fresh])
+    pending = [{"role": "user", "content": "4 rounds left"}]
+    try:
+        assert asyncio.run(bound_history(session, ResponsesToolParser(), pending, 2000)) == len(old)
+        kept = asyncio.run(session.get_items())
+        assert kept[0] == contract and kept[2:] == [repair, *fresh]
+        assert kept[1]["role"] == "user" and "env_read({})" in kept[1]["content"] and "do not repeat writes" in kept[1]["content"]
+        assert len(json.dumps(pending)) + sum(len(json.dumps(item, ensure_ascii=False)) for item in kept) <= 2000
+    finally:
+        session.close()
+
+
+def test_compaction_does_not_mutate_the_original_history_or_pending_items():
+    parser = ResponsesToolParser()
+    original = [
+        {"role": "user", "content": "contract"},
+        {"type": "function_call", "call_id": "old", "name": "env_read", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "old", "output": "o" * 3000},
+        {"type": "function_call", "call_id": "new", "name": "env_read", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "new", "output": "fresh"},
+    ]
+    snapshot = deepcopy(original)
+    pending = [{"role": "user", "content": "wrap up"}]
+    stored = []
+
+    async def get_items():
+        return original
+
+    async def clear_session():
+        stored.clear()
+
+    async def add_items(items):
+        stored.extend(items)
+
+    session = SimpleNamespace(get_items=get_items, clear_session=clear_session, add_items=add_items)
+    assert asyncio.run(bound_history(session, parser, pending, 1000)) == 1
+    assert original == snapshot
+    assert pending == [{"role": "user", "content": "wrap up"}]
+    assert stored[-1] == original[-1]
+
+
+def test_native_eviction_counts_its_call_ledger_before_stopping():
+    def round_items(index, *, calls=1, reasoning=2000, arguments=200):
+        return [
+            {"type": "reasoning", "id": str(index),
+             "summary": [{"type": "summary_text", "text": "x" * reasoning}]},
+            *[{"type": "function_call", "name": "Env_write", "call_id": f"{index}-{call}",
+               "arguments": json.dumps({"record": f"{index}-{call}", "value": "v" * arguments})}
+              for call in range(calls)],
+            *[{"type": "function_call_output", "call_id": f"{index}-{call}", "output": "ok"}
+              for call in range(calls)],
+        ]
+
+    fresh = round_items(2, reasoning=10, arguments=10)
+    session = _session([
+        {"role": "user", "content": "contract"},
+        *round_items(0, calls=10), *round_items(1), *fresh,
+    ])
+    try:
+        asyncio.run(bound_history(session, ResponsesToolParser(), "", 3000))
+        kept = asyncio.run(session.get_items())
+        assert sum(len(json.dumps(item, ensure_ascii=False)) for item in kept) <= 3000
+        assert kept[-len(fresh):] == fresh
+        assert [item["id"] for item in kept if item.get("type") == "reasoning"] == ["2"]
+        ledger = kept[1]["content"]
+        assert all(f'"record": "0-{call}"' in ledger for call in range(10))
+        assert '"record": "1-0"' in ledger
+
+        newer = round_items(3, reasoning=10, arguments=10)
+        asyncio.run(session.add_items([*round_items(4), *newer]))
+        asyncio.run(bound_history(session, ResponsesToolParser(), "", 3500))
+        compacted_again = asyncio.run(session.get_items())
+        assert sum(len(json.dumps(item, ensure_ascii=False)) for item in compacted_again) <= 3500
+        assert compacted_again[-len(newer):] == newer
+        assert ledger in [item.get("content") for item in compacted_again]
+        assert any('"record": "2-0"' in item.get("content", "") for item in compacted_again)
+        assert any('"record": "4-0"' in item.get("content", "") for item in compacted_again)
+    finally:
+        session.close()
 
 
 def test_a_propose_overflow_rejects_the_candidate_without_aborting_the_lifecycle(monkeypatch):

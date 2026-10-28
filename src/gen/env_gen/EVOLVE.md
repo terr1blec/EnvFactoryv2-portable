@@ -1,9 +1,10 @@
 # Environment evolution (part of EnvGen)
 
 EnvGen builds environments and also evolves them. Building runs Research → Draft → Code → Judge
-and commits a new environment. Evolution reads one saved task batch, critiques it, revises one
-existing environment with the same CodeAgent and checks, validates the candidate against the
-batch, and commits it through the same library transaction.
+and commits a new environment. Evolution reads one saved task batch, critiques it once, and runs the
+critique's independent actions (at most one per environment) in parallel. Each action revises one
+environment with the same CodeAgent and checks, validates it against the batch, and publishes it
+through its own library transaction.
 
 ```text
 EnvGen.for_evolution(config).evolve(batch_folder)
@@ -12,7 +13,7 @@ EnvGen.for_evolution(config).evolve(batch_folder)
                      its Propose sessions met env tool refusals or exceptions (`tool_refusals`, added
                      to the evidence); phases the soft deadline skipped do not count against a batch
   timed-out batch -> unchanged: unfinished work is no environment evidence
-  edit           -> EnvGen.revise (private runtime, frozen interface) -> validate -> library.commit
+  edits          -> in parallel, each: EnvGen.revise (private runtime, frozen interface) -> validate -> library.commit
 ```
 
 | File | Role |
@@ -33,6 +34,12 @@ Generation writes two places only:
   `--dry-run` or `--critique-only` audit writes `logs/EnvEvo/<mode>/` instead, so it never replaces
   the in-run record.
 
+With `max_evolve_actions` above 1, each action has its own folder under `logs/EnvEvo/actions/`,
+including its decision, validation, diff, result and correction attempts. Publication histories
+carry the batch-relative `artifact_path`, so the viewer opens the evidence for that exact edit.
+The aggregate `evolution.actions` retains each action's outcome, including failures after an
+earlier successful publication. Single-action results keep the existing top-level fields.
+
 ## Configuration
 
 Evolution overrides are in `configs/gen/env_gen.yaml`; common settings come from
@@ -49,6 +56,8 @@ if none fit or have capacity, it remains in the maintenance queue. Existing task
 | `evolve` | run_gen evolves after each lifecycle (`ENV_EVO_ENABLED` overrides) |
 | `evolve_actions` | allowed subset of repair, clarify, extend, request, decompose |
 | `evolve_mode` | `publish`, `dry_run` (validate, never publish) or `critique_only` |
+| `max_evolve_actions` | at most 3 parallel actions from one critique, one per environment, by default |
+| `max_evolve_repairs` | at most 1 correction after failed action validation by default |
 | `agent_settings.critique` | critique agent model, effort and token overrides; otherwise inherits common settings |
 | `max_evidence_chars` | evidence plus code-view budget for the critique |
 
@@ -169,6 +178,12 @@ reference's replay. So were new business rules: they change outcomes of old traj
   baseline replays it too, so drift the frozen source already shows is reported as
   `failure_stage: baseline_references` rather than blamed on the candidate. No usable references
   means `skipped`. A checker crash rejects the edit; the evidence stays in `validation.json`.
+- **Correction.** A failed validation is returned as feedback within `max_evolve_repairs`.
+  Code can correct its implementation; Critique can correct authentic witness prerequisites or
+  parameters while keeping the same action, environment, intended behavior and preservation
+  obligations. Correction must not weaken assertions to make a bad candidate pass. Exhausted
+  actions retain their failure evidence; parallel actions are unaffected. Stale publications and
+  failed builds are not corrected.
 - **Publication.** A commit holds an exclusive `flock` on `envs/` and writes a receipt holding every
   replaced file's previous bytes. A receipt left by a crash is restored by the next commit (under the
   lock it can only be a dead committer's) or the next run_gen start. run_gen locks every shared
@@ -183,7 +198,9 @@ reference's replay. So were new business rules: they change outcomes of old traj
   first successful publication. Source, history, judge, registry and batch outcome share the rollback
   receipt; dry runs and rejected changes add no published history. This is a change record, not an
   archive of source versions: historical tasks retain their frozen `tasks/<batch>/envs/` code.
-  Rejections stay in their batch (`run.json` `evolution`, `logs/EnvEvo/decision.json`);
+  Recovery of an interrupted later publication preserves previously committed actions and records
+  the rolled-back edit separately as `recovered_edit_id`.
+  Rejections stay in their batch (`run.json` `evolution.actions` and each action's logs);
   the critique sees the newest three on the same frozen source (`earlier_rejections`), and the
   revise agent sees those of the same action and overlapping tools/bindings first. The same reader
   counts the decomposition failure cap.

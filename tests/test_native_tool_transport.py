@@ -358,13 +358,16 @@ async def test_native_history_bounds_results_without_losing_call_ids_or_argument
     session = SQLiteSession("native-bounds")
     items = [{"role": "user", "content": "keep this contract"},
              {"type": "function_call", "name": "env_read", "arguments": "{}", "call_id": "call_1"},
-             {"type": "function_call_output", "call_id": "call_1", "output": "r" * 5000}]
+             {"type": "function_call_output", "call_id": "call_1", "output": "r" * 5000},
+             {"type": "function_call", "name": "env_read", "arguments": "{}", "call_id": "call_2"},
+             {"type": "function_call_output", "call_id": "call_2", "output": "fresh record"}]
     try:
         await session.add_items(items)
         assert await bound_history(session, NativeToolTemplate.tool_parser, [], 1000) == 1
         kept = await session.get_items()
         assert kept[:2] == items[:2]
         assert kept[2]["call_id"] == "call_1" and "Earlier result omitted" in kept[2]["output"]
+        assert kept[-2:] == items[-2:]
     finally:
         session.close()
 
@@ -384,7 +387,7 @@ async def test_native_history_does_not_replace_a_short_result_with_a_longer_noti
 
 
 @pytest.mark.asyncio
-async def test_native_history_keeps_reasoning_required_by_tool_turns():
+async def test_native_history_keeps_an_oversized_latest_round_and_warns(caplog):
     session = SQLiteSession("native-reasoning")
     thought = {"type": "reasoning", "id": "reason_1",
                "summary": [{"type": "summary_text", "text": "r" * 6000}]}
@@ -394,11 +397,12 @@ async def test_native_history_keeps_reasoning_required_by_tool_turns():
     try:
         await session.add_items(items)
         # An undersized budget must not delete or truncate required protocol items.
-        assert await bound_history(session, NativeToolTemplate.tool_parser, [], 5000) == 1
+        assert await bound_history(session, NativeToolTemplate.tool_parser, [], 5000) == 0
         kept = await session.get_items()
         assert kept[1] == thought
         assert kept[2] == items[2]
-        assert "Earlier result omitted" in kept[3]["output"]
+        assert kept[3] == items[3]
+        assert "budget 5000" in caplog.text
     finally:
         session.close()
 

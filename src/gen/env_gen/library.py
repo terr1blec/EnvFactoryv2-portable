@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from uuid import uuid4
 
-from src.utils.run_metadata import merge_run_metadata
+from src.utils.run_metadata import merge_run_metadata, read_run_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -103,9 +103,15 @@ def _recover(environment_config_path, tool_folder) -> bool:
         raise ValueError("Unknown library recovery receipt")
     _restore(receipt, Path(environment_config_path), Path(tool_folder))
     if receipt.get("batch_folder") and Path(receipt["batch_folder"]).is_dir():
-        merge_run_metadata(Path(receipt["batch_folder"]), durable=True, evolution={
+        batch = Path(receipt["batch_folder"])
+        # _restore recovered the last complete action's record along with its files.
+        previous = read_run_metadata(batch).get("evolution") or {}
+        merge_run_metadata(batch, durable=True, evolution={
+            **previous,
             "outcome": "failed", "reason": "Interrupted publication was recovered; shared environments restored.",
-            "changed_environments": [], "edit_id": receipt["edit_id"]})
+            "changed_environments": previous.get("changed_environments", []),
+            "edit_id": previous.get("edit_id") if previous.get("actions") else receipt["edit_id"],
+            "recovered_edit_id": receipt["edit_id"]})
     pending.unlink()
     _sync_directory(pending.parent)
     return True

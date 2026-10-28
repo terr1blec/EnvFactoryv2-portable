@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import logging
 import re
 from copy import deepcopy
 from dataclasses import replace
@@ -148,6 +149,7 @@ def shown_tool_result(result: str, max_len: int) -> str:
 
 BUDGET_HINT_ROUNDS = 4 # Tool rounds left at which a budgeted loop tells the model it must wrap up
 _ELIDED_RESULT = "[Earlier result omitted to fit the context; repeat the call if you still need it.]"
+_EVICTED_CALLS = "[Earlier tool rounds omitted to fit the context. These calls already ran; do not repeat writes: "
 _KEPT_TEXT = 4000 # Characters an old long message keeps: its opening and the tool calls at its end
 
 
@@ -169,10 +171,10 @@ def _shrink_texts(value) -> None:
 
 
 async def bound_history(session, parser, pending, budget: int) -> int:
-    """Shrink old history toward `budget` chars, preserving native protocol items; return items changed."""
+    """Bound old history without consuming the latest evidence or splitting native tool rounds."""
     if not budget:
         return 0
-    items = await session.get_items()
+    items = deepcopy(await session.get_items())
     pending_size = len(pending) if isinstance(pending, str) else _item_size(pending)
     excess = pending_size + sum(_item_size(item) for item in items) - budget
     if excess <= 0:
@@ -184,22 +186,29 @@ async def bound_history(session, parser, pending, budget: int) -> int:
         item.get("role") == "user" and isinstance(item.get("content"), str)
         and item["content"].startswith(opening)
     )
-    changed = 0
-    # Native tool turns can require their reasoning on replay; shrink results instead.
-    # Text-template sessions can discard old thinking before it crowds out the results.
+    # A native model response's reasoning/calls and its parallel results are one replay unit.
+    # Ends are after complete result batches; the last batch and everything after it stay intact.
+    ends = [index + 1 for index, item in enumerate(items)
+            if is_result(item) and (index + 1 == len(items) or not is_result(items[index + 1]))]
+    latest = ends[-2] if len(ends) > 1 else 0
+    newest_result = max((index for index, item in enumerate(items) if is_result(item)), default=-1)
+    protected = lambda index: index >= latest if native else index == newest_result
+    changed = set()
+    # Template transports do not replay these reasoning items as part of their tool protocol.
     for index, item in enumerate(items):
         if excess <= 0:
             break
         if not native and item.get("type") == "reasoning":
             excess -= _item_size(item)
             items[index] = None
-            changed += 1
-    items = [item for item in items if item is not None]
-    # Results next: a repeated call recovers them, while the agent's own messages are lost
+            changed.add(index)
+    # Only earlier results may be re-read. Never replace a fresh result with an invitation to re-read it.
     for shrink_results in (True, False):
-        for item in items:
+        for index, item in enumerate(items):
             if excess <= 0:
                 break
+            if item is None or protected(index):
+                continue
             before = _item_size(item)
             if shrink_results and is_result(item):
                 if native and isinstance(item.get("output"), str) and len(item["output"]) > len(_ELIDED_RESULT):
@@ -209,12 +218,42 @@ async def bound_history(session, parser, pending, budget: int) -> int:
             elif not shrink_results and item.get("role") != "user" and item.get("type") != "reasoning":
                 _shrink_texts(item)
             saved = before - _item_size(item)
-            changed += saved > 0
+            if saved > 0:
+                changed.add(index)
             excess -= saved
+    # Old reasoning can itself exceed the budget. Evict complete old response/result rounds,
+    # rather than deleting their required reasoning or erasing the newest tool results.
+    # A short call list remains, so the agent does not repeat writes it no longer sees.
+    start, evicted, note_size = 0, [], 0
+    if native:
+        for end in ends[:-1]:
+            if excess <= 0:
+                break
+            for index in range(start, end):
+                item = items[index]
+                if item is not None and item.get("role") not in ("user", "system", "developer"):
+                    if item.get("type") == "function_call":
+                        evicted.append((index, f"{item.get('name')}({truncate(str(item.get('arguments')), 200)})"))
+                    excess -= _item_size(item)
+                    items[index] = None
+                    changed.add(index)
+            start = end
+            if evicted:
+                note = {"role": "user", "content": _EVICTED_CALLS + "; ".join(call for _, call in evicted) + "]"}
+                new_note_size = _item_size(note)
+                excess += new_note_size - note_size
+                note_size = new_note_size
+    if evicted:
+        items[evicted[0][0]] = note
     if changed:
         await session.clear_session()
-        await session.add_items(items)
-    return changed
+        await session.add_items([item for item in items if item is not None])
+    if excess > 0:
+        logging.getLogger(__name__).warning(
+            "History is %d characters (budget %d); keeping the prompt and latest tool round intact",
+            budget + excess, budget,
+        )
+    return len(changed)
 
 
 def _recorded_calls(trajectory: List[dict]) -> List[Tuple[str, object, str]]:
