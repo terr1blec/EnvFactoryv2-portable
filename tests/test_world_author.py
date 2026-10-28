@@ -479,7 +479,7 @@ def test_replay_rejects_malformed_authoring_records(manager):
 
 def world_generator(manager, script, verdict):
     gen = object.__new__(QueryGen)
-    gen.config = SimpleNamespace(max_agent_turns=3)
+    gen.config = SimpleNamespace(max_sdk_turns=3)
     gen.tool_manager = manager
     gen.template = SimpleNamespace(build_system=lambda prompt, tools: prompt)
     gen.context_manager = SimpleNamespace(get_session=lambda **kw: object())

@@ -172,10 +172,7 @@ def _seed_manifest(value, state: dict) -> tuple[list[dict], list[dict]]:
 
 @dataclass
 class ScenGenConfig(GenConfig):
-    # Model configuration
-    plan_model: str = "deepseek"
-    ecosystem_model: str = "deepseek"
-    seed_model: str = "deepseek"
+    agent_names = ("plan", "seed", "ecosystem")
 
     # Pipeline configuration
     seed: Optional[int] = None
@@ -185,7 +182,6 @@ class ScenGenConfig(GenConfig):
     max_phases: int = 4
 
     # File management
-    environment_config_path: str = "configs/environment_config.json"
     sketch_folder: str = "envs/sketches"
     ecosystem_config_path: str = "configs/ecosystem_config.json"
     ecosystem_name: Optional[str] = None # Reuse this name; maintenance owns creation
@@ -201,7 +197,6 @@ class ScenGenConfig(GenConfig):
             raise ValueError("max_lifecycle_envs must be >= 1.")
         if min(self.max_ecosystem_envs, self.ecosystem_pending_threshold) < 1:
             raise ValueError("Ecosystem capacity and queue threshold must be positive.")
-        self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
         self.ecosystem_config_path = Path(self.ecosystem_config_path)
         self.ecosystem_pending_path = Path(self.ecosystem_pending_path)
@@ -265,8 +260,8 @@ class ScenGen(Gen):
 
     def load_models(self):
         """Load models and settings through litellm interface."""
-        self.plan_model = self._load_model(self.config.plan_model, replay_reasoning=False)
-        self.seed_model = self._load_model(self.config.seed_model, replay_reasoning=False)
+        self.plan_model = self._load_model(self.config.model_alias("plan"), replay_reasoning=False)
+        self.seed_model = self._load_model(self.config.model_alias("seed"), replay_reasoning=False)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""

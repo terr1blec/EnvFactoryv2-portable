@@ -31,7 +31,7 @@ def test_run_prefix_includes_resolved_model(monkeypatch, identifier, model, expe
         "started_at": datetime(2026, 10, 20, 12).astimezone().isoformat(),
     })
     monkeypatch.setenv("DEEPSEEK_MODEL", model)
-    monkeypatch.setattr(run_gen.Gen, "load_config", lambda *_args: QueryGenConfig(design_model="deepseek"))
+    monkeypatch.setattr(run_gen.Gen, "load_config", lambda *_args: QueryGenConfig(model="deepseek"))
     assert run_gen._run_prefix() == expected
 
 

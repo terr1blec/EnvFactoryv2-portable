@@ -189,24 +189,28 @@ async def main() -> None:
     log_folder = ROOT / "log_v5/GradeGenResume" / args.tag
     env_config = os.getenv("ENVIRONMENT_CONFIG_PATH", os.fspath(ROOT / "configs/environment_config.json"))
     family = {} # Gen.load_config reads GEN_MODEL_FAMILY; --provider pins its own template
-    query_models, grade_models = {}, {}
+    models = {}
     if args.provider:
-        query_models = {key: args.provider for key in (
-            "design_model", "propose_model", "review_model", "backward_judge_model", "forward_judge_model", "advance_model",
-        )}
-        grade_models = {key: args.provider for key in ("grade_model", "audit_model", "contrast_model")}
-        family = {"model_family": "responses" if args.provider == "openai" else "DeepSeek-V4"}
+        models = {"model": args.provider}
+        family = {"model_family": "responses" if args.provider == "openai" else "Native"}
     overrides = {}
     for item in args.agent:
         name, _, value = item.partition("=")
         effort, _, max_tokens = value.partition(":")
         overrides[name] = {"effort": effort, **({"max_tokens": int(max_tokens)} if max_tokens else {})}
+    unknown = sorted(set(overrides) - set(QueryGenConfig.agent_names) - set(GradeGenConfig.agent_names))
+    if unknown:
+        parser.error(f"Unknown agents: {unknown}")
     configs = []
-    for config_cls, yaml_name, extra in ((QueryGenConfig, "query_gen.yaml", {**query_models, "environment_config_path": env_config}),
-                                         (GradeGenConfig, "grade_gen.yaml", grade_models)):
+    for config_cls, yaml_name, extra in ((QueryGenConfig, "query_gen.yaml", {"environment_config_path": env_config}),
+                                         (GradeGenConfig, "grade_gen.yaml", {})):
+        settings = {
+            name: {**({"model": args.provider} if args.provider else {}), **overrides.get(name, {})}
+            for name in config_cls.agent_names if args.provider or name in overrides
+        }
         config = Gen.load_config(config_cls, ROOT / "configs/gen" / yaml_name, log_folder=os.fspath(log_folder),
-                                 max_concurrent_requests=args.request_concurrency, **family, **extra)
-        config.agent_settings = {**config.agent_settings, **overrides}
+                                 max_concurrent_agent_runs=args.request_concurrency, agent_settings=settings,
+                                 **models, **family, **extra)
         configs.append(config)
     query_gen = QueryGen(*configs, ToolManager(env_config))
     selected = [item for path in _checkpoints(args) for item in _tasks(path, set(args.only))]

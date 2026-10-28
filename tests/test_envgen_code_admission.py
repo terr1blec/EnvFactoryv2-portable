@@ -52,7 +52,7 @@ def _no_checks(monkeypatch):
 def _env(tmp_path):
     env = object.__new__(EnvGen)
     env.config = SimpleNamespace(
-        temp_folder=Path(tmp_path), max_tools=20, max_retries=1,
+        temp_folder=Path(tmp_path), max_tools=20, output_max_retries=1,
     )
     env.tool_manager = _Manager()
     env.code_agent = SimpleNamespace(name="CodeAgent")
@@ -104,7 +104,7 @@ def test_code_validation_failure_enters_bounded_retry_and_preserves_candidate(mo
 
 def test_code_exhaustion_never_registers_or_judges_and_keeps_rejected_source(monkeypatch, tmp_path):
     env = _env(tmp_path)
-    env.config.max_retries = 0
+    env.config.output_max_retries = 0
     context = _context(tmp_path)
 
     async def stage(*_args, **_kwargs):
@@ -216,7 +216,7 @@ def _nudging_env(tmp_path, nudge_writes):
     env.code_agent = SimpleNamespace(name="CodeAgent")
     env.context_manager.get_session = lambda **_k: "session"
     env.logger = SimpleNamespace(logger=SimpleNamespace(info=lambda *_a: None, warning=lambda *_a: None))
-    env.config.max_agent_turns = 3
+    env.config.max_sdk_turns = 3
     nudges = []
 
     async def run_agent(agent, *, input, session, context, max_turns):

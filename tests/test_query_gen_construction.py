@@ -280,7 +280,7 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
-        config=SimpleNamespace(max_plan_calls=3, max_retries=1),
+        config=SimpleNamespace(max_plan_calls=3, output_max_retries=1),
         context_manager=GenContextManager(),
     )
     task = Task(spec=_design())
@@ -436,7 +436,7 @@ def review_verifier():
         reference=Attempt(judge=Judge(decision=True, evidence="Done", check_results={"finish": True})),
     )
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_retries=1, max_agent_turns=3, max_tool_response_len=1000),
+        config=SimpleNamespace(output_max_retries=1, max_sdk_turns=3, max_evidence_item_chars=1000),
         context_manager=GenContextManager(),
         review_agent=SimpleNamespace(name="ReviewAgent"),
         backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
@@ -1050,8 +1050,8 @@ def test_public_tool_exploration_uses_disposable_state():
     gen = SimpleNamespace(
         tool_manager=tools,
         config=SimpleNamespace(
-            max_interaction_steps=3, max_repeated_results=3, max_agent_turns=3,
-            max_shown_tool_response_len=0, max_history_chars=0,
+            max_interaction_steps=3, max_repeated_results=3, max_sdk_turns=3,
+            max_tool_result_chars=0, max_history_chars=0,
         ),
         context_manager=SimpleNamespace(get_session=lambda **kwargs: object()),
         logger=SimpleNamespace(
@@ -1271,8 +1271,8 @@ def test_propose_retry_keeps_its_session_and_is_told_the_world_was_reset():
     gen = SimpleNamespace(
         tool_manager=None,
         config=SimpleNamespace(
-            max_interaction_steps=3, max_repeated_results=3, max_agent_turns=3,
-            max_shown_tool_response_len=0, max_history_chars=0,
+            max_interaction_steps=3, max_repeated_results=3, max_sdk_turns=3,
+            max_tool_result_chars=0, max_history_chars=0,
         ),
         context_manager=manager,
         logger=SimpleNamespace(
@@ -1469,7 +1469,7 @@ def _audit_test_context():
 
 def _test_grade_gen(context):
     gen = object.__new__(GradeGen)
-    gen.config = SimpleNamespace(max_retries=0, max_repairs=1)
+    gen.config = SimpleNamespace(output_max_retries=0, max_repairs=1)
     gen.context_manager = GenContextManager()
     gen.logger = SimpleNamespace(logger=logging.getLogger("grade-test"))
     gen.grade_agent = SimpleNamespace(name="GradeAgent")
@@ -1947,7 +1947,7 @@ def test_grader_crash_on_visible_evidence_is_retried_in_session_without_a_repair
     context = _audit_test_context()
     context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
     gen = _test_grade_gen(context)
-    gen.config.max_retries = 1
+    gen.config.output_max_retries = 1
     crashing = '''
 def evaluate(trajectory, initial_state, final_state):
     return {"constraints": [], "subgoals": [{"id": "finish", "passed": _missing_helper(final_state), "evidence": {}}]}
@@ -2280,7 +2280,7 @@ def test_propose_records_the_distinct_exploration_calls(monkeypatch):
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
-        config=SimpleNamespace(max_plan_calls=3, max_retries=1), context_manager=GenContextManager(),
+        config=SimpleNamespace(max_plan_calls=3, output_max_retries=1), context_manager=GenContextManager(),
     )
     task = Task(spec=_design())
     asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
@@ -2593,7 +2593,8 @@ def test_unclosed_tag_leaves_no_dangling_fence_in_the_grader_source():
     ast.parse(unwrap_payload(code + "\n```"))
 
 
-def test_propose_loop_announces_the_last_tool_rounds(monkeypatch):
+@pytest.mark.parametrize("native", [False, True])
+def test_propose_loop_announces_the_last_tool_rounds(native):
     prompts = []
 
     async def run_agent(agent, input, **kwargs):
@@ -2604,13 +2605,13 @@ def test_propose_loop_announces_the_last_tool_rounds(monkeypatch):
         return {"reasoning_content": ""}
 
     def handle(trajectory, output, reasoning, call_tool, **_kwargs):
-        return "<tool_result>ok</tool_result>", None
+        return ([] if native else "<tool_result>ok</tool_result>"), None
 
     gen = SimpleNamespace(
         tool_manager=None,
         config=SimpleNamespace(
-            max_interaction_steps=8, max_repeated_results=3, max_agent_turns=3,
-            max_shown_tool_response_len=0, max_history_chars=0,
+            max_interaction_steps=8, max_repeated_results=3, max_sdk_turns=3,
+            max_tool_result_chars=0, max_history_chars=0,
         ),
         context_manager=SimpleNamespace(get_session=lambda **kwargs: object()),
         logger=SimpleNamespace(
@@ -2618,7 +2619,7 @@ def test_propose_loop_announces_the_last_tool_rounds(monkeypatch):
             logger=logging.getLogger("query-gen-test"),
         ),
         _active_envs=lambda context: [], _run_agent=run_agent, log=log, _handle_agent_output=handle,
-        _finalize=AsyncMock(), template=SimpleNamespace(tool_parser=SimpleNamespace(
+        _finalize=AsyncMock(), template=SimpleNamespace(native_tool_calls=native, tool_parser=SimpleNamespace(
             extract_tool_calls=lambda text: [], is_tool_call_attempt=lambda text: False)),
     )
     context = SimpleNamespace(id="test", current_turn=SimpleNamespace(init_state={}))
@@ -2627,9 +2628,11 @@ def test_propose_loop_announces_the_last_tool_rounds(monkeypatch):
         asyncio.run(run_public_tool_loop(
             gen, context, SimpleNamespace(name="ProposeAgent"), "inspect", sub_id="proposal", budget_hint=hint,
         ))
-        announced = [prompt for prompt in prompts[1:] if "tool rounds remain" in prompt]
+        texts = [prompt if isinstance(prompt, str) else "\n".join(item["content"] for item in prompt)
+                 for prompt in prompts[1:]]
+        announced = [text for text in texts if "tool rounds remain" in text]
         assert len(announced) == (execute_stage.BUDGET_HINT_ROUNDS if hint else 0)
-        assert (hint is False) or "1 tool rounds remain" in prompts[-1]
+        assert (hint is False) or "1 tool rounds remain" in texts[-1]
 
 
 def test_leak_only_review_is_marked_for_acceptance_once_repairs_run_out(monkeypatch):

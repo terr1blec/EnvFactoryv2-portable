@@ -29,15 +29,16 @@ class EcosystemContext:
 
 class EcosystemGen(Gen):
     def load_models(self):
-        self.model = self._load_model(self.config.ecosystem_model, replay_reasoning=False)
+        self.model = self._load_model(self.config.model_alias("ecosystem"), replay_reasoning=False)
 
     def load_agents(self):
+        settings = self.agent_model_settings("ecosystem")
         self.match_agent = Agent(
-            name="EcosystemMatchAgent", model=self.model, model_settings=self.model_settings,
+            name="EcosystemMatchAgent", model=self.model, model_settings=settings,
             instructions=ECOSYSTEM_MATCH_PROMPT, tools=[read_sketch],
         )
         self.batch_agent = Agent(
-            name="EcosystemBatchAgent", model=self.model, model_settings=self.model_settings,
+            name="EcosystemBatchAgent", model=self.model, model_settings=settings,
             instructions=ECOSYSTEM_BATCH_PROMPT, tools=[read_sketch],
         )
 

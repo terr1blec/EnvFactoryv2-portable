@@ -94,7 +94,7 @@ def test_same_field_exclusion_and_paraphrase_expose_both_keyword_grader_errors()
 
 def _generator(output):
     generator = object.__new__(GradeGen)
-    generator.config = GradeGenConfig(max_retries=2)
+    generator.config = GradeGenConfig(output_max_retries=2)
     generator.context_manager = GenContextManager()
     generator.grade_agent = SimpleNamespace(name='GradeAgent')
 

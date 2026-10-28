@@ -32,8 +32,8 @@ Selectors and derived decision facts remain generated Python and require semanti
    check labels from the Backward Judge, which sees only the checks (no goal, levers, evidence
    plan or `mistake`); an intended negative must fail overall and on its target check.
    ContrastAgent runs and is logged on QueryGen; its implementation is in GradeGen.
-   `GradeGenConfig.contrast_model` selects its model, while QueryGen's
-   `contrast`/`contrast_edit` agent settings configure its execution.
+   QueryGen's `agent_settings.contrast` selects its model and execution settings.
+   `contrast_edit` overrides the edit-packet settings; its model defaults to Contrast's.
    Older packets may also hold a paraphrase and a heldout negative; Contrast no longer builds
    them, and `resume_gradegen.py` drops them from reused packets. Every case is visible: older
    packets' `heldout_*` cases count as visible evidence.

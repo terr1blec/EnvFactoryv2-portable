@@ -65,17 +65,11 @@ set_tracing_disabled(True)
 
 @dataclass
 class QueryGenConfig(GenConfig):
-    # Model configuration
-    design_model: str = "deepseek"
-    propose_model: str = "deepseek"
-    review_model: str = "deepseek"
-    backward_judge_model: str = "deepseek"
-    forward_judge_model: str = "deepseek"
-    advance_model: str = "deepseek"
+    agent_names = ("design", "propose", "review", "backward_judge", "forward_judge", "advance", "contrast", "contrast_edit")
 
     # Execution and trajectory hygiene
-    max_tool_response_len: int = 2048 # Tool result shown per call in judge and review evidence
-    max_shown_tool_response_len: int = 16000 # Characters of one live tool result a Propose, Judge, Contrast or solver loop is sent
+    max_evidence_item_chars: int = 2048 # Characters per item in rendered evidence and diagnostics
+    max_tool_result_chars: int = 16000 # Characters per live tool result sent to an agent; 0 preserves the full result
     max_history_chars: int = 260000 # Session characters before old results and long messages are shortened (~85k tokens at 3.1 chars/token); 0 disables
     max_interaction_steps: int = 32 # Tool rounds per Propose, Judge, Contrast, or Advance run
     max_repeated_results: int = 3 # Identical call/result triples tolerated before the futility fuse warns; 2x hard-stops the attempt
@@ -90,7 +84,6 @@ class QueryGenConfig(GenConfig):
     task_evolve_levels: tuple = ("easy", "medium") # Difficulty levels whose parents are evolved
 
     # File management
-    environment_config_path: str = "configs/environment_config.json"
     save_folder: str = "tasks"
 
     def __post_init__(self):
@@ -103,8 +96,8 @@ class QueryGenConfig(GenConfig):
         for name, value in positive.items():
             if value < 1:
                 raise ValueError(f"{name} must be positive.")
-        if min(self.max_repairs, self.max_shown_tool_response_len, self.max_history_chars) < 0:
-            raise ValueError("max_repairs, max_shown_tool_response_len and max_history_chars must be non-negative.")
+        if min(self.max_repairs, self.max_evidence_item_chars, self.max_tool_result_chars, self.max_history_chars) < 0:
+            raise ValueError("max_repairs and character limits must be non-negative.")
         if self.max_repeated_results < 1:
             raise ValueError("max_repeated_results must be positive.")
         if not 1 <= self.max_plan_calls <= self.max_interaction_steps:
@@ -114,7 +107,6 @@ class QueryGenConfig(GenConfig):
         self.task_evolve_levels = tuple(self.task_evolve_levels)
         if not set(self.task_evolve_levels) <= set(DIFFICULTY_LEVELS):
             raise ValueError(f"task_evolve_levels must be drawn from {DIFFICULTY_LEVELS}.")
-        self.environment_config_path = Path(self.environment_config_path)
         self.save_folder = Path(self.save_folder)
         self.save_folder.mkdir(parents=True, exist_ok=True)
 
@@ -252,16 +244,16 @@ class QueryGen(Gen):
 
     def load_models(self):
         """Load models and settings through litellm interface."""
-        self.design_model = self._load_model(self.config.design_model, replay_reasoning=False)
-        self.propose_model = self._load_model(self.config.propose_model, replay_reasoning=False)
-        self.review_model = self._load_model(self.config.review_model, replay_reasoning=False)
-        self.backward_judge_model = self._load_model(self.config.backward_judge_model)
-        self.forward_judge_model = self._load_model(self.config.forward_judge_model)
+        self.design_model = self._load_model(self.config.model_alias("design"), replay_reasoning=False)
+        self.propose_model = self._load_model(self.config.model_alias("propose"), replay_reasoning=False)
+        self.review_model = self._load_model(self.config.model_alias("review"), replay_reasoning=False)
+        self.backward_judge_model = self._load_model(self.config.model_alias("backward_judge"))
+        self.forward_judge_model = self._load_model(self.config.model_alias("forward_judge"))
         self.advance_model = self._load_model(
-            self.config.advance_model, replay_reasoning=False,
+            self.config.model_alias("advance"), replay_reasoning=False,
         )
         # Contrast runs in this gen's public-tool loop, so its spend is logged and reconciled here
-        self.contrast_model = self._load_model(self.grade_gen_config.contrast_model)
+        self.contrast_model = self._load_model(self.config.model_alias("contrast"))
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
@@ -757,7 +749,7 @@ class QueryGen(Gen):
                     advance=None,
                     block_reason=(
                         f"ladder_blocked:{reason}: "
-                        f"{truncate(str(exc) or type(exc).__name__, self.config.max_tool_response_len)}"
+                        f"{truncate(str(exc) or type(exc).__name__, self.config.max_evidence_item_chars)}"
                     ),
                 )
 
@@ -936,7 +928,7 @@ class QueryGen(Gen):
                 diagnostic, durable=True, default=str,
             )
         context.current_scenario.block_pending(
-            f"ladder_blocked:{reason}: {truncate(str(evidence), self.config.max_tool_response_len)}",
+            f"ladder_blocked:{reason}: {truncate(str(evidence), self.config.max_evidence_item_chars)}",
         )
         self.logger.logger.info(
             "⏭️ Stop evolving without a committed task (%s); ladder blocked at phase: %s",
@@ -1002,8 +994,8 @@ class QueryGen(Gen):
         """Persist final artifacts, dump the run log, and close sessions."""
         await self.dump_log(
             context.id,
-            f"design_{self.config.design_model}",
-            f"propose_{self.config.propose_model}",
+            f"design_{self.config.model_alias('design')}",
+            f"propose_{self.config.model_alias('propose')}",
         )
         all_done = bool(context.phases) and all(
             phase.status == "done" for phase in context.phases

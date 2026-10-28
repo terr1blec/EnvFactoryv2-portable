@@ -1152,7 +1152,7 @@ TOOL_CLASS = Counter''')
 
 
 def test_invalid_witness_exhaustion_never_reaches_code_or_publication(fixture):
-    gen = _bare(replace(fixture.config, max_retries=1))
+    gen = _bare(replace(fixture.config, output_max_retries=1))
     gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
     calls = []
 

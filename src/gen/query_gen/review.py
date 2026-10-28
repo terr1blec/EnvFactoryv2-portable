@@ -215,7 +215,7 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         evidence=entries,
         source_facts=resolved_binding_sources(entries, context.current_turn.init_state) if any(
             "binding" in entry for entry in entries.values()) else {},
-        executed_calls=executed_calls(task, gen.config.max_tool_response_len),
+        executed_calls=executed_calls(task, gen.config.max_evidence_item_chars),
         history=render_turns(context.turns),
         # Outcomes, state and phase scope belong to the Backward Judge; Review owns coverage, levers and asks
         tools=render_tools(gen.tool_manager.filter_tools(active), mode="md"),

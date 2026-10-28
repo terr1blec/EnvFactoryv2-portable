@@ -8,9 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-import yaml
 
-from src.gen import GenContextManager
+from src.gen import Gen, GenContextManager
+from src.gen.env_gen import EnvGenConfig
 from src.gen.query_gen import QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig, ScenGenContext
 from src.gen.scen_gen.ecosystem import (
@@ -36,9 +36,9 @@ def test_shipped_configs_share_one_accounted_environment_library():
     pending = set(load_pending(root / "configs/ecosystem_pending.json")["pending"])
     assert not covered & pending
     assert covered | pending == registry.keys()
-    for name in ("env_gen", "scen_gen", "query_gen"):
-        config = yaml.safe_load((root / f"configs/gen/{name}.yaml").read_text())
-        assert config["environment_config_path"] == "configs/environment_config.json"
+    for name, config_cls in (("env_gen", EnvGenConfig), ("scen_gen", ScenGenConfig), ("query_gen", QueryGenConfig)):
+        config = Gen.load_config(config_cls, root / f"configs/gen/{name}.yaml")
+        assert config.environment_config_path == Path("configs/environment_config.json")
     assert not list((root / "configs").glob("environment_config_*.json"))
 
 
@@ -46,7 +46,7 @@ def generator(tmp_path, **overrides):
     gen = object.__new__(ScenGen)
     gen.config = ScenGenConfig(
         log_folder=tmp_path / "logs", ecosystem_config_path=tmp_path / "ecosystems.json",
-        environment_config_path=tmp_path / "environments.json", max_retries=1,
+        environment_config_path=tmp_path / "environments.json", output_max_retries=1,
         **overrides,
     )
     gen.config.environment_config_path.write_text('{"A": {}, "B": {}, "C": {}}')

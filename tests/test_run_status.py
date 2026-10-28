@@ -102,7 +102,7 @@ def test_recorded_run_finishes_even_after_a_crash(monkeypatch):
     from src.utils import provenance
     calls = []
     monkeypatch.setattr(provenance, "save_run_record", lambda stage, **extra: calls.append((stage, extra)))
-    config = QueryGenConfig(design_model="deepseek")
+    config = QueryGenConfig(model="deepseek")
     with pytest.raises(RuntimeError):
         with provenance.recorded("scengen", config, seed=3) as record:
             record["valid"] = 2

@@ -94,7 +94,8 @@ def config_models(*configs) -> dict:
     """Each model alias the configs use, with the model id it resolves to in the environment."""
     return {
         alias: os.environ.get(PROVIDER_MAPPING[alias][0], alias) if alias in PROVIDER_MAPPING else alias
-        for config in configs for name, alias in asdict(config).items() if name.endswith("_model")
+        for config in configs
+        for alias in {config.model, *(setting["model"] for setting in config.agent_settings.values() if "model" in setting)}
     }
 
 

@@ -37,6 +37,7 @@ def _context():
 
 def _gen():
     return SimpleNamespace(
+        config=SimpleNamespace(agent_settings={}),
         contrast_agent=SimpleNamespace(name="Contrast", clone=lambda **kwargs: SimpleNamespace(name="Contrast")),
         template=SimpleNamespace(
             build_system=lambda *args: "system",

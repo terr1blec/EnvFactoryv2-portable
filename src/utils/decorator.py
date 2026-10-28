@@ -80,7 +80,7 @@ def retry(agent_name: str, *, max_retries: int | None = None, fresh_session: boo
     session, so the rejected output stays part of the agent's experience (producers such as Design,
     Propose and Grade); True restarts it, so a verdict is formed again without anchoring
     on the rejected one (judges and auditors). A context overflow always restarts the session, since
-    the kept one cannot take another turn. `max_retries` defaults to `config.max_retries`.
+    the kept one cannot take another turn. `max_retries` defaults to `config.output_max_retries`.
 
     Example:
         @retry("judge_agent", fresh_session=True)
@@ -96,7 +96,7 @@ def retry(agent_name: str, *, max_retries: int | None = None, fresh_session: boo
     def decorator(func):
         @wraps(func)
         async def wrapper(self, *args, **kwargs):
-            limit = self.config.max_retries if max_retries is None else max_retries
+            limit = self.config.output_max_retries if max_retries is None else max_retries
             agent = getattr(self, agent_name)
             run_id = (args[0] if args else kwargs["context"]).id
             sub_id = kwargs.get("sub_id", agent.name)

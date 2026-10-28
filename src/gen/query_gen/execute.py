@@ -21,6 +21,7 @@ from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normal
 from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
+from src.tools.tool_parser import ResponsesToolParser
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.parser import strip_code_fences, truncate
 from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
@@ -168,24 +169,28 @@ def _shrink_texts(value) -> None:
 
 
 async def bound_history(session, parser, pending, budget: int) -> int:
-    """Drop the oldest reasoning, then shrink results and long messages, until the request fits `budget` chars; return items changed."""
-    if not budget or not isinstance(pending, str):
+    """Shrink old history toward `budget` chars, preserving native protocol items; return items changed."""
+    if not budget:
         return 0
     items = await session.get_items()
-    excess = len(pending) + sum(_item_size(item) for item in items) - budget
+    pending_size = len(pending) if isinstance(pending, str) else _item_size(pending)
+    excess = pending_size + sum(_item_size(item) for item in items) - budget
     if excess <= 0:
         return 0
-    opening = parser.format_tool_responses(["\0"]).split("\0")[0]
+    native = isinstance(parser, ResponsesToolParser)
+    opening = "" if native else parser.format_tool_responses(["\0"]).split("\0")[0]
     is_result = lambda item: (
+        item.get("type") == "function_call_output" if native else
         item.get("role") == "user" and isinstance(item.get("content"), str)
         and item["content"].startswith(opening)
     )
     changed = 0
-    # Past thinking goes first: DSV4 drops earlier turns' reasoning itself, and it can crowd out the results
+    # Native tool turns can require their reasoning on replay; shrink results instead.
+    # Text-template sessions can discard old thinking before it crowds out the results.
     for index, item in enumerate(items):
         if excess <= 0:
             break
-        if item.get("type") == "reasoning":
+        if not native and item.get("type") == "reasoning":
             excess -= _item_size(item)
             items[index] = None
             changed += 1
@@ -197,9 +202,11 @@ async def bound_history(session, parser, pending, budget: int) -> int:
                 break
             before = _item_size(item)
             if shrink_results and is_result(item):
-                if _ELIDED_RESULT not in item["content"]:
+                if native and isinstance(item.get("output"), str) and len(item["output"]) > len(_ELIDED_RESULT):
+                    item["output"] = _ELIDED_RESULT
+                elif not native and _ELIDED_RESULT not in item["content"]:
                     item["content"] = parser.format_tool_responses([_ELIDED_RESULT] * item["content"].count(opening))
-            elif not shrink_results and item.get("role") != "user":
+            elif not shrink_results and item.get("role") != "user" and item.get("type") != "reasoning":
                 _shrink_texts(item)
             saved = before - _item_size(item)
             changed += saved > 0
@@ -562,7 +569,7 @@ def make_attempt(result: tuple, initial_state: dict) -> Attempt:
 def format_trajectory(gen, trajectory: List[dict]) -> str:
     """Render a complete trajectory with truncation, collapsing identical repeated steps."""
     lines = []
-    max_len = gen.config.max_tool_response_len
+    max_len = gen.config.max_evidence_item_chars
     trajectory = trajectory[1:] if trajectory[0]["role"] == "user" else trajectory
     seen: Dict[tuple, int] = {}
     omitted = 0
@@ -649,7 +656,7 @@ async def run_public_tool_loop(
         )
         return _fused_result(repeat_counts, fuse_limit, tc.name, tc.arguments, result)
 
-    shown_len = gen.config.max_shown_tool_response_len
+    shown_len = gen.config.max_tool_result_chars
 
     async def fit_context(pending) -> None:
         if not gen.config.max_history_chars:
@@ -663,8 +670,9 @@ async def run_public_tool_loop(
         while interaction_step < gen.config.max_interaction_steps:
             await fit_context(prompt)
             output = await gen._run_agent(
-                agent, input=prompt, session=session, context=context, max_turns=gen.config.max_agent_turns,
+                agent, input=prompt, session=session, context=context, max_turns=gen.config.max_sdk_turns,
                 tool_schemas=getattr(context, "assistant_tools", []), call_tool=call_tool,
+                shown_result=lambda result: shown_tool_result(result, shown_len),
             )
             output_json = await gen.log(
                 id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
@@ -679,14 +687,18 @@ async def run_public_tool_loop(
                 termination_reason = reason
                 break
             left = gen.config.max_interaction_steps - interaction_step
-            if budget_hint and isinstance(prompt, str) and left <= BUDGET_HINT_ROUNDS:
-                prompt += f"\n\n[{left} tool rounds remain. When they are used up you must give your final reply, so finish exploring now.]"
+            if budget_hint and left <= BUDGET_HINT_ROUNDS:
+                hint = f"[{left} tool rounds remain. When they are used up you must give your final reply, so finish exploring now.]"
+                if isinstance(prompt, str):
+                    prompt += f"\n\n{hint}"
+                else:
+                    prompt = prompt + [{"role": "user", "content": hint}]
             if max(repeat_counts.values(), default=0) >= 2 * fuse_limit:
                 # The warnings went unheeded; force one final reply and stop the attempt
                 await fit_context(prompt)
                 await gen._finalize(
                     trajectory, agent, prompt, session=session, context=context,
-                    sub_id=sub_id, max_turns=gen.config.max_agent_turns, aggregate=True,
+                    sub_id=sub_id, max_turns=gen.config.max_sdk_turns, aggregate=True,
                 )
                 termination_reason = "repeated_failure"
                 break
@@ -694,7 +706,7 @@ async def run_public_tool_loop(
             await fit_context(prompt)
             await gen._finalize(
                 trajectory, agent, prompt, session=session, context=context,
-                sub_id=sub_id, max_turns=gen.config.max_agent_turns, aggregate=True,
+                sub_id=sub_id, max_turns=gen.config.max_sdk_turns, aggregate=True,
             )
             reply = trajectory[-1].get("content") or ""
             parser = gen.template.tool_parser
@@ -790,8 +802,9 @@ async def judge_backward(
     try:
         while judge_step < gen.config.max_interaction_steps:
             output = await gen._run_agent(
-                agent, input=prompt, session=session, context=context, max_turns=gen.config.max_agent_turns,
+                agent, input=prompt, session=session, context=context, max_turns=gen.config.max_sdk_turns,
                 tool_schemas=getattr(context, "assistant_tools", []), call_tool=call_tool,
+                shown_result=lambda result: shown_tool_result(result, gen.config.max_tool_result_chars),
             )
             output_json = await gen.log(
                 id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
@@ -800,7 +813,7 @@ async def judge_backward(
             prompt, reason = gen._handle_agent_output(
                 trajectory, output if getattr(getattr(gen, "template", None), "native_tool_calls", False) else output.final_output,
                 reasoning_content, call_tool,
-                shown_result=lambda result: shown_tool_result(result, gen.config.max_shown_tool_response_len),
+                shown_result=lambda result: shown_tool_result(result, gen.config.max_tool_result_chars),
             )
             judge_step += 1
             if prompt is None:
@@ -814,7 +827,7 @@ async def judge_backward(
         else:
             output_json = await gen._finalize(
                 trajectory, agent, prompt, session=session, context=context,
-                sub_id=sub_id, max_turns=gen.config.max_agent_turns, aggregate=True,
+                sub_id=sub_id, max_turns=gen.config.max_sdk_turns, aggregate=True,
             )
             if ("decision" in output_json) and ("evidence" in output_json):
                 termination_reason = "max_step"

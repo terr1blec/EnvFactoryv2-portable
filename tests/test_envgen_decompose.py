@@ -396,7 +396,7 @@ def test_a_clean_batch_decompose_validates_end_to_end_in_dry_run(referenced):
 
 @pytest.mark.parametrize("invalid", ["pointer_id", "records", "missing_references", "corrupt_references"])
 def test_invalid_decompose_retries_before_code_and_valid_flat_id_passes(referenced, invalid):
-    gen = _bare(replace(referenced.config, max_retries=1))
+    gen = _bare(replace(referenced.config, output_max_retries=1))
     gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
     raw = json.loads(json.dumps(referenced.decision.__dict__))
     original_lifecycle = (referenced.folder / "lifecycle.json").read_bytes()
@@ -470,7 +470,7 @@ def test_known_counterparty_account_bypass_exhausts_critique_without_calling_cod
     raw = _decision_with(w, decompose=spec, preserve=["Keep list_counterparty_accounts and all writes unchanged"])
     problem = decompose_problem(w.folder, "Orders", before.encode(), spec)
     assert "orders_list_counterparty_accounts" in problem and "skips the new hop" in problem
-    gen = _bare(replace(w.config, evolve_mode="publish", max_retries=1))
+    gen = _bare(replace(w.config, evolve_mode="publish", output_max_retries=1))
     gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
     prompts = []
 
@@ -499,7 +499,7 @@ def test_decompose_preflight_uses_the_frozen_sketch_writer_classification(refere
     sketch = json.loads(sketch_path.read_text())
     sketch["tools"][0]["behavior"] = "updates order state"
     sketch_path.write_text(json.dumps(sketch))
-    gen = _bare(replace(referenced.config, max_retries=1))
+    gen = _bare(replace(referenced.config, output_max_retries=1))
     gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
     prompts = []
 

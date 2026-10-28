@@ -210,7 +210,7 @@ async def test_existing_unsupported_exit_stops_contract_contradictions_without_a
     )
     before = deepcopy((asdict(context.spec), context.evidence, context.trials))
     generator = object.__new__(GradeGen)
-    generator.config = GradeGenConfig(max_retries=3)
+    generator.config = GradeGenConfig(output_max_retries=3)
     generator.grade_agent = SimpleNamespace(name="GradeAgent")
     generator.context_manager = GenContextManager()
     session = generator.context_manager.get_session(context.id, "GradeAgent")

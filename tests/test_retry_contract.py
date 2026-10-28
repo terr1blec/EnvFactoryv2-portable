@@ -19,7 +19,7 @@ async def test_run_stage_retains_initial_contract_after_consuming_mailbox():
             raise NotImplementedError
 
     generator = object.__new__(BareGen)
-    generator.config = SimpleNamespace(max_agent_turns=3)
+    generator.config = SimpleNamespace(max_sdk_turns=3)
     generator.context_manager = GenContextManager()
     received = []
 
@@ -62,7 +62,7 @@ async def test_run_stage_recovers_only_an_entire_bare_json_object():
             raise NotImplementedError
 
     generator = object.__new__(BareGen)
-    generator.config = SimpleNamespace(max_agent_turns=3)
+    generator.config = SimpleNamespace(max_sdk_turns=3)
     generator.context_manager = GenContextManager()
 
     async def log(**_kwargs):
@@ -105,7 +105,7 @@ async def test_run_stage_rejects_wrappers_and_reports_malformed_bare_json():
         ('{"reply": "first line",}', "valid JSON"),
     ):
         generator = object.__new__(BareGen)
-        generator.config = SimpleNamespace(max_agent_turns=3)
+        generator.config = SimpleNamespace(max_sdk_turns=3)
         generator.context_manager = GenContextManager()
 
         async def run_agent(_agent, **_kwargs):
@@ -133,7 +133,7 @@ class _Generator:
     """A stage that fails with the queued errors, recording each prompt it receives."""
 
     def __init__(self, errors, *, max_retries=2):
-        self.config = SimpleNamespace(max_retries=max_retries)
+        self.config = SimpleNamespace(output_max_retries=max_retries)
         self.plan_agent = SimpleNamespace(name="PlanAgent")
         self.context_manager = GenContextManager()
         self.errors = list(errors)
@@ -200,7 +200,7 @@ async def test_turn_exhaustion_retry_matches_the_session_policy():
 @pytest.mark.asyncio
 async def test_retry_can_use_a_stage_specific_limit():
     class Generator:
-        config = SimpleNamespace(max_retries=5)
+        config = SimpleNamespace(output_max_retries=5)
         mutate_agent = SimpleNamespace(name="MutateAgent")
 
         def __init__(self):
@@ -225,7 +225,7 @@ async def test_retry_can_use_a_stage_specific_limit():
 @pytest.mark.parametrize("exception", [TypeError("broken prompt"), AssertionError("missing local fixture")])
 async def test_prompt_construction_failure_never_creates_an_error_only_retry(exception):
     class Generator:
-        config = SimpleNamespace(max_retries=3)
+        config = SimpleNamespace(output_max_retries=3)
         plan_agent = SimpleNamespace(name="PlanAgent")
 
         def __init__(self):
@@ -247,7 +247,7 @@ async def test_prompt_construction_failure_never_creates_an_error_only_retry(exc
 @pytest.mark.parametrize("exception", [TypeError("bug after prompt"), ConnectionError("offline")])
 async def test_operational_failures_do_not_enter_output_correction_even_with_contract(exception):
     class Generator:
-        config = SimpleNamespace(max_retries=3)
+        config = SimpleNamespace(output_max_retries=3)
         plan_agent = SimpleNamespace(name="PlanAgent")
 
         def __init__(self):
@@ -271,7 +271,7 @@ async def test_model_output_exhaustion_keeps_its_cause_and_classification():
     from src.utils.decorator import ModelOutputError
 
     class Generator:
-        config = SimpleNamespace(max_retries=0)
+        config = SimpleNamespace(output_max_retries=0)
         plan_agent = SimpleNamespace(name="PlanAgent")
         context_manager = GenContextManager()
 
@@ -312,7 +312,7 @@ async def test_run_stage_nudges_once_in_session_when_the_block_is_missing():
             raise NotImplementedError
 
     generator = object.__new__(BareGen)
-    generator.config = SimpleNamespace(max_agent_turns=3)
+    generator.config = SimpleNamespace(max_sdk_turns=3)
     generator.context_manager = GenContextManager()
     replies = iter(["I am confident. Final output.", '<plan>{"a": 1}</plan>'])
     inputs = []

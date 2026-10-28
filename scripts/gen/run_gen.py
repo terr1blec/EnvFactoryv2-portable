@@ -96,7 +96,7 @@ def _run_prefix() -> str:
     """<date>_<QueryGen design model>_<run id>, without repeating the run's date."""
     date = f"{datetime.fromisoformat(run_record()['started_at']).astimezone():%Y%m%d}"
     config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml")
-    model = config_models(config)[config.design_model].rsplit("/", 1)[-1]
+    model = config_models(config)[config.model_alias("design")].rsplit("/", 1)[-1]
     model = re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip(".-") or "model"
     return f"{date}_{model}_{run_id().removeprefix(f'{date}_')}"
 

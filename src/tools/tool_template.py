@@ -170,6 +170,7 @@ class ToolTemplate:
     tool_template: str = ""
     tool_parser: Any = None
     native_tool_calls: bool = False
+    responses_api: bool = False
 
     @classmethod
     def build_system(
@@ -190,8 +191,8 @@ class Qwen3_Template(ToolTemplate):
     tool_parser = Qwen3ToolParser()
 
 
-class ResponsesToolTemplate(ToolTemplate):
-    """Adapt environment function schemas to native SDK tools."""
+class NativeToolTemplate(ToolTemplate):
+    """Adapt environment schemas to SDK function tools, independently of transport."""
 
     native_tool_calls = True
     tool_parser = ResponsesToolParser()
@@ -220,7 +221,7 @@ class ResponsesToolTemplate(ToolTemplate):
         functions = []
         for tool in tools:
             if tool.get("type", "function") != "function":
-                raise ValueError("Responses tool adapter requires function schemas")
+                raise ValueError("Native tool adapter requires function schemas")
             fn = tool.get("function", tool)
             functions.append(FunctionTool(
                 name=fn["name"], description=fn.get("description", ""),
@@ -235,6 +236,10 @@ class ResponsesToolTemplate(ToolTemplate):
 
         # Return control to the host after each tool batch.
         return ToolsToFinalOutputResult(is_final_output=True, final_output="")
+
+
+class ResponsesToolTemplate(NativeToolTemplate):
+    responses_api = True
 
 
 class Qwen35_Template(ToolTemplate):
@@ -270,6 +275,8 @@ def get_template(model_family: str = "Qwen3"):
         return Qwen35_Template
     elif model_family == "DeepSeek-V4":
         return DeepSeek_V4_Template
+    elif model_family == "Native":
+        return NativeToolTemplate
     elif model_family in ("GLM-5.3-Flash", "GLM5.3-Flash"):
         return GLM53Flash_Template
     elif model_family in ("MiMo", "MiMo-v2.6", "mimo", "mimo-v2.6"):

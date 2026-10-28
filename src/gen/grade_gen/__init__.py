@@ -60,10 +60,7 @@ from src.utils.decorator import provider_failure_kind, retry
 class GradeGenConfig(GenConfig):
     """Configuration for the contract-first grade-function pipeline."""
 
-    # Model configuration
-    grade_model: str = "deepseek"
-    audit_model: str = "deepseek"
-    contrast_model: str = "deepseek"
+    agent_names = ("grade", "audit")
 
     # Pipeline configuration
     max_repairs: int = 3
@@ -134,8 +131,8 @@ class GradeGen(Gen):
 
     def load_models(self) -> None:
         """Load models and settings through litellm interface."""
-        self.grade_model = self._load_model(self.config.grade_model, replay_reasoning=False)
-        self.audit_model = self._load_model(self.config.audit_model, replay_reasoning=False)
+        self.grade_model = self._load_model(self.config.model_alias("grade"), replay_reasoning=False)
+        self.audit_model = self._load_model(self.config.model_alias("audit"), replay_reasoning=False)
 
     def load_agents(self) -> None:
         """Load and initialize agents using OpenAI Agent SDK."""

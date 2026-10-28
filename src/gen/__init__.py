@@ -12,7 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple, Type, TypeVar
+from typing import Callable, ClassVar, Dict, Optional, Tuple, Type, TypeVar
 from uuid import uuid4
 
 import aiofiles
@@ -22,7 +22,7 @@ from dotenv import load_dotenv
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from openai.types.shared import Reasoning
 
-from agents import Agent, ModelSettings, Runner, SQLiteSession, set_tracing_disabled
+from agents import Agent, ModelSettings, RunConfig, Runner, SQLiteSession, set_tracing_disabled
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.items import (
     MessageOutputItem, ReasoningItem, ToolCallItem, ToolCallOutputItem
@@ -38,23 +38,22 @@ from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.parser import json_error_context, json_object, parse_structured_output, strip_code_fences
 from src.utils.pricing import estimate_cost
 
-# Fences open and close at line starts, so each block pairs with its own closing fence
 def runtime_overrides() -> dict:
     """Serving settings from the environment, shared by every entry point that loads a Gen config."""
     overrides = {}
+    if model := os.getenv("GEN_MODEL"):
+        overrides["model"] = model
     if family := os.getenv("GEN_MODEL_FAMILY"):
         overrides["model_family"] = family
-    # vllm-ascend's penalty path corrupts long outputs (120 JSON objects: 2/3 complete at 0.0, 0/3 at 0.1 and 0.3)
     for env, name in (("GEN_FREQUENCY_PENALTY", "frequency_penalty"), ("GEN_PRESENCE_PENALTY", "presence_penalty")):
         if (value := os.getenv(env)) is not None:
             overrides[name] = float(value)
     if cap := os.getenv("GEN_MAX_TOKENS_CAP"):
         overrides["max_tokens_cap"] = int(cap)
-    # DeepSeek-V4.1 at max reasons past 65k tokens without an answer (GradeAgent 3/3, Oct 16)
     if effort := os.getenv("GEN_EFFORT_CAP"):
         overrides["effort_cap"] = effort
     if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
-        overrides["max_concurrent_requests"] = int(concurrency)
+        overrides["max_concurrent_agent_runs"] = int(concurrency)
     if retries := os.getenv("GEN_CONNECTION_MAX_RETRIES"):
         overrides["connection_max_retries"] = int(retries)
     # Seconds: total cap per request (raised to max_tokens / 15) and longest silence between streamed chunks
@@ -396,46 +395,74 @@ class GenLogger:
 
 @dataclass
 class GenConfig:
-    """Base configuration for generation pipeline."""
+    """Shared defaults; children declare only their own generation controls."""
 
     # Model configuration
+    agent_names: ClassVar[tuple[str, ...]] = ()
+    model: str = "deepseek" # Provider alias; agent_settings.<agent>.model overrides it
     temperature: float = 1.0
     top_p: float = 1.0
     presence_penalty: float = 0.0
-    frequency_penalty: float = 0.3
+    frequency_penalty: float = 0.0
     max_tokens: int = 131072
-    max_tokens_cap: Optional[int] = None  # Serving limit: prompt plus completion must fit the server context
+    max_tokens_cap: Optional[int] = None  # Completion ceiling, including per-agent overrides
     effort_cap: Optional[str] = None  # Serving limit: higher configured efforts run at this one
     request_timeout: float = 900.0  # Total cap per request, floor of max_tokens / 15
     idle_timeout: float = 300.0  # Longest silence between streamed chunks
     connection_retry_delay: float = 10.0
-    connection_max_retries: int = 5  # GEN_CONNECTION_MAX_RETRIES=8 waits ~20 min, enough for a server restart
-    max_concurrent_requests: int = 4
-    max_agent_turns: int = 15
+    connection_max_retries: int = 5
+    max_concurrent_agent_runs: int = 4 # Concurrent Runner.run calls per Gen; QueryGen shares its gate with GradeGen
+    max_sdk_turns: int = 15 # Internal SDK turns per Runner.run, not the host's interaction-step budget
     reasoning_effort: str = "high" # Default for agents absent from agent_settings; "none" disables thinking
-    # Per agent: {"effort": none|low|high|max, "max_tokens": int}; missing keys use the defaults above
+    # Per agent: model, effort, max_tokens; omitted keys inherit the defaults above
     agent_settings: Dict[str, Dict[str, object]] = field(default_factory=dict)
 
     # Output-contract retries per agent stage (see utils.decorator.retry)
-    max_retries: int = 3
+    output_max_retries: int = 3
 
     # Log configuration
     log_folder: str = "log"
+    environment_config_path: str = "configs/environment_config.json"
 
     # Tool configuration
     model_family: str = "Qwen3"
 
     def __post_init__(self):
+        if not isinstance(self.model, str) or not self.model.strip():
+            raise ValueError("model must be a non-empty provider alias.")
+        if self.reasoning_effort not in EFFORTS:
+            raise ValueError(f"reasoning_effort must be one of {EFFORTS}")
         if self.effort_cap is not None and self.effort_cap not in EFFORTS:
             raise ValueError(f"effort_cap must be one of {EFFORTS}")
-        if self.max_retries < 0:
-            raise ValueError("max_retries must be non-negative.")
-        if self.max_concurrent_requests < 1:
-            raise ValueError("max_concurrent_requests must be positive.")
+        for name in ("output_max_retries", "connection_max_retries"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer.")
+        for name in ("max_tokens", "max_sdk_turns", "max_concurrent_agent_runs"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer.")
+        if self.max_tokens_cap is not None and (type(self.max_tokens_cap) is not int or self.max_tokens_cap < 1):
+            raise ValueError("max_tokens_cap must be a positive integer or null.")
+        if not isinstance(self.agent_settings, dict):
+            raise ValueError("agent_settings must be a mapping.")
         for name, setting in self.agent_settings.items():
-            if not isinstance(setting, dict) or set(setting) - {"effort", "max_tokens"}:
-                raise ValueError(f"agent_settings.{name} accepts only effort and max_tokens.")
+            if self.agent_names and name not in self.agent_names:
+                raise ValueError(f"Unknown agent_settings agent {name!r}; expected one of {self.agent_names}.")
+            if not isinstance(setting, dict) or set(setting) - {"model", "effort", "max_tokens"}:
+                raise ValueError(f"agent_settings.{name} accepts only model, effort and max_tokens.")
+            if "model" in setting and (not isinstance(setting["model"], str) or not setting["model"].strip()):
+                raise ValueError(f"agent_settings.{name}.model must be a non-empty provider alias.")
+            if "effort" in setting and setting["effort"] not in EFFORTS:
+                raise ValueError(f"agent_settings.{name}.effort must be one of {EFFORTS}")
+            if "max_tokens" in setting and (type(setting["max_tokens"]) is not int or setting["max_tokens"] < 1):
+                raise ValueError(f"agent_settings.{name}.max_tokens must be a positive integer.")
         self.log_folder = Path(self.log_folder)
+        self.environment_config_path = Path(self.environment_config_path)
+
+    def model_alias(self, agent: str) -> str:
+        """Resolve an agent's provider alias from its override or the shared default."""
+        return self.agent_settings.get(agent, {}).get("model", self.model)
 
 
 class GenContextManager:
@@ -531,14 +558,12 @@ class Gen(ABC):
     def __init__(self, config: GenConfig):
         self.config = config
         self.context_manager = GenContextManager()
-        self._request_gate = asyncio.Semaphore(config.max_concurrent_requests)
+        self._request_gate = asyncio.Semaphore(config.max_concurrent_agent_runs)
         self.logger = GenLogger(
             log_folder = self.config.log_folder,
             stage = type(self).__name__,
         )
         self.template = get_template(self.config.model_family)
-
-        self.model_settings = self._load_model_setting()
 
         self.load_models()
         self.load_agents()
@@ -555,19 +580,24 @@ class Gen(ABC):
             api_key = os.environ.get("BASE_API")
             base_url = os.environ.get("BASE_URL")
 
-        if getattr(getattr(self, "template", None), "native_tool_calls", False):
+        if getattr(getattr(self, "template", None), "responses_api", False):
             if not model:
-                raise ValueError("Native GPT-6 requires a configured model identifier")
+                raise ValueError("Responses transport requires a configured model identifier")
             loaded = DegenGuardResponsesModel(
                 model=model.removeprefix("openai/"),
                 openai_client=AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0),
             )
         else:
+            # Custom OpenAI aliases may be unknown to LiteLLM's model-name inference.
+            if model_name == "openai" and model and "/" not in model:
+                model = f"openai/{model}"
             loaded = DegenGuardLitellmModel(
                 model = model,
                 api_key = api_key,
                 base_url = base_url,
-                should_replay_reasoning_content = None if replay_reasoning else (lambda ctx: False),
+                # Native interleaved tool turns retain the reasoning attached to their calls.
+                should_replay_reasoning_content = None if replay_reasoning or self.template.native_tool_calls
+                else (lambda ctx: False),
             )
         loaded.idle_timeout = self.config.idle_timeout
         self.logger.track_model(loaded)
@@ -588,7 +618,7 @@ class Gen(ABC):
         max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
         if self.config.max_tokens_cap:
             max_tokens = min(max_tokens, self.config.max_tokens_cap)
-        if getattr(getattr(self, "template", None), "native_tool_calls", False):
+        if getattr(getattr(self, "template", None), "responses_api", False):
             return ModelSettings(
                 reasoning=Reasoning(effort=effort), parallel_tool_calls=False,
                 max_tokens=max_tokens,
@@ -611,6 +641,8 @@ class Gen(ABC):
             extra_args = {
                 "timeout": self.config.request_timeout, "num_retries": 0, "max_retries": 0,
                 "allowed_openai_params": ["reasoning_effort"],
+                # Keep the selected Chat Completions transport; GPT families use Responses explicitly.
+                "_skip_responses_api_bridge": True,
             },
         )
 
@@ -621,15 +653,43 @@ class Gen(ABC):
 
     @staticmethod
     def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
-        """Build one Gen config from its YAML definition file, then GEN_* serving overrides, then keywords."""
-        path = Path(path)
-        payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        if not isinstance(payload, dict):
-            raise ValueError(f"{path} must define a YAML mapping of {config_cls.__name__} fields")
+        """Child defaults < sibling gen.yaml < child YAML < serving env < keywords.
 
-        payload.update(runtime_overrides())
-        payload.update(overrides)
-        unknown = sorted(set(payload) - {field.name for field in fields(config_cls)})
+        Agent overrides merge per field, so changing effort keeps that agent's model and token limit.
+        A custom config without a sibling gen.yaml remains self-contained.
+        """
+        path = Path(path)
+        config_fields = fields(config_cls)
+        payload = {"agent_settings": {}}
+        common = path.with_name("gen.yaml")
+        sources = [(common, GenConfig)] if common != path and common.is_file() else []
+        sources.append((path, config_cls))
+        layers = []
+        for source, schema in sources:
+            values = yaml.safe_load(source.read_text(encoding="utf-8"))
+            if values is None:
+                values = {}
+            if not isinstance(values, dict):
+                raise ValueError(f"{source} must define a YAML mapping of {schema.__name__} fields")
+            if source != path and "agent_settings" in values:
+                raise ValueError(f"{source}: agent_settings belongs in the stage config, not gen.yaml")
+            unknown = sorted(set(values) - {f.name for f in fields(schema)})
+            if unknown:
+                raise ValueError(f"{source} sets unknown {schema.__name__} fields: {unknown}")
+            layers.append(values)
+        layers.extend((runtime_overrides(), overrides))
+        for values in layers:
+            values = dict(values)
+            if "agent_settings" in values:
+                settings = values.pop("agent_settings")
+                if not isinstance(settings, dict):
+                    raise ValueError("agent_settings must be a mapping.")
+                for name, setting in settings.items():
+                    if not isinstance(setting, dict):
+                        raise ValueError(f"agent_settings.{name} must be a mapping.")
+                    payload["agent_settings"][name] = {**payload["agent_settings"].get(name, {}), **setting}
+            payload.update(values)
+        unknown = sorted(set(payload) - {f.name for f in config_fields})
         if unknown:
             raise ValueError(f"{path} sets unknown {config_cls.__name__} fields: {unknown}")
         return config_cls(**payload)
@@ -650,17 +710,39 @@ class Gen(ABC):
         """Main generation pipeline."""
         raise NotImplementedError
 
-    async def _run_agent(self, agent: Agent, *, tool_schemas=None, call_tool=None, **kwargs) -> RunResult:
+    async def _run_agent(self, agent: Agent, *, tool_schemas=None, call_tool=None, shown_result=None, **kwargs) -> RunResult:
         """Runner.run with retries on connection errors; a session run resumes from its persisted turns instead of resending the input."""
-        if getattr(getattr(self, "template", None), "native_tool_calls", False) and tool_schemas is not None:
-            agent = agent.clone(
-                tools=self.template.build_tools(tool_schemas, call_tool),
-                tool_use_behavior=self.template.pause_after_tools,
+        if getattr(getattr(self, "template", None), "native_tool_calls", False):
+            kwargs["run_config"] = replace(
+                kwargs.get("run_config") or RunConfig(), tool_not_found_behavior="return_error_to_model",
             )
+            if tool_schemas is not None:
+                agent = agent.clone(
+                    tools=self.template.build_tools(tool_schemas, call_tool),
+                    tool_use_behavior=self.template.pause_after_tools,
+                )
         session = kwargs.get("session")
         baseline = len(await session.get_items()) if session else None
         with self.logger.run_in_flight():
-            return await self._run_agent_attempts(agent, baseline, **kwargs)
+            output = await self._run_agent_attempts(agent, baseline, **kwargs)
+        if session and shown_result and getattr(self.template, "native_tool_calls", False):
+            # Runner already persisted the raw results. Cap only the model's session copy;
+            # RunResult and the replay/audit trajectory keep the full tool output.
+            call_ids = {item.raw_item["call_id"] for item in output.new_items
+                        if isinstance(item, ToolCallOutputItem)}
+            if call_ids:
+                items = await session.get_items()
+                changed = False
+                for item in items:
+                    if item.get("type") == "function_call_output" and item.get("call_id") in call_ids:
+                        raw = item.get("output")
+                        if isinstance(raw, str):
+                            item["output"] = shown_result(raw)
+                            changed |= item["output"] != raw
+                if changed:
+                    await session.clear_session()
+                    await session.add_items(items)
+        return output
 
     async def _run_agent_attempts(self, agent: Agent, baseline: Optional[int], **kwargs) -> RunResult:
         """The retry loop behind `_run_agent`; `session` stays in kwargs for Runner.run."""
@@ -678,6 +760,7 @@ class Gen(ABC):
                 RateLimitError,
                 ConnectionError,
                 litellm.APIError, # Unparseable or empty provider responses; request errors are not subclasses
+                litellm.BadGatewayError,
                 litellm.ServiceUnavailableError,
             ) as e:
                 current = len(await session.get_items()) if baseline is not None else None
@@ -758,7 +841,7 @@ class Gen(ABC):
 
         output = await self._run_agent(
             agent, input=prompt, session=session, context=context,
-            max_turns=self.config.max_agent_turns,
+            max_turns=self.config.max_sdk_turns,
         )
         output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output)
         fill_bare(output, output_json)
@@ -768,7 +851,7 @@ class Gen(ABC):
             # A reply that reasoned up to its answer but never wrote the block gets one nudge, not a full retry
             output = await self._run_agent(
                 agent, input=MISSING_TAG_PROMPT.format(tags=", ".join(f"<{tag}>...</{tag}>" for tag in missing)),
-                session=session, context=context, max_turns=self.config.max_agent_turns,
+                session=session, context=context, max_turns=self.config.max_sdk_turns,
             )
             output_json.update(await self.log(id=id, sub_id=sub_id, agent=agent, output=output))
             fill_bare(output, output_json)
@@ -822,6 +905,8 @@ class Gen(ABC):
             if parser.extract_tool_calls(output):
                 trajectory.extend(parser.reconstruct_trajectory(output))
                 # Runner already executed the calls and persisted their native results.
+                if isinstance(output, RunResult) and str(output.final_output or "").strip():
+                    return None, "assistant_final"
                 return [], None
             output = output.final_output if isinstance(output, RunResult) else output
 
@@ -928,7 +1013,7 @@ class Gen(ABC):
             prompt = contract
             for _ in range(max_steps):
                 output = await self._run_agent(
-                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_sdk_turns,
                     tool_schemas=tools, call_tool=call_tool,
                 )
                 output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True)

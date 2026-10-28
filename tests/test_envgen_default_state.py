@@ -359,9 +359,9 @@ def test_judge_validation_continues_in_the_same_session_and_world():
 
     env = object.__new__(EnvGen)
     env.config = SimpleNamespace(
-        max_retries=1,
+        output_max_retries=1,
         max_interaction_steps=2,
-        max_agent_turns=1,
+        max_sdk_turns=1,
     )
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = RetryToolManager()
@@ -460,7 +460,7 @@ def test_controller_evidence_failure_becomes_a_routeable_verdict():
         for check_id in ("S1", "L1", "L2", "L3", "L4", "L5", "L6")
     ]
     env = object.__new__(EnvGen)
-    env.config = SimpleNamespace(max_interaction_steps=1, max_agent_turns=1)
+    env.config = SimpleNamespace(max_interaction_steps=1, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = UnsafeToolManager()
     env.context_manager = _FakeContextManager()
@@ -525,7 +525,7 @@ def test_judge_omissions_are_reprompted_before_reaching_the_code():
     ]
     checks[2] = {"id": "L2", "decision": False, "evidence": "dead end", "feedback": "fix the dead end"}
     env = object.__new__(EnvGen)
-    env.config = SimpleNamespace(max_interaction_steps=10, max_agent_turns=1)
+    env.config = SimpleNamespace(max_interaction_steps=10, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = NoCallToolManager()
     env.context_manager = _FakeContextManager()
@@ -565,7 +565,7 @@ def test_judge_omissions_are_reprompted_before_reaching_the_code():
 
 def test_exhausted_judge_without_results_is_an_incomplete_audit_not_an_abort():
     env = object.__new__(EnvGen)
-    env.config = SimpleNamespace(max_retries=0, max_interaction_steps=0, max_agent_turns=1)
+    env.config = SimpleNamespace(output_max_retries=0, max_interaction_steps=0, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = _FakeToolManager({})
     env.context_manager = _FakeContextManager()
@@ -627,7 +627,7 @@ def _overflowing_judge(finalize):
             return {}
 
     env = object.__new__(EnvGen)
-    env.config = SimpleNamespace(max_interaction_steps=10, max_agent_turns=1)
+    env.config = SimpleNamespace(max_interaction_steps=10, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = OneCallToolManager()
     env.context_manager = _FakeContextManager()

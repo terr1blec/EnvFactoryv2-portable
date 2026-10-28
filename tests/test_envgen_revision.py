@@ -45,7 +45,7 @@ def generator(monkeypatch, tmp_path):
     shared = tmp_path / "envs"
     generator = object.__new__(EnvGen)
     generator.config = EnvGenConfig(
-        max_iterations=2, max_retries=0,
+        max_iterations=2, output_max_retries=0,
         log_folder=tmp_path / "task" / "batch" / "logs" / "EnvEvo",
         temp_folder=shared / "temp", research_folder=shared / "research",
         sketch_folder=shared / "sketches", tool_folder=shared / "tools",
@@ -227,11 +227,9 @@ def test_fresh_session_restart_retains_the_full_revision_prompt_and_original_bas
 
 def test_revision_factory_loads_only_critique_and_code_agents_without_a_tool_manager(generator, monkeypatch):
     loaded = []
-    generator.config.research_model = "research"
-    generator.config.draft_model = "draft"
-    generator.config.code_model = "code"
-    generator.config.judge_model = "judge"
-    generator.config.critique_model = "critique"
+    generator.config.agent_settings = {
+        role: {"model": role} for role in ("research", "draft", "code", "judge", "critique")
+    }
 
     def model(_self, name, **_kwargs):
         loaded.append(name)

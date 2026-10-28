@@ -133,13 +133,7 @@ REPORT_SECTIONS = {
 
 @dataclass
 class EnvGenConfig(GenConfig):
-    # Model Configuration
-    research_model: str = "deepseek"
-    draft_model: str = "deepseek"
-    code_model: str = "deepseek"
-    judge_model: str = "deepseek"
-    code_max_tokens: int = 262144
-    judge_max_tokens: int = 65536
+    agent_names = ("research", "draft", "code", "judge", "critique")
 
     # Pipeline Configuration
     max_iterations: int = 20
@@ -159,7 +153,6 @@ class EnvGenConfig(GenConfig):
     tool_folder: str = "envs/tools"
     judge_folder: str = "envs/judges"
     rejected_folder: str = "envs/rejected"
-    environment_config_path: str = "configs/environment_config.json"
 
     # Extra Info
     user_guidance: Optional[str] = None
@@ -170,11 +163,16 @@ class EnvGenConfig(GenConfig):
     evolve_actions: List[str] = field(default_factory=lambda: list(PRODUCTION_ACTIONS))
     # publish edits the shared library; dry_run validates without publishing; critique_only stops at the decision.
     evolve_mode: str = "publish"
-    critique_model: str = "deepseek"
     max_evidence_chars: int = 60000
 
     def __post_init__(self):
         super().__post_init__()
+        # These agents need different default completion budgets, including in direct constructors.
+        self.agent_settings = {
+            **self.agent_settings,
+            "code": {"max_tokens": 262144, **self.agent_settings.get("code", {})},
+            "judge": {"max_tokens": 65536, **self.agent_settings.get("judge", {})},
+        }
         if type(self.evolve) is not bool:
             raise ValueError("evolve must be a boolean")
         if not isinstance(self.evolve_actions, list) or not set(self.evolve_actions) <= set(ACTIONS):
@@ -190,7 +188,6 @@ class EnvGenConfig(GenConfig):
         self.tool_folder = Path(self.tool_folder)
         self.judge_folder = Path(self.judge_folder)
         self.rejected_folder = Path(self.rejected_folder)
-        self.environment_config_path = Path(self.environment_config_path)
         # A library commit restores only files inside the library, so a folder outside it could never roll back
         library = self.tool_folder.resolve().parent
         for key in ("research_folder", "sketch_folder", "judge_folder"):
@@ -284,13 +281,13 @@ class EnvGen(EnvEvolution, Gen):
     def load_models(self):
         """Load models and settings through litellm interface."""
         if self.revision_only:
-            self.critique_model = self._load_model(self.config.critique_model, replay_reasoning=False)
+            self.critique_model = self._load_model(self.config.model_alias("critique"), replay_reasoning=False)
         else:
-            self.research_model = self._load_model(self.config.research_model)
-            self.draft_model = self._load_model(self.config.draft_model, replay_reasoning=False)
-        self.code_model = self._load_model(self.config.code_model, replay_reasoning=False)
+            self.research_model = self._load_model(self.config.model_alias("research"))
+            self.draft_model = self._load_model(self.config.model_alias("draft"), replay_reasoning=False)
+        self.code_model = self._load_model(self.config.model_alias("code"), replay_reasoning=False)
         if not self.revision_only:
-            self.judge_model = self._load_model(self.config.judge_model)
+            self.judge_model = self._load_model(self.config.model_alias("judge"))
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
@@ -298,20 +295,20 @@ class EnvGen(EnvEvolution, Gen):
             self.research_agent = Agent(
                 name="ResearchAgent",
                 model=self.research_model,
-                model_settings=self.model_settings,
+                model_settings=self.agent_model_settings("research"),
                 instructions=get_research_agent_instructions,
                 tools=[*web_tools(search, batch_search, extract, get_sub_domains), read_sketch],
             )
             self.draft_agent = Agent(
                 name="DraftAgent",
                 model=self.draft_model,
-                model_settings=self.model_settings,
+                model_settings=self.agent_model_settings("draft"),
                 instructions=get_draft_agent_instructions,
             )
         self.code_agent = Agent(
             name="CodeAgent",
             model=self.code_model,
-            model_settings=self._load_model_setting(max_tokens=self.config.code_max_tokens),
+            model_settings=self.agent_model_settings("code"),
             instructions=CODE_AGENT_PROMPT,
             tools=[write_code, edit_code, read_code],
         )
@@ -324,7 +321,7 @@ class EnvGen(EnvEvolution, Gen):
             self.judge_agent = Agent(
                 name="JudgeAgent",
                 model=self.judge_model,
-                model_settings=self._load_model_setting(max_tokens=self.config.judge_max_tokens),
+                model_settings=self.agent_model_settings("judge"),
                 instructions=get_agent_judge_instructions,
             )
 
@@ -464,19 +461,24 @@ class EnvGen(EnvEvolution, Gen):
         step = 0
         self.logger.reset_run(context.id, sub_id, agent)
         final_session, overflow, error = session, None, None
+        native = getattr(getattr(self, "template", None), "native_tool_calls", False)
+        tools = self.tool_manager.filter_tools([context.env_name]) if native else None
         try:
             try:
                 while step < self.config.max_interaction_steps:
                     output = await self._run_agent(
-                        agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+                        agent, input=prompt, session=session, context=context, max_turns=self.config.max_sdk_turns,
+                        tool_schemas=tools, call_tool=call_tool,
                     )
                     output_json = await self.log(
                         id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
                     )
                     reasoning_content = output_json["reasoning_content"]
-                    prompt, _ = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
+                    prompt, _ = self._handle_agent_output(
+                        trajectory, output if native else output.final_output, reasoning_content, call_tool,
+                    )
                     step += 1
-                    if prompt:
+                    if prompt is not None:
                         continue
                     try:
                         verdict = validate_output(output_json)
@@ -502,7 +504,7 @@ class EnvGen(EnvEvolution, Gen):
                     output_json = await self._finalize(
                         trajectory, agent, prompt,
                         session=final_session, context=context,
-                        sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
+                        sub_id=sub_id, max_turns=self.config.max_sdk_turns, aggregate=True,
                     )
                     verdict = validate_output(output_json, can_retry=False)
                 except ContextOverflowError as exc:
@@ -691,7 +693,7 @@ class EnvGen(EnvEvolution, Gen):
         if not code_path.exists() or code_path.read_text(encoding="utf-8") == context.code:
             nudge = await self._run_agent(
                 agent, input=CODE_NUDGE, session=self.context_manager.get_session(id=context.id, sub_id=agent.name),
-                context=context, max_turns=self.config.max_agent_turns,
+                context=context, max_turns=self.config.max_sdk_turns,
             )
             await self.log(id=context.id, sub_id=agent.name, agent=agent, output=nudge)
 

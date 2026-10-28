@@ -155,8 +155,8 @@ def _generator(script):
     """A QueryGen whose agent replays `script`: lists of (name, args) tool calls, or None for a final reply."""
     generator = QueryGen.__new__(QueryGen)
     generator.config = SimpleNamespace(
-        max_agent_turns=15, max_interaction_steps=10,
-        max_tool_response_len=1024, max_repeated_results=3, environment_config_path="lifecycle.json",
+        max_sdk_turns=15, max_interaction_steps=10,
+        max_evidence_item_chars=1024, max_repeated_results=3, environment_config_path="lifecycle.json",
     )
     generator.tool_manager = FakeToolManager()
     generator.lifecycle_runtime = LifecycleRuntime(generator.tool_manager)
@@ -645,7 +645,7 @@ async def test_judge_that_writes_to_the_state_must_verify_again():
     generator.context_manager.get_prompt = lambda **_kwargs: None
     generator.context_manager.remember_prompt_contract = lambda *_args: None
     generator.backward_judge_agent = SimpleNamespace(name="BackwardJudgeAgent")
-    generator.config.max_shown_tool_response_len = 1000
+    generator.config.max_tool_result_chars = 1000
     scenario = _scenario()
     attempt = Attempt(final_state=_state(), trajectory=[{"role": "user", "content": "Submit it."}])
     spec = TaskSpec("goal", "why", [], [TaskCheck("done", "subgoal", "Submitted", "state", "Skip it")])
@@ -661,7 +661,7 @@ async def test_judge_that_writes_to_the_state_must_verify_again():
         return {"decision": "true", "evidence": "looked fine", "check_results": '{"done": true}', "reasoning_content": ""}
 
     generator.log = MethodType(fake_log, generator)
-    generator.config.max_agent_turns = 15
+    generator.config.max_sdk_turns = 15
 
     with pytest.raises(AssertionError, match="changed the state of Apps"):
         await execute.judge_backward.__wrapped__(generator, context, sub_id="Judge:0:0:0", task=task, attempt=attempt)

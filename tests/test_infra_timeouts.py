@@ -128,15 +128,16 @@ async def test_a_timed_out_request_is_retried_once(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_other_connection_errors_still_use_every_attempt(monkeypatch):
+@pytest.mark.parametrize("error_cls", [litellm.ServiceUnavailableError, litellm.BadGatewayError])
+async def test_other_connection_errors_still_use_every_attempt(monkeypatch, error_cls):
     calls = []
 
     async def run(agent, **kwargs):
         calls.append(1)
-        raise litellm.ServiceUnavailableError("down", model="m", llm_provider="litellm")
+        raise error_cls("down", model="m", llm_provider="litellm")
 
     monkeypatch.setattr("src.gen.Runner.run", run)
-    with pytest.raises(litellm.ServiceUnavailableError):
+    with pytest.raises(error_cls):
         await _gen_for_attempts(max_retries=2)._run_agent_attempts(SimpleNamespace(name="A"), None)
     assert len(calls) == 3
 
@@ -211,7 +212,7 @@ def test_only_a_final_real_blocked_tag_blocks_advance(final, parsed, expected):
 ])
 async def test_stage_tags_inside_a_bare_code_fence_are_stripped(reply):
     generator = object.__new__(_BareGen)
-    generator.config = SimpleNamespace(max_agent_turns=3)
+    generator.config = SimpleNamespace(max_sdk_turns=3)
     generator.context_manager = GenContextManager()
 
     async def log(**_kwargs):

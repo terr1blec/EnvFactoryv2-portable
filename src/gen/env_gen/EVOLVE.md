@@ -35,7 +35,8 @@ Generation writes two places only:
 
 ## Configuration
 
-All settings are in `configs/gen/env_gen.yaml`:
+Evolution overrides are in `configs/gen/env_gen.yaml`; common settings come from
+the sibling `gen.yaml` and omitted controls use their Python defaults.
 
 All five actions are enabled by default: `repair`, `clarify`, `extend`, `request`, and
 `decompose`. Each batch still exposes only the actions eligible for its evidence and mode.
@@ -48,7 +49,7 @@ if none fit or have capacity, it remains in the maintenance queue. Existing task
 | `evolve` | run_gen evolves after each lifecycle (`ENV_EVO_ENABLED` overrides) |
 | `evolve_actions` | allowed subset of repair, clarify, extend, request, decompose |
 | `evolve_mode` | `publish`, `dry_run` (validate, never publish) or `critique_only` |
-| `critique_model`, `agent_settings.critique` | the critique agent |
+| `agent_settings.critique` | critique agent model, effort and token overrides; otherwise inherits common settings |
 | `max_evidence_chars` | evidence plus code-view budget for the critique |
 
 ## Entry points

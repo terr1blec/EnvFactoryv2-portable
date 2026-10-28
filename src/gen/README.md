@@ -4,31 +4,66 @@ Run commands from the repository root. Installation and training entry points ar
 
 ## Configure models
 
-Stage settings are in [configs/gen](../../configs/gen/). Each role chooses a provider
-alias, which [the provider mapping](../../src/utils/mapping.py) resolves to environment
-variables. The shipped generation configs use `deepseek`: set `DEEPSEEK_MODEL`,
-`DEEPSEEK_API_KEY`, and `DEEPSEEK_BASE_URL` in `.env` or the launch environment.
-The pipeline loads `.env`; existing launch variables take precedence.
+[configs/gen/gen.yaml](../../configs/gen/gen.yaml) contains shared model,
+transport and retry settings. The four stage YAMLs contain only overrides; other
+controls use their Python dataclass defaults. Values resolve as Python defaults →
+`gen.yaml` → stage YAML → `GEN_*` environment → caller overrides. A custom YAML
+without a sibling `gen.yaml` remains self-contained.
 
-Use a LiteLLM model identifier with its provider prefix, such as
-`deepseek/<model-name-supported-by-your-endpoint>`. A bare name such as
-`deepseek-flash` failed routing in the September 30 run before any model call.
-Choose the actual model for your endpoint; a name in an old report is not a
-current model recommendation. Keep credentials out of commands and reports.
+`model` selects a provider alias from [the mapping](../utils/mapping.py).
+`agent_settings` belongs in the corresponding stage YAML and can override
+`model`, `effort` and `max_tokens` per agent. Entries merge per field:
 
-Reasoning effort (`none|low|high|max`) and completion caps are set per agent in each
-stage's `agent_settings`; agents not listed use `reasoning_effort` and `max_tokens`.
+```yaml
+agent_settings:
+  design: {model: deepseek, effort: high, max_tokens: 32768}
+```
+
+Unknown fields and agent names fail validation. Unlisted agents inherit
+`reasoning_effort` and `max_tokens`; EnvGen Code/Judge retain their distinct
+262144/65536 default budgets. `effort_cap` and `max_tokens_cap` apply to all agents,
+including overrides.
+
+The shared config uses `model: deepseek`. Configure
+`DEEPSEEK_MODEL`, `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` in `.env`. Use a LiteLLM
+identifier with its provider prefix. Launch variables take precedence over `.env`.
+Run `.venv/bin/python scripts/gen/run_gen.py`.
+
+For the internal gateway, set `model: internal` in `gen.yaml` and `INTERNAL_MODEL_ID`
+in `.env`, then run `.venv/bin/python scripts/gen/run_gen_internal.py`. The launcher
+uses the host gateway in the sibling `benchmark` checkout (`BENCHMARK_ROOT`
+overrides its path) and injects temporary credentials into the process.
+For `internal/gpt-6.1-sol` and `internal/DeepSeek-V4-Pro`, also set
+`GEN_EFFORT_CAP=high`: these gateway models reject the `max` effort used by some
+shipped agents. This override is only needed for that launch.
+
+`model_family: Native` passes function schemas through Chat Completions `tools`;
+SDK callbacks dispatch calls to ToolManager. GPT/Responses families use the same
+adapter over the Responses API. The host owns tool-round budgets, isolated worlds
+and replay evidence. `DeepSeek-V4` remains available for raw DSML text endpoints.
+Unknown native tool names return an error to the model for correction within the
+existing turn limits.
+
+`output_max_retries` limits output-contract retries; `max_sdk_turns` limits turns
+within one SDK run. `max_interaction_steps` limits host interaction rounds, while
+`max_plan_calls` limits public calls in the final reference plan. QueryGen may allow
+one additional in-place repair beyond `max_repairs` for a fixable failure.
+`max_evidence_item_chars` bounds rendered evidence; `max_tool_result_chars` bounds
+live tool results. `max_history_chars` triggers session compaction. Zero disables
+the last two limits.
 
 ## Generate tasks from an existing ecosystem
 
 ```bash
 ECOSYSTEM_NAME=SocialPlatformOperationsCompany \
 ECOSYSTEM_CONFIG_PATH=configs/ecosystem_config.json \
-python scripts/gen/run_gen.py
+.venv/bin/python scripts/gen/run_gen.py
 ```
 
-With its default empty `CKPT_PATHS`, `run_gen.py` runs ScenGen → QueryGen → GradeGen
-on maintained environments. It does **not** run EnvGen or create an ecosystem.
+With its default empty `CKPT_PATHS`,
+`run_gen.py` runs ScenGen → QueryGen → GradeGen
+on maintained environments. When enabled, EnvGen evolves the shared environments
+after each lifecycle; initial ecosystem creation is a separate maintenance step.
 Leaving `ECOSYSTEM_NAME` unset selects an existing ecosystem using scheduling
 counts. An unavailable or unknown requested ecosystem fails selection.
 
@@ -55,13 +90,18 @@ adding unused systems. Actual multi-environment use still needs validation from 
 | `SCENGEN_MAX_PHASES` | Set the maximum phase count; plans may use fewer phases |
 
 Every entry point (run_gen, run_envgen, run_ecosystemgen, resume_gradegen) also reads serving
-overrides through `Gen.load_config`: `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`,
+overrides through `Gen.load_config`: `GEN_MODEL`, `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`,
 `GEN_PRESENCE_PENALTY`, `GEN_MAX_TOKENS_CAP` and `GEN_MAX_CONCURRENT_REQUESTS`. Set
 `GEN_DISABLE_WEB_TOOLS=1` on a cluster without internet; web tools are also off without
 `ANYSEARCH_API_KEY`.
 
+The existing `GEN_MAX_CONCURRENT_REQUESTS` launch variable overrides
+`max_concurrent_agent_runs`; it limits agent runs per instance, not process-wide
+HTTP requests. Lifecycle count and parallel scheduling remain entry-point controls
+(`GEN_NUM_BATCHES` and `GEN_BATCHES_PER_ROUND`), separate from the five Gen configs.
+
 The shipped entry point schedules one lifecycle with a rolling-pool capacity of three;
-each lifecycle has at most two phases.
+each lifecycle has at most three phases.
 `run_gen.py` with an empty `CKPT_PATHS` runs ScenGen and continues through
 task generation and grading. To resume standalone QueryGen runs, set `CKPT_PATHS`
 in [run_gen.py](../../scripts/gen/run_gen.py) to task folders: a task continues in place,

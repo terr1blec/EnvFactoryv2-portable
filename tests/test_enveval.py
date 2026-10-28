@@ -663,7 +663,7 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         # Preserve the measured evaluation settings as generation defaults evolve.
         teacher = QueryGenConfig(save_folder=self.directory / 'queries',
                                  reasoning_effort='medium', request_timeout=1800)
-        gen = SimpleNamespace(config=teacher, template=SimpleNamespace(native_tool_calls=True))
+        gen = SimpleNamespace(config=teacher, template=SimpleNamespace(native_tool_calls=True, responses_api=True))
         with patch.dict(os.environ, {'OPENAI_MODEL': 'openai/fake', 'OPENAI_BASE_URL': 'http://mock/v1'}):
             config = load(ROOT / 'Evalsystem/configs/rl_openai.yaml', input_path='fake.jsonl')
         for model, cap in ((config['solvers'][0], 131072), (config['judge'], 32768)):

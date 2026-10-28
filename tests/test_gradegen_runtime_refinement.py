@@ -93,7 +93,7 @@ def test_resume_retains_unknown_pricing_instead_of_reporting_free_requests(tmp_p
 @pytest.mark.asyncio
 async def test_new_implementation_audit_drops_stale_session_and_retry_contract(monkeypatch):
     generator = object.__new__(GradeGen)
-    generator.config = GradeGenConfig(max_repairs=1, max_retries=1)
+    generator.config = GradeGenConfig(max_repairs=1, output_max_retries=1)
     generator.context_manager = GenContextManager()
     generator.grade_agent = SimpleNamespace(name='GradeAgent')
     generator.audit_agent = SimpleNamespace(name='AuditAgent')
@@ -175,7 +175,7 @@ async def test_new_implementation_audit_drops_stale_session_and_retry_contract(m
 @pytest.mark.asyncio
 async def test_repair_that_leaves_the_same_findings_stops_early(monkeypatch):
     generator = object.__new__(GradeGen)
-    generator.config = GradeGenConfig(max_repairs=3, max_retries=1)
+    generator.config = GradeGenConfig(max_repairs=3, output_max_retries=1)
     generator.grade_agent = SimpleNamespace(name='GradeAgent')
     generator.logger = SimpleNamespace(logger=SimpleNamespace(info=lambda *_args: None))
     context = GradeGenContext(id='stuck',
@@ -207,7 +207,7 @@ async def test_repair_that_leaves_the_same_findings_stops_early(monkeypatch):
 @pytest.mark.parametrize("mode", ["continuation", "overflow", "fresh"])
 async def test_grade_repair_attaches_new_cases_and_restarts_with_source_and_all_cases(monkeypatch, mode):
     generator = object.__new__(GradeGen)
-    generator.config = SimpleNamespace(max_retries=1, max_agent_turns=3)
+    generator.config = SimpleNamespace(output_max_retries=1, max_sdk_turns=3)
     generator.context_manager = GenContextManager()
     generator.grade_agent = SimpleNamespace(name="GradeAgent")
     source = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({})"
@@ -282,7 +282,7 @@ async def test_grade_repair_attaches_new_cases_and_restarts_with_source_and_all_
 @pytest.mark.parametrize("defect", ["syntax", "runtime"])
 async def test_overflow_after_invalid_module_preserves_the_latest_source_and_feedback(monkeypatch, repair, defect):
     generator = object.__new__(GradeGen)
-    generator.config = SimpleNamespace(max_retries=2, max_agent_turns=3)
+    generator.config = SimpleNamespace(output_max_retries=2, max_sdk_turns=3)
     generator.context_manager = GenContextManager()
     generator.grade_agent = SimpleNamespace(name="GradeAgent")
     previous = "def evaluate(t, i, f):\n    return verdict({})"

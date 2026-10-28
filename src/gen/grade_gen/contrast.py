@@ -111,6 +111,9 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
     agent = gen.contrast_agent.clone(
         instructions=CONTRAST_EDIT_PROMPT, model_settings=gen.agent_model_settings("contrast_edit"),
     )
+    setting = gen.config.agent_settings.get("contrast_edit", {})
+    if "model" in setting:
+        agent = agent.clone(model=gen._load_model(setting["model"]))
 
     def build_prompt() -> str:
         executed = [

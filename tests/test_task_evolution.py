@@ -564,7 +564,7 @@ def test_evolve_design_shows_the_parent_and_marks_used_complications():
     async def run_stage(agent, *, id, sub_id, context, build_prompt, **kwargs):
         prompts.append((agent.instructions, build_prompt()))
         return replies.pop(0)
-    gen.config.max_retries = 0
+    gen.config.output_max_retries = 0
     gen.design_agent = SimpleNamespace(name="DesignAgent", clone=lambda instructions: SimpleNamespace(
         name="DesignAgent", instructions=instructions))
     gen.context_manager = SimpleNamespace(get_prompt_contract=lambda *a: "", clear_prompt_contract=lambda *a: None)
