@@ -83,7 +83,7 @@ def fixture(tmp_path):
     config = EnvGenConfig(evolve=True, environment_config_path=registry, log_folder=folder / "logs" / "EnvEvo",
         tool_folder=shared / "tools", sketch_folder=shared / "sketches", research_folder=shared / "research",
         judge_folder=shared / "judges", temp_folder=tmp_path / "temp", rejected_folder=tmp_path / "rejected",
-        max_evolve_actions=1, max_evolve_repairs=0)
+        max_evolve_actions=1, max_evolve_repairs=0, evolve_review=False)
     decision = EvolutionDecision("repair", "Counter", "add increments by one too much",
         [{"path": "logs/QueryGen/tool.json", "detail": "2 became 3 against the documented increment"}],
         ["Adding 2 increases value by exactly 2"], ["Reject negative increments and preserve get"],
@@ -244,7 +244,7 @@ def test_publication_appends_twice_and_migrates_existing_judge_history(fixture, 
     (next_batch / "envs").mkdir(parents=True)
     (next_batch / "envs" / "Counter.py").write_text(FIXED)
     (next_batch / "run.json").write_text('{"valid_tasks": 2}')
-    _, entries, baseline = gen._frozen_environments(next_batch)
+    _, entries, baseline = gen._shared_environments(next_batch)
     candidate = replace(fixture.candidate, source=(FIXED + "\n# Updated documentation\n").encode())
     second = gen._publish_revision(next_batch, "Counter", FIXED.encode(), entries["Counter"],
                                    baseline["Counter"], candidate, {"passed": True},
@@ -1215,17 +1215,21 @@ def test_a_critique_without_a_valid_decision_is_rejected_not_failed(fixture):
     assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["outcome"] == "rejected"
 
 
-def test_evidence_about_only_a_since_published_env_skips_the_critique(fixture):
+def test_an_env_published_since_the_batch_ran_is_critiqued_on_its_current_source(fixture):
     # Another batch already published Counter: the frozen copy no longer matches the shared source
     fixture.source_path.write_text(FIXED)
     gen = _bare(fixture.config)
+    seen = {}
 
-    async def critique(*_args):
-        pytest.fail("critique ran for evidence about a stale environment only")
+    async def critique(_context, _folder, _packet, environments, *_args):
+        seen.update(environments)
+        return [EvolutionDecision("unchanged", reason="Already fixed by the prior publication")]
 
     gen._critique = critique
     result = asyncio.run(gen.evolve(fixture.folder))
-    assert result.outcome == "unchanged"
+    assert result.outcome == "unchanged" and result.reason == "Already fixed by the prior publication"
+    assert seen["Counter"]["source"] == FIXED and seen["Counter"]["baseline"] == FIXED.encode()
+    assert seen["Counter"]["changed_since_batch"] is True
 
 
 def _multiple_generator(fixture, decisions, candidates, *, mode="publish", repairs=0, parallel=False):
@@ -1420,12 +1424,150 @@ def test_a_failed_correction_is_retried_or_keeps_the_validation_rejection(fixtur
         assert len(revisions) == 1 and fixture.source_path.read_text() == SOURCE
 
 
-@pytest.mark.parametrize("change", ["calls", "inherit_opening", "saved_opening", "assertion", "scope", "opening",
-                                    "behavior"])
+def test_the_initial_critique_attributes_every_block_and_a_correction_does_not(fixture, monkeypatch):
+    (fixture.folder / "phase_0").mkdir()
+    (fixture.folder / "phase_0" / "construction.json").write_text(json.dumps({"tasks": [{"construction": {
+        "rejection": {"reason": "unsupported_transition", "evidence": "counter_add overshoots every amount"}}}]}))
+    gen = _bare(replace(fixture.config, max_evolve_repairs=1, output_max_retries=1))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    verdicts = {"B1": "environment: add increments by one too much"}
+    prompts, revisions = [], []
+    commit, run_action = evo_module.commit, gen._run_action
+
+    def publish(*args, **kwargs):
+        assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["blocks"] == verdicts
+        result = commit(*args, **kwargs)
+        assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["blocks"] == verdicts
+        return result
+
+    async def checkpoint(*args, **kwargs):
+        await run_action(*args, **kwargs)
+        assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["blocks"] == verdicts
+
+    async def stage(_agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        prompts.append(json.loads(kwargs["build_prompt"]()))
+        if len(prompts) == 2: # The first answer left the block unattributed
+            return {"decision": {"decisions": [asdict(fixture.decision)], "blocks": verdicts}}
+        return {"decision": asdict(fixture.decision)}
+
+    async def revise(**kwargs):
+        revisions.append(kwargs)
+        return replace(fixture.candidate, source=WRONG.encode()) if len(revisions) == 1 else fixture.candidate
+
+    gen._run_stage, gen.revise = stage, revise
+    gen._run_action = checkpoint
+    monkeypatch.setattr(evo_module, "commit", publish)
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "published" and result.blocks == verdicts
+    assert [list(prompt.get("blocks", {})) for prompt in prompts] == [["B1"], ["B1"], []]
+    assert prompts[0]["blocks"]["B1"]["sources"] == ["phase_0/construction.json:tasks[0]"]
+    assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["blocks"] == verdicts
+
+
+@pytest.mark.parametrize("interrupted", [False, True], ids=["action_error", "cancelled"])
+def test_an_action_failure_keeps_the_accepted_block_verdicts(fixture, interrupted):
+    gen = _bare(fixture.config)
+    verdicts = {"B1": "environment: add increments by one too much"}
+
+    async def critique(context, *_args, **_kwargs):
+        context.block_verdicts = verdicts
+        return [fixture.decision]
+
+    async def action(*_args, **_kwargs):
+        assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["blocks"] == verdicts
+        if interrupted:
+            raise asyncio.CancelledError
+        raise OSError("action record failed")
+
+    gen._critique, gen._run_action = critique, action
+    if interrupted:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(gen.evolve(fixture.folder))
+    else:
+        result = asyncio.run(gen.evolve(fixture.folder))
+        assert result.outcome == "failed" and result.blocks == verdicts
+    saved = json.loads((fixture.folder / "run.json").read_text())["evolution"]
+    assert saved["outcome"] == "failed" and saved["blocks"] == verdicts
+
+
+@pytest.mark.parametrize("verdicts", [None, {}, {"B1": "it was the Design"}, {"B1": "design: "},
+                                      {"B1": "design: wrong route", "B2": "seed: extra"}],
+                         ids=["missing", "empty", "no_attribution", "no_reason", "unknown_block"])
+def test_a_block_verdict_must_name_an_attribution_and_a_reason(fixture, verdicts):
+    (fixture.folder / "phase_0").mkdir()
+    (fixture.folder / "phase_0" / "construction.json").write_text(json.dumps({"tasks": [{"construction": {
+        "rejection": {"reason": "no_eligible_option", "evidence": "no counter qualifies"}}}]}))
+    gen = _bare(replace(fixture.config, output_max_retries=0))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+
+    async def stage(_agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        return {"decision": {"decisions": [], **({"blocks": verdicts} if verdicts is not None else {})}}
+
+    gen._run_stage = stage
+    with pytest.raises(ModelOutputError, match="Wrap the decisions|Block verdicts"):
+        asyncio.run(gen._critique(EvolveContext(fixture.folder.name), fixture.folder, {}, {
+            "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
+
+
+def _blocked(fixture):
+    (fixture.folder / "phase_0").mkdir()
+    (fixture.folder / "phase_0" / "construction.json").write_text(json.dumps({"tasks": [{"construction": {
+        "rejection": {"reason": "no_eligible_option", "evidence": "no counter qualifies"}}}]}))
+
+
+def test_block_verdicts_misplaced_inside_a_decision_are_lifted(fixture):
+    _blocked(fixture)
+    gen = _bare(replace(fixture.config, output_max_retries=0))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    context = EvolveContext(fixture.folder.name)
+
+    async def stage(_agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        return {"decision": {"decisions": [{"action": "unchanged", "reason": "Task-side",
+                                            "blocks": {"B1": "design: the plan picked a closed counter"}}]}}
+
+    gen._run_stage = stage
+    [decision] = asyncio.run(gen._critique(context, fixture.folder, {}, {
+        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
+    assert decision.action == "unchanged" and context.block_verdicts == {"B1": "design: the plan picked a closed counter"}
+
+
+def test_an_empty_decision_list_keeps_the_block_verdicts_as_its_reason(fixture):
+    gen = _bare(fixture.config)
+
+    async def critique(context, *_args):
+        context.block_verdicts = {"B1": "design: the plan picked a closed counter"}
+        return []
+
+    gen._critique = critique
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "unchanged" and result.reason == "B1 design: the plan picked a closed counter"
+
+
+def test_evidence_citing_prompt_sections_is_dropped_but_one_batch_file_is_required(fixture):
+    raw = asdict(fixture.decision)
+    sections = [{"path": "environments.Counter.code", "detail": "add adds one too many"},
+                {"path": "blocks.B1", "detail": "the block"}]
+    decision = parse_decision({**raw, "evidence": [*raw["evidence"], *sections]}, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
+    assert decision.evidence == raw["evidence"]
+    with pytest.raises(ModelOutputValidationError, match="at least one existing batch file"):
+        parse_decision({**raw, "evidence": sections}, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
+
+
+@pytest.mark.parametrize("change", ["calls", "inherit_opening", "saved_opening", "path", "add_preserve", "assertion",
+                                    "add_correction", "scope", "opening", "behavior", "call_index", "call_retarget"])
 def test_a_correction_may_fix_its_witness_but_not_its_target(fixture, change):
     raw = asdict(fixture.decision)
+    raw["reason"] = "This is a code-owned review rejection; the witness now reads the stored value."
     regression = raw["regression"]
-    if change == "calls":
+    added = {"target": "result", "call": 0, "path": "/value", "equals": 2}
+    if change == "path":
+        regression["assertions"][1]["path"] = "/Counter"
+    elif change in ("add_preserve", "add_correction"):
+        regression["assertions"].append({**added, **({"preserve": True} if change == "add_preserve" else {})})
+    elif change == "calls":
         regression["calls"][0]["arguments"]["amount"] = 3
     elif change == "inherit_opening":
         del regression["initial_state"]
@@ -1437,15 +1579,37 @@ def test_a_correction_may_fix_its_witness_but_not_its_target(fixture, change):
         regression["scope"].append("Counter.get")
     elif change == "opening":
         regression["initial_state"] = {"Counter": {"value": -2}}
+    elif change == "call_index": # A prerequisite call inserted first shifts the asserted call
+        regression["calls"].insert(0, {"tool": "counter_get", "arguments": {}})
+        for item in regression["assertions"]:
+            if item["target"] == "result":
+                item["call"] += 1
+    elif change == "call_retarget": # Pointing an assertion at another call is a new witness, not a prerequisite
+        regression["calls"].append({"tool": "counter_get", "arguments": {}})
+        for item in regression["assertions"]:
+            if item["target"] == "result":
+                item["call"] = len(regression["calls"]) - 1
     else:
         raw["required_behavior"] = ["Something else"]
     parse = lambda: parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS, previous=fixture.decision)
-    if change in ("calls", "inherit_opening", "saved_opening"):
+    if change in ("calls", "inherit_opening", "saved_opening", "path", "add_preserve", "call_index"):
         expected = "saved" if change == "saved_opening" else fixture.decision.regression["initial_state"]
-        assert parse().regression["initial_state"] == expected
+        corrected = parse()
+        assert corrected.regression["initial_state"] == expected
+        assert corrected.reason == fixture.decision.reason # The diagnosis, not the correction's rationale, publishes
     else:
         with pytest.raises(ModelOutputValidationError, match="validation correction"):
             parse()
+
+
+def test_a_correction_of_a_review_may_add_the_sibling_definitions_it_names(fixture):
+    raw = asdict(fixture.decision)
+    raw["regression"]["scope"] = [*raw["regression"]["scope"], "Counter.get"]
+    with pytest.raises(ModelOutputValidationError, match="expand repair scope"):
+        parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS, previous=fixture.decision)
+    corrected = parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS, previous=fixture.decision,
+                               scope_may_grow=True)
+    assert corrected.regression["scope"] == raw["regression"]["scope"]
 
 
 def test_a_refused_publication_is_not_sent_back_for_correction(fixture):
@@ -1475,7 +1639,8 @@ def test_rejected_actions_remain_discoverable_in_multi_action_records(fixture):
 def test_recovery_never_inherits_an_earlier_pass_record(fixture, monkeypatch):
     run_path = fixture.folder / "run.json"
     earlier = {"outcome": "published", "edit_id": "earlier-pass", "changed_environments": ["Other"],
-               "actions": [{"outcome": "published", "action": "repair", "changed_environments": ["Other"]}]}
+               "actions": [{"outcome": "published", "action": "repair", "changed_environments": ["Other"]}],
+               "blocks": {"B1": "environment: an earlier pass's unrelated block"}}
     run_path.write_text(json.dumps({**json.loads(run_path.read_text()), "evolution": earlier}))
     real = library.atomic_bytes
 
@@ -1493,6 +1658,7 @@ def test_recovery_never_inherits_an_earlier_pass_record(fixture, monkeypatch):
     assert recover_pending_publication(fixture.registry, fixture.config.tool_folder)
     saved = json.loads(run_path.read_text())["evolution"]
     assert saved["outcome"] == "failed" and saved["actions"] == [] and saved["changed_environments"] == []
+    assert saved["blocks"] == {}
     assert saved["edit_id"] == saved["recovered_edit_id"] == receipt["edit_id"]
 
 
@@ -1508,7 +1674,9 @@ def test_recovery_preserves_the_previous_successful_action(tmp_path, monkeypatch
     batch.mkdir(parents=True)
     action = {"outcome": "published", "action": "repair", "environment": "First",
               "changed_environments": ["First"], "edit_id": "first-edit"}
-    previous = {"outcome": "published", "changed_environments": ["First"], "edit_id": "first-edit", "actions": [action]}
+    verdicts = {"B1": "environment: the second action was needed"}
+    previous = {"outcome": "published", "changed_environments": ["First"], "edit_id": "first-edit", "actions": [action],
+                "blocks": verdicts}
     (batch / "run.json").write_text(json.dumps({"batch_id": "batch", "evolution": previous}))
     real_atomic = library.atomic_bytes
 
@@ -1540,6 +1708,197 @@ def test_recovery_preserves_the_previous_successful_action(tmp_path, monkeypatch
     assert saved["evolution"]["outcome"] == "failed"
     assert saved["evolution"]["changed_environments"] == ["First"]
     assert saved["evolution"]["actions"] == [action]
+    assert saved["evolution"]["blocks"] == verdicts
     assert saved["evolution"]["edit_id"] == "first-edit"
     assert saved["evolution"]["recovered_edit_id"] == "second-edit"
     assert not library.pending_receipt(tools).exists()
+
+
+def test_a_witness_that_never_runs_its_repair_scope_returns_before_code(fixture):
+    baseline = SOURCE.encode()
+    assert evo_module._witness_problem(fixture.folder, "Counter", baseline, fixture.decision.regression, "repair") == ""
+    # It fails on the baseline, but only because get never runs the scoped add
+    detour = {**fixture.decision.regression, "calls": [{"tool": "counter_get", "arguments": {}}],
+              "assertions": [{"target": "result", "call": 0, "path": "/value", "equals": 2}]}
+    problem = evo_module._witness_problem(fixture.folder, "Counter", baseline, detour, "repair")
+    assert "never runs the repair scope ['Counter.add']" in problem
+
+
+def test_validation_reports_changed_recorded_calls_and_unexecuted_lines(fixture):
+    (fixture.folder / "logs" / "QueryGen" / "propose.json").write_text(json.dumps({"ProposeAgent:0:0": [{"messages": [
+        {"tool_call": {"name": "counter_add", "arguments": '{"amount": 5}', "call_id": "c0"}},
+        {"tool_call": {"name": "counter_add", "arguments": '{"amount": 2}', "call_id": "c1"}}]}]}))
+    candidate = replace(fixture.candidate, source=FIXED.replace('"negative amount"', '"amount must be nonnegative"').encode())
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, fixture.decision, staging, [])
+    behavior = report["behavior"]
+    assert report["passed"] and behavior["recorded_calls"] == 2
+    change = behavior["changed"]["examples"][0]
+    assert change["call"] == 'counter_add({"amount": 5})' and (change["before"], change["after"]) == (
+        '{"value": 6}', '{"value": 5}') and change["state_changed"]
+    assert behavior["newly_accepted"]["count"] == behavior["newly_refused"]["count"] == 0
+    # No check ran the refusal branch whose message changed
+    assert behavior["unexecuted"] == ['22: return {"error": "amount must be nonnegative"}']
+
+
+def _reviewed_generator(fixture, verdicts, candidates):
+    gen = _bare(replace(fixture.config, max_evolve_repairs=1, evolve_review=True))
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.review_agent = SimpleNamespace(name="EditReviewAgent")
+    prompts = {"critique": [], "review": []}
+
+    async def stage(agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        if agent is gen.review_agent:
+            prompts["review"].append(json.loads(kwargs["build_prompt"]()))
+            return {"review": verdicts[len(prompts["review"]) - 1]}
+        prompts["critique"].append(json.loads(kwargs["build_prompt"]()))
+        return {"decision": asdict(fixture.decision)}
+
+    async def revise(**_kwargs):
+        return candidates.pop(0)
+
+    gen._run_stage, gen.revise = stage, revise
+    return gen, prompts
+
+
+REJECT = {"owner": "code", "reason": "The refusal no longer names the rule",
+          "findings": [{"claim": "Keep the negative-amount message", "cite": "diff: amount must be nonnegative",
+                        "blocking": True}]}
+APPROVE = {"reason": "Fixes the increment",
+           "findings": [{"claim": "get could name its unit", "cite": "baseline_source: get", "blocking": False}]}
+
+
+def test_a_review_rejection_goes_back_for_correction_and_an_approval_publishes(fixture):
+    reworded = replace(fixture.candidate, source=FIXED.replace('"negative amount"', '"amount must be nonnegative"').encode())
+    gen, prompts = _reviewed_generator(fixture, [REJECT, APPROVE],
+                                       [reworded, fixture.candidate])
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "published" and fixture.source_path.read_text() == FIXED, result
+    first = json.loads((fixture.folder / "logs/EnvEvo/attempts/000/validation.json").read_text())
+    assert not first["passed"] and first["failure_stage"] == "review" and first["review"]["owner"] == "code"
+    # The correcting critique sees the findings; the reviewer saw the diff and the decision it judges
+    assert prompts["critique"][1]["validation_feedback"]["validation"]["review"]["findings"] == REJECT["findings"]
+    assert "amount must be nonnegative" in prompts["review"][0]["diff"]
+    assert prompts["review"][0]["decision"]["reason"] == fixture.decision.reason
+    assert json.loads((fixture.folder / "logs/EnvEvo/attempts/001/validation.json").read_text())["review"]["verdict"] == "approve"
+    # A non-blocking note publishes with the revision, and later critiques see it with the publication
+    [revision] = json.loads((fixture.shared / "evolution/Counter.json").read_text())["revisions"]
+    assert revision["review_notes"] == ["get could name its unit"]
+    assert evo_module.prior_publications((fixture.shared / "evolution/Counter.json").read_bytes())[0].endswith(
+        "Open review notes: get could name its unit")
+
+
+def test_a_review_rejection_that_survives_correction_never_publishes(fixture):
+    gen, _prompts = _reviewed_generator(fixture, [REJECT, REJECT], [fixture.candidate, fixture.candidate])
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "rejected" and "Review rejected the edit (code)" in result.reason
+    assert fixture.source_path.read_text() == SOURCE
+
+
+def test_review_keeps_unchanged_contracts_full_diff_and_original_citations(fixture):
+    # The cited construction record can be missing from the critique's size-limited packet.
+    path = fixture.folder / "phase_0000/construction.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"rejection": "counter_add incremented by one too much"}))
+    decision = replace(fixture.decision, evidence=[{"path": "phase_0000/construction.json", "detail": "wrong increment"}])
+    diff = "head\n" + "x" * 3000 + "\nchanged_guard_in_the_middle\n" + "y" * 3000 + "\ntail"
+    research = "# Counter\n" + "A negative amount must be refused.\n" * 100
+    review = evo_module._review_input(decision, {"source": SOURCE, "sketch": fixture.sketch, "research": research},
+                                     {"status.json": "failed"}, {}, diff, 2000, fixture.folder)
+    assert "counter_add incremented by one too much" in review["evidence"]["phase_0000/construction.json"]
+    assert review["baseline_source"] == SOURCE and review["sketch"] == fixture.sketch
+    assert review["research"] == research and review["diff"] == diff
+
+
+@pytest.mark.parametrize("error", [RuntimeError("provider unavailable"), ModelOutputError("malformed review output")])
+def test_review_failure_keeps_candidate_evidence_and_blocks_publication(fixture, monkeypatch, error):
+    gen = _generator(fixture, monkeypatch)
+    gen.config = replace(gen.config, evolve_review=True)
+
+    async def review(*_args, **_kwargs):
+        logs = fixture.folder / "logs/EnvEvo"
+        # Evidence exists even while the reviewer is still running.
+        assert (logs / "revision.diff").is_file()
+        pending = json.loads((logs / "validation.json").read_text())
+        assert pending["passed"] is False and pending["failure_stage"] == "review"
+        raise error
+
+    gen._review = review
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "failed" and fixture.source_path.read_text() == SOURCE
+    logs = fixture.folder / "logs/EnvEvo"
+    report = json.loads((logs / "validation.json").read_text())
+    assert report["passed"] is False and report["failure_stage"] == "review"
+    assert str(error) in report["reason"]
+    assert '-        self.config.value += amount + 1' in (logs / "revision.diff").read_text()
+
+
+@pytest.mark.parametrize("review", [
+    ["not an object"],
+    {"findings": []},
+    {"reason": "wrong", "findings": REJECT["findings"]},
+    {"owner": "code", "reason": "wrong", "findings": [{"claim": "wrong", "cite": "diff"}]},
+    {"owner": "code", "reason": "wrong", "findings": [{"claim": "wrong", "blocking": True}]},
+], ids=["object", "reason", "owner", "blocking", "cite"])
+def test_a_review_needs_a_reason_cited_findings_and_an_owner_for_a_blocking_one(review):
+    with pytest.raises(ModelOutputValidationError):
+        evo_module.parse_review(review)
+
+
+def test_the_findings_decide_the_review_verdict():
+    # A defect named as blocking rejects even when the reviewer would have approved with it as a note
+    assert evo_module.parse_review(REJECT)["verdict"] == "reject"
+    approved = evo_module.parse_review({**APPROVE, "owner": "code"})
+    assert approved["verdict"] == "approve" and approved["owner"] is None
+    assert evo_module.parse_review({"reason": "Correct", "findings": []})["verdict"] == "approve"
+    # A note needs no citation; only a blocking finding must cite what it rests on
+    note = {"reason": "Correct", "findings": [{"claim": "The sibling message could also list values", "blocking": False}]}
+    assert evo_module.parse_review(note)["verdict"] == "approve"
+
+
+
+def test_the_critique_sees_the_research_and_prior_publications_of_a_cited_environment(fixture, monkeypatch):
+    monkeypatch.setattr(evo_module, "build_evidence", lambda *_args: {"logs/QueryGen/tool.json": "counter_add returned 3"})
+    (fixture.shared / "research" / "Counter.md").write_text(
+        "1. **`add`** — increment by the amount.\n   Negative amounts are refused.\nUnrelated history.\n")
+    (fixture.shared / "evolution").mkdir(exist_ok=True)
+    (fixture.shared / "evolution" / "Counter.json").write_text(json.dumps({"env_name": "Counter", "revisions": [
+        {"action": "repair", "reason": "get returned a stale value", "published_at": "2026-10-27T00:00:00Z"}]}))
+    gen = _bare(fixture.config)
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    prompts = []
+
+    async def stage(_agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        prompts.append(json.loads(kwargs["build_prompt"]()))
+        return {"decision": {"action": "unchanged", "reason": "No defect"}}
+
+    gen._run_stage = stage
+    assert asyncio.run(gen.evolve(fixture.folder)).outcome == "unchanged"
+    counter = prompts[0]["environments"]["Counter"]
+    assert counter["research"] == "1. **`add`** — increment by the amount.\n   Negative amounts are refused."
+    assert counter["prior_publications"] == ["2026-10-27T00:00:00Z repair: get returned a stale value"]
+
+
+def test_witness_arguments_are_still_probed_on_other_saved_worlds(fixture):
+    # The candidate fits its zero-opening witness but removes a guard on another legitimate world.
+    baseline = SOURCE.replace('        if amount < 0:',
+        '        if self.config.value >= 10:\n'
+        '            return {"error": "counter is closed"}\n'
+        '        if amount < 0:')
+    (fixture.folder / "logs/QueryGen/propose.json").write_text(json.dumps({"tool_call": {
+        "name": "counter_add", "arguments": {"amount": 2}}}))
+    bindings = json.loads((fixture.folder / "run.json").read_text())["environment_bindings"]
+    (fixture.folder / "lifecycle.json").write_text(json.dumps({"environment_bindings": bindings,
+        "scenarios": [{"state": {"Counter": {"value": 10}}, "turns": []}]}))
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", baseline.encode(), fixture.candidate,
+                                fixture.decision, staging, [])
+    assert report["passed"], json.dumps(report, indent=2)
+    behavior = report["behavior"]
+    assert behavior["probes"] == 2 and behavior["recorded_calls"] == 1
+    assert behavior["newly_accepted"]["count"] == 1
+    assert behavior["newly_accepted"]["examples"][0]["world"] == "scenario_0:opening"

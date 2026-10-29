@@ -445,3 +445,10 @@ def test_witness_preflight_closes_its_runtime_on_success_and_failure(tmp_path, m
     assert len(managers) == 1 and managers[0].closed
     assert managers[0]._clients == {}
     assert all(info["module"].__name__ not in sys.modules for info in managers[0]._servers.values())
+
+
+def test_a_witness_compares_numbers_by_value_but_keeps_bools_apart():
+    from src.gen.env_gen.validation import _numbers
+    same = lambda left, right: json.dumps(_numbers(left), sort_keys=True) == json.dumps(_numbers(right), sort_keys=True)
+    assert same(590.0, 590) and same({"total": [1.0, 2.5]}, {"total": [1, 2.5]})
+    assert not same(True, 1) and not same(2.5, 2)

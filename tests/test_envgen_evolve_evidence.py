@@ -1,9 +1,10 @@
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from src.gen.env_gen.evidence import build_evidence
+from src.gen.env_gen.evidence import build_evidence, research_excerpt, tool_refusals
 
 
 def write_json(folder, name, value):
@@ -168,10 +169,14 @@ def test_environment_context_keeps_cited_implementation_when_helpers_are_large()
 
 @pytest.fixture
 def receivables_source():
-    path = Path(__file__).resolve().parents[1] / "envs/tools/ReceivablesCollectionDesk.py"
-    source = path.read_text(encoding="utf-8")
-    compile(source, str(path), "exec")
-    return source
+    # The committed source: evolution rewrites the live file during runs
+    root = Path(__file__).resolve().parents[1]
+    shown = subprocess.run(["git", "show", "7d53d0a:envs/tools/ReceivablesCollectionDesk.py"], cwd=root,
+                           capture_output=True, text=True)
+    if shown.returncode:
+        pytest.skip("The pinned ReceivablesCollectionDesk source needs the repository history")
+    compile(shown.stdout, "ReceivablesCollectionDesk.py", "exec")
+    return shown.stdout
 
 
 _INVOICE_IMPLEMENTATIONS = {
@@ -207,7 +212,7 @@ def test_environment_context_balances_real_invoice_citations(receivables_source,
     assert context["code"].index("def get_invoice(") < context["code"].index("def finalize_invoice(")
     room = 12000 - len(json.dumps({key: context[key] for key in ("description", "tools")}, ensure_ascii=False))
     assert len(context["code"]) <= room // 2
-    assert len(context["constants"]) <= room // 10
+    assert len(context["constants"]) <= room // 6
     assert len(context["state_schema"]) <= room // 5
     assert len(context["sketch"]) <= room // 5
     assert "_KNOWN_INVOICE_STATUSES" in context["constants"]
@@ -303,3 +308,209 @@ def test_reference_calls_pair_results_by_position():
                                                   {"name": "env_get", "arguments": {"id": "b"}}]},
                   {"role": "tool", "tools": [{"name": "env_get", "result": "A"}, {"name": "env_get", "result": "B"}]}]
     assert _call_rows(trajectory) == ['env_get({"id": "a"}) -> A', 'env_get({"id": "b"}) -> B']
+
+
+HOOK_SOURCE = '''
+PAIRS = ["GBP-EUR"]
+_REF = {"currency_pair": PAIRS}
+_VALID = frozenset(_REF)
+WEEKDAYS = ("Monday", "Saturday")
+OPEN = {day: "08:00-12:00" for day in WEEKDAYS}
+UNRELATED = {"z": 1}
+
+
+class Center(BaseModel):
+    hours: dict = Field(default_factory=lambda: dict(OPEN))
+
+
+class Desk:
+    def __init__(self, config):
+        self.config = config
+
+    def _fits(self, seat):
+        return self._open_saturday(seat)
+
+    def _open_saturday(self, seat):
+        return seat.day in ("first Saturday", "third Saturday")
+
+    def _audit(self):
+        return "unrelated audit"
+
+    @tool
+    def list_seats(self):
+        return []
+
+    @tool
+    def book_seat(self, table):
+        return table in _VALID
+
+
+def validate_authoring(before, after, mode):
+    world = Desk(after)
+    ledger = Ledger(after)
+    ledger._audit()
+    for seat in world.config.seats:
+        if not world._fits(seat):
+            raise ValueError("Seat must fit its published center schedule")
+'''
+TRACEBACK = ('Traceback (most recent call last):\n  File "src/tools/tool_manager.py", line 550, in validate_state\n'
+             '  File "envs/tools/Desk.py", line 44, in validate_authoring\n'
+             'ValueError: Seat must fit its published center schedule')
+
+
+@pytest.mark.parametrize("evidence", [TRACEBACK, "Complete Seed state is invalid: Desk invariant check failed: "
+                                                 "ValueError: Seat must fit its published center schedule."],
+                         ids=["traceback", "message"])
+def test_a_seed_failure_shows_its_hook_and_the_rule_the_hook_calls(evidence):
+    from src.gen.env_gen.evidence import environment_context
+    context = environment_context("Desk", HOOK_SOURCE, {}, evidence, 20000)
+    assert context["cited_tools"] == [] and context["failure_sites"] == ["validate_authoring"]
+    # The hidden rule lives in a method reached through the hook's own instance, not through self
+    assert 'raise ValueError("Seat must fit' in context["code"]
+    assert '("first Saturday", "third Saturday")' in context["code"]
+    # Another class's same-named method call is no reason to show an unrelated method
+    assert "unrelated audit" not in context["code"]
+    # The state defaults bring the reference data they are built from
+    assert "WEEKDAYS = (" in context["constants"] and "OPEN = {" in context["constants"]
+    assert "UNRELATED" not in context["constants"]
+
+
+def test_a_derived_constant_brings_its_sources():
+    from src.gen.env_gen.evidence import environment_context
+    context = environment_context("Desk", HOOK_SOURCE, {}, "desk_book_seat failed", 20000)
+    constants = context["constants"]
+    assert constants.index("PAIRS = [") < constants.index("_REF = {") < constants.index("_VALID = frozenset")
+
+
+def test_a_tool_cited_by_name_and_failure_site_appears_only_once():
+    from src.gen.env_gen.evidence import environment_context
+    source = '''class Desk:
+    @tool
+    def book_seat(self):
+        raise ValueError("Seat must fit its published center schedule")
+'''
+    evidence = ('desk_book_seat failed.\n  File "envs/tools/Desk.py", line 4, in book_seat\n'
+                'ValueError: Seat must fit its published center schedule')
+    context = environment_context("Desk", source, {}, evidence, 20000)
+    assert context["cited_tools"] == ["desk_book_seat"]
+    assert context["failure_sites"] == ["book_seat"]
+    assert context["code"].count("def book_seat(") == 1
+
+
+@pytest.mark.parametrize("evidence, cited", [
+    ("book_seat refused the table", []),
+    ('plan.json: {"envs": ["Desk"]}; book_seat refused the table', []),
+    ("desk_list_seats returned []; book_seat refused the table", ["desk_list_seats", "desk_book_seat"]),
+    (TRACEBACK + "\nbook_seat refused the table", ["desk_book_seat"]),
+], ids=["bare_only", "environment_listed", "after_a_call", "after_a_failure"])
+def test_a_bare_tool_name_counts_only_once_the_environment_is_cited(evidence, cited):
+    from src.gen.env_gen.evidence import cited_tools
+    assert cited_tools("Desk", HOOK_SOURCE, evidence) == cited
+
+
+def test_blocks_come_untruncated_from_the_records_and_merge_repeats(tmp_path):
+    from src.gen.env_gen.evidence import batch_blocks
+    block = {"reason": "unsupported_transition", "evidence": "No public route moves the bill. " + "x" * 5000}
+    write_json(tmp_path, "phase_0/construction.json", {
+        "construction": {"rejection": {"reason": "repeated_world_block",
+                                         "evidence": "Stopped after two Designs rejected for unsupported_transition"}},
+        "tasks": [{"construction": {"rejection": block}},
+                  {"construction": {"rejection": {"reason": "scope_contradiction", "evidence": "not a world block"}}}],
+        "candidates": [{"construction": {"rejection": block}},
+                       {"construction": {"rejection": block, "evolution": {"parent": 0}}}],
+    })
+    write_json(tmp_path, "run.json", {"chains": [{"stage": "seeding", "outcome": "failed", "error": TRACEBACK},
+                                                 {"stage": "query", "outcome": "completed"}]})
+    write_json(tmp_path, "lifecycle.json", {"scenarios": [{"phases": [
+        {"id": "phase_2", "skip_reason": "ladder_blocked:advance_failed: Desk invariant check failed"},
+        {"id": "phase_3", "skip_reason": "ladder_blocked:repeated_world_block: two plans died"}]}]})
+    assert batch_blocks(tmp_path) == {
+        "B1": {"sources": ["phase_0/construction.json:tasks[0]", "phase_0/construction.json:candidates[0]"],
+               "reason": "unsupported_transition", "detail": block["evidence"]},
+        "B2": {"sources": ["run.json:chains[0]"], "reason": "seeding failed", "detail": TRACEBACK},
+        "B3": {"sources": ["lifecycle.json:phase_2"], "reason": "advance_failed",
+               "detail": "ladder_blocked:advance_failed: Desk invariant check failed"},
+    }
+
+
+@pytest.mark.parametrize("earlier_propose_block", [False, True])
+def test_a_repeated_tool_exception_gets_a_block_verdict(tmp_path, earlier_propose_block):
+    from src.gen.env_gen.evidence import batch_blocks
+    evidence = "Stopped after two plans dying on the same tool exception (Error calling desk_submit: boom)"
+    candidates = [{"construction": {"rejection": {"reason": "unverified",
+                                                    "evidence": "Plan execution: Error calling desk_submit: boom"}}}]
+    if earlier_propose_block:
+        candidates.insert(0, {"construction": {"rejection": {"reason": "unsupported_transition",
+                                                             "evidence": "An earlier Design needed a missing route"}}})
+    write_json(tmp_path, "phase_0/construction.json", {
+        "construction": {"rejection": {"reason": "repeated_world_block", "evidence": evidence}},
+        "candidates": candidates,
+    })
+    write_json(tmp_path, "run.json", {"chains": [{"stage": "QueryGen", "outcome": "blocked", "error": None}]})
+    write_json(tmp_path, "lifecycle.json", {"scenarios": [{"phases": [
+        {"id": "phase_1", "skip_reason": "ladder_blocked:repeated_world_block: " + evidence}]}]})
+    blocks = batch_blocks(tmp_path)
+    assert len(blocks) == 1 + earlier_propose_block
+    assert list(blocks.values())[-1] == {
+        "sources": ["phase_0/construction.json:construction.rejection"],
+        "reason": "repeated_world_block", "detail": evidence,
+    }
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+def test_a_long_tool_keeps_the_check_whose_message_the_evidence_quotes(quoted):
+    from src.gen.env_gen.evidence import environment_context
+    source = (
+        "class Desk:\n    @tool\n    def submit(self, quarter):\n"
+        '        """Submit the quarterly report."""\n'
+        + "".join(f"        step_{index} = {'early filler ' * 8!r}\n" for index in range(80))
+        + "        if self.missing:\n"
+        '            return {"error": (f"{self.missing} hour(s) of the quarter are "\n'
+        '                              "missing; every hour of the quarter is required")}\n'
+        + "".join(f"        late_{index} = {'late filler ' * 8!r}\n" for index in range(80))
+        + "        return {'ok': True}\n"
+    )
+    evidence = "desk_submit refused: 2182 hour(s) of the quarter are missing; every hour of the quarter is required"
+    context = environment_context("Desk", source, {}, evidence if quoted else "desk_submit refused", 12000)
+    assert ("if self.missing:" in context["code"]) is quoted
+    assert '"""Submit the quarterly report."""' in context["code"] and len(context["code"]) < 6500
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_tool_refusals_pair_each_result_with_its_call(tmp_path, native):
+    calls = [("desk_get", '{"id": 1}'),
+             ("desk_pay", '{"error": {"code": "BAD_AMOUNT", "message": "Amount must be positive"}}')]
+    if native: # Responses name their call, here in reverse order
+        messages = [{"assistant": "Checking the bill."},
+                    *({"tool_call": {"name": name, "arguments": "{}", "call_id": f"c{i}"}} for i, (name, _) in enumerate(calls)),
+                    *({"tool_response": result, "call_id": f"c{i}"} for i, (_, result) in reversed(list(enumerate(calls))))]
+    else:
+        messages = [{"assistant": "".join(f'<invoke name="{name}">' for name, _ in calls)},
+                    {"user": "".join(f"<tool_result>{result}</tool_result>" for _, result in calls)}]
+    log = tmp_path / "logs" / "QueryGen" / "run.json"
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps({"ProposeAgent:0:0": [{"messages": messages}]}))
+    assert tool_refusals(tmp_path) == {"logs/QueryGen/run.json": "desk_pay -> BAD_AMOUNT x1: Amount must be positive"}
+
+
+def test_an_unreadable_refusal_log_is_logged_not_reported_clean(tmp_path, monkeypatch, caplog):
+    import src.gen.env_gen.evidence as evidence
+    log = tmp_path / "logs" / "QueryGen" / "run.json"
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps({"ProposeAgent:0:0": [{"messages": [
+        {"tool_call": {"name": "desk_pay", "arguments": "{}", "call_id": "c0"}},
+        {"tool_response": '{"error": "Amount must be positive"}', "call_id": "c0"}]}]}))
+    assert tool_refusals(tmp_path) == {"logs/QueryGen/run.json": "desk_pay -> error x1: Amount must be positive"}
+    monkeypatch.setattr(evidence, "_MAX_FILE_BYTES", 10)
+    assert tool_refusals(tmp_path) == {}
+    assert "Refusals not read from" in caplog.text
+
+
+def test_research_excerpt_keeps_the_named_tools_then_the_rules_that_fit():
+    report = ("# Tools\n1. **`pay`** — pay a bill.\n   Params: amount must be positive.\n2. **`refund`** — refund.\n"
+              "**Cross-entity rules.** A refund needs a paid bill.\nUnrelated history.\n")
+    assert research_excerpt(report, ["pay"], 1000) == (
+        "1. **`pay`** — pay a bill.\n   Params: amount must be positive.\n"
+        "**Cross-entity rules.** A refund needs a paid bill.")
+    # An item too long for the limit is skipped, not cut, so a shorter rule still fits
+    assert research_excerpt(report, ["pay"], 60) == "**Cross-entity rules.** A refund needs a paid bill."

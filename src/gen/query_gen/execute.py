@@ -292,11 +292,26 @@ def replay_public_calls(
                                    _call_public_tool(tool_manager, clients, init_state, set(active), prefix, name, arguments))
             # A decomposed tool's result may change shape, never between success and error
             if actual != recorded and (name not in ignore_results or is_tool_error(actual) != is_tool_error(recorded)):
-                return f"call {index} ({name}) returned a different result on replay."
+                return f"call {index} ({name}) returned a different result on replay ({_difference(recorded, actual)})."
     finally:
         for env, client_id in clients.items():
             replayed[env] = tool_manager.close_client(client_id)
-    return "" if replayed == final_state else "final state differs on replay."
+    if replayed == final_state:
+        return ""
+    changed = [f"{env}: {_difference(final_state.get(env), replayed.get(env))}"
+               for env in dict.fromkeys([*final_state, *replayed]) if final_state.get(env) != replayed.get(env)]
+    return f"final state differs on replay ({'; '.join(changed)})."
+
+
+def _difference(recorded, actual, limit: int = 4) -> str:
+    """The top-level keys whose values differ, recorded -> replayed, so a divergence says what changed."""
+    before, after = (_decode_tool_result(value) if isinstance(value, str) else value for value in (recorded, actual))
+    short = lambda value: json.dumps(value, ensure_ascii=False, default=str)[:120]
+    if not (isinstance(before, dict) and isinstance(after, dict)):
+        return f"{short(before)} -> {short(after)}"
+    keys = [key for key in dict.fromkeys([*before, *after]) if before.get(key, ...) != after.get(key, ...)]
+    return ", ".join(f"{key}: {short(before.get(key, '<absent>'))} -> {short(after.get(key, '<absent>'))}"
+                     for key in keys[:limit]) + (f" and {len(keys) - limit} more" if len(keys) > limit else "")
 
 
 MAX_LITERAL_RESULT_CHARS = 65536 # Bound AST parsing of non-JSON list responses.

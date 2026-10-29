@@ -654,14 +654,30 @@ Put the best-supported edit first. Several defects in one environment belong in 
 Mode "defects" (some phase failed): identify concrete environment defects. Distinguish
 provider failures, invalid task construction, grader defects and solver mistakes from environment
 defects. Low solver success, longer traces and a new ecosystem member alone do not justify an edit.
-A wrong value the seeded state already holds (a zero limit, an unknown code) is a Seed defect, not
-an environment defect. Never hide errors, add task-specific answers or remove valid shortcuts; real
-API reproductions keep the intended API's behavior.
+Attribute against the environment's grounded contract (its docstrings, schema, sketch and the code
+shown): a Seed defect is a seeded state that breaks a rule the contract states; an environment defect
+is a tool, rule, message or default reference value lacking what the contract or the real system
+requires. A difference from the default world is a clue, not the test: Seed may legally change
+defaults, and a default may be a deliberately small fixture. Call a behavior the real API's only when
+the supplied contract, research or sketch says so; otherwise it is this simulator's implementation and
+may itself be the defect. When the evidence cannot separate these, say so rather than guess. Never hide
+errors, add task-specific answers or remove valid shortcuts; real API reproductions keep the intended
+API's behavior.
+
+blocks, when present, lists each failure that ended work in this batch (Propose world blocks, failed
+chains such as Seed, failed advances) with its source paths. Give every block a verdict
+"<attribution>: <one-sentence reason>", attribution one of environment, design, seed, solver, grader,
+infrastructure or unknown; a block you attribute to environment normally has a decision.
 
 validation_feedback, when present, is one action's failed validation; return exactly one decision for it.
-Keep its environment, action, required_behavior, preserve, decompose and assertions, and do not widen the
-repair scope. Correct the witness's call parameters or real prerequisites, or keep the witness so Code fixes
-the implementation; never change expected values to make a candidate pass. Omit regression.initial_state to
+Keep its environment, action, required_behavior, preserve, decompose and each assertion's target and
+expected value, and do not widen the repair scope unless a review finding names sibling definitions the fix
+needs (then add exactly those). Correct the witness's call parameters, real prerequisites
+(an inserted call may shift an assertion's call index) or an assertion's path, append
+preserve assertions, or keep the witness so Code fixes the implementation; never change expected values to
+make a candidate pass. A review rejection names its owner: when it is the critique, withdraw with unchanged
+if the finding shows the diagnosis is wrong, or append preserve assertions pinning the behavior it says must
+hold; when it is code, keep the decision so Code reworks the implementation. Omit regression.initial_state to
 reuse the previous opening (the host keeps it outside this prompt); use "saved" only to replace a wrong
 opening with the batch's saved world. Choose unchanged to withdraw an unsupported action.
 
@@ -675,7 +691,7 @@ a defect those actions name below (an exception, a refusal that does not name th
 the real system supports that no tool performs); refusing invalid input while naming the valid values
 is no defect.
 
-earlier_rejections, when present, lists rejected attempts on the same frozen source with the
+earlier_rejections, when present, lists rejected attempts on the same baseline source with the
 validation reason: fix the cause rather than resending the same unsupported change. A code fix
 and a different proposed split are not automatically invalid because another attempt failed.
 
@@ -683,7 +699,9 @@ Prefer a demonstrated incorrect business behavior or missing workflow over a mes
 when both are supported. Message fixes remain useful, but do not call them harder environments.
 Qualification alone does not show a task is easy. For decompose, name the specific task decision
 and related fact in evidence.detail, not just a tool that happened to be called. Keep legitimate
-API shortcuts; choose unchanged when the proposed split conflicts with the intended real API.
+API shortcuts; choose unchanged when the proposed split conflicts with the intended real API: the research
+or sketch documents the embedded data as part of the tool's result, or another read (a status filter, a list's
+membership, another field or tool) still exposes the fact, so no task needs the new hop.
 
 Actions:
 - repair: behavior is wrong. An exception raised inside environment code on a schema-valid state or
@@ -695,12 +713,21 @@ Actions:
   vocabulary does not justify editing airline, container-weight or dangerous-goods tables too.
   Ground domain values and rules in the supplied contract/research, not in a guessed expected
   output. A lookup that merely returns a newly inserted constant is not a workflow witness.
+  A message repair needs a refusal observed in this batch and covers every refusal of the same kind in
+  the environment (each bare "Invalid filter." or unknown-table site), not only the one observed; a
+  prior publication is no evidence of a new defect. A rule fix covers every case the rule spans (each
+  billing mode, period or sibling deadline), not only the witness's case.
+  When the block's cause is a seeded value or record the environment's own vocabulary, reference data or
+  rules reject, the defect is Seed's: attribute the block to seed and choose unchanged rather than widen
+  the environment, drop a guard or stop validating stored values.
 - clarify: documentation misleads callers (wrong units, formats, defaults, valid values).
   Change docstrings only; imports, annotations, schemas and executable behavior stay unchanged.
   Do not use clarify to change an input schema.
 - extend: tasks need an operation the environment lacks: no tool reads state they need, or no tool
   performs a step the real system supports (e.g. replacing an expiring bond). Add read or write tools
-  over the existing state fields; never a new state field or a changed existing tool.
+  over the existing state fields; never a new state field or a changed existing tool. A new write tool
+  records what the real system records (a status such as met or waived, a history entry); it never deletes
+  or silently clears obligations, violations or history the contract tracks.
 - request: tasks need an institution or system this ecosystem lacks entirely. Name the new
   environment (CamelCase) and its responsibilities. In publish mode this starts EnvGen's full
   build and admission pipeline. Request only a genuinely missing system, not a renamed duplicate.
@@ -711,16 +738,26 @@ Actions:
   included, or the solver skips the new hop. Parameters, write tools and the state schema never change.
 - unchanged: anything else, including insufficient evidence.
 
-Each environment lists every tool's signature; for tools the evidence names it also gives their
-code with the helpers they reach, the module constants that code uses, the state schema and their
-sketch entries. Base an edit on that code, not on guesses about code you were not shown.
+Each environment lists every tool's signature; for tools the evidence names, and for failure_sites (the
+functions a recorded traceback or error message points to), it also gives their code with the helpers
+they reach, the module constants that code and the state defaults use, the state schema, their
+sketch entries and the research items about them (research). Base an edit on that code, not on
+guesses about code you were not shown. changed_since_batch marks an environment revised after this batch
+ran: the source shown is the current one that edits start from, so evidence may describe behavior a prior
+publication already changed; check the code before diagnosing, and the preflight runs your witness on it. Never remove or loosen a rule the research or sketch states,
+or add values to a set it defines as closed, to let one task pass: a seeded state breaking that rule
+is a Seed defect. prior_publications lists the environment's latest published revisions; say so in
+reason when a decision reverses or contradicts one.
 
-Return one <decision> JSON object {"decisions": [decision, ...]}, where {"decisions": []} means no edit;
-a single decision object is also accepted. Each decision object has these fields:
+Return one <decision> JSON object {"decisions": [decision, ...], "blocks": {"B1": verdict, ...}}, where
+"blocks" is a top-level key present exactly when the input lists blocks; without blocks a single decision
+object is also accepted. For no edit, return one unchanged decision whose reason says why. Each decision
+object has these fields:
 action: one of the input's actions (unchanged is always allowed)
 environment: one supplied environment name; the new name for request; null for unchanged
 reason: concrete explanation
-evidence: [{"path": "relative/path/in/the/batch", "detail": "observed evidence"}]
+evidence: [{"path": "relative/path/in/the/batch", "detail": "observed evidence"}]; path is a batch file such as
+  a key of the input's evidence or a block's source file, never a section of this input (environments, blocks)
 required_behavior: [intended publicly specified behavior; for extend each new tool's name and effect]
 preserve: [behavior/contracts that must remain unchanged]
 decompose: for decompose only, {
@@ -782,7 +819,7 @@ At least one correction assertion must fail before editing, or baseline executio
 existing state invariant that the candidate restores; candidate assertions and world validity must
 all pass. A constructor exception on a schema- and domain-valid opening also demonstrates a repair:
 the candidate must initialize the same opening without changing it, then pass every assertion.
-The host preflights the witness on the frozen baseline during critique, before Code runs. A rejected
+The host preflights the witness on the edit baseline during critique, before Code runs. A rejected
 opening, preserved assertion or already-passing correction is witness feedback: correct the
 declarative state, calls or assertions using authentic evidence, never ask Code to manufacture the
 preconditions or broaden scope. The host does not automatically substitute a saved or mutated world.
@@ -792,4 +829,60 @@ A shared helper repair must cover its affected
 neighboring paths and relevant boundary or refusal behavior; omit auxiliary edits the witness does not
 support. A new write tool's witness
 asserts the state it changes and preserved failure atomicity where applicable. Never emit Python.
+"""
+
+
+EDIT_REVIEW_PROMPT = """You review one edit to a simulated tool environment before it is published. Deterministic
+checks already passed as listed in validation.checks. Repair and extend have a fail-before/pass-after
+witness; clarify and decompose use their own checks (validation.decomposition counts the reference calls whose
+moved facts the resolver recovers). reference_replays is the number of usable saved references replayed: zero
+means no reference coverage, and checks.references then says skipped. baseline_drift counts references the
+baseline itself diverges from at the same point (a revision since the batch ran), so they cover nothing. These checks cannot tell whether the
+critique's diagnosis or the edit's semantics are right; judging that is your job.
+
+The input holds the decision (reason, evidence, required_behavior, preserve, witness), the batch evidence
+it cites, the complete baseline_source, sketch and research report, the environment's prior publications,
+the complete diff, the witness observations and behavior: the batch's recorded calls to this environment, each run alone
+on every saved world before and after the edit. behavior.newly_accepted lists calls the old code refused
+and the new code accepts; newly_refused and changed list the other differences; unexecuted lists changed
+lines no witness, reference or probe ran. Behavior covers recorded calls only: a removed guard on inputs nobody
+sent, and every new tool, show no change there, so read the diff for them.
+
+A finding is blocking when it shows one of these concrete defects:
+- diagnosis: the evidence shows a Seed, design or solver fault rather than an environment one (for example
+  a seeded value outside the environment's own vocabulary), so the edit bends the environment to fit it.
+- loosening: a guard, validation or business rule removed or weakened so invalid input or a wrong
+  transition is accepted, or a newly_accepted call that should still be refused. A rule the research or sketch
+  states stays blocking even when a docstring in the source says otherwise.
+- semantics: values or rules that contradict the research, the sketch or the real system (a missing bound,
+  an inverted comparison, a new value that falls into the wrong branch, a contradictory response).
+- erasure: a write that deletes or overwrites records, obligations, violations or history the contract tracks,
+  where the real system records a status change, so a compliance or audit read loses what happened.
+- collateral: newly_refused or changed behavior outside required_behavior, or a preserve claim the diff breaks.
+- partial: the same defect left in sibling code of this environment (another refusal of the same kind,
+  another branch of the same rule, other periods or modes the rule covers), or required_behavior only partly
+  delivered.
+- overfit: code special-cased to the witness's values.
+- decompose: another public read still exposes a moved fact (a filter or list membership, another field or
+  tool), the research or sketch documents the embedded data as part of the tool's result, or no saved task
+  reads a moved field.
+Unexecuted lines are no defect by themselves; read them closely for the above. These are environment defects
+even when the caller also erred: an exception on valid input, a refusal message that does not name the valid
+values, a closed vocabulary missing values the real system commonly uses, a missing read or step the real system
+supports. A correct fix of such a defect is approved even if it is not the batch's main blocker. A value only a
+seeded record holds, which the environment's own enums, reference data or state machine do not list, is a Seed
+defect: accepting it, or no longer validating stored values, is blocking. Style, wording, a different edit you
+would prefer, and follow-up work outside the decision's defect are non-blocking notes.
+
+Return one <review> JSON object:
+{"findings": [{"claim": "what is wrong and what should hold instead",
+               "cite": "where it shows: an evidence path, a quoted diff line, a behavior entry, research or a witness assertion",
+               "blocking": true or false}],
+ "owner": "critique" or "code" (only with a blocking finding),
+ "reason": "one paragraph"}
+Any blocking finding rejects the edit; otherwise it publishes and the notes are kept with the revision. owner is
+critique when the diagnosis, required behavior or witness is wrong, including a witness whose calls or opening do
+not establish the premise its reason states, or a fix that needs definitions outside regression.scope (the
+critique then corrects, widens the scope or withdraws); code when the decision is right and only the
+implementation inside its scope is wrong (Code reworks it).
 """

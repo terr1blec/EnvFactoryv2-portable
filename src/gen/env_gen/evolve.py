@@ -24,10 +24,12 @@ from src.utils.provenance import run_id, utc_now
 from src.utils.query_sample import load_query_sample
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
 from .checks import declared_writers
-from .evidence import _excerpt, build_evidence, cited_tools, environment_context, reference_evidence, tool_refusals
+from .evidence import (_excerpt, _read, batch_blocks, build_evidence, cited_tools, environment_context, failure_sites,
+                       reference_evidence, tool_refusals)
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
-from .validation import (_baseline_witness_problem, _manager, _witness, baseline_findings, decompose_problem,
-                         regression_opening, revision_scope, validate_candidate, witness_spec)
+from .validation import (_ExecutedLines, _baseline_witness_problem, _manager, _witness, baseline_findings,
+                         decompose_problem, regression_opening, revision_scope, scope_reached, validate_candidate,
+                         witness_spec)
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +40,9 @@ DEFECT_ACTIONS = ("repair", "clarify", "extend", "request")
 COMPLEXITY_ACTIONS = ("decompose",)
 ACTIONS = DEFECT_ACTIONS + COMPLEXITY_ACTIONS
 PRODUCTION_ACTIONS = ACTIONS
-MAX_DECOMPOSE_FAILURES = 2 # Per run and frozen source; repair evidence remains eligible
+# Who a block is attributed to; unknown keeps uncertainty rather than forcing a guess
+BLOCK_ATTRIBUTIONS = ("environment", "design", "seed", "solver", "grader", "infrastructure", "unknown")
+MAX_DECOMPOSE_FAILURES = 2 # Per run and baseline source; repair evidence remains eligible
 # Actions whose candidate is validated by a fail-before/pass-after witness; decompose derives its own from references
 WITNESSED = ("repair", "extend")
 SCOPES = {
@@ -65,6 +69,7 @@ class EvolveContext:
     id: str
     validation_feedback: dict | None = None # A correction answers one action's failed validation
     previous_decision: EvolutionDecision | None = None
+    block_verdicts: dict = field(default_factory=dict) # Filled by the initial critique
 
 
 @dataclass
@@ -89,6 +94,7 @@ class EvolutionResult:
     source_hashes: dict = field(default_factory=dict)
     edit_id: str | None = None
     actions: list[dict] = field(default_factory=list)
+    blocks: dict = field(default_factory=dict) # The critique's verdict on each batch block
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -97,7 +103,7 @@ class EvolutionResult:
 def _action_record(result: EvolutionResult, decision: EvolutionDecision, artifact_path: str) -> dict:
     summary = {key: getattr(decision, key) for key in ("action", "environment", "reason", "decompose")}
     summary["regression"] = {"scope": decision.regression.get("scope")} if decision.regression else None
-    return {**{key: value for key, value in result.to_dict().items() if key != "actions"},
+    return {**{key: value for key, value in result.to_dict().items() if key not in ("actions", "blocks")},
             "environment": decision.environment, "decision": summary, "artifact_path": artifact_path}
 
 
@@ -135,6 +141,15 @@ def _artifact_path(folder: Path, logs: Path) -> str:
         return str(logs.resolve())
 
 
+def _citation_text(packet: dict, blocks: dict) -> str:
+    """The evidence plus each block's untruncated detail, whose tracebacks and messages locate the failing code."""
+    return json.dumps(packet, ensure_ascii=False) + "".join("\n" + block["detail"] for block in blocks.values())
+
+
+def _cites(env: str, source: str, text: str) -> int:
+    return len(cited_tools(env, source, text)) + len(failure_sites(env, source, text))
+
+
 def _save_result(logs: Path, value: dict) -> None:
     try:
         atomic_bytes(logs / "result.json", json_bytes(value))
@@ -163,7 +178,7 @@ def clean_batch(folder: Path) -> bool:
 
 
 def _rejected_attempts(folder: Path, sources: dict[str, bytes]):
-    """Read existing rejections once per scan, keeping only the same frozen source."""
+    """Read existing rejections once per scan, keeping only those of the same baseline source."""
     for path in folder.parent.glob("*/run.json"):
         batch = path.parent
         if batch == folder:
@@ -192,7 +207,9 @@ def _rejected_attempts(folder: Path, sources: dict[str, bytes]):
 
 def earlier_rejections(folder: Path, environments, limit: int = 3, *,
                        decision: EvolutionDecision | None = None) -> dict[str, list[str]]:
-    """Same-source failures, preferring the selected action and overlapping target bindings."""
+    """Same-source failures, preferring the selected action and overlapping target bindings.
+
+    ``environments`` maps each environment to its edit baseline; a bare collection uses the frozen copies."""
     def targets(value):
         if value.get("action") == "decompose":
             tools = (value.get("decompose") or {}).get("tools")
@@ -200,7 +217,8 @@ def earlier_rejections(folder: Path, environments, limit: int = 3, *,
         scope = (value.get("regression") or {}).get("scope")
         return {name for name in scope if isinstance(name, str)} if isinstance(scope, list) else set()
 
-    sources = {env: (folder / "envs" / f"{env}.py").read_bytes() for env in environments}
+    sources = (dict(environments) if isinstance(environments, dict) else
+               {env: (folder / "envs" / f"{env}.py").read_bytes() for env in environments})
     selected = targets(asdict(decision)) if decision else set()
     found = {}
     for _metadata, prior, result, modified in _rejected_attempts(folder, sources):
@@ -217,6 +235,25 @@ def decompose_failures(folder: Path, env: str, source: bytes) -> int:
                for metadata, _decision, result, _modified in _rejected_attempts(folder, {env: source}))
 
 
+def prior_publications(history: bytes | None, limit: int = 3) -> list[str]:
+    """The latest published revisions of an environment, so a decision can keep to or knowingly reverse them.
+
+    A revision's non-blocking review notes follow it: they name gaps the published edit left open."""
+    try:
+        revisions = json.loads(history).get("revisions", []) if history else []
+    except (ValueError, AttributeError): # An unreadable history hides the context, not the environment
+        logger.warning("Unreadable evolution history; prior publications omitted")
+        return []
+    return [f"{item.get('published_at', '')} {item.get('action')}: {_excerpt(item.get('reason', ''), 400)}"
+            + (f" Open review notes: {_excerpt(' | '.join(item['review_notes']), 400)}" if item.get("review_notes") else "")
+            for item in revisions[-limit:]]
+
+
+def _baseline(folder: Path, environments: dict, env: str) -> bytes:
+    """The source an edit starts from: the current shared one, else (bare inputs) the batch's frozen copy."""
+    return environments.get(env, {}).get("baseline") or (folder / "envs" / f"{env}.py").read_bytes()
+
+
 def _validation_summary(report: dict, path: str = "logs/EnvEvo/validation.json") -> dict:
     """Keep execution evidence in the task log, rather than copy it into metadata."""
     return {**{key: report[key] for key in ("passed", "checks", "reference_replays", "failure_stage", "reason")
@@ -225,7 +262,7 @@ def _validation_summary(report: dict, path: str = "logs/EnvEvo/validation.json")
 
 
 def _witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str) -> str:
-    """Check the critique's witness on an isolated frozen world before asking Code to edit."""
+    """Check the critique's witness on the edit baseline in an isolated world before asking Code to edit."""
     try:
         witness_spec(regression)
         with TemporaryDirectory(prefix="toolagent-witness-") as temporary:
@@ -233,18 +270,119 @@ def _witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, 
             path = staging / "baseline.py"
             path.write_bytes(baseline)
             manager = _manager(folder, env, path, staging, "witness")
+            executed = _ExecutedLines(path)
             try:
                 opening = regression_opening(manager, regression)
+                executed.start()
                 result = _witness(manager, regression, opening, repair_env=env if action == "repair" else None)
-                return _baseline_witness_problem(regression, result, action)
+                executed.stop()
+                if problem := _baseline_witness_problem(regression, result, action):
+                    return problem
+                # A witness that stops before the repair scope fails for another reason and cannot show the defect
+                scope = regression.get("scope") if action == "repair" else None
+                if scope and not result.get("constructor_error") and not scope_reached(baseline, scope, executed.hits):
+                    return (f"The witness never runs the repair scope {scope} on the published "
+                            "environment, so its failure is not this defect; its calls returned: "
+                            + json.dumps(result["results"], ensure_ascii=False, default=str)[:3000]
+                            + ". Fix the prerequisites so a call reaches the scoped code.")
+                return ""
             finally:
+                executed.stop()
                 manager.shutdown()
     except Exception as exc:
-        return f"The {action} witness cannot be checked on the frozen baseline: {type(exc).__name__}: {exc}"
+        return f"The {action} witness cannot be checked on the edit baseline: {type(exc).__name__}: {exc}"
 
 
-def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str, ...], *,
-                   previous: EvolutionDecision | None = None) -> EvolutionDecision:
+def _kept_assertions(prior: dict, corrected: dict) -> bool:
+    """A correction keeps every assertion's target and expected value; its path may move, its call index only to
+    follow the same call past an inserted prerequisite, and preserve assertions (which only add checks) may be appended."""
+    before, after = prior.get("assertions") or [], corrected.get("assertions") or []
+    calls = (prior.get("calls") or [], corrected.get("calls") or [])
+
+    def fixed(item):
+        return {key: value for key, value in item.items() if key not in ("path", "call")} if isinstance(item, dict) else item
+
+    def same_call(old, new):
+        if not isinstance(old, dict) or old.get("call") == new.get("call"):
+            return True
+        indices = old.get("call"), new.get("call")
+        return (all(type(index) is int and 0 <= index < len(listed) for index, listed in zip(indices, calls))
+                and calls[0][indices[0]] == calls[1][indices[1]])
+
+    return (isinstance(after, list) and len(after) >= len(before)
+            and all(fixed(old) == fixed(new) and same_call(old, new) for old, new in zip(before, after))
+            and all(isinstance(item, dict) and item.get("preserve") is True for item in after[len(before):]))
+
+
+def parse_review(raw) -> dict:
+    """The findings decide: any blocking finding rejects, so a defect the reviewer names cannot publish as a note."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError as exc:
+            raise ModelOutputValidationError("Review must contain valid JSON") from exc
+    if not isinstance(raw, dict):
+        raise ModelOutputValidationError("Review must be one JSON object")
+    findings = raw.get("findings", [])
+    # A blocking finding must cite what it rests on; a note's missing citation never costs an approval
+    if (not isinstance(raw.get("reason"), str) or not raw["reason"].strip() or not isinstance(findings, list)
+            or not all(isinstance(item, dict) and type(item.get("blocking")) is bool
+                       and all(isinstance(item.get(key), str) and item[key].strip()
+                               for key in (("claim", "cite") if item["blocking"] else ("claim",)))
+                       for item in findings)):
+        raise ModelOutputValidationError('Review needs a "reason" and findings of {"claim", "cite", "blocking": true|false}')
+    blocking = any(item["blocking"] for item in findings)
+    if blocking and raw.get("owner") not in ("critique", "code"):
+        raise ModelOutputValidationError('A blocking finding needs "owner": "critique" or "code"')
+    return {"verdict": "reject" if blocking else "approve", "owner": raw["owner"] if blocking else None,
+            "findings": findings, "reason": raw["reason"]}
+
+
+def _review_input(decision: EvolutionDecision, environment: dict, packet: dict, validation: dict, diff: str,
+                  budget: int, folder: Path) -> dict:
+    """The decision against the evidence it cites, the research, the diff, the witness and the behavior diff."""
+    shown, regression = asdict(decision), decision.regression or {}
+    if shown["regression"] and "initial_state" in shown["regression"]:
+        shown["regression"]["initial_state"] = _excerpt(regression["initial_state"], budget // 12)
+    cited = list(dict.fromkeys(item["path"] for item in decision.evidence))
+    evidence = {}
+    for path in cited:
+        value = packet.get(path)
+        if value is None:
+            # Block attribution and decisions can cite original artifacts absent from the bounded packet.
+            record, diagnostic = _read(folder / path)
+            value = record if record is not None else diagnostic
+        evidence[path] = _excerpt(value, budget // 6 // len(cited))
+    observed = validation.get("regression") or {}
+    witness = [{"assertion": item, "baseline": before, "candidate": after} for item, before, after in zip(
+        regression.get("assertions", []), observed.get("baseline", {}).get("observed", []),
+        observed.get("candidate", {}).get("observed", []))]
+    return {"action": decision.action, "environment": decision.environment, "decision": shown,
+            "evidence": evidence,
+            # One complete original plus the complete diff avoids duplicating two sources, while retaining
+            # unchanged callers, consumers, guards and schema constraints that a diff cannot show.
+            "baseline_source": environment["source"], "sketch": environment["sketch"],
+            "research": environment.get("research", ""),
+            "prior_publications": environment.get("publications", []),
+            "diff": diff,
+            "validation": {key: validation[key] for key in ("checks", "reference_replays", "baseline_drift", "decomposition")
+                           if key in validation},
+            "witness": _excerpt(witness, budget // 10), "behavior": validation.get("behavior", {})}
+
+
+def _batch_artifact(folder: Path, relative: str) -> bool:
+    try:
+        path = (folder / relative).resolve()
+    except (OSError, ValueError):
+        return False
+    return path.is_relative_to(folder) and path.is_file() and "EnvEvo" not in path.relative_to(folder).parts
+
+
+def parse_decision(raw, folder: Path, environments, actions: tuple[str, ...], *,
+                   previous: EvolutionDecision | None = None, scope_may_grow: bool = False) -> EvolutionDecision:
+    """``environments`` names the supplied environments; a mapping also gives each one's edit baseline.
+
+    ``scope_may_grow`` lets a correction of a review rejection add the sibling definitions a partial finding names."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -292,11 +430,15 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
                for key in ("action", "environment", "required_behavior", "preserve", "decompose")):
             raise ModelOutputValidationError("A validation correction must keep the action, environment, required "
                                              "behavior, preserved contracts and decomposition; choose unchanged to withdraw")
-        if (corrected.get("assertions") != prior.get("assertions")
-                or not set(corrected.get("scope") or []) <= set(prior.get("scope") or [])
+        if (not _kept_assertions(prior, corrected)
+                or not (scope_may_grow or set(corrected.get("scope") or []) <= set(prior.get("scope") or []))
                 or corrected.get("initial_state") not in (prior.get("initial_state"), "saved")):
-            raise ModelOutputValidationError('A validation correction cannot change assertions, expand repair scope, '
-                                             'or replace the opening except with "saved"')
+            raise ModelOutputValidationError('A validation correction may move an assertion\'s path, follow its call past an '
+                                             'inserted prerequisite, or append preserve assertions, but cannot change '
+                                             'other assertion fields, expand repair scope (unless answering a '
+                                             'review), or replace the opening except with "saved"')
+        # The defect is unchanged, so its diagnosis stays the published reason, not the correction's rationale
+        decision.reason = previous.reason
     if decision.action == "request":
         if (not isinstance(decision.environment, str) or not re.fullmatch(r"[A-Z][A-Za-z0-9]*", decision.environment)
                 or decision.environment in environments):
@@ -305,16 +447,15 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
         raise ModelOutputValidationError("Unsupported environment")
     if not decision.evidence or not decision.required_behavior or not decision.preserve:
         raise ModelOutputValidationError("Edit requires evidence, intended behavior, and preserved contracts")
-    for item in decision.evidence:
-        if (not isinstance(item, dict) or not isinstance(item.get("path"), str)
-                or not isinstance(item.get("detail"), str) or not item["detail"].strip()):
-            raise ModelOutputValidationError("Evidence requires a batch-relative path and detail")
-        try:
-            path = (folder / item["path"]).resolve()
-        except (OSError, ValueError) as exc:
-            raise ModelOutputValidationError("Evidence requires a valid batch-relative path") from exc
-        if not path.is_relative_to(folder) or not path.is_file() or "EnvEvo" in path.relative_to(folder).parts:
-            raise ModelOutputValidationError("Evidence must reference existing original batch artifacts")
+    if not all(isinstance(item, dict) and isinstance(item.get("path"), str)
+               and isinstance(item.get("detail"), str) and item["detail"].strip() for item in decision.evidence):
+        raise ModelOutputValidationError("Evidence requires a batch-relative path and detail")
+    # Citations of this prompt's own sections (environments.X.code, blocks.B1) are dropped, not retried:
+    # the reviewer reads the source itself, and one batch artifact must still ground the decision.
+    decision.evidence = [item for item in decision.evidence if _batch_artifact(folder, item["path"])]
+    if not decision.evidence:
+        raise ModelOutputValidationError("Evidence must cite at least one existing batch file (such as "
+                                         "phase_0/construction.json or logs/QueryGen/<file>.json), not a prompt section")
     if decision.action in WITNESSED and not isinstance(decision.regression, dict):
         raise ModelOutputValidationError("Repair and extend require a declarative regression witness")
     if decision.action in WITNESSED:
@@ -324,7 +465,9 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
             raise ModelOutputValidationError(str(exc)) from exc
     if decision.action == "repair":
         try:
-            revision_scope(decision.environment, (folder / "envs" / f"{decision.environment}.py").read_bytes(), decision)
+            baseline = (environments[decision.environment] if isinstance(environments, dict)
+                        else (folder / "envs" / f"{decision.environment}.py").read_bytes())
+            revision_scope(decision.environment, baseline, decision)
         except (OSError, ValueError) as exc:
             raise ModelOutputValidationError(str(exc)) from exc
     if decision.action == "decompose":
@@ -360,25 +503,37 @@ class EnvEvolution:
     @retry("critique_agent")
     async def _critique(self, context: EvolveContext, folder: Path, packet: dict, environments: dict,
                         actions: tuple[str, ...], mode: str, *, sub_id: str = "EnvCritiqueAgent") -> list[EvolutionDecision]:
-        """Independent decisions, at most one per environment; a correction returns exactly one."""
+        """Independent decisions, at most one per environment; a correction returns exactly one.
+
+        The initial critique also attributes each batch block, kept in ``context.block_verdicts``.
+        """
         # Every env keeps its tool index; cited envs share the source budget for the code they reach.
-        text = json.dumps(packet, ensure_ascii=False)
-        cited = {env: len(cited_tools(env, value["source"], text)) for env, value in environments.items()}
+        found = await asyncio.to_thread(batch_blocks, folder) if mode == "defects" else {}
+        text = _citation_text(packet, found)
+        cited = {env: _cites(env, value["source"], text) for env, value in environments.items()}
         order = sorted(environments, key=lambda name: -cited[name])
         remaining, descriptions = self.config.max_evidence_chars, {}
         for position, env in enumerate(order):
             share = remaining // max(1, sum(cited[name] > 0 for name in order[position:]))
             descriptions[env] = environment_context(env, environments[env]["source"], environments[env]["sketch"],
-                                                    text, share)
+                                                    text, share, environments[env].get("research", ""))
             descriptions[env]["actions"] = list(environments[env].get("actions", actions))
+            if changed := environments[env].get("changed_since_batch", False):
+                descriptions[env]["changed_since_batch"] = True
+            if (cited[env] or changed) and environments[env].get("publications"):
+                descriptions[env]["prior_publications"] = environments[env]["publications"]
             remaining = max(0, remaining - len(json.dumps(descriptions[env], ensure_ascii=False)))
-        rejections = earlier_rejections(folder, set(descriptions))
+        rejections = earlier_rejections(folder, {env: _baseline(folder, environments, env) for env in descriptions})
         limit = 1 if context.previous_decision else self.config.max_evolve_actions
+        # A correction answers one action's validation and re-judges no block
+        blocks = {} if context.previous_decision else {
+            key: {**block, "detail": _excerpt(block["detail"], 1200)} for key, block in found.items()}
         output = await self._run_stage(self.critique_agent, id=context.id, sub_id=sub_id,
                                        context=context, tags=("decision",), bare_json_tag="decision",
                                        build_prompt=lambda: json.dumps({"mode": mode, "actions": [*actions, "unchanged"],
                                                                       "max_actions": limit,
                                                                       "evidence": packet, "environments": descriptions,
+                                                                      **({"blocks": blocks} if blocks else {}),
                                                                       **({"validation_feedback": context.validation_feedback}
                                                                          if context.validation_feedback else {}),
                                                                       **({"earlier_rejections": rejections} if rejections else {})},
@@ -390,7 +545,22 @@ class EnvEvolution:
             except ValueError as exc:
                 raise ModelOutputValidationError("Decision must contain valid JSON") from exc
         # A wrapper object, since a bare list is indistinguishable from a repeated tag
-        items = raw["decisions"] if isinstance(raw, dict) and set(raw) == {"decisions"} else [raw]
+        wrapped = isinstance(raw, dict) and "decisions" in raw and set(raw) <= {"decisions", "blocks"}
+        items, verdicts = (raw["decisions"], raw.get("blocks")) if wrapped else ([raw], None)
+        if blocks and verdicts is None and isinstance(items, list): # Block verdicts misplaced inside a decision
+            for item in items:
+                if isinstance(item, dict) and isinstance(item.get("blocks"), dict):
+                    verdicts, items = item["blocks"], [{key: value for key, value in entry.items() if key != "blocks"}
+                                                       if isinstance(entry, dict) else entry for entry in items]
+                    break
+        if blocks: # Coverage only: each block gets an attribution, which says nothing of its correctness
+            if not isinstance(verdicts, dict) or set(verdicts) != set(blocks):
+                raise ModelOutputValidationError(f'Wrap the decisions with "blocks": one verdict for each of '
+                                                 f'{", ".join(blocks)}, no others')
+            if bad := [key for key, value in verdicts.items() if not isinstance(value, str)
+                       or value.partition(":")[0].strip() not in BLOCK_ATTRIBUTIONS or not value.partition(":")[2].strip()]:
+                raise ModelOutputValidationError(f'Block verdicts {", ".join(bad)} must read "<attribution>: <reason>" '
+                                                 f'with an attribution in {", ".join(BLOCK_ATTRIBUTIONS)}')
         if not isinstance(items, list):
             raise ModelOutputValidationError('"decisions" must be a list of decision objects')
         if context.previous_decision is not None and len(items) != 1:
@@ -408,11 +578,14 @@ class EnvEvolution:
         if len(set(targets)) != len(targets):
             raise ModelOutputValidationError("Parallel edits of one environment conflict; return at most one decision "
                                              "per environment, keeping its most important edit")
+        context.block_verdicts = verdicts if blocks else {}
         return decisions
 
     async def _checked_decision(self, context: EvolveContext, folder: Path, environments: dict,
                                 actions: tuple[str, ...], raw) -> EvolutionDecision:
-        decision = parse_decision(raw, folder, set(environments), actions, previous=context.previous_decision)
+        review = ((context.validation_feedback or {}).get("validation") or {}).get("failure_stage") == "review"
+        decision = parse_decision(raw, folder, {env: _baseline(folder, environments, env) for env in environments},
+                                  actions, previous=context.previous_decision, scope_may_grow=review)
         available = environments.get(decision.environment, {}).get("actions", actions)
         if decision.action != "unchanged" and decision.action not in available:
             raise ModelOutputValidationError(f"{decision.action} is unavailable for {decision.environment}; "
@@ -420,7 +593,7 @@ class EnvEvolution:
         if decision.regression and decision.regression.get("initial_state") == "saved":
             decision.regression["initial_state"] = saved_world(folder)
         if decision.action in WITNESSED:
-            before = (folder / "envs" / f"{decision.environment}.py").read_bytes()
+            before = _baseline(folder, environments, decision.environment)
             if problem := await asyncio.to_thread(_witness_problem, folder, decision.environment, before,
                                                   decision.regression, decision.action):
                 raise ModelOutputValidationError(
@@ -428,7 +601,7 @@ class EnvEvolution:
                     'For batch-derived records use initial_state: "saved", or supply their authentic state. '
                     "Keep the repair scope tied to the demonstrated defect; choose unchanged if unsupported.")
         if decision.action == "decompose":
-            before = (folder / "envs" / f"{decision.environment}.py").read_bytes()
+            before = _baseline(folder, environments, decision.environment)
             writers = declared_writers(environments[decision.environment]["sketch"])
             if not (folder / "lifecycle.json").is_file():
                 raise ModelOutputValidationError("No saved reference is available for decomposition")
@@ -439,10 +612,18 @@ class EnvEvolution:
             if problem := await asyncio.to_thread(decompose_problem, folder, decision.environment, before,
                                                   decision.decompose, writers):
                 raise ModelOutputValidationError(
-                    f"{problem}\nCorrect the decomposition using the frozen source and saved references; "
+                    f"{problem}\nCorrect the decomposition using the baseline source and saved references; "
                     "include public bypasses in the decomposition or choose unchanged. "
                     "Do not change fixtures or defaults to make it applicable.")
         return decision
+
+    @retry("review_agent", fresh_session=True)
+    async def _review(self, context: EvolveContext, review: dict, *, sub_id: str) -> dict:
+        """Approve or reject one validated edit; a reject names its owner and cited findings."""
+        output = await self._run_stage(self.review_agent, id=context.id, sub_id=sub_id, context=context,
+                                       tags=("review",), bare_json_tag="review",
+                                       build_prompt=lambda: json.dumps(review, ensure_ascii=False))
+        return parse_review(last_payload(output["review"]))
 
     def _publish_revision(self, folder: Path, env: str, before: bytes, entry: dict, baseline_files: dict,
                           candidate, report: dict, decision: EvolutionDecision, *, logs: Path | None = None,
@@ -466,12 +647,18 @@ class EnvEvolution:
                     "published_at": utc_now(), "trigger_batch": folder.name, "trigger_batch_path": str(folder),
                     "before_sha256": sha256_bytes(before), "after_sha256": sha256_bytes(candidate.source),
                     "edit_id": edit_id, "run_id": run_id(), "validation": summary, "artifact_path": artifact}
+        if notes := [item["claim"] for item in (report.get("review") or {}).get("findings", [])]:
+            revision["review_notes"] = notes # Gaps the reviewer left open, shown to later critiques
         history = {**history, "env_name": env, "revisions": [*history.get("revisions", []), revision]}
         judge = {**{key: value for key, value in prior.items() if key != "revisions"},
                  "registered": True, "code_sha256": sha256_bytes(candidate.source), "validation": summary}
         run_path = folder / "run.json"
         current = {**_action_record(result, decision, artifact), "attempts": list(attempts)}
-        run_record = {**read_run_metadata(folder), "evolution": _aggregate_actions([*previous, current]).to_dict()}
+        metadata = read_run_metadata(folder)
+        run_record = {**metadata, "evolution": {
+            **_aggregate_actions([*previous, current]).to_dict(),
+            "blocks": (metadata.get("evolution") or {}).get("blocks", {}),
+        }}
 
         def stale(registry: dict) -> str:
             # Other environments may be registered meanwhile; only this one's files must be unchanged.
@@ -501,8 +688,11 @@ class EnvEvolution:
         revisions = json.loads(history.read_text()).get("revisions", []) if history.is_file() else []
         return any(item.get("action") == "decompose" and item.get("run_id") == run_id() for item in revisions)
 
-    def _frozen_environments(self, folder: Path):
-        """This batch's environments whose frozen source still equals the shared one."""
+    def _shared_environments(self, folder: Path):
+        """This batch's shared environments, each with its current shared source as the edit baseline.
+
+        A revision published while the batch ran makes that revision the baseline (``changed_since_batch``);
+        excluding the environment instead hid it from half the critiques of a parallel run."""
         registry = json.loads(self.config.environment_config_path.resolve().read_bytes())
         environments, entries, baseline = {}, {}, {}
         for snapshot in sorted((folder / "envs").glob("*.py")):
@@ -512,15 +702,20 @@ class EnvEvolution:
             source = Path(registry[env]["path"])
             sketch = self.config.sketch_folder / f"{env}.json"
             if (source.resolve().parent != self.config.tool_folder.resolve() or not source.is_file()
-                    or source.read_bytes() != snapshot.read_bytes() or not sketch.is_file()):
+                    or not sketch.is_file()):
                 continue
+            current = source.read_bytes()
             sketch_bytes = sketch.read_bytes()
             judge = (self.config.judge_folder / f"{env}.json").resolve()
             history = self._evolution_path(env).resolve()
             entries[env] = deepcopy(registry[env])
             baseline[env] = {sketch.resolve(): sketch_bytes, judge: judge.read_bytes() if judge.is_file() else None,
                              history: history.read_bytes() if history.is_file() else None}
-            environments[env] = {"source": snapshot.read_text(), "sketch": json.loads(sketch_bytes)}
+            research = self.config.research_folder / f"{env}.md"
+            environments[env] = {"source": current.decode("utf-8"), "baseline": current, "sketch": json.loads(sketch_bytes),
+                                 "research": research.read_text() if research.is_file() else "",
+                                 "publications": prior_publications(baseline[env][history]),
+                                 **({"changed_since_batch": True} if current != snapshot.read_bytes() else {})}
         return environments, entries, baseline
 
     async def _build_requested(self, folder: Path, logs: Path, decision: EvolutionDecision) -> EvolutionResult:
@@ -561,9 +756,9 @@ class EnvEvolution:
     async def _revise_and_validate(self, folder: Path, logs: Path, decision: EvolutionDecision, environments: dict,
                                    entries: dict, baseline_metadata: dict, *, previous: list[dict] = (),
                                    attempts: list[dict] = (), validation_feedback: dict | None = None,
-                                   action_logs: Path | None = None) -> EvolutionResult:
+                                   action_logs: Path | None = None, packet: dict | None = None) -> EvolutionResult:
         env = decision.environment
-        before = (folder / "envs" / f"{env}.py").read_bytes()
+        before = _baseline(folder, environments, env)
         action_logs = action_logs or logs
         artifact = _artifact_path(folder, action_logs)
         sketch = environments[env]["sketch"]
@@ -575,7 +770,7 @@ class EnvEvolution:
         if not isinstance(guidelines, list) or not all(isinstance(item, str) for item in guidelines):
             guidelines = []
         feedback = SCOPES[decision.action] + "\n" + json.dumps(asdict(decision), ensure_ascii=False)
-        if rejected := earlier_rejections(folder, {env}, decision=decision).get(env):
+        if rejected := earlier_rejections(folder, {env: before}, decision=decision).get(env):
             feedback += "\nEarlier revisions of this environment were rejected; avoid their causes:\n" + "\n".join(
                 f"- {reason}" for reason in rejected)
         if validation_feedback:
@@ -604,10 +799,33 @@ class EnvEvolution:
                                                  staging, accepted)
         diff = "".join(difflib.unified_diff(before.decode().splitlines(True), candidate.source.decode().splitlines(True),
                                             fromfile=f"{env}:before", tofile=f"{env}:candidate"))
-        # The action folder holds its latest attempt's evidence
+        review_required = validation["passed"] and self.config.evolve_review
+        if review_required:
+            validation.update(passed=False, failure_stage="review", reason="Review did not finish")
+        # Persist the candidate evidence before a model/provider failure can discard the private runtime.
         for path in dict.fromkeys((logs, action_logs)):
             atomic_bytes(path / "validation.json", json_bytes(validation))
             (path / "revision.diff").write_text(diff, encoding="utf-8")
+        if review_required:
+            # The checks prove the edit meets its own witness; the reviewer judges whether the witness and edit are right
+            try:
+                review_input = await asyncio.to_thread(_review_input, decision, environments[env], packet or {},
+                                                       validation, diff, self.config.max_evidence_chars, folder)
+                review = await self._review(EvolveContext(folder.name), review_input,
+                    sub_id=f"EditReviewAgent:{_artifact_path(folder, logs)}")
+                validation["review"] = review
+                if review["verdict"] == "reject":
+                    validation["reason"] = f"Review rejected the edit ({review['owner']}): {review['reason']}"
+                else:
+                    validation["passed"] = True
+                    validation.pop("failure_stage")
+                    validation.pop("reason")
+            except Exception as exc:
+                validation["reason"] = f"Review failed: {type(exc).__name__}: {exc}"
+                raise
+            finally:
+                for path in dict.fromkeys((logs, action_logs)):
+                    atomic_bytes(path / "validation.json", json_bytes(validation))
         source_hashes = {env: {"before": sha256_bytes(before), "after": sha256_bytes(candidate.source)}}
         if not validation["passed"]:
             return EvolutionResult("rejected", validation.get("reason", "Candidate validation failed"),
@@ -622,17 +840,23 @@ class EnvEvolution:
 
     async def _run_actions(self, folder: Path, logs: Path, packet: dict, environments: dict, entries: dict,
                            baseline_metadata: dict, actions: tuple[str, ...], mode: str,
-                           records: list[dict]) -> EvolutionResult:
+                           records: list[dict], *, context: EvolveContext | None = None) -> EvolutionResult:
         """One critique; its independent decisions run in parallel. ``records`` collects each finished action."""
         try:
-            decisions = await self._critique(EvolveContext(folder.name), folder, packet, environments, actions, mode)
+            context = context or EvolveContext(folder.name)
+            decisions = await self._critique(context, folder, packet, environments, actions, mode)
         except ModelOutputError as exc: # No valid decision is no edit, not an infrastructure failure
             return EvolutionResult("rejected", f"The critique produced no valid decision: {exc}"[:500])
         atomic_bytes(logs / "decision.json", json_bytes(
             asdict(decisions[0]) if len(decisions) == 1 else [asdict(decision) for decision in decisions]))
+        if self.config.evolve_mode == "publish":
+            merge_run_metadata(folder, evolution={**(read_run_metadata(folder).get("evolution") or {}),
+                                                  "blocks": context.block_verdicts})
         edits = [decision for decision in decisions if decision.action != "unchanged"]
-        if not edits:
-            return EvolutionResult("unchanged", decisions[0].reason if decisions else "The critique chose no edit.")
+        if not edits: # {"decisions": []} carries its reasoning in the block verdicts
+            reason = (decisions[0].reason if decisions else
+                      "; ".join(f"{key} {value}" for key, value in context.block_verdicts.items()) or "The critique chose no edit.")
+            return EvolutionResult("unchanged", reason, blocks=context.block_verdicts)
         # Commits run synchronously on this event loop, so each one records every action finished before it.
         results = await asyncio.gather(*(
             self._run_action(index, decision, folder, logs, packet, environments, entries, baseline_metadata,
@@ -641,7 +865,9 @@ class EnvEvolution:
         records.sort(key=lambda record: record["artifact_path"])
         if error := next((item for item in results if isinstance(item, BaseException)), None):
             raise error
-        return _aggregate_actions(records)
+        result = _aggregate_actions(records)
+        result.blocks = context.block_verdicts
+        return result
 
     async def _run_action(self, index: int, decision: EvolutionDecision, folder: Path, logs: Path, packet: dict,
                           environments: dict, entries: dict, baseline_metadata: dict, actions: tuple[str, ...],
@@ -680,7 +906,8 @@ class EnvEvolution:
                     else:
                         outcome = await self._revise_and_validate(
                             folder, attempt_logs, decision, environments, entries, baseline_metadata,
-                            previous=records, attempts=attempts, validation_feedback=feedback, action_logs=action_logs)
+                            previous=records, attempts=attempts, validation_feedback=feedback, action_logs=action_logs,
+                            packet=packet)
                 except Exception as exc:
                     logger.exception("Evolution action %d failed for %s", index, folder)
                     outcome = EvolutionResult("failed", f"{type(exc).__name__}: {exc}", decision.action)
@@ -698,7 +925,7 @@ class EnvEvolution:
             report, diff = action_logs / "validation.json", action_logs / "revision.diff"
             validation = json.loads(report.read_text()) if report.is_file() else {}
             feedback = {"previous_decision": prior, "reason": current.reason,
-                        "validation": {key: validation[key] for key in ("checks", "failure_stage", "reason")
+                        "validation": {key: validation[key] for key in ("checks", "failure_stage", "reason", "review")
                                        if key in validation},
                         "regression": {name: _excerpt(value, self.config.max_evidence_chars // 6)
                                        for name, value in validation.get("regression", {}).items()},
@@ -708,7 +935,10 @@ class EnvEvolution:
         records.append(record)
         _save_result(action_logs, record)
         if self.config.evolve_mode == "publish": # Checkpoint for recovery while other actions still run
-            merge_run_metadata(folder, evolution=_aggregate_actions(records).to_dict())
+            merge_run_metadata(folder, evolution={
+                **_aggregate_actions(records).to_dict(),
+                "blocks": (read_run_metadata(folder).get("evolution") or {}).get("blocks", {}),
+            })
 
     async def evolve(self, batch_folder: str | Path) -> EvolutionResult:
         """Callers decide whether evolution is enabled; this always examines the folder."""
@@ -720,6 +950,7 @@ class EnvEvolution:
         logs.mkdir(parents=True, exist_ok=True)
         publish = self.config.evolve_mode == "publish"
         result = EvolutionResult("failed", "Environment evolution did not finish.")
+        context = EvolveContext(folder.name)
         records: list[dict] = []
         try:
             if publish:
@@ -734,15 +965,14 @@ class EnvEvolution:
             allowed = (COMPLEXITY_ACTIONS + (("repair", "extend") if refusals else ())) if clean else DEFECT_ACTIONS
             actions = tuple(action for action in allowed if action in self.config.evolve_actions)
             timed_out = read_run_metadata(folder).get("generation_outcome") == "timeout"
-            environments, entries, baseline_metadata = self._frozen_environments(folder)
+            environments, entries, baseline_metadata = self._shared_environments(folder)
             # One decomposition per environment per run; later failure evidence may still justify a repair.
             done = [env for env in environments if clean and self._decomposed_this_run(env)]
             exhausted = []
             if "decompose" in actions and not timed_out:
                 for env, details in environments.items():
                     if publish and env not in done:
-                        source = details["source"].encode() if isinstance(details["source"], str) else details["source"]
-                        if decompose_failures(folder, env, source) >= MAX_DECOMPOSE_FAILURES:
+                        if decompose_failures(folder, env, details["baseline"]) >= MAX_DECOMPOSE_FAILURES:
                             exhausted.append(env)
                     details["actions"] = tuple(action for action in actions
                                                if action != "decompose" or (env not in done and env not in exhausted))
@@ -750,7 +980,7 @@ class EnvEvolution:
             if timed_out:
                 result = EvolutionResult("unchanged", "The batch hit its time limit; unfinished work is no environment evidence.")
             elif not environments:
-                result = EvolutionResult("unchanged", "No current shared environment has a matching frozen source/sketch.")
+                result = EvolutionResult("unchanged", "No environment of this batch is a shared environment with a sketch.")
             elif not actions:
                 result = EvolutionResult("unchanged", f"Already decomposed in this run: {', '.join(done)}."
                                          if done else f"Decomposition rejected twice for this source in this run: {', '.join(exhausted)}."
@@ -766,25 +996,18 @@ class EnvEvolution:
                     packet.update((path, text[:reserve // len(listed)]) for path, text in listed.items())
                 else:
                     packet = build_evidence(folder, budget)
-                text = json.dumps(packet, ensure_ascii=False)
-                # Envs published since this batch ran are excluded; evidence about only them has nothing left to edit
-                stale = [path.stem for path in (folder / "envs").glob("*.py") if path.stem not in environments
-                         and cited_tools(path.stem, path.read_text(), text)]
-                cited = [env for env, value in environments.items() if cited_tools(env, value["source"], text)]
                 self.logger.task_logs[folder.name], self.logger.stage = logs.parent, logs.name # Agent logs go to logs
-                if stale and not cited:
-                    result = EvolutionResult("unchanged", f"The evidence cites only {', '.join(stale)}, changed since this batch ran.")
-                else:
-                    if publish: # Replace an earlier pass's record, so recovery never inherits its actions
-                        merge_run_metadata(folder, evolution=result.to_dict())
-                    result = await self._run_actions(folder, logs, packet, environments, entries, baseline_metadata,
-                                                     actions, "complexity" if clean else "defects", records)
+                if publish: # Replace an earlier pass's record, so recovery never inherits its actions
+                    merge_run_metadata(folder, evolution=result.to_dict())
+                result = await self._run_actions(folder, logs, packet, environments, entries, baseline_metadata,
+                                                 actions, "complexity" if clean else "defects", records, context=context)
         except (KeyboardInterrupt, asyncio.CancelledError, SystemExit):
             result = _failure("Environment evolution interrupted; no unvalidated edit published.", records)
             raise
         except Exception as exc:
             result = _failure(f"{type(exc).__name__}: {exc}", records)
         finally:
+            result.blocks = context.block_verdicts
             # A published result was saved transactionally; read-only modes write only their log folder.
             if publish:
                 try:

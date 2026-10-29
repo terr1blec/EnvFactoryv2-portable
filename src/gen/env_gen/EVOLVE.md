@@ -3,8 +3,8 @@
 EnvGen builds environments and also evolves them. Building runs Research → Draft → Code → Judge
 and commits a new environment. Evolution reads one saved task batch, critiques it once, and runs the
 critique's independent actions (at most one per environment) in parallel. Each action revises one
-environment with the same CodeAgent and checks, validates it against the batch, and publishes it
-through its own library transaction.
+environment with the same CodeAgent and checks, validates it against the batch, has the edit reviewed,
+and publishes it through its own library transaction.
 
 ```text
 EnvGen.for_evolution(config).evolve(batch_folder)
@@ -13,15 +13,16 @@ EnvGen.for_evolution(config).evolve(batch_folder)
                      its Propose sessions met env tool refusals or exceptions (`tool_refusals`, added
                      to the evidence); phases the soft deadline skipped do not count against a batch
   timed-out batch -> unchanged: unfinished work is no environment evidence
-  edits          -> in parallel, each: EnvGen.revise (private runtime, frozen interface) -> validate -> library.commit
+  edits          -> in parallel, each: EnvGen.revise (private runtime, frozen interface) -> validate -> review
+                    -> library.commit
 ```
 
 | File | Role |
 |---|---|
-| `evolve.py` | Decision contract, critique, revise-and-validate, publication (`EnvEvolution` mixin on `EnvGen`) |
+| `evolve.py` | Decision contract, critique, revise-and-validate, edit review, publication (`EnvEvolution` mixin on `EnvGen`) |
 | `library.py` | `commit` and `recover_pending_publication`: one flock + receipt transaction for admissions and revisions |
-| `evidence.py` | Failure evidence (`build_evidence`), reference trajectories (`reference_evidence`), env tool refusals and exceptions Propose met (`tool_refusals`), the critique's code view |
-| `validation.py` | Interface, runtime checks, fail/pass witness, decompose chain, saved-reference replay |
+| `evidence.py` | Failure evidence (`build_evidence`), the batch's blocks (`batch_blocks`), reference trajectories (`reference_evidence`), env tool refusals and exceptions Propose met (`tool_refusals`), the critique's code view |
+| `validation.py` | Interface, runtime checks, fail/pass witness, decompose chain, saved-reference replay, behavior diff |
 
 ## Storage
 
@@ -39,6 +40,24 @@ including its decision, validation, diff, result and correction attempts. Public
 carry the batch-relative `artifact_path`, so the viewer opens the evidence for that exact edit.
 The aggregate `evolution.actions` retains each action's outcome, including failures after an
 earlier successful publication. Single-action results keep the existing top-level fields.
+
+In defects mode the critique also receives the batch's blocks: Propose world blocks, failed chains
+(such as Seed) and failed advances, read untruncated from `construction.json`, `run.json` and
+`lifecycle.json`. It must attribute each (`environment`, `design`, `seed`, `solver`, `grader`,
+`infrastructure` or `unknown`); `evolution.blocks` keeps those verdicts. The check covers every
+block, not whether a verdict is right. The code view covers the tools the evidence calls and the
+functions a block's traceback frames or raise messages point to (`failure_sites`), with the module
+constants they and the state defaults use, the research report's items about those tools, and the
+environment's latest publications (`prior_publications`), so a decision does not loosen a researched
+rule or silently contradict an earlier edit. `tool_refusals` reads both XML and native tool-call logs;
+evidence files up to 256 MiB are read (Propose logs reach ~100 MB; the former 32 MiB cap silently hid
+39% of refusals in run 224521), and a log that still cannot be read is logged, never treated as clean.
+
+Every shared environment of the batch is offered, each with its current shared source as the edit
+baseline. One revised by another batch after this batch ran is marked `changed_since_batch`: the
+critique sees the current code and its prior publications, the witness preflight and validation run
+on it, and saved references the new baseline cannot reproduce are skipped (`baseline_drift`).
+Excluding such environments hid them from 50 of 98 critiques in run 224521.
 
 ## Configuration
 
@@ -59,6 +78,8 @@ if none fit or have capacity, it remains in the maintenance queue. Existing task
 | `max_evolve_actions` | at most 3 parallel actions from one critique, one per environment, by default |
 | `max_evolve_repairs` | at most 1 correction after failed action validation by default |
 | `agent_settings.critique` | critique agent model, effort and token overrides; otherwise inherits common settings |
+| `evolve_review` | an EditReviewAgent judges each validated edit before publication (default true) |
+| `agent_settings.review` | reviewer model overrides; a different provider decorrelates it from the critique |
 | `max_evidence_chars` | evidence plus code-view budget for the critique |
 
 ## Entry points
@@ -69,8 +90,8 @@ python scripts/gen/run_envgen.py --evolve tasks/<a> tasks/<b> --dry-run
 python scripts/gen/run_envgen.py --requests tasks               # build envs evolution requested
 ```
 
-`--evolve` processes folders in order. After an earlier folder publishes, later folders' frozen
-copies of that environment no longer match `envs/`, so evolution skips it for them. Like run_gen, it
+`--evolve` processes folders in order. After an earlier folder publishes, later folders critique that
+environment on its current source (`changed_since_batch`, see below). Like run_gen, it
 evolves against `ENVIRONMENT_CONFIG_PATH` when set (the launchers point it at an ecosystem's registry).
 
 ## Actions
@@ -175,14 +196,42 @@ reference's replay. So were new business rules: they change outcomes of old traj
   The candidate must pass every assertion and world check, and an extension must successfully
   call a tool it added. Decompose uses the reference-derived checks above.
 - **References.** Every saved valid reference must replay on the candidate. When one does not, the
-  baseline replays it too, so drift the frozen source already shows is reported as
-  `failure_stage: baseline_references` rather than blamed on the candidate. No usable references
-  means `skipped`. A checker crash rejects the edit; the evidence stays in `validation.json`.
+  baseline replays it too; a reference the baseline diverges from at the same point (the same call,
+  or the final state; a revision published since the batch ran, nondeterministic code) is skipped and
+  counted in `baseline_drift` rather than blamed on the candidate. An earlier or different candidate
+  divergence rejects, and the reason names the result keys or state that changed. No usable references means `skipped`. A checker crash rejects the edit; the evidence stays in `validation.json`.
+- **Witness reach.** The critique-time preflight also traces the baseline: a repair witness whose calls
+  never run a line of the scoped definitions (or a function line naming a scoped constant) fails for
+  another reason, so it goes back to the critique before Code runs (0043, 0046 in run 235040).
+- **Behavior diff.** After the references pass, every call the batch recorded to the environment
+  (XML and native tool calls from Propose sessions, construction attempts and references) runs alone
+  on each saved world (default, seeded openings, phase worlds) against the baseline and the candidate.
+  Recorded calls matching witness parameters still run on these worlds: the witness covers only its own opening.
+  `validation.json` keeps `behavior`: `newly_accepted` (old refused, new accepts: a loosened guard),
+  `newly_refused`, `changed`, and `unexecuted`, the changed candidate statements no witness, reference
+  or probe executed. These are facts for review, never a rejection by themselves.
+- **Review.** An EditReviewAgent (`evolve_review`) reads the decision, the batch evidence it cites, the
+  complete original implementation, sketch and research, prior publications, the complete diff, the witness observations and
+  the behavior diff and the decomposition counts. Each finding is marked `blocking`; any blocking finding
+  rejects the edit (the verdict is derived, so a defect cannot publish as a note, as 0026 and 0076 did in
+  run 224521). A reject names its owner (critique or code); it becomes `failure_stage: "review"` and takes
+  the correction path below. Non-blocking findings publish with the revision as `review_notes`, and later
+  critiques see them in `prior_publications`. The checks prove
+  an edit meets its own witness; the review asks whether the diagnosis and semantics are right, which
+  no check can (run 235040 published 5 harmful edits among 33 that every check passed).
+  Original code and diff are not excerpted: unchanged consumers and schema constraints are needed to
+  judge the edit. Evidence excerpts use `max_evidence_chars`; cited artifacts absent from the critique's
+  packet are read from the batch. Candidate validation and diff are saved before review; reviewer errors
+  or interruption keep the edit unpublished and retain the evidence with `failure_stage: "review"`.
 - **Correction.** A failed validation is returned as feedback within `max_evolve_repairs`.
-  Code can correct its implementation; Critique can correct authentic witness prerequisites or
-  parameters while keeping the same action, environment, intended behavior and preservation
-  obligations. Correction must not weaken assertions to make a bad candidate pass. Exhausted
-  actions retain their failure evidence; parallel actions are unaffected. Stale publications and
+  Code can correct its implementation; Critique can correct authentic witness prerequisites,
+  parameters or an assertion's path, move a call index only to follow the same call past an inserted
+  prerequisite, and append preserve assertions, while keeping the same action,
+  environment, intended behavior, expected values and preservation obligations. Answering a review
+  rejection, it may also add the sibling definitions a partial finding names to the repair scope.
+  A correction keeps the original diagnosis as the published reason. Correction must not
+  weaken assertions to make a bad candidate pass. Exhausted actions retain their failure evidence;
+  parallel actions are unaffected. Stale publications and
   failed builds are not corrected.
 - **Publication.** A commit holds an exclusive `flock` on `envs/` and writes a receipt holding every
   replaced file's previous bytes. A receipt left by a crash is restored by the next commit (under the
@@ -194,13 +243,13 @@ reference's replay. So were new business rules: they change outcomes of old traj
 - **History.** A publication keeps the original Judge admission/current validation in
   `envs/judges/<env>.json` and appends to `revisions` in `envs/evolution/<env>.json`. Each revision
   records the action and reason, publication timestamp, triggering batch name/path, before/after code
-  hashes, edit/run IDs and validation summary. Existing judge revisions move to the history on the
+  hashes, edit/run IDs, validation summary and any non-blocking `review_notes`. Existing judge revisions move to the history on the
   first successful publication. Source, history, judge, registry and batch outcome share the rollback
   receipt; dry runs and rejected changes add no published history. This is a change record, not an
   archive of source versions: historical tasks retain their frozen `tasks/<batch>/envs/` code.
   Recovery of an interrupted later publication preserves previously committed actions and records
   the rolled-back edit separately as `recovered_edit_id`.
   Rejections stay in their batch (`run.json` `evolution.actions` and each action's logs);
-  the critique sees the newest three on the same frozen source (`earlier_rejections`), and the
+  the critique sees the newest three on the same baseline source (`earlier_rejections`), and the
   revise agent sees those of the same action and overlapping tools/bindings first. The same reader
   counts the decomposition failure cap.

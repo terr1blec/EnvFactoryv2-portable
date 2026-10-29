@@ -3,17 +3,20 @@ from __future__ import annotations
 
 import ast
 from copy import deepcopy
+import difflib
 import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from src.gen.env_gen.evidence import reach, tool_methods
 from src.gen.env_gen.checks import contract_drift, declared_writers, is_read_tool, public_contract, run_checks
-from src.gen.query_gen.execute import replay_public_calls, unopenable_world
+from src.gen.query_gen.execute import _decode_tool_result, replay_public_calls, unopenable_world
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager, _snapshot_sources
+from src.tools.tool_parser import DeepSeek_V4ToolParser
 from src.tools.world_author import read as read_pointer, resolve_pointer, validate_authoring_compatibility
 from src.utils.query_sample import load_query_sample
 from src.utils.tool_result import is_tool_error
@@ -213,15 +216,27 @@ def _baseline_witness_problem(regression: dict, result: dict, action: str) -> st
         return "" # The validated opening cannot initialize; the candidate must run all assertions.
     observations = [{"assertion": item, "observed": actual} for item, actual
                     in zip(regression["assertions"], result["observed"])]
+    # The raw results show why a pointer read "<absent>" (an error envelope, another shape)
+    shown = (json.dumps(observations, ensure_ascii=False, default=str)[:6000] + "; the calls returned: "
+             + json.dumps(result["results"], ensure_ascii=False, default=str)[:3000])
     if any(item.get("preserve") and not passed for item, passed in zip(regression["assertions"], result["assertions"])):
-        return ("A preserved assertion already fails on the published environment; use its actual contract: "
-                + json.dumps(observations, ensure_ascii=False, default=str)[:6000])
+        return "A preserved assertion already fails on the published environment; use its actual contract: " + shown
     if not result.get("world_error") and all(passed for item, passed in zip(regression["assertions"], result["assertions"])
                                              if not item.get("preserve")):
         return (f"The {action} witness must fail on the published environment in corrected behavior, but it passes: "
-                + json.dumps(observations, ensure_ascii=False, default=str)[:6000]
-                + ". Assert the corrected behavior the published environment lacks, or choose another action.")
+                + shown + ". Assert the corrected behavior the published environment lacks, or choose another action.")
     return ""
+
+
+def _numbers(value):
+    """Integral floats as ints, recursively, so a witness compares numbers by value."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, list):
+        return [_numbers(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _numbers(item) for key, item in value.items()}
+    return value
 
 
 def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, repair_env: str | None = None) -> dict:
@@ -248,11 +263,8 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
                 clients[env] = client
                 # Constructors may fill empty collections; validate_candidate compares both sides' worlds
                 opened[env] = manager.get_config(client)
-            raw = manager.call_tool(clients[env], name, deepcopy(call["arguments"]))
-            try:
-                results.append(json.loads(raw))
-            except (TypeError, ValueError):
-                results.append(raw)
+            # Lists come back as str(list), not JSON; a JSON-only decode hides every field behind "<absent>"
+            results.append(_decode(manager.call_tool(clients[env], name, deepcopy(call["arguments"]))))
     finally:
         for env, client in clients.items():
             state[env] = manager.close_client(client)
@@ -278,8 +290,8 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
             passed.append(item["equals"] is None)
             observed.append("<absent>")
         else:
-            # JSON bool is not the number 1.
-            passed.append(json.dumps(actual, sort_keys=True) == json.dumps(item["equals"], sort_keys=True))
+            # JSON bool is not the number 1, while 590.0 is 590
+            passed.append(json.dumps(_numbers(actual), sort_keys=True) == json.dumps(_numbers(item["equals"]), sort_keys=True))
             observed.append(actual)
     result = {"passed": all(passed) and not world_error, "assertions": passed, "observed": observed,
               "results": results, "opened": opened}
@@ -289,10 +301,7 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
 
 
 def _decode(result):
-    try:
-        return json.loads(result)
-    except (TypeError, ValueError):
-        return result
+    return _decode_tool_result(result) if isinstance(result, str) else result
 
 
 def _values(value) -> set:
@@ -678,11 +687,180 @@ def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Pat
     return report
 
 
+class _ExecutedLines:
+    """Lines of one source file this thread executes while started; the file's own path tells it apart."""
+
+    def __init__(self, path: Path):
+        self.path, self.hits, self._previous = str(path.resolve()), set(), None
+
+    def _line(self, frame, event, _arg):
+        if event == "line":
+            self.hits.add(frame.f_lineno)
+        return self._line
+
+    def _call(self, frame, _event, _arg):
+        return self._line if frame.f_code.co_filename == self.path else None
+
+    def start(self):
+        self._previous = sys.gettrace()
+        sys.settrace(self._call)
+
+    def stop(self):
+        if sys.gettrace() == self._call:
+            sys.settrace(self._previous)
+
+
+def unexecuted_lines(baseline: bytes, candidate: bytes, hits: set[int], limit: int = 30) -> list[str]:
+    """Candidate statements the edit added or changed that no check executed.
+
+    A changed module constant counts as executed once a function line naming it ran.
+    """
+    old, new = baseline.decode("utf-8").splitlines(), candidate.decode("utf-8").splitlines()
+    changed = {line + 1 for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+               if tag in ("replace", "insert") for line in range(j1, j2)}
+    tree = ast.parse(candidate.decode("utf-8"))
+    functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    statements = [node for function in functions for node in ast.walk(function) if isinstance(node, ast.stmt)
+                  and node is not function and not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
+    missed = set()
+    for line in changed:
+        # The innermost statement holding the line; a definition header or docstring is no behavior
+        holding = [node for node in statements if node.lineno <= line <= (node.end_lineno or node.lineno)]
+        if holding and (unit := max(holding, key=lambda node: node.lineno).lineno) not in hits:
+            missed.add(unit)
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and changed & set(range(node.lineno, node.end_lineno + 1)):
+            names = {child.id for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+                     for child in ast.walk(target) if isinstance(child, ast.Name)}
+            if not {child.lineno for function in functions for child in ast.walk(function)
+                    if isinstance(child, ast.Name) and child.id in names} & hits:
+                missed.add(node.lineno)
+    return [f"{line}: {new[line - 1].strip()[:160]}" for line in sorted(missed)[:limit]]
+
+
+def scope_reached(baseline: bytes, scope, hits: set[int]) -> bool:
+    """Whether executed lines include a scoped definition's body or a function line naming a scoped binding,
+    or a constant derived from one."""
+    names, tree = {name.rsplit(".", 1)[-1] for name in scope}, ast.parse(baseline.decode("utf-8"))
+    # Constants derived from a scoped one (_VALID_TABLES = frozenset(_REF_DEF)) carry its values into the code
+    assignments = [node for node in tree.body if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value]
+    while derived := {target.id for node in assignments
+                      if {child.id for child in ast.walk(node.value) if isinstance(child, ast.Name)} & names
+                      for item in (node.targets if isinstance(node, ast.Assign) else [node.target])
+                      for target in ast.walk(item) if isinstance(target, ast.Name)} - names:
+        names |= derived
+    lines = set()
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = [node.lineno for node in ast.walk(function) if isinstance(node, ast.stmt) and node is not function]
+        lines |= set(body) if function.name in names else {
+            node.lineno for node in ast.walk(function)
+            if (getattr(node, "id", None) or getattr(node, "attr", None)) in names and hasattr(node, "lineno")}
+    return bool(lines & hits)
+
+
+def _recorded_calls(folder: Path, env: str) -> list[tuple[str, dict]]:
+    """Distinct calls the batch recorded to env's tools: Propose sessions, construction attempts and references."""
+    prefix, calls = env.lower() + "_", {}
+    parser = DeepSeek_V4ToolParser()
+
+    def record(name, arguments):
+        if isinstance(name, str) and name.startswith(prefix):
+            arguments = _decode(arguments) if isinstance(arguments, str) else arguments
+            if isinstance(arguments, dict):
+                calls.setdefault(json.dumps([name, arguments], sort_keys=True), (name, arguments))
+
+    def walk(value):
+        if isinstance(value, dict):
+            record(value.get("name"), value.get("arguments"))
+            # Text-tool sessions store calls inside assistant output rather than native call dictionaries.
+            if isinstance(value.get("assistant"), str):
+                for call in parser.extract_tool_calls(value["assistant"]):
+                    record(call.name, call.arguments)
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for path in sorted([*folder.glob("logs/QueryGen/*.json"), *folder.glob("phase_*/construction.json"),
+                        *folder.glob("phase_*/task.json")]):
+        try:
+            walk(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, RecursionError):
+            continue
+    return list(calls.values())
+
+
+def _openings(manager: ToolManager, folder: Path, env: str) -> list[tuple[str, dict]]:
+    """env's default world, seeded openings and saved phase worlds, without repeats."""
+    found = [("default", manager.canonicalize_config(env, deepcopy(manager.default_world(env))))]
+    try:
+        scenarios = json.loads((folder / "lifecycle.json").read_text(encoding="utf-8")).get("scenarios", [])
+        found += [(f"scenario_{index}:opening", scenario["state"][env]) for index, scenario in enumerate(scenarios)
+                  if isinstance((scenario.get("state") or {}).get(env), dict)]
+    except (OSError, ValueError, AttributeError):
+        pass
+    for path in sorted(folder.glob("phase_*/state.json")):
+        try:
+            states = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        found += [(f"{path.parent.name}:{key}", states[key][env]) for key in ("init_state", "final_state")
+                  if isinstance((states.get(key) or {}).get(env), dict)]
+    seen, unique = set(), []
+    for label, state in found:
+        if (digest := json.dumps(state, sort_keys=True, default=str)) not in seen:
+            seen.add(digest)
+            unique.append((label, state))
+    return unique
+
+
+def _probe(manager: ToolManager, env: str, state: dict, name: str, arguments: dict) -> tuple[str, str]:
+    """One call on a fresh copy of a world: its result and the world it leaves, as JSON text."""
+    client = f"{env}-probe-{uuid4().hex}"
+    try:
+        manager.get_or_create_client(client, deepcopy(state))
+    except Exception as exc:
+        return f"Error opening the world: {type(exc).__name__}: {exc}", ""
+    try:
+        result = manager.call_tool(client, name, deepcopy(arguments))
+    finally:
+        final = manager.close_client(client)
+    return result, json.dumps(final, sort_keys=True, default=str)
+
+
+def behavior_diff(before: ToolManager, after: ToolManager, env: str, folder: Path, *,
+                  limit: int = 800, shown: int = 6) -> dict:
+    """Facts for review, never a verdict: the batch's recorded calls to env, each run alone on every saved world,
+    on the baseline and the candidate. Newly accepted calls show loosened guards; the others, collateral changes."""
+    calls = _recorded_calls(folder, env)
+    groups, probes, worlds = {"newly_accepted": [], "newly_refused": [], "changed": []}, 0, _openings(before, folder, env)
+    for name, arguments in calls:
+        for label, state in worlds:
+            if probes >= limit:
+                break
+            probes += 1
+            old, new = _probe(before, env, state, name, arguments), _probe(after, env, state, name, arguments)
+            if old == new:
+                continue
+            refused = is_tool_error(old[0]), is_tool_error(new[0])
+            group = ("newly_accepted" if refused == (True, False) else "newly_refused" if refused == (False, True)
+                     else "changed")
+            groups[group].append({"call": f"{name}({json.dumps(arguments, ensure_ascii=False)[:300]})", "world": label,
+                                  "before": old[0][:300], "after": new[0][:300],
+                                  **({"state_changed": True} if old[1] != new[1] else {})})
+    return {"probes": probes, "recorded_calls": len(calls),
+            **{key: {"count": len(items), "examples": items[:shown]} for key, items in groups.items()}}
+
+
 def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decision, staging: Path,
                        accepted: list[str]) -> dict:
     """A required incomplete check is a rejection, never an empty pass; ``accepted`` are baseline findings."""
     report = {"passed": False, "checks": {}, "reference_replays": 0, "baseline_findings": list(accepted)}
-    managers, stage = [], "admission"
+    managers, stage, executed = [], "admission", None
     try:
         if not candidate.admission.get("admitted"):
             admission = candidate.admission
@@ -735,6 +913,9 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             raise ValueError("; ".join(new))
         report["checks"]["runtime"] = "passed"
         stage = "regression"
+        # The candidate lines the witness, references and behavior probes run; generic runtime checks do not count
+        executed = _ExecutedLines(after_path)
+        executed.start()
         if decision.action == "decompose":
             if problem := decompose_problem(folder, env, baseline, decision.decompose, writers):
                 raise ValueError(problem)
@@ -786,19 +967,33 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                     initial, trajectory, final = turn["init_state"], reference["trajectory"], reference["final_state"]
                     if error := replay_public_calls(after, initial, list(initial), f"evo-{uuid4().hex}", trajectory,
                                                     final, fuse_limit, ignore_results=targets):
-                        # Drift the frozen baseline shares is not the candidate's
-                        if drift := replay_public_calls(before, initial, list(initial), f"evo-baseline-{uuid4().hex}",
-                                                        trajectory, final, fuse_limit):
-                            stage = "baseline_references"
-                            raise ValueError(f"Saved reference does not reproduce on the frozen baseline: {drift}")
+                        # A reference the baseline cannot reproduce at the same point (a revision published since
+                        # the batch ran, nondeterministic code) says nothing about the candidate; an earlier or
+                        # different divergence is the candidate's own
+                        drift = replay_public_calls(before, initial, list(initial), f"evo-baseline-{uuid4().hex}",
+                                                    trajectory, final, fuse_limit, ignore_results=targets)
+                        # The point, not the values: nondeterministic code differs in what it returns there
+                        if drift and drift.partition(" on replay")[0] == error.partition(" on replay")[0]:
+                            report["baseline_drift"] = report.get("baseline_drift", 0) + 1
+                            continue
                         raise ValueError(f"Saved reference changed: {error}")
                     report["reference_replays"] += 1
         report["checks"]["references"] = "passed" if report["reference_replays"] else "skipped"
+        if decision.action != "clarify":
+            try:
+                # A witness covers its own opening; the same arguments still need probing on the batch's other worlds.
+                report["behavior"] = behavior_diff(before, after, env, folder)
+            except Exception as exc: # Facts for review; a probe failure never rejects the edit
+                report["behavior"] = {"error": f"{type(exc).__name__}: {exc}"}
+            executed.stop()
+            report["behavior"]["unexecuted"] = unexecuted_lines(baseline, candidate.source, executed.hits)
         report["passed"] = True
     except Exception as exc:
         report["reason"] = f"{type(exc).__name__}: {exc}"
         report["failure_stage"] = stage
     finally:
+        if executed is not None:
+            executed.stop()
         for manager in managers:
             manager.shutdown()
     return report

@@ -769,7 +769,8 @@ class Gen(ABC):
                 progress = current
                 # Retry the same timed-out request only once; new progress resets that guard.
                 timeouts += isinstance(e, APITimeoutError)
-                if attempt == self.config.connection_max_retries or timeouts > 1:
+                # A gateway content rejection refuses this payload every time; resending it only burns minutes
+                if attempt == self.config.connection_max_retries or timeouts > 1 or "unauthorized_access_rejected" in str(e):
                     raise
 
                 resume = current is not None and current > baseline

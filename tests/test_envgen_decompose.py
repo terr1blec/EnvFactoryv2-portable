@@ -172,7 +172,7 @@ def _build(tmp_path, *, reference=False, calls=None):
         evolve=True, evolve_mode="dry_run", environment_config_path=registry, log_folder=folder / "logs" / "EnvEvo",
         tool_folder=shared / "tools", sketch_folder=shared / "sketches", research_folder=shared / "research",
         judge_folder=shared / "judges", temp_folder=tmp_path / "temp", rejected_folder=tmp_path / "rejected",
-        max_evolve_actions=1, max_evolve_repairs=0)
+        max_evolve_actions=1, max_evolve_repairs=0, evolve_review=False)
     decision = EvolutionDecision(
         "decompose", "Orders", "get_order embeds the shipment status",
         [{"path": "phase_0/task.json", "detail": "one get_order call answers the shipment question"}],
@@ -221,6 +221,8 @@ def test_saved_reference_replay_ignores_the_decomposed_result_but_compares_the_f
                                   reference["final_state"], 3, ignore_results={"orders_get_order"})
     candidate.shutdown()
     assert "orders_get_order" in strict and relaxed == ""
+    # The divergence names what changed, so a correction can tell an intended effect from a regression
+    assert 'shipment_tracking: "TRK-88231" -> "<absent>"' in strict and 'shipment_id: "<absent>" -> "s1"' in strict
 
 
 def test_a_decomposed_tool_may_not_turn_a_saved_success_into_an_error(referenced):
@@ -1112,20 +1114,31 @@ def test_bypass_requires_the_selected_subject_and_fact(tmp_path, monkeypatch, fa
         assert "skips the new hop" in report["reason"], report
 
 
-@pytest.mark.parametrize("step,blocks", [(4, True), (2, False)])
-def test_baseline_reference_drift_is_not_attributed_to_the_candidate(referenced, step, blocks):
+@pytest.mark.parametrize("step,drifts", [(4, True), (2, False)])
+def test_baseline_reference_drift_is_not_attributed_to_the_candidate(referenced, step, drifts):
     # Step 4 is add_note's compared result; step 2 is the decomposed get_order result, ignored on replay
     task_path = referenced.folder / "phase_0" / "task.json"
     task = json.loads(task_path.read_text())
     task["best_task"]["reference"]["trajectory"][step]["tools"][0]["result"] = '{"id": "invented"}'
     task_path.write_text(json.dumps(task))
     report = _validate(referenced)
-    if not blocks:
-        assert report["passed"] and report["reference_replays"] == 1, report
-        return
-    assert not report["passed"] and report["failure_stage"] == "baseline_references", report
-    assert "does not reproduce on the frozen baseline" in report["reason"]
-    assert report["reference_replays"] == 0
+    assert report["passed"], report
+    # A reference the baseline cannot reproduce is skipped and counted, never a verdict on the candidate
+    assert (report["reference_replays"], report.get("baseline_drift", 0)) == ((0, 1) if drifts else (1, 0)), report
+
+
+@pytest.mark.parametrize("baseline_error,drifts", [("call 4 (orders_add_note) returned a different result on replay.", True),
+                                                   ("final state differs on replay (Orders: ...).", False)])
+def test_baseline_drift_only_excuses_the_same_divergence(referenced, monkeypatch, baseline_error, drifts):
+    import src.gen.env_gen.validation as validation
+    candidate_error = "call 4 (orders_add_note) returned a different result on replay."
+    replays = iter([candidate_error, baseline_error])
+    monkeypatch.setattr(validation, "replay_public_calls", lambda *args, **kwargs: next(replays))
+    report = _validate(referenced)
+    # Only a baseline failing at the same point is drift; any other candidate divergence is its own
+    assert report["passed"] is drifts and report.get("baseline_drift", 0) == int(drifts), report
+    if not drifts:
+        assert "Saved reference changed: " + candidate_error in report["reason"]
 
 
 @pytest.mark.parametrize("entity,passed", [("o1", True), ("s1", True)])

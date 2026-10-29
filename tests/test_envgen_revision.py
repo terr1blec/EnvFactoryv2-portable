@@ -225,10 +225,10 @@ def test_fresh_session_restart_retains_the_full_revision_prompt_and_original_bas
     context.code_path.unlink(missing_ok=True)
 
 
-def test_revision_factory_loads_only_critique_and_code_agents_without_a_tool_manager(generator, monkeypatch):
+def test_revision_factory_loads_only_critique_code_and_review_agents_without_a_tool_manager(generator, monkeypatch):
     loaded = []
     generator.config.agent_settings = {
-        role: {"model": role} for role in ("research", "draft", "code", "judge", "critique")
+        role: {"model": role} for role in ("research", "draft", "code", "judge", "critique", "review")
     }
 
     def model(_self, name, **_kwargs):
@@ -240,8 +240,9 @@ def test_revision_factory_loads_only_critique_and_code_agents_without_a_tool_man
     monkeypatch.setattr(module, "ToolManager", lambda **_kwargs: pytest.fail("The factory must not load a runtime"))
     editor = EnvGen.for_evolution(generator.config)
 
-    assert loaded == ["critique", "code"]
+    assert loaded == ["critique", "review", "code"]
     assert editor.code_agent.name == "CodeAgent" and editor.critique_agent.name == "EnvCritiqueAgent"
+    assert editor.review_agent.name == "EditReviewAgent"
     assert not any(hasattr(editor, name) for name in ("research_agent", "draft_agent", "judge_agent"))
     assert editor.tool_manager is None
     with pytest.raises(RuntimeError, match="revision-only"):

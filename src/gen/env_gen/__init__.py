@@ -22,7 +22,7 @@ from src.utils.agent_tools import (
     write_code, edit_code, read_code,
 )
 from src.gen.env_gen.prompts import (
-    CRITIQUE_PROMPT, RESEARCH_AGENT_USER_PROMPT,
+    CRITIQUE_PROMPT, EDIT_REVIEW_PROMPT, RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT, CODE_REVISE_PROMPT,
     AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT,
@@ -133,7 +133,7 @@ REPORT_SECTIONS = {
 
 @dataclass
 class EnvGenConfig(GenConfig):
-    agent_names = ("research", "draft", "code", "judge", "critique")
+    agent_names = ("research", "draft", "code", "judge", "critique", "review")
 
     # Pipeline Configuration
     max_iterations: int = 20
@@ -166,6 +166,7 @@ class EnvGenConfig(GenConfig):
     max_evolve_actions: int = 3
     max_evolve_repairs: int = 1
     max_evidence_chars: int = 60000
+    evolve_review: bool = True # A reviewer judges each validated edit before it publishes
 
     def __post_init__(self):
         super().__post_init__()
@@ -185,6 +186,8 @@ class EnvGenConfig(GenConfig):
             raise ValueError("max_evolve_actions must be a positive integer")
         if type(self.max_evolve_repairs) is not int or self.max_evolve_repairs < 0:
             raise ValueError("max_evolve_repairs must be a nonnegative integer")
+        if type(self.evolve_review) is not bool:
+            raise ValueError("evolve_review must be a boolean")
         if type(self.max_evidence_chars) is not int or self.max_evidence_chars < 2000:
             raise ValueError("At least 2000 evidence characters required")
 
@@ -281,13 +284,15 @@ class EnvGen(EnvEvolution, Gen):
 
     @classmethod
     def for_evolution(cls, config: EnvGenConfig) -> "EnvGen":
-        """Load only the critique and CodeAgent; revise() creates its private runtime."""
+        """Load only the critique, CodeAgent and edit reviewer; revise() creates its private runtime."""
         return cls(config, revision_only=True)
 
     def load_models(self):
         """Load models and settings through litellm interface."""
         if self.revision_only:
             self.critique_model = self._load_model(self.config.model_alias("critique"), replay_reasoning=False)
+            if self.config.evolve_review:
+                self.review_model = self._load_model(self.config.model_alias("review"), replay_reasoning=False)
         else:
             self.research_model = self._load_model(self.config.model_alias("research"))
             self.draft_model = self._load_model(self.config.model_alias("draft"), replay_reasoning=False)
@@ -323,6 +328,11 @@ class EnvGen(EnvEvolution, Gen):
                 name="EnvCritiqueAgent", model=self.critique_model,
                 model_settings=self.agent_model_settings("critique"), instructions=CRITIQUE_PROMPT,
             )
+            if self.config.evolve_review:
+                self.review_agent = Agent(
+                    name="EditReviewAgent", model=self.review_model,
+                    model_settings=self.agent_model_settings("review"), instructions=EDIT_REVIEW_PROMPT,
+                )
         if not self.revision_only:
             self.judge_agent = Agent(
                 name="JudgeAgent",
