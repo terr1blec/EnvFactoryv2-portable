@@ -654,7 +654,10 @@ Put the best-supported edit first. Several defects in one environment belong in 
 Mode "defects" (some phase failed): identify concrete environment defects. Distinguish
 provider failures, invalid task construction, grader defects and solver mistakes from environment
 defects. Low solver success, longer traces and a new ecosystem member alone do not justify an edit.
-Attribute against the environment's grounded contract (its docstrings, schema, sketch and the code
+The evidence lists every env tool refusal and exception Propose met; check them even when no block names them:
+a refusal of a value the environment itself lists, a refusal citing prerequisites the evidence shows are met,
+and a write no read tool returns are environment defects. A prior publication does not make an environment
+defect-free. Attribute against the environment's grounded contract (its docstrings, schema, sketch and the code
 shown): a Seed defect is a seeded state that breaks a rule the contract states; an environment defect
 is a tool, rule, message or default reference value lacking what the contract or the real system
 requires. A difference from the default world is a clue, not the test: Seed may legally change

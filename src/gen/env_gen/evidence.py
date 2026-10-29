@@ -62,7 +62,7 @@ def _trace_rows(trace) -> list[tuple[int, dict]]:
                 continue
             location = f"{agent}[{turn_index}]"
             messages = turn.get("messages", [])
-            previous_call = None
+            previous_call, native = None, {}
             for index, message in enumerate(messages if isinstance(messages, list) else []):
                 if not isinstance(message, dict):
                     continue
@@ -71,11 +71,14 @@ def _trace_rows(trace) -> list[tuple[int, dict]]:
                     previous_call = assistant
                 if isinstance(message.get("tool_call"), dict):
                     previous_call = message["tool_call"] # SDK function-tool agents log calls and responses as keys
+                    native[previous_call.get("call_id")] = previous_call
                 content = message.get("tool_response", message.get("user"))
                 if content is not None and ("tool_response" in message or "<tool_result>" in _text(content)):
                     row = {"location": f"{location}.messages[{index}]", "result": _excerpt(content)}
-                    if previous_call is not None:
-                        row["call"] = _excerpt(previous_call, 800)
+                    # Parallel native calls log every call before any response; the call_id names the right one
+                    call = native.get(message.get("call_id"), previous_call) if "tool_response" in message else previous_call
+                    if call is not None:
+                        row["call"] = _excerpt(call, 800)
                     rows.append((0 if _FAILURE.search(_text(content)) else 1, row))
             for key in ("error", "output"):
                 value = turn.get(key)
@@ -523,16 +526,29 @@ def _refusal(result: str) -> tuple[str, str] | None:
         body = {str(key).lower(): value for key, value in json.loads(result).items()}
     except (ValueError, AttributeError):
         return None
-    if isinstance(body.get("error"), str):
-        return "error", body["error"]
     errors = body.get("errors")
-    # The error object: {"error": {...}}, the first of {"errors": [...]}, or the body ({"success": false, ...})
+    fault = next((value for key, value in body["fault"].items() if str(key).lower() == "error"), None) \
+        if isinstance(body.get("fault"), dict) else None
+    # The error object: {"error": {...}}, the first of {"errors": [...]} or of a QuickBooks {"Fault": {"Error": [...]}},
+    # or the body itself ({"success": false, ...}, {"error": "<code>", "message": ...})
     detail = (body["error"] if isinstance(body.get("error"), dict) else errors[0]
-              if isinstance(errors, list) and errors and isinstance(errors[0], dict) else body)
+              if isinstance(errors, list) and errors and isinstance(errors[0], dict) else fault[0]
+              if isinstance(fault, list) and fault and isinstance(fault[0], dict) else body)
+    own = detail is body
     detail = {str(key).lower(): value for key, value in detail.items()}
-    code = next((str(detail[key]) for key in ("code", "errorcode", "error_code", "errortype", "error_type", "type", "status")
-                 if detail.get(key) not in (None, "")), "error")
-    return code, next((str(detail[key]) for key in ("message", "error_message", "detail", "title") if detail.get(key)), "")
+    message = " ".join(dict.fromkeys(str(detail[key]) for key in ("message", "error_message", "detail", "errorsummary",
+                                                                  "description", "title") if detail.get(key)))
+    if own and isinstance(body.get("error"), str):
+        if not message: # {"error": "<message>"}
+            return "error", body["error"]
+        code = body["error"]
+    else:
+        code = next((str(detail[key]) for key in ("code", "errorcode", "error_code", "errortype", "error_type", "type", "status")
+                     if detail.get(key) not in (None, "")), "error")
+    # Valid values often sit beside the message; they decide whether the refusal names them
+    extra = next((detail[key] for key in ("details", "errors", "errorcauses", "valid_values", "allowed", "allowed_values")
+                  if detail.get(key)), None)
+    return code, (message + (f" {_excerpt(extra, 250)}" if extra else "")).strip()
 
 
 def tool_refusals(folder: Path, limit: int = 12) -> dict[str, str]:

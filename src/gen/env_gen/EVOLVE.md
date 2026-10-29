@@ -10,8 +10,8 @@ and publishes it through its own library transaction.
 EnvGen.for_evolution(config).evolve(batch_folder)
   failing batch  -> critique (defects mode)    -> repair | clarify | extend | request | unchanged
   qualified batch -> critique (complexity mode) -> decompose | unchanged, or repair | extend when
-                     its Propose sessions met env tool refusals or exceptions (`tool_refusals`, added
-                     to the evidence); phases the soft deadline skipped do not count against a batch
+                     its Propose sessions met env tool refusals or exceptions; phases the soft
+                     deadline skipped do not count against a batch
   timed-out batch -> unchanged: unfinished work is no environment evidence
   edits          -> in parallel, each: EnvGen.revise (private runtime, frozen interface) -> validate -> review
                     -> library.commit
@@ -49,7 +49,10 @@ block, not whether a verdict is right. The code view covers the tools the eviden
 functions a block's traceback frames or raise messages point to (`failure_sites`), with the module
 constants they and the state defaults use, the research report's items about those tools, and the
 environment's latest publications (`prior_publications`), so a decision does not loosen a researched
-rule or silently contradict an earlier edit. `tool_refusals` reads both XML and native tool-call logs;
+rule or silently contradict an earlier edit. In both modes the evidence carries `tool_refusals`, a digest
+of every refusal and exception env tools returned to Propose (code, message and the valid values beside it,
+counted per tool), beside the failure excerpt; in run 134116 the excerpt alone missed 82 of 222 refusals of
+failed batches. Native results are paired with their call by `call_id`. `tool_refusals` reads both XML and native tool-call logs;
 evidence files up to 256 MiB are read (Propose logs reach ~100 MB; the former 32 MiB cap silently hid
 39% of refusals in run 224521), and a log that still cannot be read is logged, never treated as clean.
 

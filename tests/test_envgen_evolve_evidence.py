@@ -493,6 +493,35 @@ def test_tool_refusals_pair_each_result_with_its_call(tmp_path, native):
     assert tool_refusals(tmp_path) == {"logs/QueryGen/run.json": "desk_pay -> BAD_AMOUNT x1: Amount must be positive"}
 
 
+@pytest.mark.parametrize("result,expected", [
+    ('{"error": "UNKNOWN_TABLE", "message": "No table x."}', ("UNKNOWN_TABLE", "No table x.")),
+    ('{"error": {"message": "Invalid Input Provided", "code": 2001, "errors": ["assessment_already_open: pending"]}}',
+     ("2001", 'Invalid Input Provided ["assessment_already_open: pending"]')),
+    ('{"Fault": {"Error": [{"Message": "ValidationError", "Detail": "Bank account required", "code": "6140"}]}}',
+     ("6140", "ValidationError Bank account required")),
+    ('{"errorCode": "E0000016", "errorSummary": "Unknown lookup table.", "errorCauses": [{"errorSummary": "use a, b"}]}',
+     ("E0000016", 'Unknown lookup table. [{"errorSummary": "use a, b"}]')),
+    ('{"error": "Amount must be positive"}', ("error", "Amount must be positive")),
+], ids=["code_and_message", "nested_errors", "quickbooks_fault", "error_causes", "bare_message"])
+def test_a_refusal_keeps_its_message_and_the_valid_values_beside_it(result, expected):
+    from src.gen.env_gen.evidence import _refusal
+    assert _refusal(result) == expected
+
+
+def test_native_results_are_shown_with_their_own_call(tmp_path):
+    log = tmp_path / "logs" / "QueryGen" / "run.json"
+    log.parent.mkdir(parents=True)
+    # Parallel native calls log both calls before either response
+    log.write_text(json.dumps({"ProposeAgent:0:0": [{"messages": [
+        {"tool_call": {"name": "desk_get", "arguments": "{}", "call_id": "c0"}},
+        {"tool_call": {"name": "desk_pay", "arguments": "{}", "call_id": "c1"}},
+        {"tool_response": '{"error": "Bill not found"}', "call_id": "c0"},
+        {"tool_response": '{"ok": true}', "call_id": "c1"}]}]}))
+    packet = build_evidence(tmp_path, 20000)
+    rows = {row["result"]: row["call"] for row in json.loads(packet["logs/QueryGen/run.json"])}
+    assert '"desk_get"' in rows['{"error": "Bill not found"}'] and '"desk_pay"' in rows['{"ok": true}'], rows
+
+
 def test_an_unreadable_refusal_log_is_logged_not_reported_clean(tmp_path, monkeypatch, caplog):
     import src.gen.env_gen.evidence as evidence
     log = tmp_path / "logs" / "QueryGen" / "run.json"

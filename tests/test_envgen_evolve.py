@@ -1882,6 +1882,29 @@ def test_the_critique_sees_the_research_and_prior_publications_of_a_cited_enviro
     assert counter["prior_publications"] == ["2026-10-27T00:00:00Z repair: get returned a stale value"]
 
 
+def test_a_failed_batch_critique_sees_the_refusal_digest_and_unchanged_keeps_only_batch_evidence(fixture, monkeypatch):
+    # Excerpt rows keep failures of any agent; the digest lists every refusal Propose met, which they often miss
+    monkeypatch.setattr(evo_module, "build_evidence", lambda *_args: {"logs/QueryGen/tool.json": "counter_add returned 3"})
+    monkeypatch.setattr(evo_module, "tool_refusals",
+                        lambda _folder: {"logs/QueryGen/tool.json": "counter_get -> error x7: Unknown table 'x'."})
+    gen = _bare(fixture.config)
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    prompts = []
+
+    async def stage(_agent, **kwargs):
+        gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        prompts.append(json.loads(kwargs["build_prompt"]()))
+        return {"decision": {"action": "unchanged", "reason": "No defect",
+                             "evidence": [{"path": "environments.Counter.code", "detail": "a prompt section"}]}}
+
+    gen._run_stage = stage
+    assert asyncio.run(gen.evolve(fixture.folder)).outcome == "unchanged"
+    assert prompts[0]["mode"] == "defects"
+    shown = prompts[0]["evidence"]["logs/QueryGen/tool.json"]
+    assert shown.startswith("counter_add returned 3") and "counter_get -> error x7: Unknown table 'x'." in shown
+    assert json.loads((fixture.folder / "logs/EnvEvo/decision.json").read_text())["evidence"] == []
+
+
 def test_witness_arguments_are_still_probed_on_other_saved_worlds(fixture):
     # The candidate fits its zero-opening witness but removes a guard on another legitimate world.
     baseline = SOURCE.replace('        if amount < 0:',

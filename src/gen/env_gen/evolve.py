@@ -420,6 +420,8 @@ def parse_decision(raw, folder: Path, environments, actions: tuple[str, ...], *,
             raise ModelOutputValidationError("Regression scope must be a list of nonempty definition names")
     if decision.action == "unchanged":
         decision.environment = None
+        decision.evidence = [item for item in decision.evidence if isinstance(item, dict)
+                             and isinstance(item.get("path"), str) and _batch_artifact(folder, item["path"])]
         return decision
     if decision.action not in actions:
         raise ModelOutputValidationError(f"Unsupported action; use one of {list(actions)} or unchanged")
@@ -527,7 +529,7 @@ class EnvEvolution:
         limit = 1 if context.previous_decision else self.config.max_evolve_actions
         # A correction answers one action's validation and re-judges no block
         blocks = {} if context.previous_decision else {
-            key: {**block, "detail": _excerpt(block["detail"], 1200)} for key, block in found.items()}
+            key: {**block, "detail": _excerpt(block["detail"], 2400)} for key, block in found.items()}
         output = await self._run_stage(self.critique_agent, id=context.id, sub_id=sub_id,
                                        context=context, tags=("decision",), bare_json_tag="decision",
                                        build_prompt=lambda: json.dumps({"mode": mode, "actions": [*actions, "unchanged"],
@@ -573,7 +575,8 @@ class EnvEvolution:
             try:
                 decisions.append(await self._checked_decision(context, folder, environments, actions, item))
             except ModelOutputValidationError as exc:
-                raise ModelOutputValidationError(f"Decision {position}: {exc}" if len(items) > 1 else str(exc)) from exc
+                raise ModelOutputValidationError(f"Decision {position}: {exc}; return the other decisions unchanged"
+                                                 if len(items) > 1 else str(exc)) from exc
         targets = [decision.environment for decision in decisions if decision.action != "unchanged"]
         if len(set(targets)) != len(targets):
             raise ModelOutputValidationError("Parallel edits of one environment conflict; return at most one decision "
@@ -960,8 +963,9 @@ class EnvEvolution:
             if active_attempt(folder):
                 raise ValueError("Cannot evolve from an active or interrupted generation attempt")
             clean = clean_batch(folder)
-            # A clean batch's references may have worked around a tool refusal, so it can show a defect too
-            refusals = tool_refusals(folder) if clean else {}
+            # A clean batch's references may have worked around a tool refusal, so it can show a defect too;
+            # a failed batch's excerpt rows miss most of them
+            refusals = await asyncio.to_thread(tool_refusals, folder)
             allowed = (COMPLEXITY_ACTIONS + (("repair", "extend") if refusals else ())) if clean else DEFECT_ACTIONS
             actions = tuple(action for action in allowed if action in self.config.evolve_actions)
             timed_out = read_run_metadata(folder).get("generation_outcome") == "timeout"
@@ -988,14 +992,13 @@ class EnvEvolution:
                                          if clean else "No evolution action is enabled for this batch.")
             else:
                 budget = self.config.max_evidence_chars
-                if clean:
-                    listed = {path: "Env tool refusals and exceptions Propose met building these references:\n" + lines
-                              for path, lines in refusals.items()}
-                    reserve = min(budget // 6, sum(map(len, listed.values())))
-                    packet = reference_evidence(folder, budget - reserve)
-                    packet.update((path, text[:reserve // len(listed)]) for path, text in listed.items())
-                else:
-                    packet = build_evidence(folder, budget)
+                listed = {path: "Env tool refusals and exceptions Propose met in this batch:\n" + lines
+                          for path, lines in refusals.items()}
+                reserve = min(budget // 6, sum(map(len, listed.values())))
+                packet = (reference_evidence if clean else build_evidence)(folder, budget - reserve)
+                # The digest shares its log's key; the excerpt rows it replaces stay in the original file
+                packet.update((path, (packet[path] + "\n\n" if path in packet else "") + text[:reserve // len(listed)])
+                              for path, text in listed.items())
                 self.logger.task_logs[folder.name], self.logger.stage = logs.parent, logs.name # Agent logs go to logs
                 if publish: # Replace an earlier pass's record, so recovery never inherits its actions
                     merge_run_metadata(folder, evolution=result.to_dict())
