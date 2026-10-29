@@ -17,7 +17,7 @@ from src.gen import Gen, GenConfig, WorldBlocked, past_soft_deadline
 from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen import GradeGen, GradeGenConfig
 from src.gen.grade_gen.prompts import CONTRAST_AGENT_PROMPT
-from src.tools.tool_manager import ToolManager
+from src.tools.tool_manager import BUILTIN_ENVS, ToolManager
 from src.utils.decorator import ContextOverflowError, ModelOutputError, provider_failure_kind
 from src.utils.parser import truncate
 from src.utils.query_sample import load_query_sample
@@ -314,6 +314,9 @@ class QueryGen(Gen):
     def _prepare_context(self, context: QueryGenContext) -> None:
         """Get assistant tools and system prompt from the currently unlocked environments."""
         envs = self._active_envs(context)
+        builtin = {name.lower() for name in BUILTIN_ENVS | set(getattr(self.tool_manager, "builtin_servers", ()))}
+        if any(env.lower() in builtin for env in envs):
+            raise ValueError(f"Propose environments must exclude builtin tools: {envs}")
         tools = self.tool_manager.filter_tools(envs)
         context.assistant_tools = tools
         storage = PROPOSE_STORAGE_CONTRACT.format(schema=self.tool_manager.get_config_schema(envs))
@@ -375,7 +378,7 @@ class QueryGen(Gen):
         repairs = 0
         designs = self.config.max_designs if fixed else 0
         extra_repaired = False # One extra repair per Design for a failure Propose can fix in place
-        blocked = "" # Set when the world defeats two candidates the same way, which a third cannot fix
+        blocked = "" # Set when two plans die on the same tool exception, which a third cannot fix
         last_crash = "" # The tool exception the previous plan died on, if any
 
         # Propose repairs stay within their Design draft, so mechanical failures cannot starve redesign
@@ -448,8 +451,6 @@ class QueryGen(Gen):
                 design_spec = None
                 feedback = ""
                 repairs = 0
-                if blocked := propose.repeated_block(rejected):
-                    break
                 continue
 
             if proposal is not None:

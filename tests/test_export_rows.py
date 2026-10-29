@@ -190,6 +190,65 @@ def test_exported_rows_carry_clock_and_identity(qualified_task):
     assert log.counts["exported"] >= 1
 
 
+@pytest.mark.parametrize("name", ["author_apply_changes", "clock_set_time"])
+@pytest.mark.parametrize("source", ["reference", "history", "response"])
+@pytest.mark.parametrize("format", ["slime", "swift"])
+def test_training_export_rejects_builtin_calls_in_references_and_history(qualified_task, name, source, format):
+    from src.tools.tool_manager import ToolManager
+
+    sample = process_data.load_query_sample(qualified_task)
+    scenario = sample["scenarios"][0]
+    turn = scenario["turns"][0]
+    if source == "history":
+        turn = deepcopy(turn)
+        scenario["turns"].insert(0, turn)
+        sample["task_selection"] = {"scenario": 0, "turn": 1}
+    trajectory = turn["best_task"]["reference"]["trajectory"]
+    # Include an orphan response too: frozen history exports named results independently of calls.
+    role = "tool" if source == "response" else "assistant"
+    trajectory.insert(1, {"role": role, "content": "", "tools": [
+        {"name": name, "arguments": "{}", "result": "{}"},
+    ]})
+    manager = ToolManager(str(qualified_task / "lifecycle.json"), check_determinism=False)
+    try:
+        with pytest.raises(ValueError, match=f"Builtin tool {name}"):
+            if format == "slime":
+                process_data.convert_to_slime_format(sample, tool_manager=manager)
+            else:
+                process_data.convert_to_swift_format(sample, manager)
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("name", ["Author", "Clock", "author", "clock"])
+@pytest.mark.parametrize("scope", ["active", "initial_state", "final_state", "fallback"])
+def test_training_export_rejects_builtin_environments(qualified_task, name, scope):
+    from src.tools.tool_manager import ToolManager
+
+    sample = process_data.load_query_sample(qualified_task)
+    scenario = sample["scenarios"][0]
+    turn = scenario["turns"][0]
+    if scope in {"active", "initial_state"}:
+        turn["init_state"][name] = {}
+        if scope == "active":
+            scenario["phases"][0]["envs"].append(name)
+    elif scope == "final_state":
+        turn["best_task"]["reference"]["final_state"][name] = {}
+    else:
+        scenario["phases"][0]["envs"] = []
+        sample["envs"].append(name)
+    manager = ToolManager(str(qualified_task / "lifecycle.json"), check_determinism=False)
+    try:
+        with pytest.raises(ValueError, match=f"Builtin environment {name}"):
+            process_data.convert_to_slime_format(sample, tool_manager=manager)
+        with pytest.raises(ValueError, match=f"Builtin environment {name}"):
+            process_data.convert_to_swift_format(sample, manager)
+        with pytest.raises(ValueError, match=f"Builtin environment {name}"):
+            process_data._snapshot_paths(sample, ["Counter", name], manager)
+    finally:
+        manager.shutdown()
+
+
 def test_overlapping_input_roots_load_each_task_once(qualified_task):
     samples = process_data.load_raw_data([qualified_task.parent, qualified_task])
     assert len(samples) == 1

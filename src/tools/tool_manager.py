@@ -26,10 +26,11 @@ from .tool_validation import release_module, validate_env_file
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
-# The built-in world clock; every environment clock follows it when a world author sets it
+# Reserved generation helpers; the host advances business-environment clocks.
 CLOCK_ENV = "Clock"
-# Seed/Advance-only state authoring; hidden from the Solve agent
+# State authoring for generation; never a public task tool.
 AUTHOR_ENV = "Author"
+BUILTIN_ENVS = frozenset({AUTHOR_ENV, CLOCK_ENV})
 
 def _snapshot_sources(envs: dict, base_path: Path | None = None, *, require_hash: bool = True) -> list:
     """Capture sources before import; recorded hashes are always verified."""
@@ -176,7 +177,7 @@ class ToolManager:
                 if bundled:
                     self._servers[server_name]["source_path"] = server_info["source_path"]
                 loaded += 1
-                if hidden or (bundled and server_name in {CLOCK_ENV, AUTHOR_ENV}):
+                if hidden or server_name.lower() in {name.lower() for name in BUILTIN_ENVS}:
                     self._builtin_servers.append(server_name)
             elif bundled:
                 self.shutdown()
@@ -250,20 +251,21 @@ class ToolManager:
 
     @property
     def tools(self) -> Dict[str, dict]:
+        """Public task tools; generation helpers require an explicit filter."""
         return {
-            full_name: schema.model_dump(exclude_unset=True, exclude_none=True)
-            for full_name, schema in self._tool_schemas.items()
+            schema.function.name: schema.model_dump(exclude_unset=True, exclude_none=True)
+            for schema in self.filter_tools(return_dict=False)
         }
 
     @property
     def tool_schemas(self) -> List[dict]:
-        return [s.model_dump(exclude_unset=True, exclude_none=True) for s in self._tool_schemas.values()]
+        return self.filter_tools()
 
     def filter_tools(
         self, servers: Optional[List[str]] = None, return_dict: bool = True
     ) -> List[dict] | List[OpenAIFunctionToolSchema]:
-        """Filter tools by server names."""
-        server_names = None if servers is None else {s.lower() for s in servers}
+        """Return public tools by default, or explicitly requested servers (including builtins)."""
+        server_names = {s.lower() for s in (self.servers if servers is None else servers)}
         # Servers in snapshot-binding (sorted name) order, so a reloaded task hashes the same tool list
         rank = {name.lower(): name for name in self._servers}
         schemas = [
@@ -271,7 +273,7 @@ class ToolManager:
             for full_name, schema in sorted(
                 self._tool_schemas.items(), key=lambda item: rank.get(item[0].split("_", 1)[0], ""),
             )
-            if server_names is None or full_name.split("_", 1)[0] in server_names
+            if full_name.split("_", 1)[0] in server_names
         ]
         if return_dict:
             return [s.model_dump(exclude_unset=True, exclude_none=True) for s in schemas]
@@ -687,6 +689,10 @@ def get_snapshot_tool_manager(envs: dict) -> ToolManager:
     previously loaded version. Eviction releases only the cache's reference: live
     rollouts may still be using that manager.
     """
+    if isinstance(envs, dict):
+        for name in envs:
+            if isinstance(name, str) and name.lower() in {env.lower() for env in BUILTIN_ENVS}:
+                raise ValueError(f"Builtin environment {name} cannot be loaded for training.")
     sources = _snapshot_sources(envs)
     key = tuple((name, path, digest) for name, path, digest, _ in sources)
     with _SNAPSHOT_MANAGER_LOCK:

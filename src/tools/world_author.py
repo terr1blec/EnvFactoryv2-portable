@@ -398,6 +398,14 @@ def changed_record_paths(before: dict, after: dict, policy: dict) -> list[str]:
     return sorted(result)
 
 
+def _env_step(env: str, stage: str, step, *args):
+    """Run one environment hook, naming the environment and stage in the error it raises."""
+    try:
+        return step(env, *args)
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise ValueError(f"{env} {stage} failed: {type(exc).__name__}: {exc}") from exc
+
+
 def materialize_seed_states(
     manager,
     states: dict,
@@ -420,7 +428,7 @@ def materialize_seed_states(
         authored = states[env]
         if not isinstance(authored, dict):
             raise ValueError(f"Seed state for {env} must be an object")
-        canonical = manager.canonicalize_config(env, deepcopy(authored))
+        canonical = _env_step(env, "schema validation", manager.canonicalize_config, deepcopy(authored))
         # Filled defaults and numeric widening are harmless; dropped or rewritten values are not
         mismatches = sorted(
             _pointer(path) + (f" (stored as `{renamed}`)" if (renamed := _stored_as(authored, canonical, path)) else "")
@@ -436,7 +444,7 @@ def materialize_seed_states(
                 f"changed: {detail}"
             )
 
-        candidate = manager.advance_state(env, canonical, effective_at)
+        candidate = _env_step(env, "clock advance", manager.advance_state, canonical, effective_at)
         policy = manager.authoring_policy(env)
         for path, spec in policy.get("collections", {}).items():
             rows = read(candidate, path)
@@ -456,11 +464,11 @@ def materialize_seed_states(
                     "after": adjusted,
                 }
 
-        candidate = manager.canonicalize_config(env, candidate)
+        candidate = _env_step(env, "schema validation", manager.canonicalize_config, candidate)
         if dangling := dangling_references(candidate, policy):
             raise ValueError(f"{env} references records that do not exist (create them or reference existing ids): "
                              + "; ".join(dangling[:8]))
-        manager.validate_state(env, candidate)
+        _env_step(env, "invariant check", manager.validate_state, candidate)
         result[env] = candidate
 
     return result, {
@@ -624,7 +632,7 @@ class WorldAuthor:
                             "before": previous,
                             "after": adjusted,
                         }
-            canonical = self.manager.canonicalize_config(env, deepcopy(candidate[env]))
+            canonical = _env_step(env, "schema validation", self.manager.canonicalize_config, deepcopy(candidate[env]))
             if not _same_json_value(canonical, candidate[env]):
                 mismatches = sorted(_pointer(path) for path in changes(candidate[env], canonical))
                 detail = ", ".join(mismatches[:12])
@@ -636,7 +644,7 @@ class WorldAuthor:
                 )
             candidate[env] = canonical
             self._permissions(env, self.state[env], candidate[env], automatic[env])
-            self.manager.validate_authoring(env, self.baseline[env], candidate[env], self.mode)
+            _env_step(env, "invariant check", self.manager.validate_authoring, self.baseline[env], candidate[env], self.mode)
         changed_paths = {
             env: changed_record_paths(
                 self.state[env],
@@ -667,4 +675,4 @@ class WorldAuthor:
 
     def validate(self):
         for env in self.policies:
-            self.manager.validate_authoring(env, self.baseline[env], self.state[env], self.mode)
+            _env_step(env, "invariant check", self.manager.validate_authoring, self.baseline[env], self.state[env], self.mode)

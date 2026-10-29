@@ -14,7 +14,7 @@ from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
 from src.rewards.grade_runtime import GRADE_TIMEOUT, enforceable_timeout
-from src.tools.tool_manager import ENVIRONMENT_NAME, ToolManager
+from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
 from src.utils.data_root import portable_path, resolve_data_path
 from src.utils.hashing import sha256_text
 from src.utils.run_metadata import atomic_write
@@ -196,11 +196,25 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
     """Each committed turn's selected task, with the history of earlier committed turns."""
     result = []
     committed = []
+    builtin = {name.lower() for name in BUILTIN_ENVS | set(getattr(tool_manager, "builtin_servers", ()))}
     for turn, phases in turns_with_phases(sample):
         if log is not None:
             log.counts["turns_seen"] += 1
         selected = selected_task_turn(sample, turn)
         task = turn.get("best_task") or {}
+        reference = task.get("reference") or {}
+        envs = unlocked_envs(phases, turn, turn.get("init_state") or {}) or sample.get("envs") or []
+        for env in set(envs) | set(turn.get("init_state") or {}) | set(reference.get("final_state") or {}):
+            if env.lower() in builtin:
+                raise ValueError(f"Builtin environment {env} cannot be exported for training.")
+        # Earlier committed references also become training history, even when their row is skipped.
+        for step in reference.get("trajectory") or []:
+            if step.get("role") not in {"assistant", "tool"}:
+                continue
+            for call in step.get("tools") or []:
+                name = call.get("name") or ""
+                if name.lower().split("_", 1)[0] in builtin:
+                    raise ValueError(f"Builtin tool {name} cannot be exported in training trajectories.")
         reject = (lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None)
         construction = task.get("construction") or {}
         identity = None
@@ -322,6 +336,10 @@ def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
 
 def _snapshot_paths(sample: dict, active_envs: list[str], tool_manager: ToolManager) -> dict:
     """The active phase's frozen files, with hashes of the exact qualified code."""
+    builtin = {name.lower() for name in BUILTIN_ENVS | set(getattr(tool_manager, "builtin_servers", ()))}
+    for env in active_envs:
+        if env.lower() in builtin:
+            raise ValueError(f"Builtin environment {env} cannot be exported for training.")
     registry = Path(resolve_data_path(sample["environment_config_path"]))
     bindings = json.loads(registry.read_text(encoding="utf-8")).get("environment_bindings")
     if not isinstance(bindings, dict):
@@ -545,7 +563,7 @@ def convert_to_swift_format(
 
     rows = []
     history = []
-    for turn, phases, exportable in _training_turns(sample, require_trust=False):
+    for turn, phases, exportable in _training_turns(sample, require_trust=False, tool_manager=tool_manager):
         # Tools must match the toolset the turn's gold trace actually ran under
         unlocked = unlocked_envs(phases, turn, turn.get("init_state") or {})
         tools = json.dumps(tool_manager.filter_tools(unlocked or sample["envs"]), ensure_ascii=False)

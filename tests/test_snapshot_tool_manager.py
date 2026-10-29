@@ -63,6 +63,36 @@ def increment(manager, session: str, initial=None):
     return json.loads(manager.call_tool(client, "desk_increment", {}))["count"]
 
 
+def test_default_tools_exclude_builtins_but_generation_can_request_them(tmp_path):
+    manager = ToolManager(check_determinism=False)
+    try:
+        entry = binding(tmp_path / "Desk.py")
+        assert manager.register_server("Desk", entry["path"])
+        assert set(manager.builtin_servers) == {"Author", "Clock"}
+        assert manager.servers == ["Desk"]
+        assert set(manager.tools) == {"desk_increment"}
+        assert [s["function"]["name"] for s in manager.tool_schemas] == ["desk_increment"]
+        assert manager.filter_tools() == manager.filter_tools(["Desk"])
+        assert manager.filter_tools([], return_dict=False) == []
+        assert {s["function"]["name"] for s in manager.filter_tools(["Author"])} == {
+            "author_inspect_state", "author_apply_changes",
+        }
+        assert [s.function.name for s in manager.filter_tools(["Clock"], return_dict=False)] == ["clock_set_time"]
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("name", ["Author", "Clock", "author", "clock"])
+def test_training_rejects_builtin_bindings_before_reading_or_importing(tmp_path, monkeypatch, name):
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("Training must reject builtin bindings before reading source files")
+
+    monkeypatch.setattr(managers, "_snapshot_sources", unexpected_read)
+    with pytest.raises(ValueError, match=f"Builtin environment {name}"):
+        managers.get_snapshot_tool_manager({"Desk": {}, name: {}})
+    assert not managers._SNAPSHOT_MANAGERS
+
+
 def test_rows_load_their_own_versions_and_keep_clients_separate(tmp_path, monkeypatch):
     monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path))
     old = binding(tmp_path / "tasks/old/envs/Desk.py")

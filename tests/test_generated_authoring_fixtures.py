@@ -550,8 +550,9 @@ def test_domain_hook_rejects_invalid_foreign_key(manager):
     row["message_id"] = 4200
     row["message_uuid"] = "198db4cf-6660-492e-b6b8-1270de4bd078"
     row["thread_ref"] = 999999
-    with pytest.raises(ValueError, match="unknown submission"):
+    with pytest.raises(ValueError, match=f"^{name} invariant check failed: ValueError: .*unknown submission") as caught:
         author.apply([{"env": name, "op": "upsert", "path": "/correspondence_messages", "key": "4200", "value": row}])
+    assert isinstance(caught.value.__cause__, ValueError) # The hook's own traceback stays chained
     assert author.state == {name: baseline}
 
 

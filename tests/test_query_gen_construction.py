@@ -574,6 +574,19 @@ def test_propose_context_does_not_expose_opening_state():
     assert "secret-123" not in rendered
 
 
+@pytest.mark.parametrize("env", ["Author", "Clock", "author", "clock", "Internal"])
+def test_propose_rejects_builtin_phase_environments_before_building_tools(env):
+    gen = object.__new__(QueryGen)
+    gen.tool_manager = SimpleNamespace(builtin_servers=["Internal"], filter_tools=Mock())
+    context = QueryGenContext(config=None, id="builtin-phase", envs=["Desk"], scenarios=[
+        Scenario(phases=[Phase(id="phase", envs=["Desk", env])]),
+    ])
+
+    with pytest.raises(ValueError, match="Propose environments must exclude builtin"):
+        gen._prepare_context(context)
+    gen.tool_manager.filter_tools.assert_not_called()
+
+
 def test_three_judge_feedback_routes_to_the_owning_stage(monkeypatch):
     task = Task(
         spec=_design(), reference=Attempt(judge=Judge(
@@ -2287,13 +2300,9 @@ def test_propose_records_the_distinct_exploration_calls(monkeypatch):
     assert task.construction["exploration"]["calls"] == [{"tool": "Env_mark", "arguments": {"name": "Alice"}}]
 
 
-@pytest.mark.parametrize("reasons, stops", [
-    (["unsupported_transition", "unsupported_transition", "unsupported_transition"], True),
-    (["no_eligible_option", "no_eligible_option", "unsupported_transition"], True),
-    (["unsupported_transition", "no_eligible_option", "unsupported_transition"], False),
-    (["underivable", "underivable", "underivable"], False),
-])
-def test_construct_stops_after_two_designs_blocked_for_the_same_reason(monkeypatch, reasons, stops):
+def test_construct_tries_every_design_when_each_is_blocked(monkeypatch):
+    # Two Designs blocked for the same category may still be blocked by different tools
+    reasons = ["unsupported_transition", "unsupported_transition", "unsupported_transition"]
     context = QueryGenContext(
         config=None, id="test",
         scenarios=[Scenario(
@@ -2316,8 +2325,8 @@ def test_construct_stops_after_two_designs_blocked_for_the_same_reason(monkeypat
     gen.construct_task = QueryGen.construct_task.__get__(gen)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     assert asyncio.run(QueryGen.construct(gen, context)) is None
-    assert design_mock.await_count == (2 if stops else 3)
-    assert discarded[0][0] == ("repeated_world_block" if stops else "construction_budget_exhausted")
+    assert design_mock.await_count == 3
+    assert discarded[0][0] == "construction_budget_exhausted"
 
 
 def test_leaks_only_acceptance_is_valid_and_leaves_the_review_verdict_untouched(monkeypatch):

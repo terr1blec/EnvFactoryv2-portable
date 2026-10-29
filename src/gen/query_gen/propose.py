@@ -154,12 +154,3 @@ def proposal_feedback(task: Task, failure: str) -> str:
         "# Failed proposal\n"
         f"{json.dumps(proposal, ensure_ascii=False, separators=(',', ':'))}"
     )
-
-
-_BLOCKING_REASONS = {"unsupported_transition", "no_eligible_option", "inaccessible_evidence"}
-
-
-def repeated_block(rejected: list) -> str:
-    """The shared reason when the last two Design drafts died on the same world block, else empty."""
-    reasons = [failure.partition(": ")[0] for _, failure in rejected[-2:]]
-    return f"two Designs rejected for {reasons[0]}" if len(reasons) == 2 and reasons[0] == reasons[1] in _BLOCKING_REASONS else ""
