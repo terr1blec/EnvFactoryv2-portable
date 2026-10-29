@@ -241,8 +241,8 @@ def test_revision_factory_loads_only_critique_code_and_review_agents_without_a_t
     editor = EnvGen.for_evolution(generator.config)
 
     assert loaded == ["critique", "review", "code"]
-    assert editor.code_agent.name == "CodeAgent" and editor.critique_agent.name == "EnvCritiqueAgent"
-    assert editor.review_agent.name == "EditReviewAgent"
+    assert editor.code_agent.name == "CodeAgent" and editor.critique_agent.name == "CritiqueAgent"
+    assert editor.review_agent.name == "ReviewAgent"
     assert not any(hasattr(editor, name) for name in ("research_agent", "draft_agent", "judge_agent"))
     assert editor.tool_manager is None
     with pytest.raises(RuntimeError, match="revision-only"):

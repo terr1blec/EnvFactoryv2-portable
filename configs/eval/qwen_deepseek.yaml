@@ -1,0 +1,50 @@
+# Start SGLang on the server separately. Local tokenizer files are required;
+# Evaluation never downloads a checkpoint or tokenizer.
+tasks:
+  - rl_jsonl: ${EVAL_RL_DATA}
+sampling:
+  n_samples: 8
+solvers:
+  - name: qwen
+    backend: sglang
+    model: ${QWEN_CHECKPOINT}
+    tokenizer_path: ${QWEN_CHECKPOINT}
+    endpoint: ${QWEN_ENDPOINT}
+    concurrency: 4
+    generation:
+      temperature: 1.0
+      top_p: 1.0
+      top_k: -1
+  - name: deepseek
+    backend: api
+    model: ${EVAL_DEEPSEEK_MODEL}
+    endpoint: ${DEEPSEEK_OFFICIAL_BASE_URL}
+    api_key_env: DEEPSEEK_OFFICIAL_API_KEY
+    concurrency: 4
+    generation:
+      temperature: 1.0
+      top_p: 1.0
+      extra_body:
+        thinking:
+          type: enabled
+runtime: {}
+judge:
+  max_context_tokens: 262144
+  backend: api
+  model: ${EVAL_JUDGE_MODEL}
+  endpoint: ${DEEPSEEK_OFFICIAL_BASE_URL}
+  api_key_env: DEEPSEEK_OFFICIAL_API_KEY
+  concurrency: 4
+  max_turns: 8
+  max_tokens: 8192
+  max_total_tokens: 16384
+  generation:
+    temperature: 0.0
+    extra_body:
+      thinking:
+        type: enabled
+retries:
+  attempts: 0
+  judgments: 1
+metrics:
+  pass_k: [1, 4, 8]

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.gen.env_gen.validation import _manager, baseline_findings, changed_definitions, validate_candidate
+from src.gen.env_gen.validation import _manager, _recorded_calls, baseline_findings, changed_definitions, validate_candidate
 from src.gen.env_gen import CandidateRevision
 from src.gen.env_gen.evolve import _witness_problem
 from src.gen.query_gen.execute import replay_public_calls
@@ -49,6 +49,21 @@ def validate_state(state):
     if state["value"] < 0:
         raise ValueError("Counter value cannot be negative")
 '''
+
+
+def test_recorded_calls_include_text_tool_sessions_and_deduplicate_native_calls(tmp_path):
+    logs = tmp_path / "logs/QueryGen"
+    logs.mkdir(parents=True)
+    (logs / "propose.json").write_text(json.dumps({"ProposeAgent": [{"messages": [
+        {"assistant": '<tool_calls><invoke name="counter_add"><parameter name="amount" '
+                      'string="false">2</parameter></invoke></tool_calls>'},
+        {"assistant": '<invoke name="counter_add">{"amount": 5}</invoke>'},
+        {"tool_call": {"name": "counter_add", "arguments": '{"amount": 2}'}},
+        {"assistant": '<invoke name="other_add">{"amount": 1}</invoke>'},
+        {"user": '<invoke name="counter_add">{"amount": 99}</invoke>'},
+    ]}]}))
+    assert _recorded_calls(tmp_path, "Counter") == [
+        ("counter_add", {"amount": 2}), ("counter_add", {"amount": 5})]
 
 
 def _validate(tmp_path, baseline, revised, *, initial=None, expected=2, arguments=None, assertions=None):

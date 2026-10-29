@@ -53,7 +53,7 @@ class _FakeContextManager:
 
 def _env_with(manager):
     env = object.__new__(EnvGen)
-    env.config = SimpleNamespace(user_guidance=None)
+    env.config = SimpleNamespace(environment_guidance=None)
     env.tool_manager = manager
     return env
 

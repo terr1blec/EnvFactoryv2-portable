@@ -118,15 +118,6 @@ def _state(time="2027-03-10T09:00:00-04:00"):
     }
 
 
-def _calls():
-    return [{
-        "name": "author_apply_changes",
-        "mode": "advance",
-        "envs": ["Apps", "Mail"],
-        "arguments": {"edits": _edits()},
-    }]
-
-
 def _scenario(state=None):
     phases = [
         Phase(

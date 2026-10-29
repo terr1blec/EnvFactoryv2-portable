@@ -130,12 +130,12 @@ def _generator(f, monkeypatch, candidate=None):
 
 def test_critique_uses_context_and_retries_invalid_output(fixture):
     gen = _bare(fixture.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
     calls = []
     async def stage(*args, **kwargs):
         assert kwargs["context"] is context
-        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        gen.context_manager.remember_prompt_contract(context.id, "CritiqueAgent", "contract")
         calls.append(kwargs["build_prompt"]())
         if len(calls) == 1:
             return {"decision": "invalid JSON"}
@@ -268,12 +268,12 @@ def test_publication_appends_twice_and_migrates_existing_judge_history(fixture, 
 ])
 def test_malformed_decision_fields_use_output_retries(fixture, field, value):
     gen = _bare(fixture.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
     calls = []
 
     async def stage(*args, **kwargs):
-        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        gen.context_manager.remember_prompt_contract(context.id, "CritiqueAgent", "contract")
         calls.append(1)
         if len(calls) == 1:
             return {"decision": {**fixture.decision.__dict__, field: value}}
@@ -664,13 +664,13 @@ def test_unrelated_registry_change_during_revision_still_publishes(fixture, monk
 
 def test_critique_retries_an_invalid_witness_opening_before_code(fixture):
     gen = _bare(fixture.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
     prompts = []
 
     async def stage(*args, **kwargs):
-        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
-        prompts.append(gen.context_manager.get_prompt(context.id, "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        gen.context_manager.remember_prompt_contract(context.id, "CritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(context.id, "CritiqueAgent") or kwargs["build_prompt"]())
         regression = {**fixture.decision.regression, "initial_state": {"Counter": {"value": "not a number"}}}
         if len(prompts) == 1:
             return {"decision": {**fixture.decision.__dict__, "regression": regression}}
@@ -748,7 +748,8 @@ def test_only_extend_adds_tools_read_or_write(fixture, action, source, witness, 
 
 @pytest.mark.parametrize("admit", [True, False])
 def test_request_runs_envgen_admission_without_editing_the_parent(fixture, monkeypatch, admit):
-    fixture.config = replace(fixture.config, evolve_actions=["request"])
+    fixture.config = replace(fixture.config, evolve_actions=["request"],
+                             environment_guidance="Keep audit records separate from operational records.")
     fixture.decision = replace(fixture.decision, action="request", environment="CounterAuditDesk", regression=None)
     gen = _generator(fixture, monkeypatch)
     gen.revise = lambda **_: pytest.fail("request never edits")
@@ -756,7 +757,8 @@ def test_request_runs_envgen_admission_without_editing_the_parent(fixture, monke
     class Builder:
         def __init__(self, config):
             assert config.expected_name == "CounterAuditDesk" and not config.evolve
-            assert fixture.decision.reason in config.user_guidance
+            assert fixture.decision.reason in config.environment_guidance
+            assert fixture.config.environment_guidance in config.environment_guidance
             self.tool_manager = SimpleNamespace(shutdown=lambda: None)
 
         async def gen(self):
@@ -1029,7 +1031,7 @@ def test_a_published_decomposition_does_not_block_a_later_repair(fixture, monkey
 
 def test_critique_retries_a_decomposition_unavailable_for_this_environment(fixture, monkeypatch):
     gen = _bare(fixture.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
     prompts = []
     raw = {**fixture.decision.__dict__, "action": "decompose", "regression": None,
@@ -1037,7 +1039,7 @@ def test_critique_retries_a_decomposition_unavailable_for_this_environment(fixtu
                          "resolver": "counter_get_record", "resolver_id": "/id"}}
 
     async def stage(*_args, **kwargs):
-        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        gen.context_manager.remember_prompt_contract(context.id, "CritiqueAgent", "contract")
         prompts.append(json.loads(kwargs["build_prompt"]()))
         return {"decision": raw if len(prompts) == 1 else {"action": "unchanged", "reason": "No supported repair"}}
 
@@ -1091,13 +1093,13 @@ TOOL_CLASS = Counter''')
         {"target": "result", "call": 1, "path": "/value", "equals": 2},
     ]}
     gen = _bare(fixture.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
     prompts = []
 
     async def stage(*_args, **kwargs):
-        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
-        prompts.append(gen.context_manager.get_prompt(context.id, "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        gen.context_manager.remember_prompt_contract(context.id, "CritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(context.id, "CritiqueAgent") or kwargs["build_prompt"]())
         opening = {} if len(prompts) == 1 else "saved"
         return {"decision": {**fixture.decision.__dict__, "regression": {**regression, "initial_state": opening}}}
 
@@ -1126,11 +1128,11 @@ TOOL_CLASS = Counter''')
 
 def test_invalid_witness_exhaustion_never_reaches_code_or_publication(fixture):
     gen = _bare(replace(fixture.config, output_max_retries=1))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     calls = []
 
     async def stage(*_args, **kwargs):
-        gen.context_manager.remember_prompt_contract(kwargs["id"], "EnvCritiqueAgent", "contract")
+        gen.context_manager.remember_prompt_contract(kwargs["id"], "CritiqueAgent", "contract")
         calls.append(True)
         # This is the observed buggy result, not a correction.
         regression = {**fixture.decision.regression, "assertions": [
@@ -1207,7 +1209,7 @@ def test_a_critique_without_a_valid_decision_is_rejected_not_failed(fixture):
     gen = _bare(fixture.config)
 
     async def critique(*_args):
-        raise ModelOutputError("Max output retries reached for EnvCritiqueAgent: invalid initial_state")
+        raise ModelOutputError("Max output retries reached for CritiqueAgent: invalid initial_state")
 
     gen._critique = critique
     result = asyncio.run(gen.evolve(fixture.folder))
@@ -1311,7 +1313,7 @@ def test_one_critique_validates_and_publishes_independent_environments_in_parall
 @pytest.mark.parametrize("output", ["duplicate", "too_many"])
 def test_critique_returns_at_most_one_bounded_edit_per_environment(fixture, output):
     gen = _bare(replace(fixture.config, max_evolve_actions=2, output_max_retries=0))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     clarify = {**asdict(fixture.decision), "action": "clarify", "regression": None}
     decisions = [clarify, clarify] if output == "duplicate" else [clarify, clarify, clarify]
 
@@ -1359,7 +1361,7 @@ def test_an_exception_in_one_parallel_action_preserves_the_published_one(fixture
 
 def test_final_validation_feedback_corrects_code_with_the_same_witness(fixture):
     gen = _bare(replace(fixture.config, max_evolve_repairs=1))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     prompts, feedbacks = [], []
 
     async def stage(_agent, **kwargs):
@@ -1395,7 +1397,7 @@ WRONG = FIXED.replace("self.config.value += amount", "self.config.value += amoun
 def test_a_failed_correction_is_retried_or_keeps_the_validation_rejection(fixture, correction):
     retry_succeeds = correction == "empty_then_valid"
     gen = _bare(replace(fixture.config, max_evolve_repairs=1, output_max_retries=int(retry_succeeds)))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     calls, revisions = [], []
 
     async def stage(_agent, **kwargs):
@@ -1415,7 +1417,7 @@ def test_a_failed_correction_is_retried_or_keeps_the_validation_rejection(fixtur
     assert result.outcome == ("published" if retry_succeeds else "rejected"), result
     assert len(result.actions) == 1 and len(result.actions[0]["attempts"]) == 2
     if retry_succeeds:
-        assert calls == ["EnvCritiqueAgent", "EnvCritiqueAgent-0", "EnvCritiqueAgent-0"]
+        assert calls == ["CritiqueAgent", "CritiqueAgent-0", "CritiqueAgent-0"]
         assert fixture.source_path.read_text() == FIXED
     else:
         first, second = result.actions[0]["attempts"]
@@ -1429,7 +1431,7 @@ def test_the_initial_critique_attributes_every_block_and_a_correction_does_not(f
     (fixture.folder / "phase_0" / "construction.json").write_text(json.dumps({"tasks": [{"construction": {
         "rejection": {"reason": "unsupported_transition", "evidence": "counter_add overshoots every amount"}}}]}))
     gen = _bare(replace(fixture.config, max_evolve_repairs=1, output_max_retries=1))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     verdicts = {"B1": "environment: add increments by one too much"}
     prompts, revisions = [], []
     commit, run_action = evo_module.commit, gen._run_action
@@ -1499,7 +1501,7 @@ def test_a_block_verdict_must_name_an_attribution_and_a_reason(fixture, verdicts
     (fixture.folder / "phase_0" / "construction.json").write_text(json.dumps({"tasks": [{"construction": {
         "rejection": {"reason": "no_eligible_option", "evidence": "no counter qualifies"}}}]}))
     gen = _bare(replace(fixture.config, output_max_retries=0))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
 
     async def stage(_agent, **kwargs):
         gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
@@ -1520,7 +1522,7 @@ def _blocked(fixture):
 def test_block_verdicts_misplaced_inside_a_decision_are_lifted(fixture):
     _blocked(fixture)
     gen = _bare(replace(fixture.config, output_max_retries=0))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(fixture.folder.name)
 
     async def stage(_agent, **kwargs):
@@ -1744,8 +1746,8 @@ def test_validation_reports_changed_recorded_calls_and_unexecuted_lines(fixture)
 
 def _reviewed_generator(fixture, verdicts, candidates):
     gen = _bare(replace(fixture.config, max_evolve_repairs=1, evolve_review=True))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
-    gen.review_agent = SimpleNamespace(name="EditReviewAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
+    gen.review_agent = SimpleNamespace(name="ReviewAgent")
     prompts = {"critique": [], "review": []}
 
     async def stage(agent, **kwargs):
@@ -1867,7 +1869,7 @@ def test_the_critique_sees_the_research_and_prior_publications_of_a_cited_enviro
     (fixture.shared / "evolution" / "Counter.json").write_text(json.dumps({"env_name": "Counter", "revisions": [
         {"action": "repair", "reason": "get returned a stale value", "published_at": "2026-10-27T00:00:00Z"}]}))
     gen = _bare(fixture.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     prompts = []
 
     async def stage(_agent, **kwargs):
@@ -1888,7 +1890,7 @@ def test_a_failed_batch_critique_sees_the_refusal_digest_and_unchanged_keeps_onl
     monkeypatch.setattr(evo_module, "tool_refusals",
                         lambda _folder: {"logs/QueryGen/tool.json": "counter_get -> error x7: Unknown table 'x'."})
     gen = _bare(fixture.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     prompts = []
 
     async def stage(_agent, **kwargs):

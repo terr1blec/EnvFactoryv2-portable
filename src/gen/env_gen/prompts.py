@@ -203,7 +203,7 @@ RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
 {available_domains}
 
 # User-Provided Guidance (If Any)
-{user_guidence}
+{environment_guidance}
 
 """
 

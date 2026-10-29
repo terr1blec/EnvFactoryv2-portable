@@ -7,6 +7,7 @@ import pytest
 
 from src.gen import Gen, GenConfig
 from src.gen.env_gen import EnvGenConfig
+from src.gen.eco_gen import EcoGenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGenConfig
@@ -154,17 +155,17 @@ def test_agent_overrides_belong_in_stage_configs(config_dir, config_cls):
 
 
 def test_ecosystem_agents_apply_their_own_effort_and_token_overrides():
-    from src.gen.scen_gen.ecosystem_gen import EcosystemGen
+    from src.gen.eco_gen import EcoGen
     from src.tools.tool_template import get_template
 
-    gen = object.__new__(EcosystemGen)
-    gen.config = ScenGenConfig(
+    gen = object.__new__(EcoGen)
+    gen.config = EcoGenConfig(
         agent_settings={"ecosystem": {"effort": "low", "max_tokens": 8192}},
     )
     gen.template = get_template("Native")
     gen.model = "test-model"
     gen.load_agents()
-    for agent in (gen.match_agent, gen.batch_agent):
+    for agent in (gen.match_agent, gen.design_agent, gen.bind_agent):
         assert agent.model_settings.max_tokens == 8192
         assert agent.model_settings.extra_body["reasoning_effort"] == "low"
 
@@ -178,10 +179,13 @@ def test_shipped_configs_share_one_model_and_preserve_stage_controls(monkeypatch
         for cls, name in (
             (ScenGenConfig, "scen_gen.yaml"), (QueryGenConfig, "query_gen.yaml"),
             (GradeGenConfig, "grade_gen.yaml"), (EnvGenConfig, "env_gen.yaml"),
+            (EcoGenConfig, "eco_gen.yaml"),
         )
     }
     assert all(config.model == "deepseek" and config.max_tokens_cap is None
                and config.effort_cap is None for config in configs.values())
+    assert all(config.environment_config_path == Path("configs/environment_config.json")
+               for config in configs.values())
     assert configs["ScenGenConfig"].max_phases == 3
     assert configs["ScenGenConfig"].idle_timeout == 1200
     assert configs["QueryGenConfig"].max_repairs == 1

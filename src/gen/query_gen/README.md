@@ -82,7 +82,7 @@ before task folders. `query_sample_paths()` finds each task once under a root an
 folders that hold only a Plan. Resuming a task folder (`QueryGen.gen(ckpt_path=...)`,
 `CKPT_PATHS` in `run_gen.py`) continues it in place under the same id; resuming a phase folder
 starts a new task branched from that phase. Data conversion, reference replay, GradeGen resume
-and EnvEval accept these paths, and the conversion CLIs default to `tasks`. Train/validation
+and ToolAgent Evaluation accept these paths, and the conversion CLIs default to `tasks`. Train/validation
 splitting keeps all phases of one task together.
 
 The later phase keeps the frozen reference dialogue and the opening state after Advance;
@@ -105,7 +105,7 @@ An interrupted Advance keeps the completed task and skips the remaining phases. 
 **Difficulty.** `complexity.reference_profile` measures the judged reference's work (calls, write
 calls, substantive write-argument values). `difficulty_level` scores that work 0 (≤5 calls or ≤6
 write values), 2 (≥21 write values) or 1, adds a point for 3 or more checks, and maps a score of at
-most 1 to `easy`, 3 to `hard` and 2 to `medium`, fitted on the Oct 15 Evalsystem learner outcomes.
+most 1 to `easy`, 3 to `hard` and 2 to `medium`, fitted on the Oct 15 ToolAgent evaluation outcomes.
 Declared levers are recorded but not scored: adding them made the order less stable. Export writes
 this level for every folder (`source: "structure"`).
 

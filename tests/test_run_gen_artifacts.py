@@ -144,23 +144,23 @@ async def test_enabled_evolution_publishes_per_lifecycle_without_changing_old_sn
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("matches", [[], ["ExistingWorld"]])
-async def test_requested_admission_is_matched_without_regenerating_ecosystems(runner, monkeypatch, matches):
+@pytest.mark.parametrize("matches", [["NewWorld"], ["ExistingWorld"]])
+async def test_requested_admission_delegates_binding_to_ecogen(runner, monkeypatch, matches):
     from src.gen.env_gen import EnvGenConfig
     from src.gen.env_gen.evolve import EvolutionResult
 
     folder = run_gen._new_batch_folder(0)
     result = EvolutionResult("published", "Missing capability", "request", ["NewDesk"])
     evolve = AsyncMock(return_value=result)
-    match = AsyncMock(return_value=matches)
+    match = AsyncMock(return_value={"bindings": {"NewDesk": matches}})
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
-    monkeypatch.setattr(run_gen, "EcosystemGen", lambda _config: SimpleNamespace(match_new_environment=match))
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _config: SimpleNamespace(bind=match))
     config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
     assert await run_gen._evolve(0, folder, config) is None
-    match.assert_awaited_once_with("NewDesk")
+    match.assert_awaited_once_with(["NewDesk"])
     saved = read(folder / "run.json")["evolution"]
     assert saved["outcome"] == "published" and saved["validation"]["ecosystems"] == matches
-    assert saved["validation"]["ecosystem_pending"] is (not bool(matches))
+    assert saved["validation"]["ecosystem_bound"] is True
 
 
 @pytest.mark.asyncio
@@ -174,13 +174,13 @@ async def test_requested_admission_keeps_publication_if_matching_fails(runner, m
     evolve = AsyncMock(return_value=result)
     match = AsyncMock(side_effect=OSError("Registry unavailable"))
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
-    monkeypatch.setattr(run_gen, "EcosystemGen", lambda _config: SimpleNamespace(match_new_environment=match))
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _config: SimpleNamespace(bind=match))
     config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
     assert isinstance(await run_gen._evolve(0, folder, config), OSError)
     saved = read(folder / "run.json")["evolution"]
     assert saved["outcome"] == "published" and saved["validation"]["admitted"]
     assert saved["source_hashes"] == {"NewDesk": {"after": "published-hash"}}
-    assert saved["validation"]["ecosystem_pending"]
+    assert saved["validation"]["ecosystem_bound"] is False
     assert saved["validation"]["ecosystem_error"] == "Registry unavailable"
 
 
@@ -201,14 +201,15 @@ async def test_each_requested_action_is_matched_without_losing_other_publication
     result = EvolutionResult("published", "Three independent actions", changed_environments=[
         "ExistingDesk", "FirstDesk", "SecondDesk"], actions=actions)
     evolve = AsyncMock(return_value=result)
-    match = AsyncMock(side_effect=[OSError("First match unavailable") if first_match_fails else ["WorldOne"],
-                                  ["WorldTwo"]])
+    match = AsyncMock(side_effect=[OSError("First match unavailable") if first_match_fails else
+                                  {"bindings": {"FirstDesk": ["WorldOne"]}},
+                                  {"bindings": {"SecondDesk": ["WorldTwo"]}}])
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
-    monkeypatch.setattr(run_gen, "EcosystemGen", lambda _config: SimpleNamespace(match_new_environment=match))
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _config: SimpleNamespace(bind=match))
     config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
     error = await run_gen._evolve(0, folder, config)
     assert isinstance(error, OSError) if first_match_fails else error is None
-    assert [call.args[0] for call in match.await_args_list] == ["FirstDesk", "SecondDesk"]
+    assert [call.args[0] for call in match.await_args_list] == [["FirstDesk"], ["SecondDesk"]]
     saved = read(folder / "run.json")["evolution"]
     assert saved["outcome"] == "published"
     assert saved["changed_environments"] == ["ExistingDesk", "FirstDesk", "SecondDesk"]
@@ -217,7 +218,7 @@ async def test_each_requested_action_is_matched_without_losing_other_publication
     assert first["validation"]["admitted"] and second["validation"]["admitted"]
     assert second["validation"]["ecosystems"] == ["WorldTwo"]
     if first_match_fails:
-        assert first["validation"]["ecosystem_pending"]
+        assert first["validation"]["ecosystem_bound"] is False
         assert first["validation"]["ecosystem_error"] == "First match unavailable"
     else:
         assert first["validation"]["ecosystems"] == ["WorldOne"]
@@ -431,6 +432,28 @@ async def test_resume_constructs_against_frozen_registry_and_phase_branch_is_fla
     assert constructed[1].parent == previous.parent and constructed[1] != previous
     assert len(list(previous.parent.iterdir())) == 2
     assert (previous / "envs" / "Example.py").read_text() == "revision = frozen\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome,error,valid_tasks,fails", [
+    ("failed", "bad checkpoint", 0, True),
+    ("blocked", None, 0, True),
+    ("blocked", None, 1, False),
+])
+async def test_checkpoint_outcomes_distinguish_failure_from_partial_yield(runner, monkeypatch, outcome, error, valid_tasks, fails):
+    turns = [SimpleNamespace(best_task=SimpleNamespace(validity_status="valid"))] if valid_tasks else []
+    generation = AsyncMock(return_value=SimpleNamespace(outcome=outcome, error=error, turns=turns))
+    monkeypatch.setattr(run_gen, "QueryGen", lambda *_args, **_kwargs: SimpleNamespace(gen=generation))
+    monkeypatch.setattr(run_gen, "load_query_sample", lambda _path: {
+        "environment_config_path": str(runner.root / "registry.json"),
+    })
+    monkeypatch.setattr(run_gen, "CKPT_PATHS", ["checkpoint.json"])
+    if fails:
+        with pytest.raises(RuntimeError, match="1/1 QueryGen run"):
+            await run_gen.run_querygen()
+    else:
+        await run_gen.run_querygen()
+    generation.assert_awaited_once()
 
 
 def test_querygen_configuration_does_not_create_legacy_training_outputs(tmp_path, monkeypatch):

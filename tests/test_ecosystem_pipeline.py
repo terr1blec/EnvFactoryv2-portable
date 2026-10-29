@@ -150,22 +150,6 @@ def test_batch_summary_includes_gradegen_artifacts(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_setup_failure_still_writes_zero_yield_summary(tmp_path):
-    gen = generator(tmp_path)
-
-    def fail():
-        raise ValueError("No compatible ecosystem environments")
-
-    gen._validate_setup = fail
-    with pytest.raises(ValueError, match="No compatible"):
-        await gen.gen()
-    assert gen.last_batch_summary["chains"] == []
-    assert gen.last_batch_summary["valid_tasks"] == 0
-    assert "No compatible" in gen.last_batch_summary["error"]
-    assert json.loads((gen.batch_folder / "run.json").read_text())["chains"] == []
-
-
-@pytest.mark.asyncio
 async def test_summary_failure_preserves_root_error_and_closes_sessions(tmp_path):
     gen = generator(tmp_path)
     closed = []
@@ -231,7 +215,7 @@ async def test_finalization_failure_is_appended_to_existing_chain_error(tmp_path
 
 @pytest.mark.asyncio
 async def test_flat_batch_freezes_scope_and_logs_failed_plan_locally(tmp_path):
-    from src.gen.scen_gen.ecosystem import read_target_counts
+    from src.gen.eco_gen.registry import read_target_counts
     gen = generator(tmp_path)
     gen.tool_manager = SimpleNamespace(builtin_servers=["Clock"], _servers={
         name: {"path": f"envs/tools/{name}.py", "source_code": f"# {name}\n".encode()}
@@ -271,12 +255,13 @@ async def test_flat_batch_records_setup_failure_before_model_work(tmp_path):
         await gen.gen()
     record = json.loads((gen.batch_folder / "run.json").read_text())
     assert record["chains"] == [] and "bad registry" in record["error"]
+    assert record["valid_tasks"] == record["qualified_graders"] == 0
     assert json.loads((gen.batch_folder / "status.json").read_text())["outcome"] == "failed"
 
 
 def test_prior_storylines_list_newest_other_plans_on_the_target(tmp_path):
     import os
-    from src.gen.scen_gen.ecosystem import read_prior_storylines
+    from src.gen.eco_gen.registry import read_prior_storylines
     for index, (env, event) in enumerate([("A", "first"), ("B", "other env"), ("A", "second"), ("A", "self")]):
         folder = tmp_path / f"batch_{index}"
         folder.mkdir()

@@ -504,7 +504,7 @@ class EnvEvolution:
 
     @retry("critique_agent")
     async def _critique(self, context: EvolveContext, folder: Path, packet: dict, environments: dict,
-                        actions: tuple[str, ...], mode: str, *, sub_id: str = "EnvCritiqueAgent") -> list[EvolutionDecision]:
+                        actions: tuple[str, ...], mode: str, *, sub_id: str = "CritiqueAgent") -> list[EvolutionDecision]:
         """Independent decisions, at most one per environment; a correction returns exactly one.
 
         The initial critique also attributes each batch block, kept in ``context.block_verdicts``.
@@ -740,7 +740,8 @@ class EnvEvolution:
         plan = folder / "plan.json"
         if plan.is_file():
             guidance += "\nTriggering lifecycle context:\n" + plan.read_text()[:16000]
-        config = replace(self.config, evolve=False, expected_name=env, user_guidance=guidance,
+        config = replace(self.config, evolve=False, expected_name=env,
+                         environment_guidance="\n\n".join(filter(None, (self.config.environment_guidance, guidance))),
                          log_folder=logs / "EnvGen")
         builder = EnvGen(config)
         try:
@@ -815,7 +816,7 @@ class EnvEvolution:
                 review_input = await asyncio.to_thread(_review_input, decision, environments[env], packet or {},
                                                        validation, diff, self.config.max_evidence_chars, folder)
                 review = await self._review(EvolveContext(folder.name), review_input,
-                    sub_id=f"EditReviewAgent:{_artifact_path(folder, logs)}")
+                    sub_id=f"ReviewAgent:{_artifact_path(folder, logs)}")
                 validation["review"] = review
                 if review["verdict"] == "reject":
                     validation["reason"] = f"Review rejected the edit ({review['owner']}): {review['reason']}"
@@ -887,7 +888,7 @@ class EnvEvolution:
             if attempt: # The critique may correct the witness; its target stays fixed (parse_decision)
                 try:
                     [corrected] = await self._critique(EvolveContext(folder.name, feedback, decision), folder, packet,
-                                                       environments, actions, mode, sub_id=f"EnvCritiqueAgent-{index}")
+                                                       environments, actions, mode, sub_id=f"CritiqueAgent-{index}")
                 except (ModelOutputError, ModelOutputValidationError) as exc:
                     outcome = EvolutionResult("rejected", f"The correction produced no valid decision: {exc}"[:500],
                                               decision.action)

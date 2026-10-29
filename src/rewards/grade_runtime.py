@@ -177,7 +177,7 @@ def _normalize_results(
     for definition in definitions:
         item = {
             "id": definition["id"],
-            "description": definition["description"], # Evalsystem reports each requirement by it
+            "description": definition["description"], # Evaluation reports each requirement by it
             "passed": by_id[definition["id"]]["passed"],
             # Grader evidence is persisted; dates and other objects become strings
             "evidence": json.loads(json.dumps(by_id[definition["id"]]["evidence"], default=str)),

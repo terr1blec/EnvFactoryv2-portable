@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import asyncio
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -15,6 +16,21 @@ from uuid import uuid4
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
 
 logger = logging.getLogger(__name__)
+
+
+async def settle_commit(function, *args, **kwargs):
+    """Finish a started filesystem transaction before propagating cancellation."""
+    task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                pass
+        task.result()
+        raise
 
 
 def sha256_bytes(value: bytes) -> str:

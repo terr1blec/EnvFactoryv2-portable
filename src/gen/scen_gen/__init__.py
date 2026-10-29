@@ -27,9 +27,9 @@ from src.gen.query_gen.query import (
     Scenario,
     validate_event_plan,
 )
-from src.gen.scen_gen.ecosystem import (
-    covered_environments, least_scheduled, load_ecosystems, read_prior_storylines, read_target_counts,
-    render_ecosystem, usable_ecosystems,
+from src.gen.eco_gen import EcoGen
+from src.gen.eco_gen.registry import (
+    load_ecosystems, read_prior_storylines, read_target_counts, render_ecosystem,
 )
 from src.gen.scen_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT, PLAN_PHASE_RULE_MULTI, PLAN_PHASE_RULE_SINGLE,
@@ -172,20 +172,18 @@ def _seed_manifest(value, state: dict) -> tuple[list[dict], list[dict]]:
 
 @dataclass
 class ScenGenConfig(GenConfig):
-    agent_names = ("plan", "seed", "ecosystem")
+    agent_names = ("plan", "seed")
 
     # Pipeline configuration
     seed: Optional[int] = None
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
     max_ecosystem_envs: int = 16
-    ecosystem_pending_threshold: int = 8
     max_phases: int = 4
 
     # File management
     sketch_folder: str = "envs/sketches"
     ecosystem_config_path: str = "configs/ecosystem_config.json"
-    ecosystem_name: Optional[str] = None # Reuse this name; maintenance owns creation
-    ecosystem_pending_path: str = "configs/ecosystem_pending.json"
+    ecosystem_name: Optional[str] = None # Reuse this name; EcoGen owns creation
 
     def __post_init__(self):
         super().__post_init__()
@@ -195,11 +193,10 @@ class ScenGenConfig(GenConfig):
             )
         if self.max_lifecycle_envs < 1:
             raise ValueError("max_lifecycle_envs must be >= 1.")
-        if min(self.max_ecosystem_envs, self.ecosystem_pending_threshold) < 1:
-            raise ValueError("Ecosystem capacity and queue threshold must be positive.")
+        if type(self.max_ecosystem_envs) is not int or self.max_ecosystem_envs < 1:
+            raise ValueError("max_ecosystem_envs must be a positive integer.")
         self.sketch_folder = Path(self.sketch_folder)
         self.ecosystem_config_path = Path(self.ecosystem_config_path)
-        self.ecosystem_pending_path = Path(self.ecosystem_pending_path)
         if self.ecosystem_name is not None and (
             not isinstance(self.ecosystem_name, str)
             or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", self.ecosystem_name)
@@ -616,25 +613,12 @@ class ScenGen(Gen):
             raise ValueError("No compatible ecosystem environments. Run environment development first.")
 
     async def _prepare_ecosystem(self, context: ScenGenContext, registry: dict) -> None:
-        """Select a maintained ecosystem; each batch keeps this loaded definition."""
-        choices = usable_ecosystems(registry, self._admitted_envs, self.config.max_ecosystem_envs)
+        """Delegate ecosystem selection to EcoGen, then freeze its scope for the batch."""
         self._target_counts = read_target_counts(self.batch_folder.parent)
-        requested = self.config.ecosystem_name
-        if requested is not None:
-            if requested not in choices:
-                raise ValueError(
-                    f"Ecosystem {requested!r} is absent, exceeds max_ecosystem_envs, or has "
-                    "unavailable members. Run scripts/gen/run_ecosystemgen.py or repair its members."
-                )
-            spec = choices[requested]
-            target = least_scheduled(list(spec["environments"]), self._target_counts, self._rng)
-        else:
-            if not choices:
-                raise ValueError("No usable ecosystem. Run scripts/gen/run_ecosystemgen.py first.")
-            target = least_scheduled(sorted(covered_environments(choices)), self._target_counts, self._rng)
-            spec = self._rng.choice([s for s in choices.values() if target in s["environments"]])
-        self._first_target = target
-        self.ecosystem = spec
+        self.ecosystem, self._first_target = EcoGen.select(
+            registry, self._admitted_envs, max_envs=self.config.max_ecosystem_envs,
+            name=self.config.ecosystem_name, counts=self._target_counts, rng=self._rng,
+        )
 
     def _write_batch_summary(self, context: ScenGenContext, chain: Optional[QueryGenContext],
                              batch_error: str | None = None) -> None:

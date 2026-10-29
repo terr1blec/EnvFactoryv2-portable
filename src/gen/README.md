@@ -5,7 +5,7 @@ Run commands from the repository root. Installation and training entry points ar
 ## Configure models
 
 [configs/gen/gen.yaml](../../configs/gen/gen.yaml) contains shared model,
-transport and retry settings. The four stage YAMLs contain only overrides; other
+transport and retry settings. Stage YAMLs contain only overrides; other
 controls use their Python dataclass defaults. Values resolve as Python defaults →
 `gen.yaml` → stage YAML → `GEN_*` environment → caller overrides. A custom YAML
 without a sibling `gen.yaml` remains self-contained.
@@ -66,7 +66,7 @@ ECOSYSTEM_CONFIG_PATH=configs/ecosystem_config.json \
 With its default empty `CKPT_PATHS`,
 `run_gen.py` runs ScenGen → QueryGen → GradeGen
 on maintained environments. When enabled, EnvGen evolves the shared environments
-after each lifecycle; initial ecosystem creation is a separate maintenance step.
+after each lifecycle; EcoGen creates ecosystems and builds their missing members separately.
 Leaving `ECOSYSTEM_NAME` unset selects an existing ecosystem using scheduling
 counts. An unavailable or unknown requested ecosystem fails selection.
 
@@ -92,7 +92,7 @@ adding unused systems. Actual multi-environment use still needs validation from 
 | `SCENGEN_SEED` | Set the scheduling seed; model outputs remain stochastic |
 | `SCENGEN_MAX_PHASES` | Set the maximum phase count; plans may use fewer phases |
 
-Every entry point (run_gen, run_envgen, run_ecosystemgen, resume_gradegen) also reads serving
+Every entry point (run_gen, run_envgen, run_ecogen, bind_eco_env, resume_gradegen) also reads serving
 overrides through `Gen.load_config`: `GEN_MODEL`, `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`,
 `GEN_PRESENCE_PENALTY`, `GEN_MAX_TOKENS_CAP` and `GEN_MAX_CONCURRENT_REQUESTS`. Set
 `GEN_DISABLE_WEB_TOOLS=1` on a cluster without internet; web tools are also off without
@@ -101,7 +101,7 @@ overrides through `Gen.load_config`: `GEN_MODEL`, `GEN_MODEL_FAMILY`, `GEN_FREQU
 The existing `GEN_MAX_CONCURRENT_REQUESTS` launch variable overrides
 `max_concurrent_agent_runs`; it limits agent runs per instance, not process-wide
 HTTP requests. Lifecycle count and parallel scheduling remain entry-point controls
-(`GEN_NUM_BATCHES` and `GEN_BATCHES_PER_ROUND`), separate from the five Gen configs.
+(`GEN_NUM_BATCHES` and `GEN_BATCHES_PER_ROUND`), separate from stage configuration.
 
 The shipped entry point schedules one lifecycle with a rolling-pool capacity of three;
 each lifecycle has at most three phases.
@@ -113,11 +113,19 @@ a phase folder starts a new task branched from that phase.
 ## Develop environments and maintain membership
 
 ```bash
-python scripts/gen/run_envgen.py --num-envs 1 --concurrency 1
-python scripts/gen/run_ecosystemgen.py
-# Explicitly plan a pending queue below the threshold or already planned unchanged.
-python scripts/gen/run_ecosystemgen.py --flush
+python scripts/gen/run_ecogen.py --ecosystem-guidance "A university and its regular partners"
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --max-env-retries 1
+python scripts/gen/run_envgen.py --environment-guidance "A payroll office" --num-envs 1
+python scripts/gen/bind_eco_env.py
 ```
+
+`ecosystem_guidance` describes the shared setting; `environment_guidance` describes
+the desired environment. EcoGen passes both the ecosystem brief and environment guidance
+to each member build. `max_env_retries: 1` allows one extra full attempt after failure.
+Resume missing builds by ecosystem name. Binding handles currently unbound admitted
+environments immediately, creating settings for those that fit no existing ecosystem.
+It derives unfinished work from the registries; there is no threshold, flush, or pending file.
+See [EcoGen](eco_gen/README.md) and [EnvGen](env_gen/README.md) for config and API details.
 
 EnvGen also evolves existing environments. `run_gen.py` evolves after each lifecycle when
 `evolve: true` in `configs/gen/env_gen.yaml`; offline use `--evolve` or `--requests`:
@@ -134,14 +142,13 @@ validation can feed back for `max_evolve_repairs` corrections (default 1); other
 
 The five evolution actions are `repair`, `clarify`, `extend`, `request`, and `decompose`.
 In publish mode, `request` runs EnvGen to build and admit the missing system, then run_gen
-matches it to existing ecosystems. An admitted system without a suitable setting stays
-in the maintenance queue. This does not change existing task snapshots or run initial
-environment or ecosystem generation. Read-only evolution modes do not build requested systems.
+delegates binding to EcoGen. An admitted system without a suitable setting receives a
+new ecosystem. This does not change existing task snapshots. Read-only evolution modes
+do not build requested systems.
 
 These are separate development and maintenance commands. Ecosystem membership
 can overlap; it does not imply shared mutable state or automatic API integration.
-See [ScenGen](../../src/gen/scen_gen/README.md#ecosystem-maintenance) for admission,
-queue handling, membership caps, persistence, and CLI overrides.
+See [EcoGen](eco_gen/README.md) for admission, membership caps, persistence, and CLI overrides.
 
 ## Replay and debug
 
@@ -198,7 +205,7 @@ Graders read tool use and final state only, never the final reply.
 Focused offline regression checks:
 
 ```bash
-python -m pytest -q tests/test_query_gen_construction.py tests/test_ecosystem_maintenance.py
+python -m pytest -q tests/test_query_gen_construction.py tests/test_ecosystem_binding.py
 ```
 
 These checks cover construction and qualification safeguards. Assess live agent

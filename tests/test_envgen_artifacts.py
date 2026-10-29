@@ -42,10 +42,9 @@ def _generator(tmp_path):
 
 
 def _context(generator, **fields):
-    return EnvGenContext(
-        config=generator.config, id="ctx", env_name="Portal", research_report="report",
-        sketch={"name": "Portal"}, code=CODE, default_state={"rows": 1}, **fields,
-    )
+    values = dict(id="ctx", env_name="Portal", research_report="report",
+                  sketch={"name": "Portal"}, code=CODE, default_state={"rows": 1})
+    return EnvGenContext(config=generator.config, **(values | fields))
 
 
 @pytest.mark.asyncio
@@ -68,6 +67,28 @@ async def test_an_admitted_env_publishes_with_provenance(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("collision", ["registry_case", "implementation", "admission"])
+async def test_expected_member_never_overwrites_case_collisions_or_unregistered_files(tmp_path, collision):
+    generator = _generator(tmp_path)
+    cfg = generator.config
+    if collision == "registry_case":
+        cfg.environment_config_path.write_text('{"portal": {"path": "old.py"}}')
+    elif collision == "implementation":
+        (cfg.tool_folder / "Portal.py").write_text("# existing user code\n")
+    else:
+        await generator.terminate(_context(generator), success=True, outcome="admitted")
+    cfg.expected_name = "Portal"
+    registry_before = cfg.environment_config_path.read_bytes()
+    published_before = {path: path.read_bytes() for folder in (
+        cfg.tool_folder, cfg.sketch_folder, cfg.research_folder, cfg.judge_folder,
+    ) for path in folder.iterdir()}
+    with pytest.raises(ValueError, match="already registered or its implementation exists"):
+        await generator.terminate(_context(generator), success=True, outcome="admitted")
+    assert cfg.environment_config_path.read_bytes() == registry_before
+    assert all(path.read_bytes() == content for path, content in published_before.items())
+
+
+@pytest.mark.asyncio
 async def test_a_rejected_run_records_why_beside_its_artifacts(tmp_path):
     generator = _generator(tmp_path)
     cfg = generator.config
@@ -78,7 +99,52 @@ async def test_a_rejected_run_records_why_beside_its_artifacts(tmp_path):
     assert payload["registered"] is False and payload["outcome"] == "aborted"
     assert payload["reason"] == "ModelOutputError: boom" and payload["incomplete"] is True
     assert (cfg.rejected_folder / "Portal.run1.ctx.py").read_text() == CODE
-    assert not any(folder.exists() and any(folder.iterdir()) for folder in (cfg.tool_folder, cfg.judge_folder))
+    assert sorted(path.name.removeprefix("Portal.run1.ctx.") for path in cfg.rejected_folder.iterdir()) == [
+        "json", "judge.json", "md", "py"]
+    assert json.loads(cfg.environment_config_path.read_text()) == {}
+    assert not any(any(folder.iterdir()) for folder in (
+        cfg.tool_folder, cfg.sketch_folder, cfg.research_folder, cfg.judge_folder,
+    ))
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_rerun_keeps_every_artifact_of_the_accepted_run(tmp_path):
+    generator = _generator(tmp_path)
+    cfg = generator.config
+    await generator.terminate(_context(generator), success=True, outcome="admitted")
+    published = {path: path.read_bytes() for folder in (
+        cfg.tool_folder, cfg.sketch_folder, cfg.research_folder, cfg.judge_folder,
+    ) for path in folder.iterdir()}
+    registry = cfg.environment_config_path.read_bytes()
+    await generator.terminate(_context(generator, code="# rejected candidate\n",
+                                      research_report="rejected report",
+                                      sketch={"name": "Rejected"}), success=False)
+    assert all(path.read_bytes() == content for path, content in published.items())
+    assert cfg.environment_config_path.read_bytes() == registry
+
+
+@pytest.mark.asyncio
+async def test_a_failed_commit_still_dumps_the_log_and_keeps_the_scratch_code(tmp_path, monkeypatch):
+    generator = _generator(tmp_path)
+    dumped = []
+
+    async def dump_log(*args):
+        dumped.append(args)
+
+    generator.dump_log = dump_log
+    context = _context(generator)
+    context.code_path.write_text(context.code)
+    monkeypatch.setattr("src.gen.env_gen.commit", lambda *_a, **_k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        await generator.terminate(context, success=True)
+    assert dumped and context.code_path.exists()
+
+
+def test_library_folders_must_share_the_library_root(tmp_path):
+    with pytest.raises(ValueError, match="inside the shared environment library"):
+        EnvGenConfig(log_folder=tmp_path / "logs", temp_folder=tmp_path / "temp", tool_folder=tmp_path / "envs" / "tools",
+                     sketch_folder=tmp_path / "elsewhere" / "sketches", research_folder=tmp_path / "envs" / "research",
+                     judge_folder=tmp_path / "envs" / "judges", environment_config_path=tmp_path / "envs.json")
 
 
 @pytest.mark.asyncio

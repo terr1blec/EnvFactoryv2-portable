@@ -1,0 +1,43 @@
+"""Configuration for ecosystem design, environment construction, and binding."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from src.gen import Gen, GenConfig
+from src.gen.env_gen import EnvGenConfig
+
+
+@dataclass
+class EcoGenConfig(GenConfig):
+    agent_names = ("ecosystem",)
+
+    ecosystem_guidance: str | None = None
+    environment_guidance: str | None = None
+    max_ecosystem_envs: int = 16
+    max_env_retries: int = 1
+    concurrency: int = 2
+    environment_config_path: str | None = None
+    sketch_folder: str | None = None
+    ecosystem_config_path: str = "configs/ecosystem_config.json"
+    env_gen_config_path: str = "configs/gen/env_gen.yaml"
+
+    def __post_init__(self):
+        # One source for library paths: inherit EnvGen's library unless EcoGen
+        # explicitly selects another registry or sketch directory.
+        if self.environment_config_path is None or self.sketch_folder is None:
+            base = (Gen.load_config(EnvGenConfig, self.env_gen_config_path)
+                    if Path(self.env_gen_config_path).is_file() else None)
+            if self.environment_config_path is None:
+                self.environment_config_path = base.environment_config_path if base else "configs/environment_config.json"
+            if self.sketch_folder is None:
+                self.sketch_folder = base.sketch_folder if base else "envs/sketches"
+        super().__post_init__()
+        for key in ("ecosystem_guidance", "environment_guidance"):
+            if getattr(self, key) is not None and not isinstance(getattr(self, key), str):
+                raise ValueError(f"{key} must be a string or None")
+        for key in ("max_ecosystem_envs", "concurrency", "max_env_retries"):
+            minimum = 0 if key == "max_env_retries" else 1
+            if type(getattr(self, key)) is not int or getattr(self, key) < minimum:
+                raise ValueError(f"{key} must be an integer >= {minimum}")
+        for key in ("sketch_folder", "ecosystem_config_path", "env_gen_config_path"):
+            setattr(self, key, Path(getattr(self, key)))

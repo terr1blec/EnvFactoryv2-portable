@@ -1,5 +1,10 @@
 # Training evaluation
 
+Independent evaluation of generated ToolAgent tasks lives in
+[`toolagent/`](toolagent/README.md), with presets in `configs/eval/` and the entry
+`python -m src.eval.toolagent`. The benchmark adapters documented below serve
+Slime training evaluation.
+
 Slime calls `src.eval.eval_rollout.eval_rollout` before training and at the
 launcher's evaluation interval. Evaluation builds an independent benchmark
 dataset and tool manager; it does not depend on the training environment registry

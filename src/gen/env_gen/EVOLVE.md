@@ -70,8 +70,10 @@ the sibling `gen.yaml` and omitted controls use their Python defaults.
 All five actions are enabled by default: `repair`, `clarify`, `extend`, `request`, and
 `decompose`. Each batch still exposes only the actions eligible for its evidence and mode.
 In publish mode, `request` builds a missing system through normal EnvGen admission. Read-only
-modes propose it without building. run_gen then matches the admitted system to existing ecosystems;
-if none fit or have capacity, it remains in the maintenance queue. Existing task snapshots stay frozen.
+modes propose it without building. `run_gen` delegates binding to EcoGen, which creates a new
+ecosystem when no existing setting fits or has capacity. Failed binding preserves the admitted
+system; rerunning binding discovers unfinished work from the registries. Existing task snapshots
+stay frozen. There is no maintenance queue, threshold, or flush operation.
 
 | Key | Meaning |
 |---|---|
@@ -81,7 +83,7 @@ if none fit or have capacity, it remains in the maintenance queue. Existing task
 | `max_evolve_actions` | at most 3 parallel actions from one critique, one per environment, by default |
 | `max_evolve_repairs` | at most 1 correction after failed action validation by default |
 | `agent_settings.critique` | critique agent model, effort and token overrides; otherwise inherits common settings |
-| `evolve_review` | an EditReviewAgent judges each validated edit before publication (default true) |
+| `evolve_review` | a ReviewAgent judges each validated edit before publication (default true) |
 | `agent_settings.review` | reviewer model overrides; a different provider decorrelates it from the critique |
 | `max_evidence_chars` | evidence plus code-view budget for the critique |
 
@@ -213,7 +215,7 @@ reference's replay. So were new business rules: they change outcomes of old traj
   `validation.json` keeps `behavior`: `newly_accepted` (old refused, new accepts: a loosened guard),
   `newly_refused`, `changed`, and `unexecuted`, the changed candidate statements no witness, reference
   or probe executed. These are facts for review, never a rejection by themselves.
-- **Review.** An EditReviewAgent (`evolve_review`) reads the decision, the batch evidence it cites, the
+- **Review.** A ReviewAgent (`evolve_review`) reads the decision, the batch evidence it cites, the
   complete original implementation, sketch and research, prior publications, the complete diff, the witness observations and
   the behavior diff and the decomposition counts. Each finding is marked `blocking`; any blocking finding
   rejects the edit (the verdict is derived, so a defect cannot publish as a note, as 0026 and 0076 did in

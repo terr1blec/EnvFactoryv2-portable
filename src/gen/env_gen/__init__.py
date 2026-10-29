@@ -34,7 +34,7 @@ from src.gen.env_gen.instructions import (
 )
 from src.gen.env_gen.checks import contract_drift, declared_writers, probe_judge_calls, public_contract, run_checks
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
-from src.gen.env_gen.library import commit, recover_pending_publication
+from src.gen.env_gen.library import commit, recover_pending_publication, settle_commit
 from src.gen.env_gen.validation import out_of_scope
 from src.gen.env_gen.state import (
     JudgeEvidenceError, Verdict,
@@ -155,7 +155,7 @@ class EnvGenConfig(GenConfig):
     rejected_folder: str = "envs/rejected"
 
     # Extra Info
-    user_guidance: Optional[str] = None
+    environment_guidance: Optional[str] = None
     expected_name: Optional[str] = None # Ecosystem builds must not publish a different system
 
     # Evolution: revise shared envs from saved batches (run_gen calls it after each lifecycle)
@@ -170,6 +170,8 @@ class EnvGenConfig(GenConfig):
 
     def __post_init__(self):
         super().__post_init__()
+        if self.environment_guidance is not None and not isinstance(self.environment_guidance, str):
+            raise ValueError("environment_guidance must be a string or None")
         # These agents need different default completion budgets, including in direct constructors.
         self.agent_settings = {
             **self.agent_settings,
@@ -325,12 +327,12 @@ class EnvGen(EnvEvolution, Gen):
         )
         if self.revision_only:
             self.critique_agent = Agent(
-                name="EnvCritiqueAgent", model=self.critique_model,
+                name="CritiqueAgent", model=self.critique_model,
                 model_settings=self.agent_model_settings("critique"), instructions=CRITIQUE_PROMPT,
             )
             if self.config.evolve_review:
                 self.review_agent = Agent(
-                    name="EditReviewAgent", model=self.review_model,
+                    name="ReviewAgent", model=self.review_model,
                     model_settings=self.agent_model_settings("review"), instructions=EDIT_REVIEW_PROMPT,
                 )
         if not self.revision_only:
@@ -471,6 +473,7 @@ class EnvGen(EnvEvolution, Gen):
                 prompt = AGENT_JUDGE_USER_PROMPT.format(**fields)
             else:
                 prompt = AGENT_REJUDGE_USER_PROMPT.format(**fields, **self._rejudge_fields(context))
+            prompt = self._with_guidance(prompt)
         trajectory.append({"role": "user", "content": prompt})
 
         # Run the tool agentic loop
@@ -564,7 +567,7 @@ class EnvGen(EnvEvolution, Gen):
             return RESEARCH_AGENT_USER_PROMPT.format(
                 current_sketches=current_sketches,
                 available_domains=available_domains,
-                user_guidence=context.config.user_guidance or "None",
+                environment_guidance=context.config.environment_guidance or "None",
             )
 
         output_json = await self._run_stage(
@@ -681,7 +684,7 @@ class EnvGen(EnvEvolution, Gen):
 
     def _with_guidance(self, prompt: str) -> str:
         """Keep the shared design boundary visible beyond the research summary."""
-        guidance = getattr(self.config, "user_guidance", None)
+        guidance = getattr(self.config, "environment_guidance", None)
         return f"# Requested Scope and Ownership\n{guidance}\n\n{prompt}" if guidance else prompt
 
     @retry("code_agent")
@@ -1100,11 +1103,14 @@ class EnvGen(EnvEvolution, Gen):
             if success:
                 entry = {"mode": self.config.mode.value, "version": "v3", "path": tool_path.as_posix(),
                          "code_sha256": code_sha256, "run_id": run, "admitted_at": finished_at}
-                refusal = await asyncio.to_thread(
+                refusal = await settle_commit(
                     commit, self.config.tool_folder, self.config.environment_config_path, files,
                     lambda registry: {**registry, env_name: entry},
-                    guard=lambda registry: f"Requested environment {env_name} is already registered"
-                    if self.config.expected_name and env_name in registry else "")
+                    guard=lambda registry: f"Requested environment {env_name} is already registered or its implementation exists"
+                    if self.config.expected_name and (
+                        any(name.casefold() == env_name.casefold() for name in registry)
+                        or tool_path.exists()
+                    ) else "")
                 if refusal:
                     raise ValueError(refusal)
                 self.logger.logger.info("📒 Registered %s in %s", env_name, self.config.environment_config_path)

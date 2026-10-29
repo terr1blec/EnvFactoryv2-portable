@@ -359,12 +359,12 @@ def test_clean_batch_is_critiqued_in_complexity_mode_with_only_decompose(world):
 
 def test_the_critique_prompt_carries_the_mode_and_actions(world):
     gen = _bare(world.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(id=world.folder.name)
     prompts = []
 
     async def stage(*_args, **kwargs):
-        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        gen.context_manager.remember_prompt_contract(context.id, "CritiqueAgent", "contract")
         prompts.append(json.loads(kwargs["build_prompt"]()))
         return {"decision": {"action": "unchanged", "reason": "Fine"}}
 
@@ -400,7 +400,7 @@ def test_a_clean_batch_decompose_validates_end_to_end_in_dry_run(referenced):
 @pytest.mark.parametrize("invalid", ["pointer_id", "records", "missing_references", "corrupt_references"])
 def test_invalid_decompose_retries_before_code_and_valid_flat_id_passes(referenced, invalid):
     gen = _bare(replace(referenced.config, output_max_retries=1))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     raw = json.loads(json.dumps(referenced.decision.__dict__))
     original_lifecycle = (referenced.folder / "lifecycle.json").read_bytes()
     prompts, revisions = [], []
@@ -409,8 +409,8 @@ def test_invalid_decompose_retries_before_code_and_valid_flat_id_passes(referenc
     run_before = (referenced.folder / "run.json").read_bytes()
 
     async def stage(*_args, **kwargs):
-        gen.context_manager.remember_prompt_contract(kwargs["id"], "EnvCritiqueAgent", "contract")
-        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        gen.context_manager.remember_prompt_contract(kwargs["id"], "CritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "CritiqueAgent") or kwargs["build_prompt"]())
         response = json.loads(json.dumps(raw))
         if len(prompts) == 1:
             if invalid == "pointer_id":
@@ -474,12 +474,12 @@ def test_known_counterparty_account_bypass_exhausts_critique_without_calling_cod
     problem = decompose_problem(w.folder, "Orders", before.encode(), spec)
     assert "orders_list_counterparty_accounts" in problem and "skips the new hop" in problem
     gen = _bare(replace(w.config, evolve_mode="publish", output_max_retries=1))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     prompts = []
 
     async def stage(*_args, **kwargs):
-        gen.context_manager.remember_prompt_contract(kwargs["id"], "EnvCritiqueAgent", "contract")
-        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        gen.context_manager.remember_prompt_contract(kwargs["id"], "CritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "CritiqueAgent") or kwargs["build_prompt"]())
         return {"decision": raw}
 
     gen._run_stage = stage
@@ -503,12 +503,12 @@ def test_decompose_preflight_uses_the_frozen_sketch_writer_classification(refere
     sketch["tools"][0]["behavior"] = "updates order state"
     sketch_path.write_text(json.dumps(sketch))
     gen = _bare(replace(referenced.config, output_max_retries=1))
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     prompts = []
 
     async def stage(*_args, **kwargs):
-        gen.context_manager.remember_prompt_contract(kwargs["id"], "EnvCritiqueAgent", "contract")
-        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "EnvCritiqueAgent") or kwargs["build_prompt"]())
+        gen.context_manager.remember_prompt_contract(kwargs["id"], "CritiqueAgent", "contract")
+        prompts.append(gen.context_manager.get_prompt(kwargs["id"], "CritiqueAgent") or kwargs["build_prompt"]())
         return {"decision": referenced.decision.__dict__ if len(prompts) == 1 else {
             "action": "unchanged", "reason": "The selected tool is declared to write"}}
 
@@ -1349,7 +1349,7 @@ def test_the_critique_sees_earlier_rejections_on_its_environments(world):
     (other / "logs" / "EnvEvo" / "decision.json").write_text(json.dumps({"action": "decompose", "environment": "Orders"}))
     (other / "run.json").write_text(json.dumps({"evolution": {"outcome": "rejected", "reason": "KeyError: 'shipment'"}}))
     gen = _bare(world.config)
-    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(id=world.folder.name)
     prompts = []
 

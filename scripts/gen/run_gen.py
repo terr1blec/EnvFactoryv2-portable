@@ -23,7 +23,7 @@ from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
-from src.gen.scen_gen.ecosystem_gen import EcosystemGen
+from src.gen.eco_gen import EcoGen, EcoGenConfig
 from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
 from src.utils.query_sample import load_query_sample
 
@@ -258,14 +258,18 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Excepti
     for item in requests:
         validation = item.setdefault("validation", {})
         try:
-            matcher = matcher or EcosystemGen(Gen.load_config(
-                ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **_scen_overrides(),
+            matcher = matcher or EcoGen(Gen.load_config(
+                EcoGenConfig, CONFIG_FOLDER / "eco_gen.yaml",
+                environment_config_path=evo_config.environment_config_path,
+                sketch_folder=evo_config.sketch_folder,
+                **({"ecosystem_config_path": os.environ["ECOSYSTEM_CONFIG_PATH"]}
+                   if os.getenv("ECOSYSTEM_CONFIG_PATH") else {}),
                 log_folder=folder / "logs" / "EnvEvo" / "EcosystemMatch"))
             for env in item.get("changed_environments", []):
-                matched = await matcher.match_new_environment(env)
-                validation.update(ecosystems=matched, ecosystem_pending=not bool(matched))
+                bindings = await matcher.bind([env])
+                validation.update(ecosystems=bindings["bindings"][env], ecosystem_bound=True)
         except Exception as exc:
-            validation.update(ecosystem_pending=True, ecosystem_error=str(exc)[:500])
+            validation.update(ecosystem_bound=False, ecosystem_error=str(exc)[:500])
             matching_error = matching_error or exc
             logger.exception("Batch %d ecosystem matching failed", index)
     if record.get("action") == "request" and requests: # A single action is mirrored at the top level

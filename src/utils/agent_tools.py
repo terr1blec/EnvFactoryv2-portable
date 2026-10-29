@@ -267,6 +267,7 @@ def outline_sketch(sketch: dict) -> dict:
 
 @function_tool(timeout=10.0)
 async def read_sketch(
+    ctx: RunContextWrapper,
     sketch_names: Annotated[list[str], Field(description="List of environment names.")],
 ) -> str:
     """Read the outline of one or more existing environments: entities with fields, tools with goals and parameters.
@@ -275,8 +276,9 @@ async def read_sketch(
         sketch_names: Environment names.
     """
     results = []
+    folder = Path(getattr(getattr(ctx.context, "config", None), "sketch_folder", SKETCHES_DIR))
     for name in sketch_names:
-        path = SKETCHES_DIR / f"{name}.json"
+        path = folder / f"{name}.json"
         if not path.exists():
             results.append(f'<sketch name="{name}">\nError: Sketch not found\n</sketch>')
             continue

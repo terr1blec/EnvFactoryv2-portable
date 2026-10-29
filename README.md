@@ -5,13 +5,14 @@ multi-turn training tasks with executable graders.
 
 ## Pipeline
 
-1. **EnvGen** researches and implements tool environments.
-2. **ScenGen** plans a coherent lifecycle across one or more environments.
-3. **QueryGen** creates, solves, judges, and advances each lifecycle phase.
-4. **GradeGen** implements and qualifies executable rewards against public trials.
+1. **EcoGen** designs ecosystems and calls EnvGen to build missing members.
+2. **EnvGen** researches and implements individual tool environments.
+3. **ScenGen** selects an ecosystem through EcoGen and plans a coherent lifecycle.
+4. **QueryGen** creates, solves, judges, and advances each lifecycle phase.
+5. **GradeGen** implements and qualifies executable rewards against public trials.
 
 Pipeline settings live in [`configs/gen/`](configs/gen/). Generated environments
-are registered through `configs/environment_config_*.json`.
+are registered through `configs/environment_config.json`.
 
 ## Setup
 
@@ -41,15 +42,18 @@ This runs ScenGen, QueryGen, GradeGen, and phase advancement. Environment develo
 and ecosystem maintenance are separate commands:
 
 ```bash
-python scripts/gen/run_envgen.py --num-envs 1 --concurrency 1
-python scripts/gen/run_ecosystemgen.py
+python scripts/gen/run_ecogen.py --ecosystem-guidance "A university and its partners"
+python scripts/gen/run_envgen.py --environment-guidance "A payroll office" --num-envs 1
+python scripts/gen/bind_eco_env.py
 ```
 
 See the [generation guide](src/gen/README.md) for model identifiers, registry
 and lifecycle overrides, checkpoint replay, GradeGen debugging, outputs, and run
 verification. Stage behavior is documented beside the implementation:
 
-- [ScenGen](src/gen/scen_gen/README.md): ecosystems, scheduling, Plan, and Seed.
+- [EcoGen](src/gen/eco_gen/README.md): ecosystem design, member retries, and binding.
+- [EnvGen](src/gen/env_gen/README.md): individual environment construction and guidance.
+- [ScenGen](src/gen/scen_gen/README.md): scheduling, Plan, and Seed.
 - [QueryGen](src/gen/query_gen/README.md): Design, public execution, judging, and Advance.
 - [GradeGen](src/gen/grade_gen/README.md): Contrast, executable Audit, and qualification.
 
@@ -61,13 +65,13 @@ final state only, never the final reply.
 ## Independent evaluation
 
 Run independent solver attempts, judge their executed evidence, and aggregate planned-sample
-success rates over the final exported RL JSONL dataset. See [EnvEval](Evalsystem/README.md)
+success rates over the final exported RL JSONL dataset. See [ToolAgent Evaluation](src/eval/toolagent/README.md)
 for terminal input/trajectory visualization, offline replay, resumable runs, separate judging and server-side Qwen/SGLang configuration.
 
 ```bash
-TOOLAGENT_ROOT="$PWD/data/rl" python -m Evalsystem --input data/rl/toolagent_slime_train.jsonl
+TOOLAGENT_ROOT="$PWD/data/rl" python -m src.eval.toolagent --input data/rl/toolagent_slime_train.jsonl
 # Existing local model service (QWEN_CHECKPOINT and QWEN_ENDPOINT must be set):
-TOOLAGENT_ROOT="$PWD/data/rl" python -m Evalsystem --input data/rl/toolagent_slime_train.jsonl --backend sglang
+TOOLAGENT_ROOT="$PWD/data/rl" python -m src.eval.toolagent --input data/rl/toolagent_slime_train.jsonl --backend sglang
 ```
 
 These runs measure performance on the exported training tasks.
@@ -75,7 +79,7 @@ These runs measure performance on the exported training tasks.
 An async pipeline can call the same runner after exporting RL data:
 
 ```python
-from Evalsystem import evaluate
+from src.eval.toolagent import evaluate
 result = await evaluate(exported_rl_path, backend="api", samples=4)
 # result contains run_dir, complete, per-judge reports, and comparison.
 ```
@@ -113,7 +117,7 @@ these files directly; it never selects tools from the evolving shared registry.
 Bundling keeps one `envs/<sha256>.py` file per distinct source version. Move the
 training JSONL and its bundled `envs/` directory together. For training, existing
 datasets with environment-name lists must be re-exported from their saved task folders;
-Evalsystem still evaluates them through their recorded registry.
+ToolAgent Evaluation still evaluates them through their recorded registry.
 Shared environment publication history is recorded in `envs/evolution/<Env>.json`;
 each task's `envs/` remains frozen.
 

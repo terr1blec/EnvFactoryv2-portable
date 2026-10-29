@@ -22,7 +22,7 @@ def count_tool_calls(trajectory: list[dict]) -> int:
     return sum(len(step.get("tools") or []) for step in trajectory if step.get("role") == "assistant")
 
 
-# Fitted on the Oct 15 Evalsystem learner outcomes (docs/2026-10-16/plan/task_evolution_before_gradegen.md §6)
+# Fitted on the Oct 15 ToolAgent evaluation outcomes (docs/2026-10-16/plan/task_evolution_before_gradegen.md §6)
 EASY_CALLS, EASY_WRITE_VALUES, HARD_WRITE_VALUES = 5, 6, 21
 MANY_CHECKS = 3 # Three or more checks add one point; declared levers made the order worse (Oct 16 implementation plan)
 DIFFICULTY_LEVELS = ("easy", "medium", "hard")

@@ -179,7 +179,7 @@ def test_compatibility_preflight_allows_list_collections(monkeypatch):
 
 def test_draft_keeps_the_shared_ecosystem_boundary(tmp_path):
     env = _env(tmp_path)
-    env.config.user_guidance = "Build ONLY Example; requests own approvals, not grants."
+    env.config.environment_guidance = "Build ONLY Example; requests own approvals, not grants."
     env.config.max_guidelines = 3
     env.draft_agent = SimpleNamespace(name="DraftAgent")
     context = _context(tmp_path)
@@ -187,7 +187,7 @@ def test_draft_keeps_the_shared_ecosystem_boundary(tmp_path):
     sketch = {"name": "Example", "tools": [{"name": "read_request"}]}
 
     async def stage(*args, build_prompt, **kwargs):
-        assert env.config.user_guidance in build_prompt()
+        assert env.config.environment_guidance in build_prompt()
         return {"sketch": sketch, "guidelines": []}
 
     env._run_stage = stage
@@ -432,7 +432,7 @@ def test_code_tools_write_where_envgen_reads(tmp_path):
 
 def _draft(tmp_path, sketch, max_tools=20):
     env = _env(tmp_path)
-    env.config.max_tools, env.config.max_guidelines, env.config.user_guidance = max_tools, 3, None
+    env.config.max_tools, env.config.max_guidelines, env.config.environment_guidance = max_tools, 3, None
     env.draft_agent = SimpleNamespace(name="DraftAgent")
     context = _context(tmp_path)
     context.research_report = "Design a request system."

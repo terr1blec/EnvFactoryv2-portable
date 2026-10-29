@@ -509,6 +509,24 @@ def test_load_phases_derives_ids_and_requires_monotonic_envs(tmp_path):
         )
 
 
+@pytest.mark.parametrize("raw", [
+    None, {}, [None], ["phase"],
+    *[[{"at": "2026-08-04T09:00:00", "event": "Booking is open",
+      "situation": "Nothing is booked yet.", "envs": envs}
+      ] for envs in ("Coding", [{}], ["Coding", "Coding"])],
+    [{"at": "2026-08-04T09:00:00", "event": {"description": "opened"},
+      "situation": "Nothing is booked yet.", "envs": ["Coding"]}],
+    [{"at": None, "event": "Booking is open", "situation": "Nothing is booked yet.", "envs": ["Coding"]}],
+])
+def test_bad_phase_shapes_are_model_correctable_assertions(tmp_path, raw):
+    generator = object.__new__(ScenGen)
+    generator.config = ScenGenConfig(log_folder=tmp_path)
+    generator.tool_manager = SimpleNamespace(servers=["Coding"])
+    chain = SimpleNamespace(planning_envs=["Coding"])
+    with pytest.raises(AssertionError):
+        generator._load_phases(chain, raw)
+
+
 @pytest.mark.parametrize("scope, cap, opening, accepted", [
     (["A", "B"], 8, ["A"], False),
     (["A", "B"], 8, ["A", "B"], True),
