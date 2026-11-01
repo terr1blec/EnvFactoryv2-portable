@@ -76,6 +76,14 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         len((getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans", []))
         for sample in samples
     )
+    stats = [s for sample in samples
+             if isinstance(sample.metadata, dict) and isinstance(s := sample.metadata.get("rollout_stats"), dict)]
+    for counter, name in (("num_turns", "turns"), ("num_tool_calls", "tool_calls"),
+                          ("num_parse_failures", "parse_failures"),
+                          ("num_content_after_tool_call", "content_after_call"),
+                          ("num_hallucinated_tool_responses", "hallucinated_responses")):
+        if stats:
+            metrics[f"rollout/{name}"] = statistics.fmean(float(s.get(counter, 0)) for s in stats)
     metrics["rollout/step"] = compute_rollout_step(args, rollout_id)
     logger.info("reward components %s: %s", rollout_id, metrics)
     logging_utils.log(args, metrics, step_key="rollout/step")
