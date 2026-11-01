@@ -23,7 +23,8 @@ def test_adapter_import_does_not_import_upstream_or_training_runtime():
 
 @pytest.mark.parametrize("values", [
     {"eval_ratio": 0}, {"eval_ratio": 1.1}, {"eval_samples": 0},
-    {"eval_domains": ["unknown"]}, {"eval_tool_mode": "zapier"},
+    {"eval_domains": ["unknown"]}, {"eval_tool_mode": "unknown"}, {"eval_tool_mode": ""},
+    {"eval_tool_mode": "zaiper"}, {"eval_tool_mode": "limited_zaiper"},
     {"eval_worker_timeout": 0}, {"eval_worker_timeout": float("nan")},
     {"eval_worker_timeout": float("inf")},
 ])
@@ -95,7 +96,8 @@ for line in sys.stdin:
 def test_worker_cleans_surrogate_escapes_before_tools_see_them():
     from src.eval.automationbench import worker as runtime
     server = runtime.Server.__new__(runtime.Server)
-    server.sessions = {"s": {"world": None, "executed_calls": 0}}
+    server.protocol = {**runtime.PROTOCOL, "tool_mode": "api"}
+    server.sessions = {"s": {"world": None, "executed_calls": 0, "allowed_tools": {"echo"}}}
     server.tools = {"echo": lambda text: text}
     calls = [{"name": "echo", "arguments": '{"text": "a\\ud83d\\ude00b\\ud83d"}'}]
     assert server.call("s", calls, ["echo"]) == ["a" + chr(0x1F600) + "b" + chr(0xFFFD)]
@@ -110,6 +112,7 @@ def test_raising_assertion_scores_zero_without_failing_the_worker():
 
     world = SimpleNamespace(model_dump=lambda mode: {"contacts": []})
     server = runtime.Server.__new__(runtime.Server)
+    server.protocol = {**runtime.PROTOCOL, "tool_mode": "api"}
     server.runtime = {"partial_credit": partial_credit,
                       "task_completed_correctly": lambda state: float(state.get("partial_credit", 0.0) == 1.0)}
     task = {"task_key": "sales:1", "task_contract_sha256": "a" * 64}
@@ -128,7 +131,7 @@ def real_args():
     args = SimpleNamespace(
         eval_automationbench_root=root, eval_python=python,
         eval_domains=[*backend.PUBLIC_DOMAINS, "simple"],
-        eval_ratio=1.0, eval_seed=42,
+        eval_ratio=1.0, eval_seed=42, eval_tool_mode="api",
     )
     yield args
     backend.close_workers()
@@ -357,3 +360,136 @@ print(json.dumps({{"offline": True, "simulated": True}}))
     env = {**os.environ, "OPENAI_API_KEY": "test-only-do-not-use", "ANTHROPIC_API_KEY": "test-only-do-not-use"}
     result = subprocess.run([real_args.eval_python, "-I", "-c", script], env=env, capture_output=True, text=True, timeout=120, check=True)
     assert json.loads(result.stdout) == {"offline": True, "simulated": True}
+
+
+MODES = ("api", "zapier", "limited_zapier")
+SIMPLE_TOOLS = {
+    "gmail_find_email", "gmail_get_email_by_id", "salesforce_find_records", "salesforce_contact_update",
+}
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_tool_modes_are_distinct_worker_configurations(mode):
+    config = backend._configuration(SimpleNamespace(eval_tool_mode=mode))
+    assert config["mode"] == mode
+    assert config["seed"] == 42
+
+
+def test_default_mode_is_limited_zapier():
+    assert backend._configuration(SimpleNamespace())["mode"] == "limited_zapier"
+    assert backend._configuration(SimpleNamespace(eval_tool_mode=None))["mode"] == "limited_zapier"
+
+
+def _mode_args(real_args, mode):
+    return SimpleNamespace(**{**vars(real_args), "eval_tool_mode": mode})
+
+
+def _official_schemas(real_args, mode):
+    """Compare against the real upstream environment after its per-task setup."""
+    worker_path = Path(backend.__file__).with_name("worker.py")
+    script = f'''
+import asyncio, copy, json, runpy
+from pathlib import Path
+module = runpy.run_path({str(worker_path)!r}, run_name="automationbench_mode_oracle")
+runtime = module["_prepare"](Path({real_args.eval_automationbench_root!r}))
+from automationbench.runner import AutomationBenchEnv
+from automationbench.rubric import create_rubric
+dataset = runtime["get_domain_dataset"]("simple")
+row = next(row for row in dataset if row["example_id"] == 3001)
+env = AutomationBenchEnv(dataset=dataset, rubric=create_rubric(), toolset={mode!r})
+state = asyncio.run(env.setup_state(copy.deepcopy(row)))
+print(json.dumps([{{"type": "function", "function": {{
+    "name": tool.name, "description": tool.description, "parameters": tool.parameters,
+}}}} for tool in state["tool_defs"]]))
+'''
+    result = subprocess.run(
+        [real_args.eval_python, "-I", "-c", script], capture_output=True, text=True, timeout=120, check=True,
+    )
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_complete_mode_schemas_match_official_environment(real_args, mode):
+    expected = _official_schemas(real_args, mode)
+    args = _mode_args(real_args, mode)
+    _, _, metadata = _simple_row(args)
+    manager = backend.create_eval_manager(args, metadata)
+    try:
+        assert manager.tool_schemas == expected
+        assert manager._worker.description["protocol"] == metadata["automationbench"]["protocol"]
+        assert metadata["automationbench"]["protocol"]["tool_mode"] == mode
+        if mode == "limited_zapier":
+            assert manager.tools == SIMPLE_TOOLS
+    finally:
+        manager.close_all()
+
+
+def _mode_update(mode):
+    arguments = {"id": "003001", "phone": "+1-555-0101"}
+    if mode == "api":
+        return SimpleNamespace(name="api_fetch", arguments=json.dumps({
+            "method": "PATCH",
+            "url": "https://example.salesforce.com/services/data/v61.0/sobjects/Contact/003001",
+            "body": json.dumps({"Phone": "+1-555-0101"}),
+        }))
+    if mode == "zapier":
+        return SimpleNamespace(name="execute_tool", arguments=json.dumps({
+            "tool_name": "salesforce_contact_update", "arguments": json.dumps(arguments),
+        }))
+    return SimpleNamespace(name="salesforce_contact_update", arguments=json.dumps({**arguments, "title": {}}))
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_all_modes_execute_native_update_and_grade_isolated_worlds(real_args, mode):
+    args = _mode_args(real_args, mode)
+    _, _, metadata = _simple_row(args)
+    changed = backend.create_eval_manager(args, metadata)
+    untouched = backend.create_eval_manager(args, metadata)
+    try:
+        if mode == "zapier":
+            observation = changed.call_tools([
+                SimpleNamespace(name="search_tools", arguments=json.dumps({"query": "salesforce_contact_update"})),
+            ], changed.tools, "search-first")[0]
+            found = next(tool for tool in json.loads(observation) if tool["name"] == "salesforce_contact_update")
+            assert "phone" in found["parameters"]["properties"]
+        observation = changed.call_tools([_mode_update(mode)], changed.tools, "update")[0]
+        assert "error" not in json.loads(observation)
+    finally:
+        terminal, baseline = changed.close_all(), untouched.close_all()
+    assert terminal["world"]["salesforce"]["contacts"][0]["phone"] == "+1-555-0101"
+    assert baseline["world"]["salesforce"]["contacts"][0]["phone"] != "+1-555-0101"
+    solved = backend.grade_sample(args, _sample(metadata, terminal))
+    unsolved = backend.grade_sample(args, _sample(metadata, baseline))
+    assert (solved["score"], solved["partial_credit"], solved["graded"]) == (1, 1, 1)
+    assert (unsolved["score"], unsolved["partial_credit"], unsolved["graded"]) == (0, 0, 1)
+
+
+def test_limited_session_rejects_tools_outside_task_even_with_wider_rpc_allowlist(real_args):
+    args = _mode_args(real_args, "limited_zapier")
+    _, _, metadata = _simple_row(args)
+    manager = backend.create_eval_manager(args, metadata)
+    forbidden = {
+        "name": "salesforce_delete_record",
+        "arguments": json.dumps({"object": "Contact", "recordId": "003001"}),
+    }
+    try:
+        assert manager._worker.request(
+            "call", session=manager._session, calls=[forbidden],
+            allowed_tools=[*manager.tools, forbidden["name"]],
+        ) == ["'salesforce_delete_record'"]
+        assert manager._worker.request(
+            "call", session=manager._session, calls=[vars(_mode_update("limited_zapier"))], allowed_tools=[],
+        ) == ["'salesforce_contact_update'"]
+    finally:
+        terminal = manager.close_all()
+    assert terminal["executed_calls"] == 0
+    assert [contact["id"] for contact in terminal["world"]["salesforce"]["contacts"]] == ["003001"]
+    assert backend.grade_sample(args, _sample(metadata, terminal))["score"] == 0
+
+
+def test_terminal_state_cannot_cross_tool_modes(real_args):
+    api_args = _mode_args(real_args, "api")
+    _, _, metadata = _simple_row(api_args)
+    terminal = backend.create_eval_manager(api_args, metadata).close_all()
+    with pytest.raises(backend.WorkerError, match="protocol"):
+        backend.grade_sample(_mode_args(real_args, "limited_zapier"), _sample(metadata, terminal))

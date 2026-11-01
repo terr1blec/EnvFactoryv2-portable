@@ -20,8 +20,14 @@ tools, and executable assertions. The six public domains (sales, marketing,
 operations, support, finance, and HR) supply 600 tasks. `simple` is an optional
 200-task diagnostic domain, excluded from the default score.
 
-The `api` tool mode exposes `api_search`, `api_fetch`, and `base64_encode`, matching
-the upstream CLI default. Endpoint documentation is part of the tool response, so
+The default `limited_zapier` mode exposes only the tools listed in each task's
+`zapier_tools`, matching upstream's per-task tool filtering. The worker enforces
+that task's tool allowlist independently of the caller. Set `eval_tool_mode: zapier`
+to expose `search_tools` and `execute_tool` over the full Zapier catalog, or `api`
+to expose `api_search`, `api_fetch`, and `base64_encode`. All three modes use the
+same upstream tasks and native assertions; tool mode is recorded in the task and
+terminal-state protocol, so results from different modes cannot be mixed.
+Documentation is part of the tool response, so
 evaluation does not apply the training tool-response truncation limit. Each task
 receives one model rollout, sampled with Qwen3.5's thinking-mode settings (temperature 0.6, top-p 0.95, top-k 20), with up to 50 interaction rounds.
 `--eval-max-response-len` bounds each model call, not the episode: upstream
@@ -57,7 +63,10 @@ scores; the official leaderboard uses a separate private task set.
 By default, `eval_fail_on_error: true` aborts an evaluation containing ungraded
 tasks instead of publishing a misleading model score. For diagnosis only, setting
 it to `false` retains the attempted-task denominator and reports the ungraded
-count and rate explicitly.
+count and rate explicitly. Tolerated evaluator failures contribute zero to both
+raw sample scores and aggregate scores; partial credit also retains the full
+attempted-task denominator. The `simple` domain never contributes to the public
+overall score.
 
 ## Install and launch
 

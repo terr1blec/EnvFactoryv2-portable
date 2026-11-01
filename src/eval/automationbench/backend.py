@@ -53,12 +53,14 @@ def _configuration(args) -> dict[str, Any]:
     timeout = float(120.0 if timeout_value is None else timeout_value)
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("AutomationBench eval_worker_timeout must be finite and positive")
-    toolset = getattr(args, "eval_tool_mode", None) or "api"
-    if toolset != "api":
-        raise ValueError("The offline AutomationBench adapter currently supports eval_tool_mode=api")
+    toolset = getattr(args, "eval_tool_mode", None)
+    toolset = "limited_zapier" if toolset is None else toolset
+    if toolset not in {"api", "zapier", "limited_zapier"}:
+        raise ValueError("AutomationBench eval_tool_mode must be api, zapier, or limited_zapier")
     return {
         "root": root,
         "python": python,
+        "mode": toolset,
         "domains": domains,
         "ratio": ratio,
         "samples": samples,

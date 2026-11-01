@@ -27,7 +27,6 @@ REVISION = "4a8e1061254004d9dac807054eed33fad7d1ff14"
 PROTOCOL = {
     "schema": "toolagent.automationbench.v1",
     "revision": REVISION,
-    "tool_mode": "api",
     "offline": True,
     "chatgpt": "upstream_no_key_simulation",
     "assertions": "strict",
@@ -105,19 +104,12 @@ def _prepare(root: Path) -> dict:
     from automationbench.schema.world import WorldState
     from automationbench.task_contract import task_contract_sha256
     from automationbench.tools.api import API_TOOLS
+    from automationbench.tools import ALL_TOOLS
+    from automationbench.tools.zapier.meta import search_tools, execute_tool
     from verifiers.envs.stateful_tool_env import filter_signature
     from verifiers.utils.tool_utils import convert_func_to_tool_def
     if importlib.metadata.version("verifiers") != "0.2.1":
         raise RuntimeError("AutomationBench adapter requires verifiers==0.2.1 for fixed tool schemas")
-    schemas = []
-    for tool in API_TOOLS:
-        skipped = ["world"] if "world" in inspect.signature(tool).parameters else []
-        definition = convert_func_to_tool_def(filter_signature(tool, skipped))
-        schemas.append({"type": "function", "function": {
-            "name": definition.name,
-            "description": definition.description,
-            "parameters": definition.parameters,
-        }})
     # Imports are complete. No tool can escape the network guard via a subprocess.
     sys.addaudithook(_no_children)
     return locals()
@@ -128,13 +120,32 @@ class Server:
         self.runtime = runtime
         self.catalog: dict[str, dict] = {}
         self.sessions: dict[str, dict] = {}
-        self.schemas = runtime["schemas"]
-        self.tools = {tool.__name__: tool for tool in runtime["API_TOOLS"]}
+        self.schemas: list[dict] = []
+        self.tools: dict = {}
         self._loaded = False
 
     def load(self, config: dict) -> dict:
         if self._loaded:
             raise RuntimeError("AutomationBench worker catalog is immutable after loading")
+        mode = config["mode"]
+        if mode not in {"api", "zapier", "limited_zapier"}:
+            raise ValueError("AutomationBench tool mode must be api, zapier, or limited_zapier")
+        self.mode = mode
+        self.protocol = {**PROTOCOL, "tool_mode": mode}
+        tools = (
+            self.runtime["API_TOOLS"] if mode == "api"
+            else [self.runtime["search_tools"], self.runtime["execute_tool"]] if mode == "zapier"
+            else self.runtime["ALL_TOOLS"]
+        )
+        self.tools = {tool.__name__: tool for tool in tools}
+        for tool in tools:
+            skipped = ["world"] if "world" in inspect.signature(tool).parameters else []
+            definition = self.runtime["convert_func_to_tool_def"](self.runtime["filter_signature"](tool, skipped))
+            self.schemas.append({"type": "function", "function": {
+                "name": definition.name,
+                "description": definition.description,
+                "parameters": definition.parameters,
+            }})
         selected: dict[str, list[dict]] = {}
         counts = {}
         for domain in config["domains"]:
@@ -156,7 +167,7 @@ class Server:
                     "domain": domain,
                     "task_name": info.get("task_name"),
                     "task_contract_sha256": contract,
-                    "protocol": copy.deepcopy(PROTOCOL),
+                    "protocol": copy.deepcopy(self.protocol),
                 }
                 self.catalog[task_key] = {"task": task, "info": info, "prompt": prompt}
                 records.append({
@@ -184,7 +195,7 @@ class Server:
         if not rows:
             raise RuntimeError("AutomationBench selection contains no tasks")
         self._loaded = True
-        return {"rows": rows, "available": counts, "protocol": PROTOCOL, "tool_schemas": self.schemas}
+        return {"rows": rows, "available": counts, "protocol": copy.deepcopy(self.protocol)}
 
     def _record(self, task: dict) -> dict:
         record = self.catalog.get(task.get("task_key"))
@@ -203,13 +214,24 @@ class Server:
         world.meta.allowed_services = self.runtime["compute_allowed_services"](
             initial, info["assertions"], info.get("zapier_tools", []),
         )
+        allowed = self.tools.keys()
+        schemas = self.schemas
+        if self.mode == "limited_zapier":
+            allowed = set(info.get("zapier_tools", []))
+            unknown = allowed - self.tools.keys()
+            if unknown:
+                raise ValueError(f"Unknown tools specified in task: {sorted(unknown)}")
+            schemas = [schema for schema in self.schemas if schema["function"]["name"] in allowed]
         session = uuid.uuid4().hex
-        self.sessions[session] = {"world": world, "task": copy.deepcopy(task), "initial": initial, "info": info, "executed_calls": 0}
-        return {"session": session, "tool_schemas": self.schemas}
+        self.sessions[session] = {
+            "world": world, "task": copy.deepcopy(task), "initial": initial, "info": info,
+            "executed_calls": 0, "allowed_tools": frozenset(allowed),
+        }
+        return {"session": session, "tool_schemas": schemas}
 
     def call(self, session: str, calls: list[dict], allowed_tools: list[str]) -> list[str]:
         state = self.sessions[session]
-        allowed = set(allowed_tools) & self.tools.keys()
+        allowed = set(allowed_tools) & state["allowed_tools"] & self.tools.keys()
         results = []
         for call in calls:
             name = call.get("name")
@@ -273,7 +295,7 @@ class Server:
             "world": grading_state.get("_end_state") or state["world"].model_dump(mode="json"),
             "task_key": state["task"]["task_key"],
             "task_contract_sha256": state["task"]["task_contract_sha256"],
-            "protocol": copy.deepcopy(PROTOCOL),
+            "protocol": copy.deepcopy(self.protocol),
             "executed_calls": state["executed_calls"],
             "native_grade": native_grade,
         }
@@ -285,7 +307,7 @@ class Server:
         if (
             final_state.get("task_key") != task["task_key"]
             or final_state.get("task_contract_sha256") != task["task_contract_sha256"]
-            or final_state.get("protocol") != PROTOCOL
+            or final_state.get("protocol") != self.protocol
             or not isinstance(final_state.get("world"), dict)
         ):
             raise RuntimeError("AutomationBench terminal state is missing or belongs to another task/protocol")

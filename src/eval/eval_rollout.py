@@ -23,43 +23,68 @@ def _cfg(args, name: str, default: Any = None) -> Any:
 
 
 def aggregate_eval_results(args, eval_dataset: str, samples: list) -> tuple[dict, dict]:
-    """Keep the attempted-task denominator and expose evaluator failures explicitly."""
+    """Keep attempted-task denominators; simple tasks are diagnostic only."""
     if not samples:
         raise ValueError("Cannot aggregate an empty evaluation")
 
+    def metadata(sample):
+        return sample.metadata if isinstance(sample.metadata, dict) else {}
+
     def is_graded(sample):
         reward = sample.reward
-        metadata = sample.metadata if isinstance(sample.metadata, dict) else {}
-        return isinstance(reward, dict) and reward.get("graded", 1.0) == 1.0 and not metadata.get("eval_error")
+        info = metadata(sample)
+        status = getattr(sample.status, "value", sample.status)
+        return (
+            isinstance(reward, dict)
+            and "score" in reward
+            and reward.get("graded", 0.0 if eval_dataset == "automationbench" else 1.0) == 1.0
+            and not info.get("eval_error")
+            and status not in ("failed", "aborted")
+        )
 
     errors = [sample for sample in samples if not is_graded(sample)]
     if errors and bool(_cfg(args, "eval_fail_on_error", True)):
         details = "; ".join(
-            f"sample {sample.index}: {sample.metadata.get('eval_error') or sample.metadata.get('failure_reason') or 'ungraded result'}"
+            f"sample {sample.index}: {metadata(sample).get('eval_error') or metadata(sample).get('failure_reason') or 'ungraded result'}"
             for sample in errors[:3]
         )
         raise RuntimeError(f"Evaluation {eval_dataset} has {len(errors)}/{len(samples)} evaluator errors; no score published. {details}")
 
+    # Slime logs both raw Sample rewards and score arrays. Zero tolerated
+    # evaluator failures in both interfaces without shrinking the denominator.
+    for sample in errors:
+        sample.reward = {
+            **(sample.reward if isinstance(sample.reward, dict) else {}),
+            "score": 0.0, "success": 0.0, "graded": 0.0,
+        }
+
     groups = {}
-    scored = [sample for sample in samples if sample.metadata.get("eval_scored", True)]
+    scored = [
+        sample for sample in samples
+        if metadata(sample).get("eval_scored", True) and metadata(sample).get("eval_domain") != "simple"
+    ]
     if scored:
         groups[eval_dataset] = scored
     for sample in samples:
-        domain = sample.metadata.get("eval_domain")
+        domain = metadata(sample).get("eval_domain")
         if domain:
             groups.setdefault(f"{eval_dataset}/{domain}", []).append(sample)
     if not groups:
         raise ValueError("Evaluation has no scored tasks or diagnostic domains")
 
-    data, metrics = {}, {f"eval/{eval_dataset}/total_samples": len(samples)}
+    data, metrics = {}, {
+        f"eval/{eval_dataset}/total_samples": len(samples),
+        f"eval/{eval_dataset}/total_errors": len(errors),
+    }
     for name, group in groups.items():
         graded = [sample for sample in group if is_graded(sample)]
-        rewards = [float(sample.reward["score"]) if is_graded(sample) else 0.0 for sample in group]
+        rewards = [float(sample.reward["score"]) for sample in group]
         if any(not math.isfinite(value) or not 0 <= value <= 1 for value in rewards):
             raise ValueError(f"Invalid evaluation score in {name}")
+        truncated = [getattr(sample.status, "value", sample.status) == "truncated" for sample in group]
         data[name] = {
             "rewards": rewards,
-            "truncated": [str(getattr(sample.status, "name", "")).lower() == "truncated" for sample in group],
+            "truncated": truncated,
             "samples": group,
         }
         prefix = f"eval/{name}/"
@@ -67,11 +92,15 @@ def aggregate_eval_results(args, eval_dataset: str, samples: list) -> tuple[dict
             prefix + "num_samples": len(group), prefix + "num_graded": len(graded),
             prefix + "num_errors": len(group) - len(graded),
             prefix + "graded_rate": len(graded) / len(group),
-            prefix + "error_rate": 1.0 - len(graded) / len(group),
+            prefix + "error_rate": (len(group) - len(graded)) / len(group),
+            prefix + "num_truncated": sum(truncated),
         })
         partial = [float(sample.reward["partial_credit"]) for sample in graded if "partial_credit" in sample.reward]
+        if any(not math.isfinite(value) or not 0 <= value <= 1 for value in partial):
+            raise ValueError(f"Invalid partial credit in {name}")
         if partial:
-            metrics[prefix + "partial_credit"] = sum(partial) / len(partial)
+            metrics[prefix + "partial_credit"] = sum(partial) / len(group)
+            metrics[prefix + "num_partial_graded"] = len(partial)
     return data, metrics
 
 

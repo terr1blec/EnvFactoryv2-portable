@@ -56,7 +56,8 @@ def test_error_tolerant_reporting_does_not_shrink_the_primary_denominator():
     assert len(data["benchmark"]["samples"]) == 2
     assert metrics["eval/benchmark/graded_rate"] == 0.5
     assert metrics["eval/benchmark/error_rate"] == 0.5
-    assert metrics["eval/benchmark/partial_credit"] == 1.0
+    assert metrics["eval/benchmark/partial_credit"] == 0.5
+    assert metrics["eval/benchmark/num_partial_graded"] == 1
 
 
 def test_truncated_samples_stay_in_the_denominator_and_are_marked():
@@ -109,6 +110,8 @@ def test_eval_inference_is_bounded_and_does_not_mutate_dataset_rows(monkeypatch)
         maximum = max(maximum, active)
         assert evaluation
         assert (params["temperature"], params["top_p"], params["top_k"]) == (0.6, 0.95, 20)
+        assert sample.metadata["eval_protocol"]["temperature"] == 0.6
+        assert sample.metadata["eval_protocol"]["samples_per_task"] == 1
         params["temperature"] = 9.0  # Each request owns its sampling settings.
         sample.prompt[0]["content"] = f"Sample {sample.index}"
         sample.metadata["private_session"] = sample.index
@@ -162,3 +165,43 @@ def test_simple_diagnostic_domain_does_not_change_official_public_score():
     assert data["benchmark/simple"]["rewards"] == [0.0]
     assert metrics["eval/benchmark/total_samples"] == 2
     assert metrics["eval/benchmark/num_samples"] == 1
+
+
+@pytest.mark.parametrize("missing", ["reward", "graded", "score"])
+def test_automationbench_requires_explicit_grading(missing):
+    sample = result(0, score=1.0)
+    if missing == "reward":
+        sample.reward = None
+    else:
+        sample.reward.pop(missing)
+    with pytest.raises(RuntimeError, match="no score published"):
+        aggregate_eval_results(SimpleNamespace(), "automationbench", [sample])
+
+
+@pytest.mark.parametrize("failure", ["failed", "aborted", "eval_error"])
+def test_tolerated_failure_zeros_raw_rewards_and_keeps_partial_denominator(failure):
+    samples = [result(0, score=1.0, partial_credit=1.0), result(1, score=1.0, partial_credit=1.0)]
+    if failure == "eval_error":
+        samples[1].metadata["eval_error"] = "worker died"
+    else:
+        samples[1].status = SimpleNamespace(value=failure)
+    data, metrics = aggregate_eval_results(SimpleNamespace(eval_fail_on_error=False), "automationbench", samples)
+    assert data["automationbench"]["rewards"] == [1.0, 0.0]
+    assert samples[1].reward["score"] == samples[1].reward["success"] == samples[1].reward["graded"] == 0.0
+    assert metrics["eval/automationbench/total_errors"] == 1
+    assert metrics["eval/automationbench/partial_credit"] == 0.5
+
+
+def test_simple_only_run_has_no_public_main_score():
+    data, metrics = aggregate_eval_results(
+        SimpleNamespace(), "automationbench", [result(0, score=1.0, domain="simple")]
+    )
+    assert "automationbench" not in data
+    assert data["automationbench/simple"]["rewards"] == [1.0]
+    assert metrics["eval/automationbench/total_samples"] == 1
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -0.1, 1.1])
+def test_invalid_partial_credit_is_not_published(value):
+    with pytest.raises(ValueError, match="Invalid partial credit"):
+        aggregate_eval_results(SimpleNamespace(), "automationbench", [result(0, score=1.0, partial_credit=value)])
