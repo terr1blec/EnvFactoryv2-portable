@@ -112,6 +112,7 @@ def test_eval_inference_is_bounded_and_does_not_mutate_dataset_rows(monkeypatch)
         assert (params["temperature"], params["top_p"], params["top_k"]) == (0.6, 0.95, 20)
         assert sample.metadata["eval_protocol"]["temperature"] == 0.6
         assert sample.metadata["eval_protocol"]["samples_per_task"] == 1
+        assert sample.metadata["eval_protocol"]["response_budget"] == "per_call"
         params["temperature"] = 9.0  # Each request owns its sampling settings.
         sample.prompt[0]["content"] = f"Sample {sample.index}"
         sample.metadata["private_session"] = sample.index

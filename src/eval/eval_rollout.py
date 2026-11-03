@@ -162,6 +162,7 @@ async def _eval_rollout(args, rollout_id: int, data_source: Any, evaluation: boo
             "max_interaction_turns": _cfg(args, "eval_max_interaction_turns", _cfg(args, "max_interaction_turns")),
             "max_tool_response_length": _cfg(args, "eval_max_tool_response_length", _cfg(args, "max_tool_response_length")),
             "tool_format": _cfg(args, "tool_format"), "samples_per_task": 1,
+            "response_budget": "per_call",
         }
 
     semaphore = asyncio.Semaphore(max_concurrent)

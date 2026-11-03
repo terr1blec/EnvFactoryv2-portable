@@ -493,3 +493,43 @@ def test_terminal_state_cannot_cross_tool_modes(real_args):
     terminal = backend.create_eval_manager(api_args, metadata).close_all()
     with pytest.raises(backend.WorkerError, match="protocol"):
         backend.grade_sample(_mode_args(real_args, "limited_zapier"), _sample(metadata, terminal))
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_full_catalog_worlds_tools_and_native_grades(real_args, mode):
+    """Cover every public and diagnostic task, including hr:5007's omitted tool."""
+    args = _mode_args(real_args, mode)
+    rows = backend.build_eval_rows(args)
+    assert len(rows) == 800
+    for _, _, metadata in rows:
+        manager = backend.create_eval_manager(args, metadata)
+        terminal = manager.close_all()
+        assert backend.grade_sample(args, _sample(metadata, terminal))["graded"] == 1, metadata["eval_id"]
+        if metadata["eval_id"] == "hr:5007":
+            assert terminal["protocol"]["tool_registry_patch"] == "register_upstream_slack_find_user_by_id_v1"
+            if mode == "limited_zapier":
+                assert "slack_find_user_by_id" in manager.tools
+
+
+@pytest.mark.parametrize("mode", ("zapier", "limited_zapier"))
+def test_registered_slack_lookup_uses_original_upstream_function(real_args, mode):
+    args = _mode_args(real_args, mode)
+    metadata = next(row[2] for row in backend.build_eval_rows(args) if row[2]["eval_id"] == "hr:5007")
+    manager = backend.create_eval_manager(args, metadata)
+    arguments = {"id": "U_LISA"}
+    call = {"name": "slack_find_user_by_id", "arguments": json.dumps(arguments)}
+    if mode == "zapier":
+        found = json.loads(manager.call_tools([{
+            "name": "search_tools", "arguments": json.dumps({"query": "slack_find_user_by_id"}),
+        }], manager.tools, "search")[0])
+        assert any(tool["name"] == "slack_find_user_by_id" for tool in found)
+        call = {"name": "execute_tool", "arguments": json.dumps({
+            "tool_name": call["name"], "arguments": call["arguments"],
+        })}
+    try:
+        result = json.loads(manager.call_tools([call], manager.tools, "lookup")[0])
+        assert result["success"] is True
+        assert result["user"]["id"] == "U_LISA"
+        assert result["user"]["name"] == "lisa.wang"
+    finally:
+        manager.close_all()

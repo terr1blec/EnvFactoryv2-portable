@@ -5,10 +5,11 @@ automationbench_preflight() {
     local benchmark_paths
     benchmark_paths=$("${PYTHON_BIN:-python3}" - "$@" <<'PY_EVAL'
 import math
+import importlib.util
 import os
 from pathlib import Path
-import subprocess
 import sys
+from types import SimpleNamespace
 
 import yaml
 
@@ -35,12 +36,28 @@ if config.get("eval_dataset", "automationbench") == "automationbench" and not co
     timeout = float(120 if timeout_value is None else timeout_value)
     if not math.isfinite(timeout) or timeout <= 0:
         raise SystemExit("eval_worker_timeout must be finite and positive")
-    # EOF runs pinned-source, dependency, and offline checks without loading tasks or a model.
-    worker = project / "src/eval/automationbench/worker.py"
-    result = subprocess.run([str(python), "-I", str(worker), "--root", str(root)],
-                            input="", capture_output=True, text=True, timeout=timeout)
-    if result.returncode:
-        raise SystemExit(f"AutomationBench runtime check failed: {result.stderr.strip()}. {setup}")
+    # Exercise the effective task selection before Ray/GPU startup, including
+    # world construction, tool filtering, native grading, and terminal validation.
+    adapter_path = project / "src/eval/automationbench/backend.py"
+    spec = importlib.util.spec_from_file_location("automationbench_preflight_backend", adapter_path)
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    worker = None
+    try:
+        worker = adapter._Worker(adapter._configuration(SimpleNamespace(**{
+            **config, "eval_automationbench_root": str(root), "eval_python": str(python),
+        })))
+        for row in worker.description["rows"]:
+            task = row["metadata"]["automationbench"]
+            session = worker.request("create", task=task)["session"]
+            terminal = worker.request("close", session=session)
+            worker.request("grade", task=task, final_state=terminal)
+        print(f"AutomationBench preflight: {len(worker.description['rows'])} tasks validated", file=sys.stderr)
+    except Exception as exc:
+        raise SystemExit(f"AutomationBench runtime check failed: {exc}. {setup}") from exc
+    finally:
+        if worker is not None:
+            worker.close()
 print(root)
 print(python)
 PY_EVAL

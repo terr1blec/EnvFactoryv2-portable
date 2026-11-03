@@ -303,11 +303,11 @@ def test_evaluation_budgets_preserve_full_tool_documentation(adapter, monkeypatc
 
 
 @pytest.mark.parametrize("evaluation, expected_budgets, expected_status", [
-    (True, [256, 56], "TRUNCATED"),
+    (True, [256, 256, 256], "COMPLETED"),
     (False, [256, 56], "TRUNCATED"),
 ])
-def test_response_limit_bounds_total_generated_tokens(adapter, monkeypatch, evaluation, expected_budgets, expected_status):
-    """Training and evaluation share one generated-token budget across turns."""
+def test_response_limit_is_per_call_for_eval_and_per_trajectory_for_training(adapter, monkeypatch, evaluation, expected_budgets, expected_status):
+    """Evaluation can complete multi-call tasks beyond the training trajectory cap."""
     from src.eval import backend
 
     manager = SimpleNamespace(tool_schemas=[], tools={"test_add"}, call_tools=lambda *args: ["ok"],
@@ -335,7 +335,7 @@ def test_response_limit_bounds_total_generated_tokens(adapter, monkeypatch, eval
     sample = asyncio.run(adapter.generate(config, Sample(row()), {}, evaluation=evaluation))
     assert budgets == expected_budgets
     assert sample.status == getattr(Sample.Status, expected_status)
-    assert sample.effective_response_length == 256
+    assert sample.effective_response_length == (404 if evaluation else 256)
 
 
 def test_cancellation_during_eval_initialization_closes_the_created_manager(adapter, monkeypatch):

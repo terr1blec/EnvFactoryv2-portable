@@ -286,7 +286,12 @@ def test_benchmark_yaml_paths_propagate_and_are_excluded_from_ray_upload(launch_
     python.symlink_to(sys.executable)
     worker = project / "src/eval/automationbench/worker.py"
     worker.parent.mkdir(parents=True)
-    worker.write_text("import sys\nassert not sys.stdin.read()\n")
+    (worker.parent / "backend.py").write_text((ROOT / "src/eval/automationbench/backend.py").read_text())
+    worker.write_text('''import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    print(json.dumps({"id": request["id"], "ok": True, "result": {"rows": []}}), flush=True)
+''')
     (project / "configs/slime.yaml").write_text(
         "eval_dataset: automationbench\n"
         f"eval_automationbench_root: {json.dumps(str(benchmark))}\n"

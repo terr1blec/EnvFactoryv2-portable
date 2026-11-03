@@ -476,8 +476,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
             # Check the remaining context and response budgets.
             remaining_context = max_context_len - len(sample.tokens)
-            # One generated-token budget per trajectory, excluding tool observations.
-            remaining_response = max_response_len - sample.effective_response_length
+            # Benchmarks bound each model call; training shares a generated-token budget across the trajectory.
+            remaining_response = max_response_len if evaluation else max_response_len - sample.effective_response_length
             if remaining_context <= 0 or remaining_response <= 0:
                 sample.status = Sample.Status.TRUNCATED
                 break

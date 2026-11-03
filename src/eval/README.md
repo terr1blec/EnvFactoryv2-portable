@@ -27,15 +27,23 @@ to expose `search_tools` and `execute_tool` over the full Zapier catalog, or `ap
 to expose `api_search`, `api_fetch`, and `base64_encode`. All three modes use the
 same upstream tasks and native assertions; tool mode is recorded in the task and
 terminal-state protocol, so results from different modes cannot be mixed.
+The pinned upstream catalog omits its existing `slack_find_user_by_id` function
+from `ALL_TOOLS`, although public task `hr:5007` requires it. The adapter registers
+that original function in memory for direct and discovery modes and records
+`tool_registry_patch: register_upstream_slack_find_user_by_id_v1` in the protocol.
+Task data and native assertions remain unchanged. Launcher preflight constructs,
+closes, and grades every selected task before GPU startup.
 Documentation is part of the tool response, so
 evaluation does not apply the training tool-response truncation limit. Each task
 receives one model rollout, sampled with Qwen3.5's thinking-mode settings (temperature 0.6, top-p 0.95, top-k 20), with up to 50 interaction rounds.
 `--eval-max-response-len` bounds each model call, not the episode: upstream
 verifiers sets no total completion limit. `--eval-max-context-len` bounds the
-whole conversation. The launchers set both from the rollout lengths (16384 per
-call and a 40960-token context by default); repeated endpoint documentation can
-exceed that context, so pass a larger `--eval-max-context-len` after the launcher
-command when the serving engine allows it.
+whole conversation. The GRPO launcher defaults to 32768 tokens per call and a
+131072-token context; repeated tool observations also consume that context.
+Pass a larger `--eval-max-context-len` after the launcher command when the serving
+engine allows it. Every saved sample records `eval_protocol.response_budget:
+per_call`. Earlier runs without that field may have used a cumulative episode
+budget; compare their deployed rollout code before comparing scores.
 The round limit counts model responses, matching the pinned upstream runner:
 calls emitted on the last permitted response are recorded as attempts but are
 not executed. At a budget stop, native assertions still grade the world produced

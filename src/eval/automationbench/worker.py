@@ -34,6 +34,7 @@ PROTOCOL = {
     "state": "executed_terminal_world",
     "round_boundary": "model_round_limit_before_final_tool_batch",
     "grade_path": "native_world_before_serialization",
+    "tool_registry_patch": "register_upstream_slack_find_user_by_id_v1",
 }
 
 
@@ -105,6 +106,12 @@ def _prepare(root: Path) -> dict:
     from automationbench.task_contract import task_contract_sha256
     from automationbench.tools.api import API_TOOLS
     from automationbench.tools import ALL_TOOLS
+    from automationbench.tools.zapier.slack.users import slack_find_user_by_id
+    # The pinned checkout imports/exports this function and hr:5007 requires it,
+    # but omits it from ALL_TOOLS. Register the original implementation in memory;
+    # the checkout, task contracts, tool arguments, and native assertions stay pinned.
+    if not any(tool.__name__ == slack_find_user_by_id.__name__ for tool in ALL_TOOLS):
+        ALL_TOOLS.append(slack_find_user_by_id)
     from automationbench.tools.zapier.meta import search_tools, execute_tool
     from verifiers.envs.stateful_tool_env import filter_signature
     from verifiers.utils.tool_utils import convert_func_to_tool_def
@@ -161,6 +168,10 @@ class Server:
                 contract = self.runtime["task_contract_sha256"](example_id=example_id, prompt=prompt, info=info)
                 if task_key in self.catalog:
                     raise RuntimeError(f"Duplicate AutomationBench task identity: {task_key}")
+                if mode == "limited_zapier":
+                    unknown = set(info.get("zapier_tools", [])) - self.tools.keys()
+                    if unknown:
+                        raise ValueError(f"{task_key}: Unknown tools specified in task: {sorted(unknown)}")
                 task = {
                     "task_key": task_key,
                     "example_id": example_id,

@@ -35,7 +35,20 @@ def benchmark(tmp_path):
     python.parent.mkdir(parents=True)
     python.symlink_to(sys.executable)
     worker = project / "src/eval/automationbench/worker.py"
-    worker.write_text('import sys\nassert sys.argv[1] == "--root"\nassert not sys.stdin.read()\n')
+    (worker.parent / "backend.py").write_text((ROOT / "src/eval/automationbench/backend.py").read_text())
+    worker.write_text('''import json, sys
+assert sys.argv[1] == "--root"
+for line in sys.stdin:
+    request = json.loads(line)
+    command = request["command"]
+    result = {
+        "load": {"rows": [{"metadata": {"automationbench": {"task_key": "hr:5007"}}}]},
+        "create": {"session": "s"},
+        "close": {"native_grade": {"graded": 1}},
+        "grade": {"graded": 1},
+    }[command]
+    print(json.dumps({"id": request["id"], "ok": True, "result": result}), flush=True)
+''')
     config = project / "config.yaml"
     config.write_text("eval_dataset: automationbench\n")
     env = {"AUTOMATIONBENCH_ROOT": str(root), "TOOLAGENT_EVAL_PYTHON": str(python)}
@@ -107,6 +120,23 @@ def test_worker_failure_is_reported_before_setup(benchmark):
     assert result.returncode != 0
     assert "AutomationBench runtime check failed" in result.stderr
     assert "pinned source mismatch" in result.stderr
+
+
+def test_task_creation_failure_is_reported_before_setup(benchmark):
+    project, config, _, _, worker, env = benchmark
+    worker.write_text('''import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    result = {"rows": [{"metadata": {"automationbench": {"task_key": "hr:5007"}}}]}
+    print(json.dumps({"id": request["id"], "ok": request["command"] == "load",
+                      "result": result, "error": "hr:5007: unknown tool"}), flush=True)
+''')
+    sentinel = project / "gpu-started"
+    result = run_helper('automationbench_preflight "$1" "$2"; touch "$3"',
+                        config, project, sentinel, env=env)
+    assert result.returncode != 0
+    assert "hr:5007: unknown tool" in result.stderr
+    assert not sentinel.exists()
 
 
 @pytest.mark.parametrize("value", [".nan", ".inf", "0", "-1"])
