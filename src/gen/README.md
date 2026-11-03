@@ -111,7 +111,7 @@ branched from that phase. Resumes run serially and use their frozen environment 
 `run_envgen`, `run_ecogen` and `bind_eco_env` select their YAML with `--config`;
 EcoGen and binding also accept `--env-config` to select their member library.
 
-Every entry point (run_gen, run_envgen, run_ecogen, bind_eco_env, resume_gradegen) reads model and transport
+Every entry point (run_gen, run_envgen, run_ecogen, bind_eco_env) reads model and transport
 overrides through `Gen.load_config`: `GEN_MODEL`, `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`,
 `GEN_PRESENCE_PENALTY`, `GEN_MAX_TOKENS_CAP`, `GEN_EFFORT_CAP`,
 `GEN_MAX_CONCURRENT_REQUESTS`, `GEN_CONNECTION_MAX_RETRIES`, `GEN_REQUEST_TIMEOUT`
@@ -185,24 +185,6 @@ This executes calls without advancing the lifecycle or running judges. Its
 A phase folder selects its scenario and turn (`--scenario` / `--turn` select within a whole task).
 `--task` indexes the turn's candidates, rejected drafts included; the selected one is `best_task.candidate_index`.
 
-Rebuild the Contrast packet and rerun GradeGen for every valid committed task of saved runs:
-
-```bash
-python scripts/gen/resume_gradegen.py --batch tasks/<batch_id>/run.json --tag <name>
-python scripts/gen/resume_gradegen.py tasks/<task_name> --only 0:1
-python scripts/gen/resume_gradegen.py tasks/<task_name>/phase_1 --keep-cases
-```
-
-`--environment-config PATH` selects its default registry; checkpoints with frozen
-environment bindings keep those bindings.
-
-This is the fast GradeGen iteration loop: no Design, Propose or lifecycle work runs.
-`--keep-cases` reuses the task's saved Contrast cases and reruns only Grade and Audit.
-Logs and `summary.json` (qualification, case executors, findings and cost by agent)
-go to `log_v5/GradeGenResume/<tag>/`; task folders remain unchanged.
-The default concurrency is two (`--concurrency` overrides it). The summary updates
-after each task and separates completed qualification from provider errors and tasks
-not started after balance exhaustion.
 
 ## Read results
 
@@ -212,7 +194,6 @@ Default production paths come from the stage YAML files:
 |---|---|
 | One planned lifecycle: Plan, resume state, environment snapshot, agent logs, phases | `tasks/<task_name>/` ([layout](query_gen/README.md#saved-tasks)) |
 | Batch accounting and provenance | `tasks/<batch_id>/run.json` |
-| GradeGen resume experiments | `log_v5/GradeGenResume/<tag>/` |
 | SFT and RL exports | written explicitly by `process_data.py` |
 
 Use `run.json`'s chain IDs and artifact paths to collect one cohort.

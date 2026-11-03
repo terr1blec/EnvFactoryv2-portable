@@ -35,8 +35,7 @@ Selectors and derived decision facts remain generated Python and require semanti
    QueryGen's `agent_settings.contrast` selects its model and execution settings.
    `contrast_edit` overrides the edit-packet settings; its model defaults to Contrast's.
    Older packets may also hold a paraphrase and a heldout negative; Contrast no longer builds
-   them, and `resume_gradegen.py` drops them from reused packets. Every case is visible: older
-   packets' `heldout_*` cases count as visible evidence.
+   them. Every case is visible: older packets' `heldout_*` cases count as visible evidence.
 2. **GradeAgent** writes Python implementing the requested outcomes. It sees the checks, the
    request quote and public basis per check, the reference, the alternative and the near-misses (tool use and
    state only). Graders read structured values only: final state and the tool calls. The
@@ -115,26 +114,23 @@ Version 8 adds two checks outside the frozen checks:
   reference with a gap goes back to Propose; an admitted case that passes every check and the
   collateral check while the request is unmet is a `contract_gap`, which stops qualification for
   QueryGen contract review.
-Export rejects qualifications below the current policy as `stale_policy` (override with
-`process_data.py --min_policy`), re-binds the stored source with its allowlist, and requires an
-admitted Audit case on the stored implementation. Export also replays the reference and no-op
-with bounded execution. A reviewer's `assessment_review` verdict binds to the grader hash it records (`grade_fcn_sha256`).
+RL export uses the saved `best_task.grade_trustworthy: true` in each phase's
+`task.json`, with a nonempty saved grader and a reference object. Policy versions
+in `construction.json` are generation provenance only, not export eligibility.
+Export does not recheck qualification hashes/identities, specification bindings,
+Audit evidence, reference/no-op replay, validity/judge status, or later assessments.
+Frozen environment path/hash verification and builtin-tool safety remain enforced.
+The generation-time qualification, binding, replay, and Audit checks above are unchanged.
 
 Standalone callers must provide `GradeGenContext.audit_case_runner` using a verified
-public execution path; [resume_gradegen.py](../../../scripts/gen/resume_gradegen.py) does so
-through QueryGen's `_grade_for_commit`. It reruns the whole packet (Contrast, Grade, Audit)
-for saved tasks, for fast GradeGen iteration without a full run. `--keep-cases` keeps
-each task's own Contrast packet and `--reuse <prior resume folder>` keeps a prior resume's;
-both rerun only Grade and Audit. Commands are in the [generation guide](../README.md#replay-and-debug).
-Resume defaults to two concurrent tasks, persists the summary after each result, and
-stops starting tasks after a terminal provider failure (balance, rate limit or outage, after
-the transport's own retries). Provider failures are `infra_error`, separate from grader
-defects; tasks skipped after one are `not_started` in the resume summary. Infrastructure status does not permit trusted export.
+public execution path. QueryGen supplies that runner while building fresh Contrast
+evidence and qualifying each task; contract binding repairs repeat candidate judging
+and the full qualification path.
 
 [QueryGen](../query_gen/README.md) commits the accepted reference state even if grading
-fails, preserving a diagnostic task. Trusted RL export requires a qualified grader
-and matching evidence identities. Keep task validity, grader qualification, and
-demonstrated reward fidelity separate when reporting results.
+fails, preserving a diagnostic task. Trusted RL export requires the saved GradeGen
+qualification boolean, not matching evidence identities at export time. Keep task
+validity, grader qualification, and demonstrated reward fidelity separate when reporting results.
 
 ## Files
 

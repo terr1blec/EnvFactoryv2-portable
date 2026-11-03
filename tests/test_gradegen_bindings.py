@@ -135,6 +135,33 @@ def test_missing_capture_is_an_error_not_empty_protected_scope():
     assert grader.evaluate([], initial, {"Env": {}}).error
 
 
+def test_review_preservation_shape_uses_stored_fields_without_private_values():
+    from src.gen.grade_gen.bindings import resolved_binding_sources
+    assertion = {
+        **preservation(), "path": ["work_orders", "wo"], "shape": "object",
+        "where": {}, "ignore_fields": [],
+    }
+    initial = {"Env": {
+        "work_orders": {"wo": {"status": "ASSIGNED", "private_code": "do-not-expose-this-value"}},
+        "shipments": {},
+    }}
+    before = deepcopy(initial)
+    facts = resolved_binding_sources({"held": {"binding": {"assertions": [assertion]}}}, initial)
+    assert facts["held"] == [{
+        "kind": "stored_shape", "assertion_id": "held", "env": "Env",
+        "path": ["work_orders", "wo"], "shape": "object", "fields": ["private_code", "status"],
+    }]
+    assert initial == before
+    # A getter may derive shipment_ids from a separate collection; the stored work order is unchanged.
+    final = deepcopy(initial)
+    final["Env"]["shipments"]["s"] = {"work_order_id": "wo"}
+    assert _gg_preserved(assertion, initial, final)[0]
+    final["Env"]["work_orders"]["wo"]["status"] = "REPAIR_COMPLETE"
+    assert not _gg_preserved(assertion, initial, final)[0]
+
+
+
+
 @pytest.mark.parametrize("path, records", [
     (["people", "bob"], {"bob": {"name": "Bob"}}),
     (["people", 0], [{"id": "bob", "name": "Bob"}]),
@@ -261,6 +288,31 @@ def test_sources_resolve_and_bindings_survive_evidence_validation():
     with pytest.raises(ModelOutputValidationError, match="does not resolve"):
         validate_binding_paths(evidence, {"Env": {}})
     assert asdict(spec(value))["subgoals"][0]["binding"] == value
+
+
+def test_opening_preflight_reports_all_bad_paths_without_changing_evidence():
+    value = binding()
+    value["assertions"][0]["sources"] += [
+        {"kind": "initial", "env": "Env", "path": ["reports", "R#2"], "tool": "env_get"},
+        {"kind": "initial", "env": "Env", "path": ["permit", "is_expired"], "tool": "env_get"},
+        {"kind": "initial", "env": "env", "path": ["debt"], "tool": "env_get"},
+    ]
+    evidence = {
+        "pay": {"binding": value},
+        "keep": {"binding": {"assertions": [preservation()], "allowed_variation": "None"}},
+    }
+    initial = {
+        "Env": {"reports": {"R|v2": {"status": "ISSUED"}},
+                "permit": {"valid_until": "2026-08-01"}, "children": [{"parent": "held"}]},
+    }
+    original_evidence, original_initial = deepcopy(evidence), deepcopy(initial)
+    with pytest.raises(ModelOutputValidationError) as raised:
+        validate_binding_paths(evidence, initial)
+    message = str(raised.value)
+    assert "['reports', 'R#2']" in message
+    assert "['permit', 'is_expired']" in message
+    assert "'env'" in message and "keep/" in message
+    assert evidence == original_evidence and initial == original_initial
 
 
 @pytest.mark.parametrize("statement", [

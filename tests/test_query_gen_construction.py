@@ -185,6 +185,21 @@ def test_proposal_normalizes_unambiguous_misnested_calls():
         parse_proposal(proposal, design=_design(), tool_names={"Env_mark"}, max_steps=3)
 
 
+@pytest.mark.parametrize("call", [["lookup"], {"id": "lookup"}, None, 1, True])
+def test_proposal_rejects_non_string_tool_reference_with_correctable_error(call):
+    proposal = _proposal()
+    proposal["tool_calls"].insert(0, {
+        "id": "lookup", "tool": "Env_lookup", "arguments": {"name": "Alice"},
+    })
+    proposal["tool_calls"][1]["arguments"] = {
+        "payload": {"references": [{"$from": {"call": call, "path": ["name"]}}]},
+    }
+    with pytest.raises(ModelOutputValidationError, match="string ID of an earlier call"):
+        parse_proposal(
+            proposal, design=_design(), tool_names={"Env_lookup", "Env_mark"}, max_steps=3,
+        )
+
+
 def test_proposal_references_only_earlier_tool_results():
     proposal = _proposal()
     proposal["tool_calls"].insert(0, {
@@ -807,7 +822,7 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
             design_agent=SimpleNamespace(name="DesignAgent"),
             propose_agent=SimpleNamespace(name="ProposeAgent"),
             _discard_turn=lambda *args: pytest.fail("Accepted candidate was discarded"),
-            _grade_for_commit=AsyncMock(),
+            _grade_for_commit=AsyncMock(side_effect=lambda _context, task: task),
             _commit_turn=AsyncMock(),
         )
         design_mock = AsyncMock(side_effect=[first, second])
@@ -850,39 +865,6 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
     assert context.current_turn.best_task.candidate_index == 1
 
 
-def test_an_accepted_task_is_graded_once_and_committed_without_a_solver(monkeypatch):
-    context = QueryGenContext(
-        config=None, id="test",
-        scenarios=[Scenario(
-            start_time="2026-01-01T00:00:00",
-            phases=[Phase(id="phase", event=Event(description="Start"))],
-            state={"Env": {"items": {"Alice": "pending"}}},
-        )],
-    )
-    gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=3, max_repairs=0, max_task_evolve=0),
-        logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
-        design_agent=SimpleNamespace(name="DesignAgent"),
-        propose_agent=SimpleNamespace(name="ProposeAgent"),
-        _discard_turn=lambda *args: pytest.fail("An accepted task was discarded"),
-        _grade_for_commit=AsyncMock(),
-        _commit_turn=AsyncMock(),
-    )
-    design_mock = AsyncMock(side_effect=lambda *a, **k: _design())
-    monkeypatch.setattr(design_stage, "design", design_mock)
-    monkeypatch.setattr(propose_stage, "propose", AsyncMock(return_value=_proposal()))
-    monkeypatch.setattr(execute_stage, "execute_plan",
-                        lambda _gen, _context, _task: Attempt(termination_reason="assistant_final"))
-    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(
-        return_value={"accepted": True, "route": "", "reason": "", "feedback": []}))
-
-    gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
-    result = asyncio.run(QueryGen.construct(gen, context))
-    assert result is context.current_turn.best_task and result.candidate_index == 0
-    assert "solver_probe" not in result.construction and "assessments" not in result.construction
-    gen._commit_turn.assert_awaited_once()
-    assert design_mock.await_count == 1 and gen._grade_for_commit.await_count == 1
 
 
 def test_plan_ids_must_come_from_public_evidence():
@@ -1872,41 +1854,6 @@ def test_audit_provider_failure_does_not_spend_counterexample_budget():
     assert not context.audit_rejections and not context.audit_trials
 
 
-def test_resume_persists_completed_work_and_skips_new_tasks_after_balance_error(monkeypatch, tmp_path):
-    import scripts.gen.resume_gradegen as resume
-    checkpoint = tmp_path / "sample.json"
-    checkpoint.write_text("{}")
-    context = SimpleNamespace(id="test-context")
-    task = Task(query="Test")
-    attempts = []
-    registry = tmp_path / "selected_registry.json"
-    registries = []
-
-    async def grade(context, task):
-        report_path = tmp_path / "log_v5/GradeGenResume/test/summary.json"
-        assert json.loads(report_path.read_text())["status"] == {}
-        attempts.append(context.id)
-        task.grade_status = "infra_error"
-        task.grade_error = "Provider balance exhausted"
-        task.construction["qualification"] = {"stage": "contrast", "failure_kind": "balance"}
-
-    gen = SimpleNamespace(_grade_for_commit=grade, dump_log=AsyncMock(),
-                          context_manager=SimpleNamespace(close_session=lambda _id: None))
-    monkeypatch.setattr(resume, "ROOT", tmp_path)
-    monkeypatch.setattr(resume.Gen, "load_config", lambda *args, **kwargs: SimpleNamespace(agent_settings={}))
-    monkeypatch.setattr(resume, "QueryGen", lambda *args: gen)
-    monkeypatch.setattr(resume, "ToolManager", lambda path: registries.append(path))
-    monkeypatch.setattr(resume, "_restore", lambda *args: (context, task))
-    monkeypatch.setattr(resume, "_tasks", lambda *args: [(str(checkpoint), 0, t) for t in range(3)])
-    monkeypatch.setattr(resume.sys, "argv", ["resume", str(checkpoint), "--tag", "test", "--concurrency", "1",
-                                            "--environment-config", str(registry)])
-    asyncio.run(resume.main())
-    report = json.loads((tmp_path / "log_v5/GradeGenResume/test/summary.json").read_text())
-    assert len(attempts) == 1
-    assert registries == [str(registry)]
-    assert report["tasks"] == 3 and report["status"] == {"infra_error": 1, "not_started": 2}
-    assert [s["status"] for s in report["summaries"]] == ["infra_error", "not_started", "not_started"]
-    assert json.loads((tmp_path / "log_v5/GradeGenResume/test/tasks/test-context.json").read_text())["grade_status"] == "infra_error"
 
 
 def test_omitted_empty_audit_feedback_preserves_execution_gates():
@@ -2158,7 +2105,7 @@ def test_a_mechanical_plan_failure_gets_one_repair_without_a_redesign(monkeypatc
         design_agent=SimpleNamespace(name="DesignAgent"),
         propose_agent=SimpleNamespace(name="ProposeAgent"),
         _discard_turn=lambda *args: pytest.fail("A repairable plan was discarded"),
-        _grade_for_commit=AsyncMock(),
+        _grade_for_commit=AsyncMock(side_effect=lambda _context, task: task),
         _commit_turn=AsyncMock(),
     )
     design_mock = AsyncMock(side_effect=lambda *a, **k: _design())

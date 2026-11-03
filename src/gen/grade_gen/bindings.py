@@ -51,6 +51,8 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
         _require(set(item) == required,
                  f"{op} assertion has extra keys {sorted(set(item) - required, key=str)} "
                  f"and missing keys {sorted(required - set(item))}."
+                 f" Assertion id: {item.get('id')!r}. Every {op} assertion needs exactly "
+                 f"{sorted(required)}; check every assertion in the packet."
                  + (" rows_include needs extras: why extra or leftover rows in this scope are harmless; "
                     "use rows_equal when they are not." if op == "rows_include" else ""))
         if "extras" in required:
@@ -117,30 +119,41 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
 
 
 def validate_binding_paths(evidence: dict, initial: dict) -> None:
-    """Resolve every frozen opening source/scope before paid grading or review."""
-    for entry in evidence.values():
+    """Resolve all opening paths and report the complete packet's defects before paid review."""
+    errors = []
+    for check_id, entry in evidence.items():
         for assertion in entry.get("binding", {}).get("assertions", []):
             references = [source for source in assertion["sources"] if source["kind"] == "initial"]
             if assertion["op"] == "unchanged":
                 references.append(assertion)
             for source in references:
-                _require(source["env"] in initial,
-                         f"Binding environment {source['env']!r} is absent. Available exact keys: "
-                         f"{sorted(initial)}. Use the environment key, not its lowercase tool prefix.")
-                from src.gen.grade_gen.helpers import _gg_path
                 try:
-                    value = _gg_path(initial, source["env"], source["path"])
-                except (ValueError, KeyError, TypeError, IndexError) as exc:
-                    raise ModelOutputValidationError(
-                        f"Binding path does not resolve: {source['path']!r}: {exc}. " + _path_hint(initial, source)
-                    ) from exc
-                if source is assertion:
-                    _require(isinstance(value, (dict, list)), "unchanged needs an object or collection.")
-                    from src.gen.grade_gen.helpers import _gg_preserved
+                    _require(source["env"] in initial,
+                             f"Binding environment {source['env']!r} is absent. Available exact keys: "
+                             f"{sorted(initial)}. Use the environment key, not its lowercase tool prefix.")
+                    from src.gen.grade_gen.helpers import _gg_path
                     try:
-                        _gg_preserved(assertion, initial, initial)
+                        value = _gg_path(initial, source["env"], source["path"])
                     except (ValueError, KeyError, TypeError, IndexError) as exc:
-                        raise ModelOutputValidationError(f"Invalid preservation binding: {exc}") from exc
+                        raise ModelOutputValidationError(
+                            f"Binding path does not resolve: {source['path']!r}: {exc}. " + _path_hint(initial, source)
+                        ) from exc
+                    if source is assertion:
+                        _require(isinstance(value, (dict, list)), "unchanged needs an object or collection.")
+                        from src.gen.grade_gen.helpers import _gg_preserved
+                        try:
+                            _gg_preserved(assertion, initial, initial)
+                        except (ValueError, KeyError, TypeError, IndexError) as exc:
+                            raise ModelOutputValidationError(f"Invalid preservation binding: {exc}") from exc
+                except ModelOutputValidationError as exc:
+                    error = f"{check_id}/{assertion['id']}: {exc}"
+                    if error not in errors:
+                        errors.append(error)
+    if errors:
+        raise ModelOutputValidationError(
+            "Invalid opening bindings; correct every listed source or preservation scope:\n"
+            + "\n".join(errors)
+        )
 
 
 def _path_hint(initial: dict, source: dict) -> str:
@@ -162,13 +175,26 @@ def bound_evidence(evidence: dict) -> bool:
 
 
 def resolved_binding_sources(evidence: dict, initial: dict) -> dict:
-    """Narrow authoritative opening facts for Review; no solver-written readback."""
+    """Opening sources and stored preservation field names for Review; no derived readback."""
     from src.gen.grade_gen.helpers import _gg_path
-    return {
-        check_id: [
-            {**source, "value": deepcopy(_gg_path(initial, source["env"], source["path"]))}
-            for assertion in entry.get("binding", {}).get("assertions", [])
-            for source in assertion["sources"] if source["kind"] == "initial"
-        ]
-        for check_id, entry in evidence.items()
-    }
+    facts = {}
+    for check_id, entry in evidence.items():
+        sources = facts[check_id] = []
+        for assertion in entry.get("binding", {}).get("assertions", []):
+            sources.extend(
+                {**source, "value": deepcopy(_gg_path(initial, source["env"], source["path"]))}
+                for source in assertion["sources"] if source["kind"] == "initial"
+            )
+            if assertion["op"] != "unchanged":
+                continue
+            target = _gg_path(initial, assertion["env"], assertion["path"])
+            rows = [target] if assertion["shape"] == "object" else (
+                list(target.values()) if isinstance(target, dict) else target
+            )
+            sources.append({
+                "kind": "stored_shape", "assertion_id": assertion["id"],
+                "env": assertion["env"], "path": deepcopy(assertion["path"]),
+                "shape": assertion["shape"],
+                "fields": sorted({key for row in rows if isinstance(row, dict) for key in row}),
+            })
+    return facts

@@ -256,6 +256,8 @@ def load_task_spec(value) -> TaskSpec:
 def _tool_ref(value, earlier: set[str], label: str) -> dict:
     if not isinstance(value, dict) or set(value) != {"call", "path"}:
         raise ModelOutputValidationError(f"{label} needs call and path.")
+    if not isinstance(value["call"], str):
+        raise ModelOutputValidationError(f"{label}.call must be the string ID of an earlier call.")
     if value["call"] not in earlier:
         raise ModelOutputValidationError(f"{label} must reference an earlier call.")
     path = value["path"]

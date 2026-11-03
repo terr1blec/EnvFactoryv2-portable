@@ -55,6 +55,11 @@ it is material.
   on the required date/status/value must not hide contrary or additional effects on the same
   obligation; preserve publicly justified exclusions, splits and recovery.
   unchanged protects complete objects/related rows, with narrowly justified ignore_fields.
+  Its env/path addresses persisted state, not a public getter's composite response. A getter
+  may append derived relationship fields: changing those does not change the preserved object.
+  stored_shape entries give actual persisted field names, not new public evidence or values.
+  The host compares related membership selected from BOTH opening and final snapshots, so
+  additions, deletions and moving a row into or out of a protected relationship fail unchanged.
   If an irreversible effect or timing condition needs events, a final-state unchanged assertion
   alone is insufficient; require an observed event fact as well.
   Dynamic preservation joins use rows_equal with expected=[] to select actual violations;
@@ -77,6 +82,11 @@ it is material.
   arbitrates, or the frozen APIs and permitted grading evidence establish no supported way to
   verify an essential outcome. A merely omitted existing source, field or authoritative template
   remains propose; never weaken the requested outcome to make it measurable.
+- An omitted join between observable records remains propose even when the tools generate their
+  IDs. The binding can select mismatching copies by their business and parent relationships and
+  use rows_equal with expected=[] to require no mismatches. Comparing the observed IDs, versions
+  and payloads does not require freezing their values. A missing relationship in this proposal
+  is not evidence that the required handoff identity is unobservable.
 - A check for submitting an asynchronous request does not cover a request for its completed
   effect. Flag the uncovered completion outcome; a promise in the reference reply cannot supply it.
 - For an essential unobservable outcome, verdict design. A merely omitted existing structured
@@ -196,6 +206,12 @@ For unchanged related records, use shape "collection", path ["child_collection"]
 where {"parent_id": "protected_id"}. Never ignore these relationship fields.
 Membership is selected from BOTH opening and final states. For whole collections use where {}.
 ignore_fields excludes immediate object/row fields only; never ignore business values globally.
+Every initial source and unchanged path must exist at phase entry. A record newly created by
+exploration or the reference cannot be an initial source or an unchanged target. Cite the public
+opening inputs and tool contract for its expected outcome instead. Paths address persisted
+collections and fields: a getter may nest, rename or derive fields without storing them there.
+Copy versioned collection key syntax from the declared storage model, including its exact
+separator; a business ID and version do not by themselves establish the storage key.
 Source shapes:
   {"kind": "request", "quote": "exact request span"},
   {"kind": "initial", "env": "exact environment", "path": ["collection", "record_id", "field"],
@@ -224,6 +240,24 @@ complete subject scope by default; rows_include needs "extras": "why extra or le
 scope are harmless". When a corrected record replaces a wrong one, the scope must include the old one
 so it cannot stay active. Empty expected is allowed only for exact absence. Do not require
 reference-generated IDs.
+For a versioned collection whose public contract retains superseded rows, select every operative
+current/live row for the business subject, including any wrong row still active. Documented
+superseded history is not an extra live outcome: rows_equal must not require exactly one row across
+all historical versions when a supported same-ID correction necessarily leaves earlier versions.
+Select current membership before checking the requested status or values, so wrong active rows
+remain visible. allowed_variation and the actual assertion scope must permit the same recovery.
+Do not pin free-text fields to one spelling when the public contract accepts equivalent wording.
+Use a structured decision fact over the real input fields, with the required business meaning in
+scope/basis, and join receiving copies to the actual accepted payload. A literal string equality
+is justified only by an authoritative exact-value requirement; saying equivalent text is permitted
+in allowed_variation does not make a literal expected string accept that text.
+For "the same" report/order/wire across systems, compare the observed business ID, version,
+parent IDs and payload across both copies. Generated IDs must be compared to each other, not
+frozen to this reference's ID. One supported binding is a rows_equal decision fact with fields
+["same_wire"] and expected=[{"same_wire": true}]: scope/basis declare the real input fields from
+both copies and require their complete identity, version, parent and payload equality. Missing,
+extra or mismatched copies make that fact false. Select receiving records by the authorized
+business subject before comparing IDs/parent links, so a wrong link cannot hide from comparison.
 For dynamic preservation joins use rows_equal with expected=[]: scope names the protected subjects,
 opening/final ownership foreign keys, related additions and irreversible events; fields identify
 each actual violation. An empty observed violation set passes the unchanged opening. Retain
@@ -239,6 +273,12 @@ to cite the child. Changed/new checks are rebound from public discovery.
 For variable timing/ranges or event prohibitions, select a structured decision fact (e.g. within
 the authorized window) with declared input fields and exact policy in scope/basis. That selection
 remains generated code and needs semantic challenges; do not replace missing evidence with a proxy.
+Recorded tool events expose successful calls, arguments and results in execution order to the
+grader. For a required before/after relation, bind a rows_equal decision fact over those events
+(e.g. fields ["referral_id", "sent_before_receipt"]) and describe the identity join and ordering
+rule in scope. Cite the request and relevant tool documentation as sources. Equal frozen
+timestamps or identical final states do not make event order unobservable. Preserve equivalent
+routes and require only the business order stated in the request.
 For an essential unobservable outcome reject the Design as inaccessible_evidence.
 A preservation check's assertions must hold on the unchanged opening state. Protect records and
 fields outside authorized changes, including protected fields on active subjects; put required

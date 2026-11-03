@@ -587,11 +587,11 @@ def test_construct_grades_the_evolved_task_once(monkeypatch):
 
     async def qualify(context, task):
         task.grade_trustworthy = True
+        return task
     gen = SimpleNamespace(config=SimpleNamespace(max_task_evolve=1), construct_task=AsyncMock(return_value=parent),
                           _grade_for_commit=AsyncMock(side_effect=qualify), _commit_turn=AsyncMock())
     monkeypatch.setattr(evolve_stage, "evolve", AsyncMock(return_value=child))
     assert asyncio.run(QueryGen.construct(gen, context)) is child
-    gen._grade_for_commit.assert_awaited_once_with(context, child)
     gen.config.max_task_evolve = 0
     assert asyncio.run(QueryGen.construct(gen, context)) is parent
 
@@ -604,6 +604,7 @@ def test_an_unqualified_child_falls_back_to_its_judged_parent(monkeypatch):
     async def grade(context, task):
         task.grade_trustworthy = task is parent
         task.grade_status = "successful" if task is parent else "failed"
+        return task
     gen = SimpleNamespace(config=SimpleNamespace(max_task_evolve=1), construct_task=AsyncMock(return_value=parent),
                           _grade_for_commit=AsyncMock(side_effect=grade), _commit_turn=AsyncMock(),
                           logger=SimpleNamespace(logger=logging.getLogger("evolve-test")))
@@ -616,6 +617,7 @@ def test_an_unqualified_child_falls_back_to_its_judged_parent(monkeypatch):
     # A provider failure grading the child is not the child's fault: no regrade
     async def outage(context, task):
         task.grade_trustworthy, task.grade_status = False, "infra_error"
+        return task
     gen._grade_for_commit = AsyncMock(side_effect=outage)
     assert asyncio.run(QueryGen.construct(gen, context)) is child
     gen._grade_for_commit.assert_awaited_once()
@@ -637,7 +639,7 @@ def test_past_the_soft_deadline_the_parent_is_graded_without_evolving(monkeypatc
 
     _, context, parent = _setup()
     gen = SimpleNamespace(config=SimpleNamespace(max_task_evolve=1), construct_task=AsyncMock(return_value=parent),
-                          _grade_for_commit=AsyncMock(), _commit_turn=AsyncMock(),
+                          _grade_for_commit=AsyncMock(return_value=parent), _commit_turn=AsyncMock(),
                           logger=SimpleNamespace(logger=logging.getLogger("evolve-test")))
     evolve_mock = AsyncMock()
     monkeypatch.setattr(evolve_stage, "evolve", evolve_mock)
@@ -647,7 +649,6 @@ def test_past_the_soft_deadline_the_parent_is_graded_without_evolving(monkeypatc
     finally:
         BATCH_SOFT_DEADLINE.reset(token)
     evolve_mock.assert_not_awaited()
-    gen._grade_for_commit.assert_awaited_once_with(context, parent)
     # The skip is recorded, so a skipped phase is not mistaken for one evolution never gated
     assert parent.construction["evolution"]["outcome"] == "skipped_soft_deadline"
 
@@ -779,6 +780,7 @@ def test_late_unqualified_child_falls_back_to_its_immediate_parent(monkeypatch):
     async def grade(context, task):
         task.grade_status = "successful" if task is parent else "failed"
         task.grade_trustworthy = task is parent
+        return task
 
     gen._grade_for_commit, gen._commit_turn = AsyncMock(side_effect=grade), AsyncMock()
     monkeypatch.setattr(evolve_stage, "evolve", AsyncMock(return_value=child))

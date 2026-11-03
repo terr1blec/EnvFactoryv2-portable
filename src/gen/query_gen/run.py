@@ -346,8 +346,10 @@ class QueryGen(Gen):
                 self.logger.logger.info("⏭️ Soft deadline: grading candidate %d without evolution", task.candidate_index)
             elif self.config.max_task_evolve:
                 task = await evolve.evolve(self, context, task)
-            await self._grade_for_commit(context, task)
-            if task is not parent and task.grade_trustworthy is not True and task.grade_status != "infra_error":
+            evolved_child = task is not parent
+            context.current_turn.best_task = task
+            task = await self._grade_for_commit(context, task)
+            if evolved_child and task.grade_trustworthy is not True and task.grade_status != "infra_error":
                 # An evolved child GradeGen could not qualify falls back to its judged parent
                 parent_index = task.construction.get("evolution", {}).get("parent")
                 parent = next(
@@ -358,7 +360,7 @@ class QueryGen(Gen):
                 self.logger.logger.info("🧬 Evolve | child %d not qualified; grading parent %d",
                                         task.candidate_index, parent.candidate_index)
                 task = context.current_turn.best_task = parent
-                await self._grade_for_commit(context, task)
+                task = await self._grade_for_commit(context, task)
             await self._commit_turn(context, len(context.turns))
         return task
 
@@ -555,8 +557,110 @@ class QueryGen(Gen):
         )
         return None
 
-    async def _grade_for_commit(self, context: QueryGenContext, task: Task) -> None:
-        """Qualify the judged reference and select it for commit regardless of grade trust."""
+    async def _grade_for_commit(self, context: QueryGenContext, task: Task) -> Task:
+        """Qualify, then repair contract defects without changing the request or reference."""
+        await self._qualify_grade(context, task)
+        return await self._repair_grade_contract(context, task)
+
+    async def _repair_grade_contract(self, context: QueryGenContext, task: Task) -> Task:
+        """Repair diagnosed bindings while preserving the judged request and reference."""
+        previous_rejection = next((
+            deepcopy(attempt.construction["rejection"])
+            for attempt in reversed(context.current_turn.tasks)
+            if attempt.construction.get("contract_repair", {}).get("parent") == task.candidate_index
+            and attempt.construction.get("rejection", {}).get("reason") == "defect"
+        ), None)
+        for repair in range(self.config.max_repairs):
+            feedback = task.construction.get("grade_feedback") or {}
+            findings = [
+                item for item in feedback.get("feedback", [])
+                if item.get("kind") == "contract_defect" and item.get("owner") == "query_gen"
+            ]
+            if task.grade_trustworthy is True or task.grade_status == "infra_error" or not findings:
+                break
+            turn = context.current_turn
+            candidate = Task(
+                query=task.query, candidate_index=len(turn.tasks), covered=list(task.covered),
+                spec=deepcopy(task.spec), reference=deepcopy(task.reference),
+                construction={
+                    "tool_calls": deepcopy(task.construction["tool_calls"]),
+                    "reference_reply": task.construction["reference_reply"],
+                    "contract_repair": {
+                        "parent": task.candidate_index, "round": repair + 1,
+                        "feedback": deepcopy(findings),
+                        **({"previous_rejection": deepcopy(previous_rejection)}
+                           if previous_rejection else {}),
+                    },
+                    **({"evolution": deepcopy(task.construction["evolution"])}
+                       if "evolution" in task.construction else {}),
+                },
+            )
+            turn.tasks.append(candidate)
+            try:
+                packet = await propose.propose(
+                    self, context, candidate,
+                    sub_id=f"{self.propose_agent.name}:{len(context.turns)}:{candidate.candidate_index}:binding",
+                    feedback=propose.proposal_feedback(
+                        task,
+                        "Grade audit found a request-grounded contract defect:\n"
+                        + json.dumps(findings, ensure_ascii=False)
+                        + ("\nThe previous binding repair was rejected by the candidate judges:\n"
+                           + json.dumps(previous_rejection, ensure_ascii=False)
+                           if previous_rejection else "")
+                        + "\nRepair only evidence bindings. Keep task.request, reference_reply and tool_calls "
+                          "exactly unchanged. Cover the quoted obligation and its entire relationship scope; "
+                          "use executed events for required order. Do not delete an obligation, narrow a scope, "
+                          "or require this reference's particular route. Reject if it cannot be observed.",
+                    ),
+                )
+                if "rejection" in packet:
+                    rejection = packet["rejection"]
+                    self._reject(candidate, rejection["reason"], rejection["evidence"])
+                    break
+                if (
+                    packet["task"]["request"] != task.query
+                    or packet["task"]["reference_reply"] != task.construction["reference_reply"]
+                    or sha256_json(packet["tool_calls"]) != sha256_json(task.construction["tool_calls"])
+                ):
+                    self._reject(candidate, "contract_repair_drift", "A binding repair must preserve the request and reference calls.")
+                    break
+                if sha256_json(packet["evidence"]) == sha256_json(task.construction["evidence"]):
+                    self._reject(candidate, "contract_repair_unchanged", "The audit defect received no binding change.")
+                    break
+                candidate.construction["evidence"] = packet["evidence"]
+                reviewed = await execute.judge_candidate(self, context, candidate)
+                if not reviewed["accepted"]:
+                    self._reject(candidate, reviewed["reason"], json.dumps(reviewed["feedback"], ensure_ascii=False))
+                    if reviewed["route"] == "infrastructure":
+                        task.grade_status = "infra_error"
+                        task.grade_error = json.dumps(reviewed["feedback"], ensure_ascii=False)
+                        task.construction["qualification"] = {
+                            "status": "infra_error", "stage": "binding", "error": task.grade_error,
+                            **({"failure_kind": reviewed["failure_kind"]} if reviewed.get("failure_kind") else {}),
+                        }
+                        break
+                    previous_rejection = deepcopy(candidate.construction["rejection"])
+                    continue
+                candidate.validity_status = "valid"
+                candidate.validity_evidence = "Binding repair accepted by Review, both Judges and the no-op gate."
+                task = turn.best_task = candidate
+                previous_rejection = None
+                await self._qualify_grade(context, task)
+            except Exception as exc:
+                candidate.construction["contract_repair"]["error"] = f"{type(exc).__name__}: {exc}"
+                if failure_kind := provider_failure_kind(exc):
+                    task.grade_status = "infra_error"
+                    task.grade_error = candidate.construction["contract_repair"]["error"]
+                    task.construction["qualification"] = {
+                        "status": "infra_error", "stage": "binding",
+                        "failure_kind": failure_kind, "error": task.grade_error,
+                    }
+                self.logger.logger.warning("⚠️ Contract binding repair failed: %s", exc)
+                break
+        return task
+
+    async def _qualify_grade(self, context: QueryGenContext, task: Task) -> None:
+        """Build fresh Contrast evidence and qualify the judged reference."""
         task.grade_status = "failed"
         task.grade_error = ""
         task.grade_trustworthy = False

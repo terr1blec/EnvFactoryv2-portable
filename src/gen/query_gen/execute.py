@@ -1176,6 +1176,11 @@ async def judge_candidate(
         "reason": "unverified" if route == "infrastructure" else "defect" if findings else "",
         "feedback": findings,
     }
+    if route == "infrastructure":
+        for error in (review_error, backward_error, forward_error, noop):
+            if failure_kind := provider_failure_kind(error):
+                result["failure_kind"] = failure_kind
+                break
     task.construction["review"] = result
     return result
 

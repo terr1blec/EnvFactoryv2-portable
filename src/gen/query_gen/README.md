@@ -34,7 +34,23 @@ The host requires every Design check to appear in Propose evidence and Backward 
 
 An output that breaks its contract is retried by `@retry`. Producers (Design, Propose, Grade) keep their session, so the rejected output and its error stay in their context; a Propose retry is also told its disposable world was reset. A Contrast case whose judged labels miss its target, or that never finishes, is repaired once the same way. Judges and auditors (Review, both Judges, Audit) restart in a fresh session with the error and the full task, so a verdict is formed again rather than anchored on the rejected one.
 
-After acceptance, GradeGen constructs independent positive and negative cases and audits a grader. QueryGen commits the judged reference's final state whether grading qualifies or fails, recording any grading failure as diagnostic evidence. Advance then materializes the next phase's external event; when every existing environment's Advance policy covers only clocks the runtime already moves, no Advance agent runs. The reference is also the gold tool trajectory used by data export; there is no separate Solve stage.
+After acceptance, GradeGen constructs independent positive and negative cases and audits a grader.
+A request-grounded `contract_defect` owned by QueryGen returns to Propose for at most `max_repairs`
+binding repairs. The host keeps the request, reference reply and reference calls exactly fixed.
+Each changed binding must pass Review, both Judges and the no-op gate again before fresh Contrast
+and GradeGen qualification. The original candidate and audit findings remain in construction
+diagnostics. A rejected rebinding passes its latest judge findings to the next attempt within
+the same budget; saved rejections also inform a later resume. Infrastructure failures and
+implementation defects do not trigger binding repairs.
+Infrastructure failures during a binding repair stop that repair attempt; provider failure kinds
+remain attached to the selected task rather than spending another proposal or triggering evolution fallback.
+Explicit before/after requirements can bind decision facts from recorded tool events in execution
+order, even when environment timestamps are frozen. Rejected repairs retain the model's reason.
+QueryGen commits the judged reference's final state whether grading qualifies or fails, recording
+any remaining grading failure as diagnostic evidence. Advance then materializes the next phase's
+external event; when every existing environment's Advance policy covers only clocks the runtime
+already moves, no Advance agent runs. The reference is also the gold tool trajectory used by data
+export; there is no separate Solve stage.
 
 ## Saved tasks
 

@@ -1,15 +1,13 @@
-"""Regression checks for the transport and accounting used by bounded GradeGen resumes."""
+"""Regression checks for transport and bounded GradeGen refinement."""
 
 from src.utils.decorator import ContextOverflowError
 import asyncio
-import json
 from types import SimpleNamespace
 
 import litellm
 import pytest
 from agents.models.openai_responses import OpenAIResponsesModel
 
-from scripts.gen.resume_gradegen import _usage
 from src.gen import Gen, GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
 from src.gen.grade_gen.grade import GradeSpec
@@ -79,15 +77,6 @@ def test_sol_alias_and_additive_short_context_pricing():
     )
 
 
-def test_resume_retains_unknown_pricing_instead_of_reporting_free_requests(tmp_path):
-    (tmp_path / 'resume_id12345678.json').write_text(json.dumps({'GradeAgent:run': [{
-        'usage': {'model': 'unknown-provider', 'prompt_tokens': 1000, 'cache_hit_tokens': 0,
-                  'completion_tokens': 100, 'requests': 2},
-    }]}))
-    usage = _usage(tmp_path, '12345678-context')
-    assert usage['cost'] == {}
-    assert usage['unpriced_requests'] == {'unknown-provider': 2}
-    assert usage['requests'] == {'GradeAgent': 2}
 
 
 @pytest.mark.asyncio
