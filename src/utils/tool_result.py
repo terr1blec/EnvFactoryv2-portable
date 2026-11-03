@@ -8,7 +8,7 @@ _ERROR_PREFIXES = (
     "[Tool call limit reached]",
     "[Repeated result]",
 )
-_ERROR_STATUSES = {"error", "failed", "rejected"}
+_ERROR_STATUSES = {"error", "failed", "rejected", "denied"}
 # Refused at the call boundary (the caller's mistake), as opposed to an exception inside the tool
 MALFORMED_CALL = re.compile(
     r"unknown tool"                                          # name not namespaced, or absent from this env
@@ -31,6 +31,7 @@ _ENVELOPE_KEYS = {
     "more_info", "request_id", "documentation_url", "target", "errors", "error_code", "error_type",
     "error_message", "display_message", "causes", "suggested_action", "returncode", "returnstatus",
     "errorcode", "errorsource", "errorreason", "status_code", "param", "parameter", "field", "doc_url", "object", "meta", "elements", "usermessage", "additional_data",
+    "reason", "action", "retry_after", "retryable", "remediation", "hint", "warnings", "warninglist",
 }
 _ERROR_CODE = re.compile(
     r"error|invalid|not_?found|fail|denied|forbidden|conflict|unauthori[sz]ed|exceed|missing|"
@@ -45,11 +46,14 @@ def _http_error(value: Any) -> bool:
 
 def _error_envelope(fields: dict) -> bool:
     """A refusal body in a real API's native shape: only envelope keys and an error marker."""
-    if not all(key in _ENVELOPE_KEYS or key.startswith("error") for key in fields): # errorNumber, errorMessage, ...
+    if not all(key in _ENVELOPE_KEYS or key.startswith("error")
+               or key.replace("_", "") in _TRACE_IDS for key in fields): # errorNumber, requestId, ...
         return False
     code = fields.get("code")
+    status = fields.get("status")
     return bool(
         any(value for key, value in fields.items() if key.startswith("error"))
+        or isinstance(status, str) and status.lower() in _ERROR_STATUSES
         or fields.get("object") == "error" # Stripe
         or any(_http_error(fields.get(key)) for key in ("status", "statuscode", "status_code"))
         or _http_error(code)
@@ -79,14 +83,7 @@ def is_tool_error(result: Any) -> bool:
         return True
     if fields.get("success") is False:
         return True
-    # A domain object (it carries an id) with a failure status is a completed negative outcome, not a refusal
-    status = fields.get("status")
-    # camelCase ids (`transactionId`, `messageSid`) count too; lowercasing alone hides them
-    domain_object = any(
-        key in ("id", "sid") or key.endswith(("_id", "_sid")) and key.replace("_", "") not in _TRACE_IDS for key in fields
-    ) or any(str(key).endswith(("Id", "Sid")) and str(key).lower() not in _TRACE_IDS for key in payload)
-    if not domain_object and isinstance(status, str) and status.lower() in _ERROR_STATUSES:
-        return True
+    # Record fields distinguish failed domain outcomes from native call refusals.
     if _error_envelope(fields):
         return True
     # OCPI responses use a numeric status_code envelope: 1000 is success and

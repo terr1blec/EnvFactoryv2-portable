@@ -1,7 +1,10 @@
-"""Shared execution evidence helpers for QueryGen and GradeGen."""
+"""Shared execution evidence helpers for generation and validation."""
 from __future__ import annotations
 
+import json
+
 from src.utils.diff import diff_dict
+from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.utils.trajectory import FINAL_REPLY, decode_arguments, final_reply_text, normalize_trajectory
 
 
@@ -25,3 +28,149 @@ def render_state_diff(initial_state: dict, final_state: dict) -> str:
 def current_time_note(current_time: str) -> str:
     """The system-prompt suffix that gives the assistant the world clock it was validated with."""
     return f"\n\nCurrent time: {current_time or 'unspecified'}"
+
+
+def handoff_payload(contract, result):
+    """Project an actual producer result onto the agreed finite, exact-key wire."""
+    value = json.loads(result)
+    for key in contract["payload_path"]:
+        value = value.get(key) if isinstance(value, dict) else None
+    if not isinstance(value, dict) or set(value) != set(contract["payload"]):
+        raise ValueError("An actual producer output differs from the agreed wire keys or payload_path.")
+    json.dumps(value, allow_nan=False) # Wire records must be finite JSON.
+    return value
+
+
+def wire_values_equal(actual, expected):
+    """JSON numbers may differ in representation; booleans are a distinct type."""
+    if isinstance(expected, dict):
+        return (isinstance(actual, dict) and actual.keys() == expected.keys()
+                and all(wire_values_equal(actual[key], value) for key, value in expected.items()))
+    if isinstance(expected, list):
+        return (isinstance(actual, list) and len(actual) == len(expected)
+                and all(wire_values_equal(a, b) for a, b in zip(actual, expected)))
+    if type(expected) in (int, float):
+        return type(actual) in (int, float) and actual == expected
+    return type(actual) is type(expected) and actual == expected
+
+
+def wire_type_conflict(value, schema):
+    """Only prove primitive JSON type/null conflicts; unknown schemas and business rules are ignored."""
+    if not isinstance(schema, dict) or value is None and schema.get("nullable") is True:
+        return False
+    declared = schema.get("type")
+    if isinstance(declared, list):
+        if declared and all(wire_type_conflict(value, {"type": kind}) for kind in declared):
+            return True
+    elif isinstance(declared, str):
+        if declared == "null":
+            compatible = value is None
+        elif declared == "integer":
+            compatible = type(value) is int or type(value) is float and value.is_integer()
+        elif declared == "number":
+            compatible = type(value) in (int, float)
+        elif declared in {"string", "boolean", "array", "object"}:
+            compatible = isinstance(value, {"string": str, "boolean": bool, "array": list, "object": dict}[declared])
+        else:
+            compatible = True # Unsupported schema vocabulary is not proof of a mismatch.
+        if not compatible:
+            return True
+    alternatives = schema.get("anyOf")
+    return (isinstance(alternatives, list) and bool(alternatives)
+            and all(wire_type_conflict(value, branch) for branch in alternatives))
+
+
+def contains_wire_payload(value, payload):
+    """Find retained wire values under any public response envelope or world table."""
+    if isinstance(value, dict):
+        if payload.keys() <= value.keys() and all(wire_values_equal(value[key], expected) for key, expected in payload.items()):
+            return True
+        return any(contains_wire_payload(child, payload) for child in value.values())
+    if isinstance(value, list):
+        return any(contains_wire_payload(child, payload) for child in value)
+    return False
+
+
+def handoff_receiving_arguments(args, keys, schema):
+    """Keep the wire and declared optional receiver hints as the exact call identity."""
+    properties = schema.get("properties", {})
+    optional = properties.keys() - set(schema.get("required", []))
+    if not isinstance(args, dict) or not keys <= args.keys() or not args.keys() - keys <= optional:
+        return None
+    # ToolManager normalizes nullable top-level "null" arguments before execution.
+    return {key: None if value == "null" and properties.get(key, {}).get("nullable") else value
+            for key, value in args.items()}
+
+
+def scan_handoff_receipts(ledger, receive, keys, schema):
+    """Return complete receipt witnesses and executed exact-duplicate violations.
+
+    Read arguments and response envelopes are ordinary public API details; they do
+    not need to repeat the wire's field names. Missing or inconsistent ledger data
+    is an evidence gap, never an implementation defect.
+    """
+    received, violations = [], []
+    previous_after, anchor_floor = None, 0
+    for index, entry in enumerate(ledger):
+        if not isinstance(entry, dict):
+            previous_after, anchor_floor = None, index + 1
+            continue
+        before, after = entry.get("before_state_hash"), entry.get("after_state_hash")
+        if not isinstance(before, str) or not before or not isinstance(after, str) or not after:
+            previous_after, anchor_floor = None, index + 1
+            continue
+        continuous = previous_after is None or before == previous_after
+        previous_after = after
+        if not continuous:
+            anchor_floor = index + 1
+            continue # An inconsistent transition cannot bind an earlier receipt to this call.
+        try:
+            args = decode_arguments(entry["arguments"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        raw, outcome = entry.get("result"), entry.get("outcome")
+        if not isinstance(raw, str) or not isinstance(outcome, str) or outcome not in {"success", "rejected", "error"}:
+            continue
+        error = is_tool_error(raw)
+        if ((outcome == "success" and error) or (outcome != "success" and not error)
+                or outcome == "error" and not is_tool_crash(raw)):
+            continue
+        try:
+            result = json.loads(raw)
+        except (TypeError, ValueError):
+            result = None
+        native_error = isinstance(result, dict) and error
+        if error and not (native_error or is_tool_crash(raw)):
+            continue # A controller/transport refusal is not an executed candidate defect.
+        if entry.get("tool_name") == receive:
+            arguments = handoff_receiving_arguments(args, keys, schema)
+            if arguments is None:
+                continue
+            witness = next((w for w in reversed(received)
+                            if w["receipt"] >= anchor_floor and w["state"] == before
+                            and wire_values_equal(arguments, w["arguments"])), None)
+            if witness is not None:
+                if outcome == "rejected" and before == after and native_error:
+                    witness["duplicate"] = index
+                else:
+                    violations.append({"receipt": witness["receipt"], "duplicate": index,
+                                       "result": raw, "outcome": outcome, "changed_state": before != after})
+            elif outcome == "success" and before != after:
+                payload = {key: arguments[key] for key in keys}
+                try:
+                    json.dumps(payload, allow_nan=False)
+                except (TypeError, ValueError):
+                    continue # A nonfinite record cannot witness the agreed JSON wire.
+                received.append({"payload": payload, "arguments": arguments, "state": after,
+                                 "receipt": index, "read": None, "duplicate": None})
+        elif outcome == "success" and before == after:
+            for witness in received:
+                if (witness["receipt"] >= anchor_floor and witness["state"] == before
+                        and contains_wire_payload(result, witness["payload"])):
+                    witness["read"] = index
+    return ([w for w in received if w["read"] is not None and w["duplicate"] is not None], violations)
+
+
+def handoff_receipt_witnesses(ledger, receive, keys, schema):
+    """Actual fresh receipts with full readonly public output and atomic native duplicates."""
+    return scan_handoff_receipts(ledger, receive, keys, schema)[0]

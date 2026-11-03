@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from typing import Annotated, Any, Dict, List, Optional
 
@@ -19,6 +20,9 @@ load_dotenv()
 ANYSEARCH_API_BASE = "https://api.anysearch.com"
 ANYSEARCH_API_KEY = os.environ.get("ANYSEARCH_API_KEY")
 SKETCHES_DIR = Path("envs/sketches")
+SEARCH_SNIPPET_CHARS = 1200
+SEARCH_PREVIEW_CHARS = 12000
+EXTRACT_CHARS = 50000
 
 
 def web_enabled() -> bool:
@@ -64,16 +68,56 @@ async def _call_api(tool_name: str, arguments: dict, timeout: float = 15.0) -> s
             return item.get("text", "")
     return json.dumps(result, indent=2, ensure_ascii=False)
 
+def _excerpt(text: str, limit: int, note: str) -> str:
+    return text if len(text) <= limit else text[:limit] + f"\n[Truncated: {note}]"
+
+
 def _format_search_results(results: list, query: str) -> str:
     if not results:
         return f"No results found for: '{query}'"
     formatted = []
     for i, result in enumerate(results, 1):
         title = result.get("title", "No title")
-        snippet = result.get("snippet") or result.get("description") or "No description"
+        snippet = result.get("snippet") or result.get("description") or result.get("content") or "No description"
+        snippet = _excerpt(str(snippet), SEARCH_SNIPPET_CHARS, "search excerpt; use extract(URL) for the page")
         url = result.get("url") or result.get("link") or result.get("href") or ""
         formatted.append(f"{i}. {title}\n   {snippet}\n   URL: {url}")
     return f"Found {len(results)} results for '{query}':\n\n" + "\n\n".join(formatted)
+
+
+_SEARCH_RESULT = r"^### \d+\. [^\n]+\n(?:[ \t]*\n)*- \*\*URL\*\*: [^\n]+(?:\n|\Z)"
+_SEARCH_BLOCK = re.compile(
+    rf"({_SEARCH_RESULT})(.*?)(?={_SEARCH_RESULT}|^## Query \d+:|^```yaml\nrequest_id:|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _search_response(raw: str, query: str) -> str:
+    """AnySearch supplies either JSON results or Markdown with full scraped pages per hit."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict):
+        if err := _check_error(data):
+            return err
+        payload = data.get("data", data)
+        if (isinstance(payload, dict) and isinstance(payload.get("results"), list)
+                and all(isinstance(row, dict) for row in payload["results"])):
+            return _format_search_results(payload["results"], query)
+
+    # Preserve every query heading, title and source URL; trim only scraped page snippets.
+    # A whole-response prefix would hide later queries and their independent sources.
+    def compact(match):
+        snippet = _excerpt(match[2].strip(), SEARCH_SNIPPET_CHARS, "search excerpt; use extract(URL) for the page")
+        return match[1] + snippet + "\n\n"
+
+    if raw.startswith(("## Search Results", "## Query ")):
+        result, count = _SEARCH_BLOCK.subn(compact, raw)
+        if count:
+            return result
+    # Unknown formats remain visible for diagnosis, without replaying an unbounded payload.
+    return _excerpt(raw, SEARCH_PREVIEW_CHARS, "unrecognized search response preview; refine the query")
 
 def _check_error(data: dict) -> str | None:
     code = data.get("code", 0)
@@ -120,15 +164,7 @@ async def search(
 
     try:
         raw = await _call_api("search", arguments, timeout=15.0)
-        data = json.loads(raw)
-        if err := _check_error(data):
-            return err
-        results = data.get("data", {}).get("results", [])
-        if not results:
-            return raw  # Don't hide payload on response-shape drift.
-        return _format_search_results(results, query)
-    except json.JSONDecodeError:
-        return raw
+        return _search_response(raw, query)
     except requests.exceptions.HTTPError as e:
         return f"Search failed: HTTP {e.response.status_code}"
     except Exception as e:
@@ -156,15 +192,7 @@ async def batch_search(
 
     try:
         raw = await _call_api("batch_search", {"queries": queries}, timeout=15.0)
-        data = json.loads(raw)
-        if err := _check_error(data):
-            return err
-        results = data.get("data", {}).get("results", [])
-        if not results:
-            return raw  # Don't hide payload on response-shape drift.
-        return _format_search_results(results, "batch search")
-    except json.JSONDecodeError:
-        return raw
+        return _search_response(raw, "batch search")
     except requests.exceptions.HTTPError as e:
         return f"Batch search failed: HTTP {e.response.status_code}"
     except Exception as e:
@@ -176,7 +204,7 @@ async def extract(
 ) -> str:
     """This is Anysearch's URL extraction tool. Use whenever you need to open, read, fetch, or retrieve the content
     of a web page — including when the user provides a URL, or when search snippets are too short to answer the
-    question. Fetches the URL and returns its full content as clean Markdown.
+    question. Fetches the URL and returns its content as clean Markdown, up to 50,000 characters.
 
     Constraints: url must start with http:// or https://; only HTML pages are supported (PDF/binary files return an
     error); content is truncated at 50,000 characters.
@@ -185,14 +213,16 @@ async def extract(
         raw = await _call_api("extract", {"url": url}, timeout=15.0)
         try:
             data = json.loads(raw)
-            if err := _check_error(data):
-                return err
-            content = data.get("data", {}).get("content", "")
-            if content:
-                return content
+            if isinstance(data, dict):
+                if err := _check_error(data):
+                    return err
+                payload = data.get("data", data)
+                content = payload.get("content") if isinstance(payload, dict) else None
+                if isinstance(content, str):
+                    return f"Source: {url}\n\n" + _excerpt(content, EXTRACT_CHARS, "page excerpt reached 50,000 characters")
         except json.JSONDecodeError:
             pass
-        return raw
+        return f"Source: {url}\n\n" + _excerpt(raw, EXTRACT_CHARS, "page response excerpt reached 50,000 characters")
     except requests.exceptions.HTTPError as e:
         return f"Extract failed: HTTP {e.response.status_code}"
     except Exception as e:

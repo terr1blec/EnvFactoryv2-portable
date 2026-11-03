@@ -24,10 +24,13 @@ def strip_code_fences(text: str) -> str:
     return text
 
 
-def parse_iso_time(text) -> Optional[str]:
-    """Normalize an ISO 8601 timestamp, or None when it cannot be parsed."""
+def parse_iso_time(text, *, require_timezone: bool = False) -> Optional[str]:
+    """Normalize an ISO 8601 timestamp, optionally requiring an explicit UTC offset."""
     try:
-        return datetime.fromisoformat(str(text).strip().replace("Z", "+00:00")).isoformat()
+        value = datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+        if require_timezone and value.utcoffset() is None:
+            return None
+        return value.isoformat()
     except (TypeError, ValueError):
         return None
 

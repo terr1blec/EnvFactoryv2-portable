@@ -128,16 +128,19 @@ async def test_a_timed_out_request_is_retried_once(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_gateway_content_rejection_is_not_resent(monkeypatch):
+@pytest.mark.parametrize("error_cls", [litellm.APIError, ConnectionError])
+async def test_a_gateway_content_rejection_is_not_resent(monkeypatch, error_cls):
     calls = []
 
     async def run(agent, **kwargs):
         calls.append(1)
-        raise litellm.APIError(400, 'DeepseekException - {"result":"unauthorized_access_rejected: ","code":"4001"}',
-                               model="m", llm_provider="litellm")
+        message = 'DeepseekException - {"result":"unauthorized_access_rejected: ","code":"4001"}'
+        if error_cls is ConnectionError:
+            raise error_cls(message)
+        raise error_cls(400, message, model="m", llm_provider="litellm")
 
     monkeypatch.setattr("src.gen.Runner.run", run)
-    with pytest.raises(litellm.APIError):
+    with pytest.raises(error_cls):
         await _gen_for_attempts()._run_agent_attempts(SimpleNamespace(name="A"), None)
     assert len(calls) == 1
 

@@ -340,13 +340,13 @@ class GenLogger:
         }
 
     async def log_token_usage(
-        self, output: RunResult, agent: Agent, *, pending_key: Optional[Tuple[str, str]] = None
+        self, output: RunResult, agent: Agent, *, pending_key: Optional[Tuple[str, str]] = None, run: str = "",
     ) -> dict:
-        """Record a token-usage summary for the terminal and structured log."""
+        """Record a token-usage summary for the terminal and structured log; `run` labels concurrent runs."""
         usage_summary = self._usage_summary(output, agent)
         self._record_logged(usage_summary)
         if pending_key is None:
-            self._print_usage(agent.name, usage_summary)
+            self._print_usage(f"{agent.name} [{run[:8]}]" if run else agent.name, usage_summary)
             return usage_summary
 
         pending = self._usage_pending.setdefault(
@@ -371,7 +371,7 @@ class GenLogger:
         pending = self._usage_pending.pop((id, sub_id), None)
         if pending is None or not pending["requests"]:
             return
-        self._print_usage(pending["agent"], pending)
+        self._print_usage(f"{pending['agent']} [{id[:8]}]", pending)
 
     def merge_log(self, id: str, sub_id: str, content: dict) -> None:
         """Merge one step into the run's single log entry (system prompt stored once)."""
@@ -794,6 +794,7 @@ class Gen(ABC):
         context,
         build_prompt: Callable[[], str],
         tags: Tuple[str, ...] = (),
+        alternative_tag: Optional[str] = None,
         bare_json_tag: Optional[str] = None,
         bare_code_tag: Optional[str] = None,
     ) -> dict:
@@ -801,6 +802,7 @@ class Gen(ABC):
 
         `sub_id` keys the session and the retry mailbox; `@retry` deposits under the same key.
         `bare_json_tag` / `bare_code_tag` accept an untagged JSON object / single fenced code block as that tag.
+        `alternative_tag` returns an alternate outcome before normal tag nudges; the caller validates it.
         """
         session = self.context_manager.get_session(id=id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=id, sub_id=sub_id)
@@ -810,6 +812,17 @@ class Gen(ABC):
         self.context_manager.remember_prompt_contract(id, sub_id, prompt)
 
         def fill_bare(output, output_json: dict) -> None:
+            # An alternate outcome must be deliberate, not a repaired tag mention in prose.
+            raw = strip_code_fences(str(getattr(output, "final_output", "") or "")).strip()
+            if alternative_tag and not re.fullmatch(
+                rf"<{re.escape(alternative_tag)}>.*?</{re.escape(alternative_tag)}>", raw, re.DOTALL,
+            ):
+                output_json.pop(alternative_tag, None)
+            # Repair only this stage's outer wrapper. Vendor XML inside a report
+            # must not be mistaken for the block whose closing tag is missing.
+            if (tags == ("research_report",) and "research_report" not in output_json
+                    and "<research_report>" in raw and "</research_report>" not in raw):
+                output_json.update(parse_structured_output(raw + "\n</research_report>"))
             if (
                 bare_json_tag
                 and tags == (bare_json_tag,)
@@ -846,6 +859,8 @@ class Gen(ABC):
         )
         output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output)
         fill_bare(output, output_json)
+        if alternative_tag and alternative_tag in output_json:
+            return output_json
 
         missing = [tag for tag in tags if tag not in output_json]
         if missing and str(getattr(output, "final_output", "") or "").strip():
@@ -856,6 +871,8 @@ class Gen(ABC):
             )
             output_json.update(await self.log(id=id, sub_id=sub_id, agent=agent, output=output))
             fill_bare(output, output_json)
+            if alternative_tag and alternative_tag in output_json:
+                return output_json
 
         for tag in tags:
             assert tag in output_json, f"Your final output must include the XML tag <{tag}></{tag}>."
@@ -1070,7 +1087,7 @@ class Gen(ABC):
 
         # Log token usage
         usage = await self.logger.log_token_usage(
-            output, agent, pending_key=(id, sub_id) if aggregate else None,
+            output, agent, pending_key=(id, sub_id) if aggregate else None, run=id,
         )
         self.context_manager.add_session_steps(id, sub_id, usage["requests"])
 
@@ -1082,9 +1099,10 @@ class Gen(ABC):
         else:
             system_prompt = f"Unable to get system prompt for instruction type: {type(agent.instructions)}."
 
-        # Get user input
+        # Get user input; a resumed step's input is the whole session, already logged step by step
         if isinstance(output.input, list) and output.input:
-            user_input = output.input[-1].get("content", output.input)
+            last = output.input[-1]
+            user_input = last["content"] if isinstance(last, dict) and "content" in last else f"[resumed session: {len(output.input)} items]"
         else:
             user_input = output.input
 

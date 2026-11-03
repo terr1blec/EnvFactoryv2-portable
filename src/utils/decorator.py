@@ -35,6 +35,8 @@ def provider_failure_kind(error: BaseException) -> str:
                 return "balance"
             if status == 429:
                 return "rate_limit"
+            if "unauthorized_access_rejected" in str(error):
+                return "content" # A gateway content filter refuses this payload every time
             return "provider"
         error = error.__cause__ or error.__context__
     return ""

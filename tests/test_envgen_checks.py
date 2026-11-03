@@ -358,12 +358,6 @@ def test_a_read_named_tool_the_sketch_declares_as_a_writer_is_not_reported(tmp_p
     assert not any("These read tools changed state" in f for f in probe_default_world(manager, "ClaimsDesk", writers))
 
 
-def test_a_refusal_body_the_host_cannot_recognise_is_reported_with_the_fix(tmp_path):
-    body = GOOD_BODY.replace('return {"error": "invalid filed_on"}', 'return {"errorCode": "BAD_DATE", "reason": "invalid filed_on"}')
-    findings = probe_default_world(_manager(tmp_path, body), "ClaimsDesk")
-    text = "\n".join(findings)
-    assert "reads them as successes" in text and '"success": false' in text and "errorCode" in text
-    assert not any("reads them as successes" in f for f in probe_default_world(_manager(tmp_path, GOOD_BODY), "ClaimsDesk"))
 
 
 def test_the_judges_refused_call_that_changed_state_is_reported_with_the_changed_path(tmp_path):

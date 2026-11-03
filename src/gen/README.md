@@ -126,6 +126,26 @@ QueryGen shares it with GradeGen. Separate generator instances have separate lim
 environment pipelines in run_envgen; it is separate from the agent-run limit set by
 `GEN_MAX_CONCURRENT_REQUESTS`.
 
+## Shared runtime boundaries
+
+`Gen._run_stage` returns an explicitly tagged alternate response for the caller to
+validate; prose mentions cannot override the normal result. Research report recovery
+unwraps an outer Markdown fence before restoring its missing XML close, leaving
+embedded examples intact. Known gateway content refusals are not resent.
+
+`ToolManager.advance_state` isolates its input before calling an environment hook,
+so mutating hooks cannot overwrite committed history. Tool-result classification
+distinguishes native refusal envelopes from failed business records; tracing IDs
+are envelope metadata, not business identities.
+
+Web search preserves query headings and source URLs while bounding each scraped
+excerpt to 1,200 characters. Unknown response previews use 12,000 characters;
+extracted pages use 50,000 characters and explicitly mark truncation.
+
+Shared handoff evidence requires finite JSON wire values, type-preserving public
+readback, and native duplicate refusal without writes. Missing evidence is not an
+implementation defect. See [execution evidence helpers](evidence.py).
+
 ## Develop environments and maintain membership
 
 ```bash

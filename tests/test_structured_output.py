@@ -1,3 +1,10 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from src.gen import Gen, GenContextManager
+from src.gen.env_gen import EnvGen
 from src.utils.parser import parse_structured_output
 
 
@@ -54,3 +61,82 @@ def test_a_mention_or_a_quoted_placeholder_never_becomes_a_block():
     # amounts=["<amt1>", "<amt2>"] in a reply: the JSON string between them is not a body (fix423_0007)
     assert "amt1" not in parse_structured_output('call verify(amounts=["<amt1>", "<amt2>"]) next.')
     assert "blocked" not in parse_structured_output("I should not emit <blocked> here.\n<summary>done</summary>")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('closing,fenced', [('', False), ('</research_report>', False), ('', True)])
+async def test_xml_report_with_missing_outer_close_is_recovered_without_model_resend(closing, fenced):
+    generator = object.__new__(EnvGen)
+    generator.config = SimpleNamespace(max_sdk_turns=20)
+    generator.context_manager = GenContextManager()
+    body = '## Direction\nA museum lab.\n```xml\n<document><message>Ready</message></document>\n```'
+    text = '<research_report>\n' + body + closing
+    output = SimpleNamespace(final_output=f'```markdown\n{text}\n```' if fenced else text)
+    generator._run_agent = AsyncMock(return_value=output)
+    generator.log = AsyncMock(side_effect=lambda **kwargs: parse_structured_output(kwargs['output'].final_output))
+    result = await Gen._run_stage(generator, SimpleNamespace(name='ResearchAgent'), id='r', sub_id='ResearchAgent',
+                                  context=None, tags=('research_report',), build_prompt=lambda: 'research')
+    assert result['research_report'] == body
+    assert generator._run_agent.await_count == 1
+    generator.context_manager.close_session('r')
+
+
+@pytest.mark.asyncio
+async def test_absent_report_still_gets_a_nudge_instead_of_treating_vendor_xml_as_submission():
+    generator = object.__new__(EnvGen)
+    generator.config = SimpleNamespace(max_sdk_turns=20)
+    generator.context_manager = GenContextManager()
+    generator._run_agent = AsyncMock(side_effect=[
+        SimpleNamespace(final_output='<document><message>No report</message></document>'),
+        SimpleNamespace(final_output='<research_report>Actual report</research_report>'),
+    ])
+    generator.log = AsyncMock(side_effect=lambda **kwargs: parse_structured_output(kwargs['output'].final_output))
+    result = await Gen._run_stage(generator, SimpleNamespace(name='ResearchAgent'), id='r', sub_id='ResearchAgent',
+                                  context=None, tags=('research_report',), build_prompt=lambda: 'research')
+    assert result['research_report'] == 'Actual report'
+    assert generator._run_agent.await_count == 2
+    generator.context_manager.close_session('r')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_nudge", [False, True])
+async def test_alternative_outcome_is_returned_without_demanding_normal_tags(after_nudge):
+    generator = object.__new__(EnvGen)
+    generator.config = SimpleNamespace(max_sdk_turns=20)
+    generator.context_manager = GenContextManager()
+    conflict = SimpleNamespace(final_output=(
+        "<contract_conflict>Required approval predates its source sample.</contract_conflict>"
+    ))
+    outputs = [SimpleNamespace(final_output="Still preparing the report.")] if after_nudge else []
+    generator._run_agent = AsyncMock(side_effect=outputs + [conflict])
+    generator.log = AsyncMock(side_effect=lambda **kw: parse_structured_output(kw["output"].final_output))
+    result = await Gen._run_stage(
+        generator, SimpleNamespace(name="DraftAgent"), id="r", sub_id="DraftAgent", context=None,
+        tags=("sketch", "guidelines"), alternative_tag="contract_conflict", build_prompt=lambda: "draft",
+    )
+    assert result == {"contract_conflict": "Required approval predates its source sample."}
+    assert generator._run_agent.await_count == 1 + int(after_nudge)
+    generator.context_manager.close_session("r")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mention", [
+    "No <contract_conflict> is necessary.",
+    "No conflict is necessary. <contract_conflict>...</contract_conflict>",
+    "<contract_conflict>incomplete conflict block",
+])
+async def test_mentioned_or_unclosed_alternative_tag_cannot_override_a_valid_report(mention):
+    generator = object.__new__(EnvGen)
+    generator.config = SimpleNamespace(max_sdk_turns=20)
+    generator.context_manager = GenContextManager()
+    generator._run_agent = AsyncMock(return_value=SimpleNamespace(
+        final_output=f"<research_report>Actual report</research_report>\n{mention}",
+    ))
+    generator.log = AsyncMock(side_effect=lambda **kw: parse_structured_output(kw["output"].final_output))
+    result = await Gen._run_stage(
+        generator, SimpleNamespace(name="ResearchAgent"), id="r", sub_id="ResearchAgent", context=None,
+        tags=("research_report",), alternative_tag="contract_conflict", build_prompt=lambda: "research",
+    )
+    assert result == {"research_report": "Actual report"}
+    assert generator._run_agent.await_count == 1
+    generator.context_manager.close_session("r")

@@ -21,7 +21,7 @@ from src.gen.query_gen.query import (
     Turn,
     validate_scenario_progress,
 )
-from src.tools.tool_manager import CLOCK_ENV
+from src.tools.tool_manager import CLOCK_ENV, ToolManager
 
 
 class FakeToolManager:
@@ -548,6 +548,30 @@ def test_checkpoint_replay_reexecutes_persisted_calls_without_agent():
     scenario.turns[0].next_state["Apps"]["timeline"] = []
     with pytest.raises(ValueError, match="next_state"):
         generator._validate_checkpoint_replay(scenario)
+
+
+def test_checkpoint_replay_with_mutating_clock_hook_preserves_committed_history():
+    manager = FakeToolManager()
+
+    def advance(state, new_time):
+        state["current_time"] = new_time
+        return state
+
+    manager._servers["Apps"]["module"].advance = advance
+    manager.advance_state = MethodType(ToolManager.advance_state, manager)
+    runtime = LifecycleRuntime(manager)
+    generator = QueryGen.__new__(QueryGen)
+    generator.lifecycle_runtime = runtime
+    generator.tool_manager = manager
+    generator.config = SimpleNamespace(max_repeated_results=3)
+    scenario = _committed_scenario(runtime)
+    before = deepcopy(scenario)
+
+    generator._validate_checkpoint_replay(scenario)
+    generator._validate_checkpoint_replay(scenario)
+
+    assert scenario == before
+    assert scenario.turns[0].final_state == scenario.turns[0].best_task.reference.final_state
 
 
 def test_checkpoint_rejects_tampered_seed_snapshot_hash():

@@ -334,7 +334,7 @@ class ToolManager:
             reference = self._reference_data(name, max_chars)
             if hook or reference:
                 blocks.append(f"## {name}\n" + "\n\n".join(filter(None, (
-                    f"Invariants the host enforces (source):\n{hook}" if hook else "",
+                    f"Domain invariants and storage key builders (source):\n{hook}" if hook else "",
                     f"Default reference data (the keys the tools read; reuse them):\n{reference}" if reference else "",
                 ))))
         return "\n\n".join(blocks)
@@ -395,7 +395,7 @@ class ToolManager:
             constant_dependencies.add(name)
             pending.extend(sorted(dependencies(name) - constant_dependencies))
         # Keep construction helpers with the constants they build; ordinary validator prose is bounded.
-        constants, hooks, emitted = [], [], set()
+        constants, hooks, key_builders, emitted = [], [], [], set()
         for name, node in top.items():
             if name not in seen or name == "AUTHORING_POLICY" or id(node) in emitted:
                 continue
@@ -407,11 +407,21 @@ class ToolManager:
                 piece = "\n".join([*decorators, piece])
             if name in constant_dependencies:
                 constants.append(piece)
+            elif isinstance(node, ast.FunctionDef) and name.endswith("_key"):
+                key_builders.append(piece)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 hooks.append(piece)
+        key_builders.extend(
+            ast.get_source_segment(source, node) or ""
+            for owner in tree.body
+            for node in (owner.body if isinstance(owner, ast.ClassDef) else [owner])
+            if isinstance(node, ast.FunctionDef) and node.name.endswith("_key") and id(node) not in emitted
+        )
         return "\n\n".join(filter(None, (
             "# Complete reference constants used by the invariants\n" + "\n".join(constants) if constants else "",
             _clip("\n\n".join(piece for piece in hooks if piece), max_chars),
+            "# Storage keys used by tool lookups; preserve these formats in authored mappings\n"
+            + _clip("\n\n".join(key_builders), max_chars) if key_builders else "",
         )))
 
     def _reference_data(self, server_name: str, max_chars: int) -> str:
@@ -560,9 +570,9 @@ class ToolManager:
         """
         module = self._servers[server_name]["module"]
         advance_fn = getattr(module, "advance", None)
-        if advance_fn is not None:
-            return advance_fn(state, new_time)
         result = deepcopy(state)
+        if advance_fn is not None:
+            return advance_fn(result, new_time)
         for clock_field in ("current_time", "current_date"):
             current = result.get(clock_field)
             if isinstance(current, str):
