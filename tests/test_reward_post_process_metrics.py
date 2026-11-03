@@ -3,6 +3,13 @@ import types
 from importlib import import_module
 from types import SimpleNamespace
 
+import pytest
+
+
+class Sample(SimpleNamespace):
+    def get_reward_value(self, args):
+        return self.reward[args.reward_key]
+
 
 def test_rollout_behaviour_counters_are_logged_as_means(monkeypatch):
     logged = {}
@@ -22,15 +29,71 @@ def test_rollout_behaviour_counters_are_logged_as_means(monkeypatch):
     reward_post_process = import_module("src.rollout.slime.reward_post_process")
 
     def sample(stats):
-        return SimpleNamespace(reward={"score": 1.0}, train_metadata={},
-                               metadata={"rollout_stats": stats} if stats is not None else {})
+        return Sample(reward={"score": 1.0}, train_metadata={}, remove_sample=False, group_index=None,
+                      metadata={"rollout_stats": stats} if stats is not None else {})
 
     reward_post_process.log_reward_components(
-        3, None, [sample({"num_turns": 4, "num_tool_calls": 6}), sample({"num_turns": 2, "num_tool_calls": 2}),
+        3, SimpleNamespace(reward_key="score"), [sample({"num_turns": 4, "num_tool_calls": 6}), sample({"num_turns": 2, "num_tool_calls": 2}),
                   sample(None)], {}, 0.0)
     assert logged["rollout/turns"] == 3.0 and logged["rollout/tool_calls"] == 4.0
     assert logged["rollout/parse_failures"] == 0.0
 
     logged.clear()
-    reward_post_process.log_reward_components(4, None, [sample(None)], {}, 0.0)
+    reward_post_process.log_reward_components(4, SimpleNamespace(reward_key="score"), [sample(None)], {}, 0.0)
     assert "rollout/turns" not in logged
+
+    def grouped(group, score, success, length, spans=(), removed=False, reason="completed"):
+        return Sample(
+            group_index=group, remove_sample=removed, effective_response_length=length,
+            reward={"score": score, "success": success}, train_metadata={"malformed_tool_call_spans": spans},
+            metadata={"termination_reason": reason},
+        )
+
+    logged.clear()
+    settings = SimpleNamespace(n_samples_per_prompt=2, reward_key="score")
+    reward_post_process.log_reward_components(5, settings, [
+        grouped(0, 0, 0, 10), grouped(0, .6, 1, 100),
+        grouped(1, 0, 0, 32768, [(1, 2)], reason="response_budget"), grouped(1, 0, 0, 5),
+        grouped(2, 99, 1, 0, removed=True),
+    ], {}, 0.0)
+    assert logged["rollout/valid_groups"] == 2
+    assert logged["rollout/task_active_groups"] == 1
+    assert logged["rollout/task_active_group_fraction"] == .5
+    assert logged["rollout/uniform_zero_groups"] == 1
+    assert logged["rollout/mixed_success_groups"] == 1
+    assert logged["rollout/format_only_groups"] == 1
+    assert logged["rollout/removed_fraction"] == .2
+    assert logged["rollout/generated_tokens_p99"] == 32768
+    assert logged["rollout/format_token_weight_max"] == 1.0
+    assert logged["rollout/format_capped_spans"] == 1
+    assert logged["rollout/termination_response_budget"] == .2
+    assert logged["rollout/score"] == pytest.approx(.15)  # Failed outcome 99 never enters task means.
+
+    # Selected reward keys, disabled feedback, and failed-token bookkeeping
+    # must agree with the group filter rather than advertise nonexistent loss.
+    hub = types.ModuleType("slime.rollout.filter_hub.base_types")
+    hub.DynamicFilterOutput = lambda **kwargs: SimpleNamespace(**kwargs)
+    monkeypatch.setitem(sys.modules, hub.__name__, hub)
+    settings.reward_key = "task_score"
+    settings.reward_format_token_weight_max = 0
+    failures = grouped(7, 99, 1, 0, [(1, 2)], removed=True)
+    failures.metadata["rollout_stats"] = {"num_generated_tokens": 40000}
+    same_task = [grouped(0, 0, 0, 10, [(1, 2)]), grouped(0, .6, 1, 100)]
+    for outcome in same_task:
+        outcome.reward["task_score"] = .5
+    logged.clear()
+    reward_post_process.log_reward_components(6, settings, [*same_task, failures], {}, 0.0)
+    assert not reward_post_process.check_reward_nonzero_std(settings, same_task).keep
+    assert logged["rollout/task_active_groups"] == 0
+    assert logged["rollout/format_only_groups"] == 0
+    assert logged["rollout/format_token_weight_max"] == 0
+    assert logged["rollout/generated_tokens_p99"] == 40000
+
+    # With a usable local signal, the filter and metrics both identify a
+    # format-only group despite equal selected task outcomes.
+    settings.reward_format_token_weight_max = 1
+    logged.clear()
+    reward_post_process.log_reward_components(7, settings, same_task, {}, 0.0)
+    assert reward_post_process.check_reward_nonzero_std(settings, same_task).keep
+    assert logged["rollout/task_active_groups"] == 0
+    assert logged["rollout/format_only_groups"] == 1

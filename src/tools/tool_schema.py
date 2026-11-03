@@ -3,15 +3,19 @@ import types
 import typing
 from typing import Any, Callable, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from transformers.utils import get_json_schema
 
 
 class OpenAIFunctionPropertySchema(BaseModel):
     """The schema of a parameter in OpenAI format."""
 
-    # Union's type is list[str], e.g. ["integer", "number"] for int | float unions.
-    type: str | list[str]
+    # Keep nested JSON Schema keywords from transformers (items, anyOf, nullable,
+    # additionalProperties, constraints, ...), rather than flattening the contract.
+    model_config = ConfigDict(extra="allow")
+
+    # Complex unions use anyOf without a top-level type; scalar unions use a list.
+    type: str | list[str] | None = None
     description: str | None = None
     # JSON Schema's ``enum`` accepts any JSON value, not just strings, so
     # ``Literal[1, 2, 3]`` -> ``enum: [1, 2, 3]`` is a valid schema.
@@ -20,6 +24,8 @@ class OpenAIFunctionPropertySchema(BaseModel):
 
 class OpenAIFunctionParametersSchema(BaseModel):
     """The schema of parameters in OpenAI format."""
+
+    model_config = ConfigDict(extra="allow")
 
     type: str
     properties: dict[str, OpenAIFunctionPropertySchema]
@@ -88,6 +94,11 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
     for name, prop in raw["function"]["parameters"].get("properties", {}).items():
         if prop.get("type") == "object" and _bare_list(hints.get(name)):
             prop["type"] = "array"
+    # OpenAI function tools describe inputs only. Carry the public result contract
+    # in description so both native tools and text templates expose Returns docs.
+    result_description = raw["function"].pop("return", {}).get("description")
+    if result_description:
+        raw["function"]["description"] += f"\n\nReturns:\n{result_description}"
     if tool_name:
         raw["function"]["name"] = tool_name
     return OpenAIFunctionToolSchema.model_validate(raw)

@@ -5,15 +5,11 @@ import random
 from collections import Counter
 from pathlib import Path
 
-from src.data.task_bundle import LIFECYCLE, assessment_verdict
+from src.data.task_bundle import LIFECYCLE
 from src.gen.evidence import current_time_note
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
-from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
-from src.gen.grade_gen.grade import compile_grade_fcn
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
-from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
-from src.rewards.grade_runtime import GRADE_TIMEOUT, enforceable_timeout
 from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
 from src.utils.data_root import portable_path, resolve_data_path
 from src.utils.hashing import sha256_text
@@ -25,7 +21,7 @@ from src.utils.query_sample import (
 )
 
 
-def _sample_tool_manager(sample: dict, tool_manager=None):
+def _sample_tool_manager(sample: dict, tool_manager=None, *, frozen: bool = False):
     """Use an explicit manager, or rebuild the exact registry recorded by QueryGen."""
     if tool_manager is not None:
         return tool_manager
@@ -35,7 +31,9 @@ def _sample_tool_manager(sample: dict, tool_manager=None):
             "Trusted export requires environment_config_path in the sample "
             "or an explicit ToolManager."
         )
-    return ToolManager(config_path, check_determinism=False)
+    if frozen:
+        _frozen_bindings(sample)
+    return ToolManager(resolve_data_path(config_path), check_determinism=False, require_snapshot_hashes=frozen)
 
 
 
@@ -141,37 +139,32 @@ def unlocked_envs(phases: list, turn: dict, init_state: dict) -> list:
     return [env for env in init_state if env in active]
 
 
-MIN_POLICY: int | None = None # Oldest exportable qualification policy; None means the current one
-
-
 def _task_and_attempts(
     turn: dict,
     *,
     require_trust: bool,
-    input_identity: dict | None = None,
     reject=lambda reason: None,
 ) -> tuple[dict, list[dict]] | None:
-    """Return the current committed task and its reference; `reject` gets the reason a turn is dropped."""
+    """Use GradeGen's qualification flag for RL; retain judged-reference selection for SFT."""
     task = turn.get("best_task")
     if not isinstance(task, dict):
         reject("no_task")
         return None
+    if require_trust:
+        if task.get("grade_trustworthy") is not True:
+            reject("untrusted")
+            return None
+        grade_fcn = task.get("grade_fcn")
+        if not isinstance(grade_fcn, str) or not grade_fcn.strip():
+            reject("missing_grade_fcn")
+            return None
     reference = task.get("reference")
-    if (
-        not isinstance(reference, dict)
-        or task.get("validity_status") != "valid"
+    if not isinstance(reference, dict) or (not require_trust and (
+        task.get("validity_status") != "valid"
         or not (reference.get("judge") or {}).get("decision")
-    ):
+    )):
         reject("invalid_reference")
         return None
-    if require_trust:
-        construction = task.get("construction") or {}
-        if (verdict := assessment_verdict(construction)) in {"disputed", "drop"}:
-            reject(f"assessment_{verdict}")
-            return None
-        if problem := qualification_problem(task, input_identity, min_policy=MIN_POLICY):
-            reject(problem)
-            return None
     return task, [reference]
 
 
@@ -195,14 +188,16 @@ def _task_folder(sample: dict) -> str | None:
 def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log: ExportLog | None = None) -> list:
     """Each committed turn's selected task, with the history of earlier committed turns."""
     result = []
-    committed = []
     builtin = {name.lower() for name in BUILTIN_ENVS | set(getattr(tool_manager, "builtin_servers", ()))}
     for turn, phases in turns_with_phases(sample):
         if log is not None:
             log.counts["turns_seen"] += 1
         selected = selected_task_turn(sample, turn)
+        reject = (lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None)
+        admitted = _task_and_attempts(turn, require_trust=require_trust, reject=reject)
         task = turn.get("best_task") or {}
-        reference = task.get("reference") or {}
+        reference = task.get("reference")
+        reference = reference if isinstance(reference, dict) else {}
         envs = unlocked_envs(phases, turn, turn.get("init_state") or {}) or sample.get("envs") or []
         for env in set(envs) | set(turn.get("init_state") or {}) | set(reference.get("final_state") or {}):
             if env.lower() in builtin:
@@ -215,25 +210,6 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
                 name = call.get("name") or ""
                 if name.lower().split("_", 1)[0] in builtin:
                     raise ValueError(f"Builtin tool {name} cannot be exported in training trajectories.")
-        reject = (lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None)
-        construction = task.get("construction") or {}
-        identity = None
-        if require_trust and task.get("grade_trustworthy") is True:
-            tool_manager = _sample_tool_manager(sample, tool_manager)
-            active = set(unlocked_envs(phases, turn, turn.get("init_state") or {}))
-            identity = candidate_input_identity(
-                tool_manager,
-                opening=turn.get("init_state") or {},
-                query=task.get("query", ""),
-                spec=task.get("spec"),
-                evidence=construction.get("evidence") or {},
-                tool_calls=construction.get("tool_calls") or [],
-                history=render_turns(committed),
-                opening_time=turn.get("start_time", ""),
-                active_envs=[env for env in sample.get("envs", []) if env in active],
-                version=(construction.get("input_identity") or {}).get("version", 1),
-            )
-        admitted = _task_and_attempts(turn, require_trust=require_trust, input_identity=identity, reject=reject)
         exportable = []
         if admitted is not None:
             if selected:
@@ -241,15 +217,6 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
             elif log is not None:
                 log.counts["skipped_not_selected_phase"] += 1
         result.append((turn, phases, exportable))
-        if require_trust:
-            # Export may attach an assessment to best_task without rewriting the candidate
-            # archive. History needs only the selected public request/reply, not resume loading.
-            selected = turn.get("best_task") or {}
-            reference = selected.get("reference") or {}
-            committed.append(Turn(best_task=Task(
-                query=selected.get("query", ""),
-                reference=Attempt(trajectory=reference.get("trajectory") or []),
-            )))
     return result
 
 
@@ -258,7 +225,7 @@ def load_raw_data(raw_data_folders) -> list:
     if isinstance(raw_data_folders, (str, Path)):
         raw_data_folders = [raw_data_folders]
 
-    samples, seen = [], set()
+    samples, seen = {}, set()
     for raw_data_folder in raw_data_folders:
         folder = Path(raw_data_folder)
         files = query_sample_paths(folder)
@@ -266,7 +233,10 @@ def load_raw_data(raw_data_folders) -> list:
             print(f"⚠️ No sample files found in {folder}")
 
         for f in files:
-            identity = f.resolve()
+            f = f.resolve()
+            identity = f
+            if f.is_file() and f.name in {LIFECYCLE, "task.json"}:
+                identity = identity.parent
             if identity in seen:
                 continue
             seen.add(identity)
@@ -278,8 +248,17 @@ def load_raw_data(raw_data_folders) -> list:
             if not is_query_sample(data):
                 print(f"⚠️ Not a QueryGen sample, skip {f}")
                 continue
-            samples.append((str(f), data))
-    return samples
+            if not f.is_file() or f.name in {LIFECYCLE, "task.json"}:
+                identity = Path(resolve_data_path(data["environment_config_path"])).resolve()
+            selection = data.get("task_selection")
+            phase = (selection["scenario"], selection["turn"]) if selection else None
+            lifecycle = samples.setdefault(identity, {})
+            if phase is None:
+                lifecycle.clear()
+            elif None in lifecycle:
+                continue
+            lifecycle.setdefault(phase, (str(f), data))
+    return [item for lifecycle in samples.values() for item in lifecycle.values()]
 
 
 def split_raw_data(samples: list, train_val_split_ratio: float = 1.0):
@@ -323,15 +302,29 @@ def _task_difficulty(task: dict, reference: dict) -> dict:
 
 
 def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
-    """Who a row is: `<lifecycle id>:<phase id>`, its opening clock and the hashes it was qualified under."""
+    """Identify the phase, its saved opening clock and GradeGen qualification flag."""
     phase_id = (task.get("covered") or [None])[0]
-    qualification = (task.get("construction") or {}).get("qualification") or {}
     return {
         "id": f"{sample.get('id')}:{phase_id}",
         "phase_id": phase_id,
         "start_time": turn.get("start_time", ""),
-        "qualification": {key: qualification.get(key) for key in ("input_sha256", "grade_fcn_sha256")},
+        "grade_trustworthy": task["grade_trustworthy"],
     }
+
+
+def _frozen_bindings(sample: dict) -> tuple[Path, dict]:
+    """Check the task-local boundary before any frozen module can be imported."""
+    registry = Path(resolve_data_path(sample["environment_config_path"]))
+    bindings = json.loads(registry.read_text(encoding="utf-8")).get("environment_bindings")
+    if not isinstance(bindings, dict):
+        raise ValueError("RL export requires a task's frozen environment_bindings, not a shared registry")
+    snapshots = registry.parent.resolve() / "envs"
+    for env, binding in bindings.items():
+        relative = Path(binding["path"])
+        path = (registry.parent / relative).resolve()
+        if relative.is_absolute() or ".." in relative.parts or not path.is_relative_to(snapshots):
+            raise ValueError(f"{env} does not point into the task's frozen envs/: {path}")
+    return registry, bindings
 
 
 def _snapshot_paths(sample: dict, active_envs: list[str], tool_manager: ToolManager) -> dict:
@@ -340,11 +333,7 @@ def _snapshot_paths(sample: dict, active_envs: list[str], tool_manager: ToolMana
     for env in active_envs:
         if env.lower() in builtin:
             raise ValueError(f"Builtin environment {env} cannot be exported for training.")
-    registry = Path(resolve_data_path(sample["environment_config_path"]))
-    bindings = json.loads(registry.read_text(encoding="utf-8")).get("environment_bindings")
-    if not isinstance(bindings, dict):
-        raise ValueError("RL export requires a task's frozen environment_bindings, not a shared registry")
-    snapshots = (registry.parent / "envs").resolve()
+    registry, bindings = _frozen_bindings(sample)
     if len({env.lower() for env in active_envs}) != len(active_envs):
         raise ValueError(f"Active environment names must be unique ignoring case: {active_envs}")
     paths = {}
@@ -354,11 +343,9 @@ def _snapshot_paths(sample: dict, active_envs: list[str], tool_manager: ToolMana
             raise ValueError(f"{env} cannot be loaded for training: invalid name or no public tools")
         binding = bindings[env]
         path = (registry.parent / binding["path"]).resolve()
-        if not path.is_relative_to(snapshots):
-            raise ValueError(f"{env} does not point into the task's frozen envs/: {path}")
         source = path.read_bytes()
         digest = hashlib.sha256(source).hexdigest()
-        if str(binding.get("sha256", digest)).lower() != digest:
+        if str(binding.get("sha256")).lower() != digest:
             raise ValueError(f"Frozen environment hash mismatch: {env}")
         if source != tool_manager._servers[env]["source_code"]:
             raise ValueError(f"Frozen environment changed during export: {env}")
@@ -368,26 +355,6 @@ def _snapshot_paths(sample: dict, active_envs: list[str], tool_manager: ToolMana
     return paths
 
 
-def _grade_replay_problem(turn: dict, task: dict) -> str:
-    """A saved qualification must still grade reference=1 and no-op=0 today."""
-    try:
-        grade = compile_grade_fcn(task["grade_fcn"], execution_timeout=enforceable_timeout(GRADE_TIMEOUT))
-    except Exception as exc:
-        return f"grade_replay_compile_error:{type(exc).__name__}: {exc}"[:500]
-    opening = turn.get("init_state") or {}
-    reference = task["reference"]
-    report = grade.evaluate(reference.get("trajectory") or [], opening, reference.get("final_state") or {})
-    if report.error:
-        return f"grade_replay_reference_error:{report.error}"[:500]
-    if not report.success or report.reward != 1.0:
-        failed = report.failed_constraint_ids + report.failed_subgoal_ids
-        return f"grade_replay_reference:reward={report.reward:g},success={report.success},failed={','.join(failed)}"
-    noop = grade.evaluate([], opening, opening)
-    if noop.error:
-        return f"grade_replay_noop_error:{noop.error}"[:500]
-    if noop.reward != 0.0:
-        return f"grade_replay_noop:reward={noop.reward:g}"
-    return ""
 
 
 def _system_message(turn: dict) -> dict:
@@ -402,42 +369,30 @@ def convert_to_slime_format(
     log: ExportLog | None = None,
 ) -> list:
     """Convert qualified tasks into RL rows with frozen environments and prior-turn history."""
-    # Only trusted turns can export rows; others are rejected without loading environments.
-    trusted = any((turn.get("best_task") or {}).get("grade_trustworthy") is True
-                  for turn, _ in turns_with_phases(sample))
-    own_manager = tool_manager is None and trusted
+    training_turns = _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log)
+    own_manager = tool_manager is None and any(exportable for _, _, exportable in training_turns)
     if own_manager:
-        tool_manager = _sample_tool_manager(sample, tool_manager)
+        tool_manager = _sample_tool_manager(sample, frozen=True)
     try:
-        return _slime_rows(sample, tool_manager, log)
+        return _slime_rows(sample, tool_manager, log, training_turns)
     finally:
         if own_manager:
             tool_manager.shutdown()
 
 
-def _slime_rows(sample, tool_manager, log):
+def _slime_rows(sample, tool_manager, log, training_turns):
     rows = []
     history = []
-    for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log):
+    for turn, phases, exportable in training_turns:
         init_state = turn.get("init_state") or {}
         unlocked = unlocked_envs(phases, turn, init_state)
 
         for task, _ in exportable:
             reference = task.get("reference")
-            if not reference:
-                continue
             gold_calls = _gold_tool_calls(reference.get("trajectory") or [])
-            if not gold_calls:  # nothing for the trace reward to match against
-                if log is not None:
-                    log.reject(sample, turn, "no_gold_calls")
-                continue
             query = task.get("query", "")
             identity = _row_identity(sample, turn, task)
             env_paths = _snapshot_paths(sample, unlocked, tool_manager)
-            if problem := _grade_replay_problem(turn, task):
-                if log is not None:
-                    log.reject(sample, turn, problem)
-                continue
 
             prompt = [_system_message(turn)]
             prompt.extend(history)
@@ -461,9 +416,10 @@ def _slime_rows(sample, tool_manager, log):
             })
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
-        best_traj = (best_task.get("reference") or {}).get("trajectory")
+        reference = best_task.get("reference")
+        best_traj = reference.get("trajectory") if isinstance(reference, dict) else None
         if best_traj:
-            history = history + _trajectory_to_messages(best_traj)
+            history.extend(_trajectory_to_messages(best_traj))
     return rows
 
 
@@ -558,7 +514,10 @@ def convert_to_swift_format(
             return False
 
         # End with valid assistant message
-        last_step = attempt["trajectory"][-1]
+        trajectory = attempt.get("trajectory") or []
+        if not trajectory:
+            return False
+        last_step = trajectory[-1]
         return (last_step["role"] == "assistant") and (last_step["content"].strip())
 
     rows = []
@@ -584,10 +543,10 @@ def convert_to_swift_format(
         # Add best attempt messages to history
         best_task = turn.get("best_task") or {}
         reference = best_task.get("reference")
-        if reference:
-            history = history + _trajectory_to_swift_messages(
+        if isinstance(reference, dict) and reference.get("trajectory"):
+            history.extend(_trajectory_to_swift_messages(
                 trajectory=reference["trajectory"], think=False, loss=False,
-            )
+            ))
     return rows
 
 
@@ -670,7 +629,6 @@ def print_stats(path, samples: list, rows: list) -> None:
                 reference = task.get("reference")
                 if reference:
                     gold_steps.append(_count_steps(reference.get("trajectory") or []))
-                    # The RL converter drops these; the SFT one keeps them.
                     if not _gold_tool_calls(reference.get("trajectory") or []):
                         n_no_gold += 1
 
@@ -702,7 +660,7 @@ def print_stats(path, samples: list, rows: list) -> None:
             return "N/A" if value is None else f"{value:.2f}"
         stats += (
             f"\n        avg gold calls {sum(n_calls) / len(rows):.1f} | "
-            f"dropped (no gold calls) {n_no_gold} | "
+            f"references without gold calls {n_no_gold} | "
             f"graded rows {graded} | grade reward {shown(mean('grade_score'))}"
         )
 
@@ -746,6 +704,9 @@ def bundle_environments(rows: list, destination) -> int:
             if digest != str(binding["sha256"]).lower():
                 raise ValueError(f"Frozen environment hash mismatch: {relative}")
             bindings.append((binding, f"envs/{digest}.py"))
+    snapshots = destination.resolve() / "envs"
+    if sources and (destination / "envs").resolve() != snapshots:
+        raise ValueError("Bundle destination envs/ must not be a symlink outside the dataset")
     for digest, source in sources.items():
         atomic_write(destination / "envs" / f"{digest}.py", source)
     # Shared rows/bindings remain valid if validation or a file write fails.
@@ -798,16 +759,11 @@ def parse_args():
                         help="Fraction of lifecycles used for training; default: all training.")
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--min_policy", type=int, default=None,
-                        help="Oldest qualification policy to export; default: the current policy only.")
     return parser.parse_args()
 
 
 def main():
-    global MIN_POLICY
     args = parse_args()
-    if args.min_policy is not None:
-        MIN_POLICY = args.min_policy
     if args.slime_output_val_path and not args.slime_output_train_path:
         raise ValueError("--slime_output_val_path requires --slime_output_train_path")
     destinations = [Path(path).resolve() for path in (

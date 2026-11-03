@@ -261,17 +261,15 @@ def call_tools(
         except (json.JSONDecodeError, TypeError) as e:
             results.append(f"Invalid JSON in arguments for '{name}': {e}")
             continue
-        try:
-            env = tool_manager.resolve_server(name)
-            client_id = client_ids.get(env)
-            if client_id is None:
-                client_id = f"{env}-{session_id}"
-                tool_manager.get_or_create_client(client_id, initial_state.get(env, {}))
-                client_ids[env] = client_id
-            results.append(tool_manager.call_tool(client_id, name, arguments))
-        except Exception as e:
-            logger.warning(f"⚠️ Error when executing tool {name}: {e}")
-            results.append(f"Error when executing tool: {e}")
+        # ToolManager returns policy-caused invocation errors as observations.
+        # Host/configuration failures must reach generate's masked-failure path.
+        env = tool_manager.resolve_server(name)
+        client_id = client_ids.get(env)
+        if client_id is None:
+            client_id = f"{env}-{session_id}"
+            tool_manager.get_or_create_client(client_id, initial_state.get(env, {}))
+            client_ids[env] = client_id
+        results.append(tool_manager.call_tool(client_id, name, arguments))
     return results
 
 
@@ -339,7 +337,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Only the host appends executed calls and their real, untruncated results.
     # Never reconstruct reward evidence from assistant-written tool markup.
     metadata["executed_trajectory"] = []
-    for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error"):
+    for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error", "termination_reason"):
         metadata.pop(name, None)
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
     tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
@@ -456,6 +454,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Per-trajectory statistics for the reward function and wandb.
     stats = {
         "num_turns": 0,
+        "num_generated_tokens": 0,
         "num_tool_calls": 0,
         "num_parse_failures": 0,
         "num_content_after_tool_call": 0,
@@ -479,6 +478,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             # Benchmarks bound each model call; training shares a generated-token budget across the trajectory.
             remaining_response = max_response_len if evaluation else max_response_len - sample.effective_response_length
             if remaining_context <= 0 or remaining_response <= 0:
+                metadata["termination_reason"] = "response_budget" if remaining_response <= 0 else "context_budget"
                 sample.status = Sample.Status.TRUNCATED
                 break
 
@@ -534,22 +534,37 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 text=gen_text,
             )
             stats["num_turns"] += 1
+            stats["num_generated_tokens"] += len(gen_ids)
+
+            # Local policy supervision never changes benchmark parsing/grading.
+            # Completed bad calls retain feedback even when later text hits a
+            # budget; an unfinished call at the cut is not a format violation.
+            if not evaluation:
+                try:
+                    bad_spans = locate_malformed_token_spans(
+                        tool_parser, tokenizer, gen_ids, gen_text, tool_schemas,
+                        validate_schema=bool(_cfg(args, "reward_validate_tool_schema", False)),
+                        truncated=meta_info["finish_reason"]["type"] == "length",
+                    )
+                except ValueError as error:
+                    metadata["format_alignment_error"] = str(error)
+                    raise
+                sample.train_metadata["malformed_tool_call_spans"].extend(
+                    (response_start + start, response_start + end) for start, end in bad_spans
+                )
 
             if meta_info["finish_reason"]["type"] == "length":
+                metadata["termination_reason"] = (
+                    "response_budget" if turn_sampling_params["max_new_tokens"] == remaining_response
+                    else "context_budget" if turn_sampling_params["max_new_tokens"] == remaining_context
+                    else "generation_limit"
+                )
                 sample.status = Sample.Status.TRUNCATED
                 break
 
             # Parse the tool calls
             content = gen_text.removesuffix(eos)
             tool_calls = tool_parser.extract_tool_calls(content, tool_schemas)
-            try:
-                bad_spans = locate_malformed_token_spans(tool_parser, tokenizer, gen_ids, gen_text, tool_schemas)
-            except ValueError as error:
-                metadata["format_alignment_error"] = str(error)
-                raise
-            sample.train_metadata["malformed_tool_call_spans"].extend(
-                (response_start + start, response_start + end) for start, end in bad_spans
-            )
             messages.append({"role": "assistant", "content": _strip_reasoning_in_history(tokenizer, content)})
             # One bucket per assistant message (== one per round), so the reward can align calls to turns.
             attempted_tool_calls.append([{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls])
@@ -573,15 +588,20 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 ):
                     user_turn_steps = 0
                     if len(sample.tokens) >= max_context_len or turn == max_turns - 1:
+                        metadata["termination_reason"] = (
+                            "context_budget" if len(sample.tokens) >= max_context_len else "turn_budget"
+                        )
                         sample.status = Sample.Status.TRUNCATED
                         break
                     continue
                 sample.status = Sample.Status.COMPLETED
+                metadata["termination_reason"] = "completed"
                 break
 
             # Match StatefulToolEnv's model-round budget: the final assistant
             # response is recorded, but its tool batch is not executed.
             if turn == max_turns - 1:
+                metadata["termination_reason"] = "turn_budget"
                 sample.status = Sample.Status.TRUNCATED
                 break
 
@@ -622,9 +642,11 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 eos, tool_manager_in_thread, tool_max_workers, max_context_len,
             )
             if truncated_by_observation:
+                metadata["termination_reason"] = "context_budget"
                 sample.status = Sample.Status.TRUNCATED
                 break
             if step_limit is not None and user_turn_steps > step_limit:
+                metadata["termination_reason"] = "step_budget"
                 sample.status = Sample.Status.TRUNCATED
                 break
     finally:

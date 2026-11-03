@@ -48,6 +48,25 @@ def test_plan_folder_starts_running_with_run_id(tmp_path):
     assert json.loads((tmp_path / "plan.json").read_text())["run_id"] == status["run_id"]
 
 
+def test_resumed_checkpoint_keeps_original_planning_run(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.data.task_bundle.run_id", lambda: "planning-run")
+    save_plan(tmp_path, {"persona": "p", "scenario": "s", "phases": [{}, {}]})
+    original = (tmp_path / "plan.json").read_bytes()
+    plan = json.loads(original)
+
+    monkeypatch.setattr("src.data.task_bundle.run_id", lambda: "recovery-run")
+    save_task(
+        sample(
+            [phase("phase_1", "done"), phase("phase_2", "pending")],
+            [turn("phase_1", True)], plan=plan,
+        ),
+        tmp_path, SimpleNamespace(builtin_servers=[], _servers={}),
+    )
+
+    assert (tmp_path / "plan.json").read_bytes() == original
+    assert status_of(tmp_path)["run_id"] == "recovery-run"
+
+
 def test_failed_seed_is_recorded_and_keeps_the_phase_list(tmp_path):
     save_plan(tmp_path, {"phases": [{}]})
     save_status(tmp_path, stage="seed", outcome="failed", reason_code="seeding_failed", error=TRACE)
@@ -142,6 +161,25 @@ def test_snapshot_freezes_cached_source_and_rejects_later_changes(tmp_path):
     with pytest.raises(ValueError, match="changed within lifecycle"):
         save_environment_snapshots(tmp_path / "task", manager, ["A"])
     assert snapshot.read_bytes() == b"old = 1\n"
+
+
+@pytest.mark.parametrize("escape", ["file", "directory"])
+def test_snapshot_writer_never_follows_links_outside_the_task(tmp_path, escape):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    source = outside / "A.py"
+    source.write_bytes(b"old = 1\n")
+    folder = tmp_path / "task"
+    folder.mkdir()
+    if escape == "directory":
+        (folder / "envs").symlink_to(outside, target_is_directory=True)
+    else:
+        (folder / "envs").mkdir()
+        (folder / "envs" / "A.py").symlink_to(source)
+    manager = SimpleNamespace(_servers={"A": {"path": str(source), "source_code": source.read_bytes()}})
+    with pytest.raises(ValueError, match="escapes the task's frozen envs"):
+        save_environment_snapshots(folder, manager, ["A"])
+    assert source.read_bytes() == b"old = 1\n"
 
 
 def test_missing_environment_cannot_silently_disappear_from_snapshot(tmp_path):

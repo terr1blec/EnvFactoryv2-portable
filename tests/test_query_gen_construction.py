@@ -20,7 +20,6 @@ from src.gen import GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenContext
 from src.gen.grade_gen.grade import grade_spec_from_contract
 from src.gen.grade_gen.state import parse_edits, validate_context
-from src.data.process_data import _task_and_attempts
 from src.gen.query_gen.review import parse_review
 from src.gen.query_gen.execute import execute_plan, judge_candidate, run_public_tool_loop
 from src.gen.query_gen.propose import render_context
@@ -1003,16 +1002,6 @@ def test_gradegen_uses_reviewed_reference_as_its_positive_case():
     context.review = {"accepted": False, "feedback": []}
     with pytest.raises(ValueError, match="accepted QueryGen Review"):
         validate_context(context)
-
-
-def test_training_export_uses_the_judged_reference():
-    reference = {"trajectory": [{"role": "assistant", "content": "Done."}],
-                 "judge": {"decision": True}}
-    task = {"validity_status": "valid", "reference": reference}
-
-    assert _task_and_attempts({"best_task": task}, require_trust=False) == (
-        task, [reference],
-    )
 
 
 def test_public_tool_exploration_uses_disposable_state():

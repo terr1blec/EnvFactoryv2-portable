@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import math
 import os
 from typing import Any
 
@@ -133,14 +134,32 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         format_penalty_max=float(_cfg(args, "reward_format_penalty_max", 0.1)),
     )
     result.update(
+        raw_score=result["score"],
+        raw_success=result["success"],
+        raw_partial=max(0.0, result["score"] - reward_kwargs["success_bonus"] * result["success"]),
         task_score=result["score"], penalty=length_penalty,
         penalty_length=length_penalty, penalty_format=format_penalty,
+        penalty_truncation=0.0,
         score=max(0.0, result["score"] - length_penalty),
     )
 
-    # Truncation will zero the reward
     if sample.status is Sample.Status.TRUNCATED:
-        return {**result, "score": 0.0, "task_score": 0.0, "success": 0.0}
+        # Only known policy budgets retain credit from host-executed state.
+        # An unfinished trajectory receives no completion bonus, even if its
+        # state grader reports success before the final answer is delivered.
+        budgets = {"response_budget", "context_budget", "turn_budget", "step_budget"}
+        preserve = bool(_cfg(args, "reward_preserve_truncated_partial", False))
+        if preserve and extra_info.get("termination_reason") in budgets:
+            cost = float(_cfg(args, "reward_truncation_penalty", 0.0))
+            if not math.isfinite(cost) or cost < 0:
+                raise ValueError("Truncation penalty must be finite and nonnegative.")
+            result.update(
+                score=max(0.0, result["raw_partial"] - length_penalty - cost),
+                task_score=result["raw_partial"], success=0.0,
+                penalty=length_penalty + cost, penalty_truncation=cost,
+            )
+        else:
+            result.update(score=0.0, task_score=0.0, success=0.0)
     return result
 
 

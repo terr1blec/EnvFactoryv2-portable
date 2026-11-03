@@ -114,7 +114,7 @@ def test_local_format_feedback_is_negative_without_changing_task_returns_or_mask
             "response_lengths": [6], "loss_masks": [mask],
             "metadata": [{"malformed_tool_call_spans": [(4, 6)]}]}
     module.compute_advantages(_format_args(), data)
-    torch.testing.assert_close(data["advantages"][0], torch.tensor([advantage] * 4 + [-.1, -.1]))
+    torch.testing.assert_close(data["advantages"][0], torch.tensor([advantage] * 4 + [min(advantage, -.1)] * 2))
     torch.testing.assert_close(data["returns"][0], torch.full((6,), advantage))
     assert data["loss_masks"][0] is mask
     torch.testing.assert_close(mask, torch.tensor([1, 1, 0, 0, 1, 1]))
@@ -146,7 +146,7 @@ def test_cp4_local_feedback_matches_full_response_with_observations_and_shard_bo
         mask[start:end] = 1
     expected = torch.full((response,), .6)
     for start, end in spans:
-        expected[start:end] = -.05 * mask.sum() / (end-start)
+        expected[start:end] = max(-1.0, -.05 * mask.sum() / (end-start))
     negative_sum = bad_ranks = 0
     for rank.index in range(rank.size):
         local = module._cp_local_mask_chunks([expected], [total], [response], rank.size, torch.device("cpu"))[0]
@@ -159,7 +159,17 @@ def test_cp4_local_feedback_matches_full_response_with_observations_and_shard_bo
         negative_sum -= negative.sum().item()
         bad_ranks += bool(torch.any(negative < 0))
     assert bad_ranks == expected_bad_ranks
-    assert negative_sum / mask.sum().item() == pytest.approx(.05 * len(spans))
+    assert negative_sum == pytest.approx(-expected.clamp_max(0).sum().item())
+
+
+def test_short_bad_span_cannot_amplify_format_weight_without_bound(gae):
+    module, _, _, _ = gae
+    data = {"rewards": [.6], "kl": [torch.zeros(32768)], "total_lengths": [40000],
+            "response_lengths": [32768], "loss_masks": [torch.ones(32768)],
+            "metadata": [{"malformed_tool_call_spans": [(15, 16)]}]}
+    module.compute_advantages(_format_args(), data)
+    assert data["advantages"][0][15].item() == -1.0
+    assert data["advantages"][0][14].item() == pytest.approx(.6)
 
 
 @pytest.mark.parametrize("spans", [[(1, 4), (3, 5)], [(-1, 2)], [(3, 9)]])
@@ -232,3 +242,21 @@ def test_local_format_policy_gradient_discourages_only_selected_call(gae, per_to
     assert torch.all(logits.grad[[4, 5], 0] > 0)  # Gradient descent lowers malformed sampled-token logits.
     assert torch.all(logits.grad[[0, 1, 6], 0] < 0)
     assert torch.all(logits.grad[[2, 3]] == 0)
+
+
+def test_cp4_odd_length_feedback_uses_causal_token_ownership_not_padded_chunks(gae):
+    module, _, rank, _ = gae
+    rank.size = 4
+    # Total=17, prompt=6, chunk=3. Response tokens are owned by the
+    # preceding logit's rank; rank zero owns no response despite padding.
+    owned = [[], [0], [1, 2, 3, 10], [4, 5, 6, 7, 8, 9]]
+    mask = torch.tensor([1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1])
+    expected = torch.tensor([.6, -.2, -.2, .6, .6, .6, .6, .6, .6, -.2, -.2])
+    for rank.index, positions in enumerate(owned):
+        data = {"rewards": [.6], "kl": [torch.zeros(len(positions))], "total_lengths": [17],
+                "response_lengths": [11], "loss_masks": [mask],
+                "metadata": [{"malformed_tool_call_spans": [(1, 3), (9, 11)]}]}
+        module.compute_advantages(_format_args(), data)
+        torch.testing.assert_close(data["advantages"][0], expected[positions])
+        torch.testing.assert_close(data["returns"][0], torch.full((len(positions),), .6))
+        assert data["loss_masks"][0] is mask

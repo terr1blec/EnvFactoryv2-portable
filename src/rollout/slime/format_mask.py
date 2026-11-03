@@ -1,13 +1,105 @@
 """Locate malformed call tokens without changing the engine's sampled IDs."""
 
 from bisect import bisect_left
+from functools import lru_cache
+import json
+
+from src.tools.tool_parser import Qwen35ToolParser, _assistant_action_bounds, _tool_call_blocks
 
 
-def locate_malformed_token_spans(parser, tokenizer, gen_ids, gen_text: str, tools=None) -> list[tuple[int, int]]:
+def _json_schema_with_nullable(schema):
+    """Translate advertised OpenAPI nullable without walking literal data."""
+    if not isinstance(schema, dict):
+        return schema
+    result = {key: value for key, value in schema.items() if key != "nullable"}
+    for key in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
+        if isinstance(result.get(key), dict):
+            result[key] = {name: _json_schema_with_nullable(value) for name, value in result[key].items()}
+    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        if isinstance(result.get(key), list):
+            result[key] = [_json_schema_with_nullable(value) for value in result[key]]
+    for key in ("items", "additionalItems", "additionalProperties", "unevaluatedItems",
+                "unevaluatedProperties", "contains", "propertyNames", "not", "if", "then", "else",
+                "contentSchema"):
+        value = result.get(key)
+        if isinstance(value, (dict, bool)):
+            result[key] = _json_schema_with_nullable(value)
+        elif key == "items" and isinstance(value, list):
+            result[key] = [_json_schema_with_nullable(item) for item in value]
+    if schema.get("nullable") is True:
+        return {"anyOf": [result, {"type": "null"}]}
+    return result
+
+
+@lru_cache(maxsize=2048)
+def _schema_validator(schema_json):
+    from jsonschema.validators import validator_for
+
+    schema = _json_schema_with_nullable(json.loads(schema_json))
+    validator = validator_for(schema)
+    validator.check_schema(schema)
+    return validator(schema)
+
+
+def _invalid_qwen_spans(parser, text, tools):
+    """Training-only contract feedback; preserve execution and benchmark parsing."""
+    if not isinstance(parser, Qwen35ToolParser):
+        return []
+    schemas = {tool.get("function", tool)["name"]: tool.get("function", tool) for tool in tools or []}
+    bounds = _assistant_action_bounds(text, parser.tool_call_start_token, parser.tool_call_end_token)
+    spans, wrappers = [], []
+    for start, end, body_start, body_end in _tool_call_blocks(
+        text, parser.tool_call_start_token, parser.tool_call_end_token
+    ):
+        wrappers.append((start, end))
+        if start < bounds[0] or end > bounds[1]:
+            continue
+        for function in parser.function_regex.finditer(text, body_start, body_end):
+            fragment = function.group()
+            calls = parser.extract_tool_calls("<tool_call>" + fragment + "</tool_call>", tools)
+            if not calls:
+                continue  # Already selected by malformed_call_spans.
+            call = calls[0]
+            raw = function.group(1) or function.group(2)
+            param_names = [
+                value.split(">", 1)[0].strip()
+                for value in parser.parameter_regex.findall(raw.split(">", 1)[1]) if ">" in value
+            ]
+            invalid = len(param_names) != len(set(param_names))
+            if tools is not None and call.name not in schemas:
+                invalid = True
+            schema = schemas.get(call.name, {}).get("parameters")
+            if schema:
+                invalid |= not _schema_validator(json.dumps(schema, sort_keys=True)).is_valid(json.loads(call.arguments))
+            if invalid:
+                spans.append(function.span())
+    # Assistant-written observations outside a tool call are protocol errors.
+    # Literal tags in call arguments and examples in reasoning remain untouched.
+    cursor = bounds[0]
+    while cursor < bounds[1]:
+        start = text.find(parser.tool_response_start_token, cursor, bounds[1])
+        if start < 0:
+            break
+        wrapper = next(((left, right) for left, right in wrappers if left <= start < right), None)
+        if wrapper:
+            cursor = wrapper[1]
+            continue
+        close = text.find(parser.tool_response_end_token, start, bounds[1])
+        end = close + len(parser.tool_response_end_token) if close >= 0 else bounds[1]
+        spans.append((start, end))
+        cursor = end
+    return spans
+
+
+def locate_malformed_token_spans(
+    parser, tokenizer, gen_ids, gen_text: str, tools=None, *, validate_schema=False, truncated=False,
+) -> list[tuple[int, int]]:
     """Return half-open original-token spans, or fail on uncertain alignment.
 
     This receives one assistant generation, never a transcript with tool
     observations. No decoding work is needed for ordinary valid generations.
+    On a budget cut, only completed malformed calls/observations receive
+    feedback; an unfinished trailing fragment remains under task supervision.
     """
     eos = getattr(tokenizer, "eos_token", None)
 
@@ -15,7 +107,22 @@ def locate_malformed_token_spans(parser, tokenizer, gen_ids, gen_text: str, tool
         return text.removesuffix(eos) if isinstance(eos, str) and eos else text
 
     # EOS ends generation; it is not part of an unfinished malformed call.
-    spans = parser.malformed_call_spans(strip_eos(gen_text), tools)
+    content = strip_eos(gen_text)
+    spans = list(parser.malformed_call_spans(content, tools))
+    if validate_schema:
+        spans.extend(_invalid_qwen_spans(parser, content, tools))
+    spans = sorted(set(spans))
+    if truncated and spans:
+        complete_blocks = [
+            (start, end) for start, end, _, _ in _tool_call_blocks(
+                content, parser.tool_call_start_token, parser.tool_call_end_token
+            ) if content.endswith(parser.tool_call_end_token, start, end)
+        ]
+        spans = [(start, end) for start, end in spans if (
+            any(left <= start < end <= right for left, right in complete_blocks)
+            or isinstance(parser, Qwen35ToolParser) and content.endswith("</function>", start, end)
+            or content.endswith(parser.tool_response_end_token, start, end)
+        )]
     if not spans:
         return []
 

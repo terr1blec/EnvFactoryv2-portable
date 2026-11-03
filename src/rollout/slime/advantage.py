@@ -124,8 +124,9 @@ def compute_advantages(args, rollout_data):
 
     Returns/critic targets retain the task objective. The existing binary loss
     mask remains unchanged; separate response-token spans select negative policy
-    advantages. Per-call normalization prevents long reasoning from diluting the
-    format term, and caps its mean weight over each sample's action tokens.
+    advantages. Per-call normalization limits dilution by long reasoning;
+    per-sample and per-token ceilings bound the format weight. Stronger negative
+    task advantages are preserved, so the token ceiling only bounds format.
     """
     from megatron.core import mpu
 
@@ -148,9 +149,10 @@ def compute_advantages(args, rollout_data):
 
     per_call = float(getattr(args, "reward_format_penalty_per_call", 0.05))
     ceiling = float(getattr(args, "reward_format_penalty_max", 0.1))
-    if not all(math.isfinite(v) and v >= 0 for v in (per_call, ceiling)):
+    token_ceiling = float(getattr(args, "reward_format_token_weight_max", 1.0))
+    if not all(math.isfinite(v) and v >= 0 for v in (per_call, ceiling, token_ceiling)):
         raise ValueError("Format penalty scale and ceiling must be finite and nonnegative.")
-    if not per_call or not ceiling:
+    if not per_call or not ceiling or not token_ceiling:
         return
 
     advantages = rollout_data["advantages"]
@@ -180,12 +182,14 @@ def compute_advantages(args, rollout_data):
                 raise ValueError(f"Invalid or overlapping malformed-call span: {(start, end)}.")
             if not torch.all(action_mask[start:end] == 1):
                 raise ValueError("Malformed-call spans must contain only generated assistant tokens.")
-            weights[start:end] = call_weight * action_count / (end - start)
+            weights[start:end] = torch.clamp(call_weight * action_count / (end - start), max=token_ceiling)
             previous_end = end
         local_weights = _cp_local_mask_chunks(
             [weights], [rollout_data["total_lengths"][index]], [response_length], cp_size, advantage.device
         )[0]
         if local_weights.shape != advantage.shape:
             raise ValueError("Malformed-call spans do not match the context-parallel advantage layout.")
-        # A positive task advantage must never reinforce the rejected call.
-        advantages[index] = torch.where(local_weights > 0, -local_weights, advantage)
+        # Keep stronger negative task feedback; never reward a rejected call.
+        advantages[index] = torch.where(
+            local_weights > 0, torch.minimum(advantage, -local_weights), advantage
+        )

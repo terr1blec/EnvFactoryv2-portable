@@ -253,6 +253,7 @@ def test_final_round_does_not_credit_unexecuted_calls(adapter, monkeypatch):
     config.eval_max_interaction_turns = 1
     sample = asyncio.run(adapter.generate(config, Sample({}), {}, evaluation=True))
     assert sample.status == Sample.Status.TRUNCATED
+    assert sample.metadata["termination_reason"] == "turn_budget"
     assert sample.metadata["rollout_state"] == {"value": 0}
     assert sample.metadata["tool_calls"] == [[]]
     assert sample.metadata["attempted_tool_calls"] == [[{"name": "add", "arguments": "{}"}]]
@@ -336,6 +337,7 @@ def test_response_limit_is_per_call_for_eval_and_per_trajectory_for_training(ada
     assert budgets == expected_budgets
     assert sample.status == getattr(Sample.Status, expected_status)
     assert sample.effective_response_length == (404 if evaluation else 256)
+    assert sample.metadata["termination_reason"] == ("completed" if evaluation else "response_budget")
 
 
 def test_cancellation_during_eval_initialization_closes_the_created_manager(adapter, monkeypatch):
@@ -551,6 +553,32 @@ def test_failed_training_grader_is_excluded_from_policy_updates(adapter, monkeyp
     assert sample.remove_sample and "grader" in sample.metadata["reward_error"]
 
 
+@pytest.mark.parametrize("reason, preserve, expected", [
+    ("response_budget", True, .95), ("context_budget", True, .95),
+    ("turn_budget", True, .95), ("step_budget", True, .95),
+    ("generation_limit", True, 0.0), (None, True, 0.0), ("response_budget", False, 0.0),
+])
+def test_budget_truncation_keeps_executed_partial_without_completion_bonus(adapter, monkeypatch, reason, preserve, expected):
+    spec = importlib.util.spec_from_file_location("truncation_reward", ROOT / "src/rollout/slime/reward.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "compute_tool_reward_fcn",
+                        lambda *a, **kw: {"score": 1.3, "success": 1.0, "graded": 1.0})
+    sample = Sample({"grade_fcn": "state", "rollout_state": {"Test": {}},
+                     "executed_trajectory": [], "termination_reason": reason})
+    sample.response = "unfinished"
+    sample.status = Sample.Status.TRUNCATED
+    settings = args(False)
+    settings.reward_preserve_truncated_partial = preserve
+    settings.reward_truncation_penalty = .05
+    result = asyncio.run(module.reward(settings, sample))
+    assert result["score"] == pytest.approx(expected)
+    assert result["raw_partial"] == pytest.approx(1.0)
+    assert result["raw_success"] == 1
+    assert result["success"] == 0
+    assert not sample.remove_sample
+
+
 def test_crashing_training_grader_preserves_diagnostics_and_excludes_sample(adapter, monkeypatch):
     spec = importlib.util.spec_from_file_location("slime_reward_under_test", ROOT / "src/rollout/slime/reward.py")
     module = importlib.util.module_from_spec(spec)
@@ -628,12 +656,11 @@ def test_malformed_call_spans_select_only_sampled_call_tokens(adapter, monkeypat
     spans = sample.train_metadata["malformed_tool_call_spans"]
     if finish == "length":
         assert sample.status == Sample.Status.TRUNCATED
-        assert spans == []
     else:
         assert sample.status == Sample.Status.COMPLETED
-        assert spans
-        assert all(start >= text.index("<tool_call>") and end <= len(text) for start, end in spans)
-        assert all(all(sample.loss_mask[start:end]) for start, end in spans)
+    assert spans
+    assert all(start >= text.index("<tool_call>") and end <= len(text) for start, end in spans)
+    assert all(all(sample.loss_mask[start:end]) for start, end in spans)
 
 
 def test_malformed_spans_after_tool_observations_use_response_token_offsets(adapter, monkeypatch):
@@ -775,3 +802,130 @@ def test_per_user_turn_step_limit_ends_the_rollout(adapter, monkeypatch, limit, 
     assert len(executed) == 3
     assert sum(message["role"] == "user" for message in sample.metadata["messages"]) == user_turns
     assert sample.status == getattr(Sample.Status, status)
+
+
+@pytest.mark.parametrize("failure", ["initialize", "execute"])
+def test_host_tool_failure_masks_rollout_and_closes_open_clients(adapter, monkeypatch, failure):
+    manager = Manager()
+
+    def fail(*values):
+        raise RuntimeError("host environment unavailable")
+
+    setattr(manager, "get_or_create_client" if failure == "initialize" else "call_tool", fail)
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    parser = Parser(tool_call_end_token="add", tool_response_start_token="<tool_response>",
+                    is_tool_call_attempt=lambda text: False,
+                    extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')])
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
+
+    async def post(*unused, **kwargs):
+        return {"text": "add", "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in "add"]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    sample = asyncio.run(adapter.generate(args(False), Sample(row()), {}))
+    assert sample.status == Sample.Status.FAILED and sample.remove_sample
+    assert sample.loss_mask == [0, 0, 0]
+    assert sample.metadata["executed_trajectory"] == []
+    assert sample.metadata["rollout_stats"]["num_generated_tokens"] == 3
+    assert "host environment unavailable" in sample.metadata["failure_reason"]
+    assert not manager.clients
+
+
+def test_benchmark_does_not_require_training_format_alignment(adapter, monkeypatch):
+    from src.eval import backend
+    from src.tools.tool_parser import get_tool_parser
+
+    manager = SimpleNamespace(tool_schemas=[], tools=set(), take_user_turn=lambda metadata: None,
+                              close_all=lambda: {"Benchmark": {"value": 1}})
+    monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
+    monkeypatch.setattr(adapter, "get_tool_parser", get_tool_parser)
+
+    async def post(*unused, **kwargs):
+        return {"text": "<tool_call>broken</tool_call>", "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in "engine tokens"]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    settings = args(False)
+    settings.reward_validate_tool_schema = True
+    sample = asyncio.run(adapter.generate(settings, Sample({"envs": []}), {}, evaluation=True))
+    assert sample.status == Sample.Status.COMPLETED and not sample.remove_sample
+    assert sample.metadata["rollout_state"] == {"Benchmark": {"value": 1}}
+    assert sample.train_metadata["malformed_tool_call_spans"] == []
+    assert "format_alignment_error" not in sample.metadata
+
+
+@pytest.mark.parametrize("name, arguments, expected", [
+    ("unknown", "{}", "Unknown function"),
+    ("test_add", "not json", "Invalid JSON"),
+    ("test_add", "[]", "Error calling test_add"),
+    ("test_add", "null", "Error calling test_add"),
+    ("test_add", "{}", "native business rejection"),
+])
+def test_native_policy_tool_errors_remain_observations(adapter, name, arguments, expected):
+    from src.tools.tool_manager import ToolManager
+
+    def reject(**arguments):
+        raise ValueError("native business rejection")
+
+    manager = object.__new__(ToolManager)
+    manager._servers = {"Test": {}}
+    manager._tool_schemas = {}
+    manager._clients = {"Test-smoke": {"tools": {"add": reject}}}
+    try:
+        results = adapter.call_tools(manager, [SimpleNamespace(name=name, arguments=arguments)],
+                                     {"test_add"}, {"Test": "Test-smoke"}, {}, "smoke")
+        assert len(results) == 1 and expected in results[0]
+    finally:
+        manager.shutdown()
+
+
+def test_budget_stop_preserves_prior_execution_and_feedback_without_executing_final_batch(adapter, monkeypatch):
+    from src.tools.tool_parser import get_tool_parser
+
+    manager = Manager()
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    monkeypatch.setattr(adapter, "get_tool_parser", get_tool_parser)
+    first = "<tool_call><function=test_add><parameter=amount>1</parameter></function></tool_call>"
+    unexecuted = "<function=test_add><parameter=amount>10</parameter></function>"
+    bad = "<function=></function>"
+    last = "<tool_call>" + unexecuted + bad + "</tool_call>"
+    outputs = iter([(first, "stop"), (last, "length")])
+
+    async def post(*unused, **kwargs):
+        text, finish = next(outputs)
+        return {"text": text, "meta_info": {"finish_reason": {"type": finish},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    settings = args(False)
+    settings.rollout_max_response_len = len(first) + len(last)
+    settings.reward_preserve_truncated_partial = True
+    settings.reward_truncation_penalty = .05
+    sample = asyncio.run(adapter.generate(settings, Sample(row()), {}))
+    assert sample.status == Sample.Status.TRUNCATED and not sample.remove_sample
+    assert sample.metadata["termination_reason"] == "response_budget"
+    assert sample.metadata["rollout_state"] == {"Test": {"value": 1}}
+    assert sample.metadata["rollout_stats"]["num_tool_calls"] == 1
+    assert sample.metadata["tool_calls"] == [[{"name": "test_add", "arguments": '{"amount": 1}'}]]
+    [span] = sample.train_metadata["malformed_tool_call_spans"]
+    response_ids = sample.tokens[-sample.response_length:]
+    assert "".join(chr(token) for token in response_ids[slice(*span)]) == bad
+    assert all(sample.loss_mask[slice(*span)])
+    assert not manager.clients
+
+    # Grade the real host-produced world in the real killable reward worker.
+    sample.metadata["grade_fcn"] = '''CONSTRAINTS=[]
+SUBGOALS=[{"id":"value","description":"Increment value"}]
+def evaluate(trajectory, initial_state, final_state):
+    return {"constraints":[],"subgoals":[{"id":"value","passed":final_state["Test"]["value"]==1,"evidence":{}}]}
+'''
+    spec = importlib.util.spec_from_file_location("budget_consumer_reward", ROOT / "src/rollout/slime/reward.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = asyncio.run(module.reward(settings, sample))
+    assert result["graded"] == 1 and not sample.remove_sample
+    assert result["raw_partial"] == pytest.approx(1)
+    assert result["raw_score"] == pytest.approx(1.3)
+    assert result["score"] == pytest.approx(.95) and result["success"] == 0
+    assert result["penalty_format"] == pytest.approx(.05)

@@ -13,7 +13,7 @@ from src.gen.evidence import normalize_trajectory, render_state_diff
 from src.gen.grade_gen.state import select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
-from src.utils.hashing import sha256_json, sha256_text
+from src.utils.hashing import sha256_json
 from src.gen.query_gen.query import Task, Attempt, render_ladder, render_turns
 
 if TYPE_CHECKING:
@@ -51,65 +51,6 @@ def qualification_evidence_digest(task: Task | dict) -> str:
         "calibration_indices": value.get("grade_calibration_indices"),
         "heldout_indices": value.get("grade_heldout_indices"),
     })
-
-
-def qualification_problem(
-    task: Task | dict, identity: dict | None, *, min_policy: int | None = None,
-) -> str:
-    """Check saved qualification integrity; graders below `min_policy` (default: current) are stale."""
-    from src.gen.grade_gen.state import BOUND_POLICY_VERSION
-    value = asdict(task) if is_dataclass(task) else task
-    construction = value.get("construction") or {}
-    qualification = construction.get("qualification") or {}
-    stored = construction.get("input_identity") or {}
-    if (value.get("grade_status") != "successful" or value.get("grade_trustworthy") is not True
-            or qualification.get("status") != "qualified"):
-        return "untrusted"
-    policy_version = qualification.get("policy_version") or 0 # receipts before versioning are policy 0
-    if type(policy_version) is not int or policy_version < (BOUND_POLICY_VERSION if min_policy is None else min_policy):
-        return "stale_policy"
-    if policy_version >= 5:
-        from src.gen.grade_gen.bindings import bound_evidence, validate_binding
-        from src.gen.grade_gen.grade import GradeSpec, CheckSpec, allowlist_of, bind_grade_spec, implementation_digest
-        entries = construction.get("evidence") or {}
-        grade_fcn = value.get("grade_fcn", "")
-        try:
-            if not bound_evidence(entries):
-                return "binding_missing"
-            for entry in entries.values():
-                validate_binding(entry["binding"], value.get("query", ""))
-            saved_spec = value.get("grade_spec") or {}
-            bound_spec = GradeSpec(**{
-                key: [CheckSpec(**check) for check in saved_spec.get(key, [])]
-                for key in ("constraints", "subgoals")
-            })
-            allowed = allowlist_of(grade_fcn) if policy_version >= 8 else None
-            # policy 5-7 graders embed older helpers, so only policy 8 is re-rendered; bindings and hashes still bind
-            if {check.id: check.binding for check in bound_spec.constraints + bound_spec.subgoals} != {
-                key: entry["binding"] for key, entry in entries.items()
-            } or (policy_version >= 8 and bind_grade_spec(bound_spec, grade_fcn, allowed=allowed) != grade_fcn):
-                return "binding_mismatch"
-            if policy_version >= 8 and (allowed is None or not any(
-                case.get("audit_grade_fcn_sha256") == implementation_digest(grade_fcn)
-                for case in construction.get("audit_cases") or []
-            )):
-                return "audit_missing"
-        except (ValueError, TypeError, KeyError, AttributeError, SyntaxError):
-            return "binding_mismatch"
-    if not identity or identity != stored or qualification.get("input_sha256") != identity.get("digest"):
-        # Name the drifted components, e.g. tools when an env changed after qualification
-        current, saved = (identity or {}).get("component_hashes") or {}, stored.get("component_hashes") or {}
-        drifted = sorted(name for name in {*current, *saved} if current.get(name) != saved.get(name))
-        return f"identity_mismatch:{','.join(drifted) or 'digest'}"
-    grade_fcn = value.get("grade_fcn") or ""
-    if (
-        not grade_fcn or qualification.get("grade_fcn_sha256") != sha256_text(grade_fcn)
-        or not value.get("spec") or qualification.get("contract_sha256") != sha256_json(value["spec"])
-        or qualification.get("evidence_sha256") != qualification_evidence_digest(value)
-        or not value.get("grade_spec") or qualification.get("grade_spec_sha256") != sha256_json(value["grade_spec"])
-    ):
-        return "hash_mismatch"
-    return ""
 
 
 def open_drift(tool_manager: ToolManager, opening: dict, envs: List[str], prefix: str) -> dict:

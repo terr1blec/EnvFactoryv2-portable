@@ -159,6 +159,9 @@ def _is_allowed_param_type(ann) -> bool:
     if origin in (list, dict):  # List / Dict
         return True
 
+    if origin is typing.Literal:  # A closed set of JSON scalars becomes the schema's enum
+        return all(isinstance(a, (str, int)) and not isinstance(a, bool) for a in typing.get_args(ann))
+
     return False
 
 def _check_type_hints(tool_name: str, method) -> List[str]:
@@ -179,7 +182,7 @@ def _check_type_hints(tool_name: str, method) -> List[str]:
             tn = getattr(ann, "__name__", str(ann))
             errors.append(
                 f"Tool `{tool_name}` parameter `{name}` is annotated as unallowed `{tn}`."
-                "Allowed: str/int/float/bool/list/dict/Optional."
+                "Allowed: str/int/float/bool/list/dict/Optional, and Literal of str or int values."
             )
 
     return errors

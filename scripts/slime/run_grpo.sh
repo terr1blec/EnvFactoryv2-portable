@@ -5,7 +5,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 project_name=${PROJECT_NAME:-ToolAgent3.5-${MODEL_SIZE}}
-experiment_name=${EXPERIMENT_NAME:-${project_name}-grpo-bf16-128k-32k-40turns-$(date -u +%Y%m%dT%H%M%SZ)}
+experiment_name=${EXPERIMENT_NAME:-${project_name}-grpo-bf16-$(date -u +%Y%m%dT%H%M%SZ)}
 
 # bsz
 rollout_batch_size=64
@@ -17,13 +17,14 @@ over_sampling_batch_size=80
 OFFLOAD_OPTIMIZER=0
 case ${MODEL_SIZE} in
     0.8B) TP_SIZE=1; CP_SIZE=4; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.85 ;;
+    2B)   TP_SIZE=2; CP_SIZE=2; MAX_TOKENS_PER_GPU=49152; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.75 ;;
     4B)   TP_SIZE=2; CP_SIZE=4; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.75; OFFLOAD_OPTIMIZER=1 ;;
     9B)   TP_SIZE=4; CP_SIZE=2; MAX_TOKENS_PER_GPU=65536; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.60 ;;
     27B)  TP_SIZE=8; CP_SIZE=1; MAX_TOKENS_PER_GPU=131072; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.60; OFFLOAD_OPTIMIZER=1 ;;
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
 
-max_context_length=131072
+max_context_length=$((CP_SIZE * MAX_TOKENS_PER_GPU))
 max_response_length=32768
 
 # training

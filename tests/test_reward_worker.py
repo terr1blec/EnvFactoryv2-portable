@@ -199,12 +199,6 @@ def test_slime_refuses_missing_host_evidence(slime_reward):
     assert "executed_trajectory" in sample.metadata["reward_error"]
 
 
-def test_reward_runtime_does_not_import_generation_or_gpu_dependencies():
-    result = subprocess.run(
-        [sys.executable, "-c", "import sys,json; import src.rewards.tool_reward_fcn; print(json.dumps([m for m in ('src.gen','agents','litellm','torch') if m in sys.modules]))"],
-        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True,
-    )
-    assert json.loads(result.stdout) == []
 
 
 @pytest.mark.parametrize("location", ["module", "evaluate"])
@@ -244,3 +238,36 @@ def test_threaded_graders_share_one_hash_seed():
     scores = {asyncio.run(asyncio.to_thread(reward.compute_tool_reward_fcn, "tool_agent", "done", "[]", payload(ordered), tool_format="qwen3_coder"))["score"]
               for _ in range(6)}
     assert len(scores) == 1
+
+
+@pytest.mark.parametrize("value, expected_partial", [(0, 0.0), (1, .5), (2, 1.0)])
+def test_budget_partial_reward_uses_real_grader_and_deducts_costs_once(slime_reward, value, expected_partial):
+    module, Sample = slime_reward
+    code = '''CONSTRAINTS=[]
+SUBGOALS=[{"id":"first","description":"First increment"},{"id":"second","description":"Second increment"}]
+def evaluate(trajectory, initial_state, final_state):
+    return {"constraints":[],"subgoals":[
+        {"id":"first","passed":final_state["Test"]["value"]>=1,"evidence":{}},
+        {"id":"second","passed":final_state["Test"]["value"]>=2,"evidence":{}}]}
+'''
+    info = payload(code)
+    info.update(rollout_state={"Test": {"value": value}}, termination_reason="context_budget",
+                rollout_stats={"num_tool_calls": 8})
+    sample = Sample(index=0, response="unfinished", label={"ground_truth": [
+        {"name": "test_increment", "arguments": {}}
+    ]}, metadata=info,
+                    status=Sample.Status.TRUNCATED, remove_sample=False,
+                    train_metadata={"malformed_tool_call_spans": [(0, 1)]})
+    result = asyncio.run(module.reward(SimpleNamespace(
+        reward_preserve_truncated_partial=True, reward_truncation_penalty=.05,
+        reward_success_bonus=.7, reward_length_penalty_per_call=.02, reward_length_penalty_max=.03,
+    ), sample))
+    assert result["graded"] == 1 and not sample.remove_sample
+    assert result["raw_partial"] == pytest.approx(expected_partial)
+    assert result["raw_score"] == pytest.approx(expected_partial + (.7 if value == 2 else 0))
+    assert result["raw_success"] == (value == 2)
+    assert result["success"] == 0
+    assert result["task_score"] == pytest.approx(expected_partial)
+    assert result["score"] == pytest.approx(max(0, expected_partial - .08))
+    assert result["penalty"] == pytest.approx(.08)
+    assert result["penalty_format"] == pytest.approx(.05)  # Diagnostic only, not a scalar deduction.

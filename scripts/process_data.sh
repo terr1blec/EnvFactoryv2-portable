@@ -10,9 +10,9 @@ if [ "$#" -eq 0 ]; then
     set -- tasks
 fi
 
-# Pass one or more task roots, e.g. bash scripts/process_data.sh task tasks.
+# Pass one or more task roots, e.g. bash scripts/process_data.sh tasks/ tasks_2/.
 # Each row names its own frozen files; TOOLAGENT_ROOT=OUTPUT_DIR resolves bundled paths.
-# Export all eligible phases into one training file, without a validation split.
+# Export saved grade_trustworthy=true phases; no export-time requalification or validation split.
 python -m src.data.process_data \
     --raw_data_folder "$@" \
     --slime_output_train_path "$OUTPUT_DIR/toolagent_slime_train.jsonl" \

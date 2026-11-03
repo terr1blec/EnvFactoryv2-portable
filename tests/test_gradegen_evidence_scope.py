@@ -10,13 +10,12 @@ from agents import RunContextWrapper
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.grade_gen import contrast
-from src.gen.grade_gen.evidence import qualification_evidence_digest, qualification_problem, run_audit_case
+from src.gen.grade_gen.evidence import run_audit_case
 from src.gen.grade_gen.instructions import (
     get_audit_agent_instructions, get_grade_agent_instructions, query_block, shared_task_context,
 )
 from src.gen.grade_gen.state import select_evidence_envs
 from src.gen.task_contract import TaskCheck, TaskSpec
-from src.utils.hashing import sha256_json, sha256_text
 
 
 @pytest.mark.parametrize("bound", [False, True])
@@ -175,29 +174,3 @@ def test_changed_environment_already_in_fixed_scope_remains_visible(monkeypatch)
 
     assert admitted["final_state"] == final
     assert "Other" in admitted["state_diff"]
-
-
-@pytest.mark.parametrize("version", [None, 1, 2, 3, 4, 5])
-def test_saved_qualification_preserves_older_policies_and_checks_bound_evidence(version):
-    identity = {"digest": "checked-inputs"}
-    task = {
-        "grade_status": "successful", "grade_trustworthy": True,
-        "grade_fcn": "def evaluate(t, i, f): return {}",
-        "spec": {"checks": [{"id": "finish"}]},
-        "grade_spec": {"subgoals": [{"id": "finish"}]},
-        "construction": {"input_identity": identity},
-    }
-    qualification = {
-        "status": "qualified", "input_sha256": identity["digest"],
-        "grade_fcn_sha256": sha256_text(task["grade_fcn"]),
-        "contract_sha256": sha256_json(task["spec"]),
-        "grade_spec_sha256": sha256_json(task["grade_spec"]),
-        "evidence_sha256": qualification_evidence_digest(task),
-    }
-    if version is not None:
-        qualification["policy_version"] = version
-    task["construction"]["qualification"] = qualification
-
-    assert qualification_problem(task, identity) == "stale_policy" # the default floor is the current policy
-    assert qualification_problem(task, identity, min_policy=0) == (
-        "binding_missing" if version == 5 else "")

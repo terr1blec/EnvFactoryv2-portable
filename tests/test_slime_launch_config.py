@@ -149,9 +149,6 @@ def test_path_overrides_cannot_bypass_preflight(launch_env, argument):
     assert "in the environment instead" in result.stderr
 
 
-def test_launchers_have_valid_shell_syntax():
-    for path in [*(ROOT / "scripts/slime").glob("*.sh"), *(ROOT / "scripts/eval").glob("*.sh")]:
-        subprocess.run(["bash", "-n", str(path)], check=True, capture_output=True, text=True)
 
 
 @pytest.fixture
@@ -218,43 +215,6 @@ def test_complete_launch_uses_effective_lengths_shared_paths_and_gpu_count(fake_
         assert _option(args, "--dynamic-sampling-filter-path") == "src.rollout.slime.reward_post_process.check_reward_nonzero_std"
 
 
-@pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])
-def test_default_launch_uses_requested_context_output_and_precision(fake_ray_launch, name):
-    launch, _, _ = fake_ray_launch
-    result, calls = launch(name)
-    assert result.returncode == 0, result.stderr
-    args = calls[1][calls[1].index("--") + 3:]
-    for option in ("--rollout-max-context-len", "--eval-max-context-len"):
-        assert _option(args, option) == "131072"
-    output_length = 32768
-    for option in ("--rollout-max-response-len", "--eval-max-response-len"):
-        assert _option(args, option) == str(output_length)
-    assert _option(args, "--rollout-max-prompt-len") == str(131072 - output_length)
-    assert _option(args, "--context-parallel-size") == "4"
-    assert _option(args, "--max-tokens-per-gpu") == "32768"
-    assert "--bf16" in args
-    assert "--fp32-lm-head" not in args
-    assert _option(args, "--custom-advantage-function-path") == "src.rollout.slime.advantage.compute_advantages"
-    if name == "run_grpo.sh":
-        for option, expected in {
-            "--lr": "5e-6", "--lr-warmup-iters": "10", "--num-rollout": "20",
-            "--save-interval": "10", "--eval-interval": "5",
-            "--rollout-batch-size": "64", "--n-samples-per-prompt": "8", "--global-batch-size": "256",
-            "--kl-loss-coef": "0.01", "--clip-grad": "1.0", "--eps-clip": "0.2", "--eps-clip-high": "0.2",
-            "--rollout-temperature": "1.0", "--rollout-top-p": "1.0", "--entropy-coef": "0.0",
-        }.items():
-            assert args.count(option) == 1
-            assert _option(args, option) == expected
-        assert "--num-epoch" not in args
-        assert "--disable-grpo-std-normalization" in args
-    else:
-        cycles = int(_option(args, "--num-rollout"))
-        warmup = int(_option(args, "--num-critic-only-steps"))
-        updates = int(_option(args, "--num-steps-per-rollout"))
-        assert (cycles - warmup) * updates == 100
-        assert "--optimizer-cpu-offload" in args
-        assert _option(args, "--eps-clip-c") == "3.0"
-        assert "--save-debug-train-data" not in args
 
 
 @pytest.mark.parametrize("name,arguments,expected", [

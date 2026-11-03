@@ -18,6 +18,7 @@ _EXCEPTION_LINE = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrup
 def save_environment_snapshots(folder: Path, tool_manager, names) -> dict:
     """Freeze the source actually loaded by this batch, never reread shared envs/."""
     folder = Path(folder)
+    snapshots = folder.resolve() / "envs"
     bindings, pending = {}, []
     for env in sorted(set(names)):
         if not isinstance(env, str) or not env or "/" in env or "\\" in env or env in {".", ".."}:
@@ -29,6 +30,8 @@ def save_environment_snapshots(folder: Path, tool_manager, names) -> dict:
         if not isinstance(source, bytes):
             raise TypeError(f"{env} loaded source must be bytes.")
         path = folder / "envs" / f"{env}.py"
+        if not path.resolve().is_relative_to(snapshots):
+            raise ValueError(f"{env} snapshot escapes the task's frozen envs/: {path}")
         if path.is_file() and path.read_bytes() != source:
             raise ValueError(f"{env} changed within lifecycle; its snapshot is {path}.")
         if not path.is_file():
@@ -105,7 +108,7 @@ def _lifecycle_status(sample: dict) -> dict:
 def save_plan(folder: Path, plan: dict) -> None:
     """The PlanAgent outcome, before Seed or any phase work."""
     folder = Path(folder)
-    _write(folder / PLAN, {**plan, "run_id": run_id()})
+    _write(folder / PLAN, {**plan, "run_id": plan.get("run_id") or run_id()})
     status_path = folder / STATUS
     previous = json.loads(status_path.read_text(encoding="utf-8")) if status_path.is_file() else {}
     if not previous or (previous.get("stage") == "plan" and not previous.get("phases")):

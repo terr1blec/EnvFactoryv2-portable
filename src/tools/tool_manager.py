@@ -626,6 +626,14 @@ class ToolManager:
             available = [f"{server.lower()}_{name}" for name in session["tools"]]
             return f"Error calling {tool_name}: unknown tool for environment {server}. Available tools: {available}"
 
+        # Models often write a nullable string's null as the text "null"; the schema declares JSON null
+        schema = getattr(self, "_tool_schemas", {}).get(f"{server.lower()}_{tool}")
+        if schema is not None and isinstance(args, dict):
+            properties = schema.function.parameters.properties
+            args = {key: None if value == "null" and key in properties
+                    and (properties[key].model_extra or {}).get("nullable") is True else value
+                    for key, value in args.items()}
+
         # Execute tool
         try:
             with _tool_deadline(TOOL_CALL_TIMEOUT):

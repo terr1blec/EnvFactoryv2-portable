@@ -88,8 +88,8 @@ result = await evaluate(exported_rl_path, backend="api", samples=4)
 
 ```bash
 bash scripts/process_data.sh
-# Include older task roots explicitly when needed:
-bash scripts/process_data.sh task tasks
+# Export multiple input roots together:
+bash scripts/process_data.sh tasks/ tasks_2/
 ```
 
 The script exports all eligible phases from `tasks/` into
@@ -106,15 +106,31 @@ contains only its phase's active environments:
 }
 ```
 
-Export checks the saved qualification identity and assessment, then requires the
-saved reference to score 1 and a no-op to score 0 under the current tool/state
-grading contract. `manifest.json` records excluded phases and their reasons.
-Older qualified tasks remain exportable when their saved inputs and grader are
-unchanged; a newer audit policy does not invalidate their qualification.
+RL admission uses only the saved GradeGen qualification boolean:
+`best_task.grade_trustworthy` must be `true` in the phase's `task.json`.
+The saved grader must also be a nonempty string and its reference an object;
+references without tool calls remain exportable with an empty `ground_truth` list.
+Export does not requalify tasks using policy versions, qualification hashes or
+identities, specification bindings, Audit evidence, reference/no-op replay,
+validity/judge status, or later assessments. Policy in `construction.json` is
+generation provenance only; generation-time validation and audits are unchanged.
+Rows expose `metadata.grade_trustworthy: true`. `manifest.json` records excluded
+phases and their reasons. Overlapping roots, lifecycle files, phase folders, and
+their file/symlink aliases do not duplicate rows. A standalone phase exports only
+its own row while retaining earlier committed references as frozen history; a
+whole-lifecycle input supersedes overlapping phase inputs. An explicit held-out
+split requires both `--slime_output_val_path` and a ratio below 1; all phases of a
+lifecycle stay in the same split. SFT export retains its validity, reference-judge,
+termination, and usable-trajectory requirements, with no loss on prior history.
 
 Paths in `metadata.envs` resolve against `TOOLAGENT_ROOT`. Training loads and verifies
 these files directly; it never selects tools from the evolving shared registry.
-Bundling keeps one `envs/<sha256>.py` file per distinct source version. Move the
+RL export requires recorded frozen-source hashes and checks task-local `envs/`
+containment before importing environment code. Absolute/traversal bindings and
+symlinks escaping that boundary are rejected; builtin tools remain forbidden in
+rows and history. Bundling likewise cannot redirect writes outside the dataset
+through an `envs/` symlink, and keeps one `envs/<sha256>.py` file per distinct source
+version. Move the
 training JSONL and its bundled `envs/` directory together. For training, existing
 datasets with environment-name lists must be re-exported from their saved task folders;
 ToolAgent Evaluation still evaluates them through their recorded registry.
@@ -136,6 +152,35 @@ Slime applies it after checking its core training arguments, so core training
 settings belong in the launcher environment or CLI. Training retains full tool
 observations within the total token context budget, avoiding character cuts that
 could remove evidence needed by the policy or grader. SFT training uses MS-Swift.
+
+Keep training entrypoints limited to `scripts/process_data.sh`,
+`scripts/slime/convert_ckpt.sh`, and the GRPO/PPO launchers;
+`scripts/slime/common.sh` contains their shared setup. HF export uses Slime's
+existing `tools/convert_torch_dist_to_hf.py`, not dated experiment-specific wrappers.
+
+Task rewards grade only host-recorded executed calls and final state. Environment
+or grader infrastructure failures are excluded from prompt-group baselines and
+token losses. Malformed calls receive negative advantages only on their original
+sampled assistant tokens; reasoning, observations, EOS, and critic targets retain
+the task objective. Format weights have per-call, per-sample, and per-token caps,
+without weakening stronger negative task advantages. Optional
+`reward_validate_tool_schema` adds advertised-schema feedback without changing
+execution parsing; OpenAPI `nullable` inputs and nested JSON Schema unions retain
+their advertised null semantics. Completed malformed calls still receive feedback if later
+text exhausts a budget; unfinished fragments at the cut are not format errors.
+By default truncation earns zero training reward. With
+`reward_preserve_truncated_partial: true`, known response/context/turn/step budget
+stops keep graded partial credit minus length and `reward_truncation_penalty`
+costs, never the completion bonus. Benchmark parsing/grading does not consume
+training format spans or these shaping options. Reward component means exclude
+removed outcomes; grader health, termination rates, and generated-token counts
+still describe all requests. Group activity uses the configured reward key, and
+format-only groups count only enabled local feedback.
+
+GRPO also supports `MODEL_SIZE=2B`. Its default CP2 layout uses 49,152 tokens
+per GPU, a 98,304-token context and a 32,768-token response budget; forwarded
+lengths must still fit the selected parallel layout. Other model sizes retain
+their existing default context capacity.
 
 Training evaluates on AutomationBench's 600 public tasks using simulated API tools
 and executable assertions. Its CPU evaluation worker uses a separate Python 3.13

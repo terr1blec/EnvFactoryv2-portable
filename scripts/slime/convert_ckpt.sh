@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-off: HF Qwen3.5-4B -> Megatron torch_dist, needed for slime --ref-load.
+# HF Qwen3.5 -> Megatron torch_dist; configure MODEL_SIZE, MODEL_PATH and REF_LOAD.
 set -euo pipefail
 SLIME_ACTIVATE_SCRIPT=${SLIME_ACTIVATE_SCRIPT-/data/user/mxubh/slime_build_v2/activate.sh}
 if [ -n "$SLIME_ACTIVATE_SCRIPT" ]; then
