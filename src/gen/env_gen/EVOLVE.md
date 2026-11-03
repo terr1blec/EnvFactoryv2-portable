@@ -77,7 +77,7 @@ stay frozen. There is no maintenance queue, threshold, or flush operation.
 
 | Key | Meaning |
 |---|---|
-| `evolve` | run_gen evolves after each lifecycle (`ENV_EVO_ENABLED` overrides) |
+| `evolve` | run_gen evolves after each lifecycle (`--evolve` / `--no-evolve` override) |
 | `evolve_actions` | allowed subset of repair, clarify, extend, request, decompose |
 | `evolve_mode` | `publish`, `dry_run` (validate, never publish) or `critique_only` |
 | `max_evolve_actions` | at most 3 parallel actions from one critique, one per environment, by default |
@@ -90,14 +90,15 @@ stay frozen. There is no maintenance queue, threshold, or flush operation.
 ## Entry points
 
 ```bash
-GEN_NUM_BATCHES=6 python scripts/gen/run_gen.py                  # evolves after each lifecycle
+python scripts/gen/run_gen.py --num-batches 6 --evolve          # evolves after each lifecycle
 python scripts/gen/run_envgen.py --evolve tasks/<a> tasks/<b> --dry-run
 python scripts/gen/run_envgen.py --requests tasks               # build envs evolution requested
 ```
 
 `--evolve` processes folders in order. After an earlier folder publishes, later folders critique that
-environment on its current source (`changed_since_batch`, see below). Like run_gen, it
-evolves against `ENVIRONMENT_CONFIG_PATH` when set (the launchers point it at an ecosystem's registry).
+environment on its current source (`changed_since_batch`, see below). Both entry points accept
+`--environment-config PATH` to select the shared environment registry. Use `run_gen --env-config`
+or `run_envgen --config` to select another EnvGen YAML.
 
 ## Actions
 

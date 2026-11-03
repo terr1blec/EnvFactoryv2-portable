@@ -588,10 +588,9 @@ def test_standalone_runner_processes_folders_in_order_with_one_mode(fixture, mon
             return EvolutionResult("failed" if len(seen) == 2 else "proposed", "stub")
 
     monkeypatch.setattr(run_envgen, "EnvGen", SimpleNamespace(for_evolution=FakeEvolution))
-    monkeypatch.setenv("ENVIRONMENT_CONFIG_PATH", str(fixture.registry))
     second = fixture.folder.parent / "batch_0001"
     second.mkdir()
-    assert asyncio.run(run_envgen.run_evolve([str(fixture.folder), str(second)], "critique_only")) == 1
+    assert asyncio.run(run_envgen.run_evolve([str(fixture.folder), str(second)], "critique_only", fixture.config)) == 1
     assert [item[:3] for item in seen] == [("batch_0000", "critique_only", True), ("batch_0001", "critique_only", True)]
     # A read-only audit logs beside the batch's own evolution record; the registry is the one run_gen evolved
     assert seen[1][3] == second.resolve() / "logs" / "EnvEvo" / "critique_only"

@@ -80,7 +80,7 @@ evaluation and resume of an old task continue using that task's own frozen files
 as it stood when that phase committed, exporting only that phase) or a raw sample JSON from
 before task folders. `query_sample_paths()` finds each task once under a root and skips
 folders that hold only a Plan. Resuming a task folder (`QueryGen.gen(ckpt_path=...)`,
-`CKPT_PATHS` in `run_gen.py`) continues it in place under the same id; resuming a phase folder
+`run_gen.py --resume PATH`) continues it in place under the same id; resuming a phase folder
 starts a new task branched from that phase. Data conversion, reference replay, GradeGen resume
 and ToolAgent Evaluation accept these paths, and the conversion CLIs default to `tasks`. Train/validation
 splitting keeps all phases of one task together.

@@ -1,9 +1,12 @@
 """Generate n flat task folders from a rolling pool of batches; EnvGen evolution may update envs/ after each lifecycle."""
+import argparse
 import asyncio
 import contextlib
 import json
 import logging
+import math
 import os
+import random
 import re
 import signal
 import sys
@@ -29,14 +32,7 @@ from src.utils.query_sample import load_query_sample
 
 logger = logging.getLogger(__name__)
 
-# n batches make n direct task folders, each one scenario with its own phase ladder.
-NUM_BATCHES = 1
-# Batches generating at once (a rolling pool); evolution runs once per finished lifecycle, one at a time per env.
-BATCHES_PER_ROUND = 3
 CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
-
-# Whole task folders resume in place; selected phase folders branch into a new task.
-CKPT_PATHS = []
 MAX_CONCURRENT_QUERYGEN_RUNS = 1
 _INTERRUPTS = (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
 # Longest wait for an unreachable provider before no more batches are started
@@ -47,35 +43,53 @@ class NoYield(RuntimeError):
     """A batch that ran to its end without a valid task: a yield outcome, not a run failure."""
 
 
-def _enabled_override() -> dict:
-    value = os.getenv("ENV_EVO_ENABLED")
-    if value is None:
-        return {}
-    if value.lower() not in {"1", "0", "true", "false", "yes", "no", "on", "off"}:
-        raise ValueError("ENV_EVO_ENABLED must be true or false.")
-    return {"evolve": value.lower() in {"1", "true", "yes", "on"}}
+def _positive_count(value):
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be positive")
+    return count
 
 
-def _batch_counts() -> tuple[int, int]:
-    batches = int(os.getenv("GEN_NUM_BATCHES", NUM_BATCHES))
-    per_round = int(os.getenv("GEN_BATCHES_PER_ROUND", BATCHES_PER_ROUND))
-    if batches < 1 or per_round < 1:
-        raise ValueError("GEN_NUM_BATCHES and GEN_BATCHES_PER_ROUND must be positive.")
-    return batches, per_round
+def _probability(value):
+    probability = float(value)
+    if not 0 <= probability <= 1:
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
+    return probability
 
 
-def _batch_timeout(name: str = "GEN_BATCH_TIMEOUT") -> float | None:
-    """Seconds of generation per batch; unset or 0 disables it.
-
-    GEN_BATCH_SOFT_TIMEOUT stops new phases and task evolution; GEN_BATCH_TIMEOUT cancels the batch.
-    """
-    seconds = float(os.getenv(name) or 0)
-    return seconds if seconds > 0 else None
+def _seconds(value):
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError("must be finite and nonnegative")
+    return seconds
 
 
-async def _provider_ready() -> bool:
-    """Poll GEN_HEALTH_URL (when set) until it answers, so no batch starts against a dead server."""
-    url = os.getenv("GEN_HEALTH_URL")
+def parser():
+    result = argparse.ArgumentParser(description=__doc__)
+    result.add_argument("--num-batches", type=_positive_count, default=1)
+    result.add_argument("--concurrency", type=_positive_count, default=3, help="Concurrent generation batches (default: 3).")
+    selection = result.add_mutually_exclusive_group()
+    selection.add_argument("--ecosystem", dest="ecosystem_name", help="Select an existing ecosystem.")
+    selection.add_argument("--ecosystem-probability", type=_probability, default=0,
+                           help="Chance per batch to create a new ecosystem (default: 0).")
+    result.add_argument("--env-config", type=Path, default=CONFIG_FOLDER / "env_gen.yaml")
+    result.add_argument("--eco-config", type=Path, default=CONFIG_FOLDER / "eco_gen.yaml")
+    result.add_argument("--environment-config", dest="environment_config_path", type=Path)
+    result.add_argument("--ecosystem-config", dest="ecosystem_config_path", type=Path)
+    result.add_argument("--seed", type=int)
+    result.add_argument("--max-phases", type=int, choices=range(1, 5))
+    result.add_argument("--save-folder", type=Path, default=Path("tasks"))
+    result.add_argument("--evolve", action=argparse.BooleanOptionalAction, default=None,
+                        help="Override the evolution setting in EnvGen YAML.")
+    result.add_argument("--batch-timeout", type=_seconds, help="Seconds per batch, including ecosystem creation; 0 disables.")
+    result.add_argument("--batch-soft-timeout", type=_seconds, help="Seconds before stopping new phases; 0 disables.")
+    result.add_argument("--health-url", help="Wait for this provider health endpoint before starting batches.")
+    result.add_argument("--resume", nargs="+", type=Path, default=[], help="Resume saved tasks or branch from saved phases.")
+    return result
+
+
+async def _provider_ready(url: str | None) -> bool:
+    """Wait for the configured provider health endpoint before starting a batch."""
     if not url:
         return True
     loop = asyncio.get_running_loop()
@@ -101,8 +115,8 @@ def _run_prefix() -> str:
     return f"{date}_{model}_{run_id().removeprefix(f'{date}_')}"
 
 
-def _new_batch_folder(index: int) -> Path:
-    root = Path(os.getenv("QUERYGEN_SAVE_FOLDER", "tasks")).resolve()
+def _new_batch_folder(index: int, save_folder: Path) -> Path:
+    root = Path(save_folder).resolve()
     root.mkdir(parents=True, exist_ok=True)
     name = f"{_run_prefix()}_{index:04d}"
     while True:
@@ -117,20 +131,14 @@ def _new_batch_folder(index: int) -> Path:
     return folder
 
 
-def _shared_overrides() -> dict:
-    path = os.getenv("ENVIRONMENT_CONFIG_PATH")
-    return {"environment_config_path": path} if path else {}
-
-
-def _scen_overrides() -> dict:
-    overrides = _shared_overrides()
-    for env, field in (("SCENGEN_SEED", "seed"), ("SCENGEN_MAX_PHASES", "max_phases")):
-        if value := os.getenv(env):
-            overrides[field] = int(value)
-    for env, field in (("ECOSYSTEM_CONFIG_PATH", "ecosystem_config_path"), ("ECOSYSTEM_NAME", "ecosystem_name")):
-        if value := os.getenv(env):
-            overrides[field] = value
-    return overrides
+def _scen_overrides(evo_config: EnvGenConfig, args) -> dict:
+    return {"environment_config_path": evo_config.environment_config_path,
+            "sketch_folder": evo_config.sketch_folder,
+            "ecosystem_config_path": evo_config.ecosystem_config_path,
+            **{field: value for field, value in (
+                ("seed", args.seed), ("max_phases", args.max_phases),
+                ("ecosystem_name", args.ecosystem_name),
+            ) if value is not None}}
 
 
 def _describe_configs(record: dict, *configs) -> None:
@@ -157,10 +165,10 @@ def _shutdown(gen) -> None:
             logger.exception("Could not close generation tool manager")
 
 
-async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, Exception | None]:
+async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem=None) -> tuple[Path | None, Exception | None]:
     """One batch reads the current shared environments and freezes its own copies."""
     try:
-        folder = _new_batch_folder(index)
+        folder = _new_batch_folder(index, args.save_folder)
     except Exception as exc:
         logger.exception("Batch %d folder could not be created", index)
         return None, exc
@@ -169,29 +177,36 @@ async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, 
     with recorded("scengen", record_path=folder / "run.json") as record:
         try:
             scen_config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
-                **_scen_overrides(), log_folder=folder / "logs" / "ScenGen")
+                **_scen_overrides(evo_config, args), log_folder=folder / "logs" / "ScenGen")
             if scen_config.seed is not None:
                 scen_config = replace(scen_config, seed=scen_config.seed + index)
             query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
-                **_shared_overrides(), save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen")
+                environment_config_path=evo_config.environment_config_path,
+                save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen")
             grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
                 log_folder=folder / "logs" / "GradeGen")
             _describe_configs(record, scen_config, query_config, grade_config, evo_config)
             record["seed"] = scen_config.seed
-            gen = ScenGen(scen_config, query_gen_config=query_config,
-                grade_gen_config=grade_config, batch_folder=folder)
             timed_out = False
-            if soft := _batch_timeout("GEN_BATCH_SOFT_TIMEOUT"):
+            if soft := args.batch_soft_timeout:
                 BATCH_SOFT_DEADLINE.set(time.monotonic() + soft)
             try:
-                async with asyncio.timeout(_batch_timeout()) as limit:
+                async with asyncio.timeout(args.batch_timeout or None) as limit:
+                    if create_ecosystem is not None:
+                        logger.info("Creating a new ecosystem for batch %d", index)
+                        spec = await create_ecosystem(scen_config)
+                        scen_config = replace(scen_config, ecosystem_name=spec["name"])
+                        record["created_ecosystem"] = spec["name"]
+                        record["configs"]["ScenGenConfig"] = asdict(scen_config)
+                    gen = ScenGen(scen_config, query_gen_config=query_config,
+                        grade_gen_config=grade_config, batch_folder=folder)
                     await gen.gen()
             except TimeoutError:
                 if not limit.expired():
                     raise # Not the batch limit: an ordinary generation failure
                 # ScenGen already finalized the committed phases; they still count
                 timed_out = True
-                logger.warning("Batch %d hit GEN_BATCH_TIMEOUT; keeping its committed phases", index)
+                logger.warning("Batch %d hit --batch-timeout; keeping its committed phases", index)
             summary = getattr(gen, "last_batch_summary", None) or {}
             for key in ("lifecycles_completed", "valid_tasks", "qualified_graders"):
                 record[key] = summary.get(key, 0)
@@ -211,7 +226,7 @@ async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, 
             elif timed_out:
                 record["generation_outcome"] = "timeout"
                 save_status(folder, stage="done", outcome="partial" if record["valid_tasks"] else "failed",
-                            reason_code="batch_timeout", error=f"TimeoutError: over {_batch_timeout():.0f}s")
+                            reason_code="batch_timeout", error=f"TimeoutError: over {args.batch_timeout:.0f}s")
             elif unfinished := next((chain.get("outcome") for chain in chains
                                      if chain.get("outcome") in {"blocked", "incomplete"}), None):
                 record["generation_outcome"] = unfinished
@@ -239,7 +254,7 @@ async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, 
     return folder, generation_error
 
 
-async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Exception | None:
+async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig, args) -> Exception | None:
     """Failed generations are evidence too; the outcome is recorded apart from generation."""
     if not evo_config.evolve:
         merge_run_metadata(folder, evolution={"outcome": "disabled", "changed_environments": []})
@@ -259,11 +274,11 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Excepti
         validation = item.setdefault("validation", {})
         try:
             matcher = matcher or EcoGen(Gen.load_config(
-                EcoGenConfig, CONFIG_FOLDER / "eco_gen.yaml",
+                EcoGenConfig, args.eco_config,
+                env_gen_config_path=args.env_config,
                 environment_config_path=evo_config.environment_config_path,
                 sketch_folder=evo_config.sketch_folder,
-                **({"ecosystem_config_path": os.environ["ECOSYSTEM_CONFIG_PATH"]}
-                   if os.getenv("ECOSYSTEM_CONFIG_PATH") else {}),
+                ecosystem_config_path=evo_config.ecosystem_config_path,
                 log_folder=folder / "logs" / "EnvEvo" / "EcosystemMatch"))
             for env in item.get("changed_environments", []):
                 bindings = await matcher.bind([env])
@@ -291,29 +306,57 @@ def _check_registry_paths(registry_path) -> None:
         raise ValueError(f"{registry_path} points outside {root} for {outside}; use paths relative to the checkout")
 
 
-async def run_scengen() -> None:
-    """A rolling pool keeps GEN_BATCHES_PER_ROUND batches generating; finished lifecycles evolve outside it."""
-    batches, pool = _batch_counts()
-    evo_config = Gen.load_config(EnvGenConfig, CONFIG_FOLDER / "env_gen.yaml",
-        **_shared_overrides(), **_enabled_override())
+async def run_scengen(args) -> None:
+    """Generate batches in a rolling pool; finished lifecycles evolve outside it."""
+    batches, pool = args.num_batches, args.concurrency
+    probability = args.ecosystem_probability
+    overrides = {field: getattr(args, field) for field in (
+        "environment_config_path", "ecosystem_config_path", "evolve",
+    ) if getattr(args, field) is not None}
+    evo_config = Gen.load_config(EnvGenConfig, args.env_config, **overrides)
+    if probability and Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
+                                      **_scen_overrides(evo_config, args)).ecosystem_name:
+        raise ValueError("--ecosystem-probability cannot be combined with a fixed ecosystem_name.")
     # A previous process may have stopped mid-publication; restore before any library load.
     recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
     _check_registry_paths(evo_config.environment_config_path)
     # Each batch freezes the envs it loaded, so a publication never changes a running lifecycle
     slots, env_locks = asyncio.Semaphore(pool), {}
+    ecosystem_lock = asyncio.Lock()
+
+    async def create_ecosystem(scen_config):
+        # Each creation sees earlier saved briefs and uses the batch's resolved library.
+        async with ecosystem_lock:
+            config = Gen.load_config(
+                EcoGenConfig, args.eco_config,
+                env_gen_config_path=args.env_config,
+                environment_config_path=scen_config.environment_config_path,
+                ecosystem_config_path=scen_config.ecosystem_config_path,
+                sketch_folder=scen_config.sketch_folder,
+            )
+            config = replace(config, max_ecosystem_envs=min(
+                config.max_ecosystem_envs, scen_config.max_ecosystem_envs))
+            return await EcoGen(config).gen()
+
+    base_seed = args.seed
+    selection_rng = random.Random(f"new-ecosystem:{base_seed}" if base_seed is not None else None)
+    create_new = [selection_rng.random() < probability for _ in range(batches)]
     # Set by an interrupt or an unreachable provider: running batches finish, no new one starts
     halted, provider_down = asyncio.Event(), asyncio.Event()
 
     async def generate_and_evolve(index: int) -> Exception | None:
         LOG_BATCH.set(f"b{index:04d}")
         async with slots:
-            if not halted.is_set() and not await _provider_ready():
+            if not halted.is_set() and not await _provider_ready(args.health_url):
                 provider_down.set()
                 halted.set()
             if halted.is_set():
                 return None
             try:
-                folder, generation_error = await _generate(index, evo_config)
+                if create_new[index]:
+                    folder, generation_error = await _generate(index, evo_config, args, create_ecosystem)
+                else:
+                    folder, generation_error = await _generate(index, evo_config, args)
             except _INTERRUPTS:
                 halted.set()
                 raise
@@ -324,7 +367,7 @@ async def run_scengen() -> None:
             shared = set(json.loads(Path(evo_config.environment_config_path).read_text(encoding="utf-8")))
             for env in sorted(path.stem for path in (folder / "envs").glob("*.py") if path.stem in shared):
                 await held.enter_async_context(env_locks.setdefault(env, asyncio.Lock()))
-            evolution_error = await _evolve(index, folder, evo_config)
+            evolution_error = await _evolve(index, folder, evo_config, args)
         # An evolution failure is a run failure even behind a batch without a valid task
         return evolution_error or generation_error
 
@@ -344,7 +387,7 @@ async def run_scengen() -> None:
         raise RuntimeError(f"{len(bad)}/{batches} batch(es) failed generation or evolution.") from bad[-1][1]
 
 
-async def run_querygen() -> None:
+async def run_querygen(args) -> None:
     """Resume against saved environment bindings; each branch owns a direct task folder."""
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_QUERYGEN_RUNS)
     failures = []
@@ -357,7 +400,7 @@ async def run_querygen() -> None:
             whole_folder = path if path.is_dir() else path.parent
             resume_in_place = ((whole_folder / "lifecycle.json").is_file()
                                and (path.is_dir() or path.name == "lifecycle.json"))
-            folder = whole_folder if resume_in_place else _new_batch_folder(index)
+            folder = whole_folder if resume_in_place else _new_batch_folder(index, args.save_folder)
             gen = None
             with recorded("querygen", record_path=folder / "run.json", checkpoint=str(path),
                           batch_id=folder.name) as record:
@@ -392,19 +435,19 @@ async def run_querygen() -> None:
                 finally:
                     _shutdown(gen)
 
-    await asyncio.gather(*(run_one(i, path) for i, path in enumerate(CKPT_PATHS)))
+    await asyncio.gather(*(run_one(i, path) for i, path in enumerate(args.resume)))
     if failures:
-        raise RuntimeError(f"{len(failures)}/{len(CKPT_PATHS)} QueryGen run(s) failed.") from failures[-1][1]
+        raise RuntimeError(f"{len(failures)}/{len(args.resume)} QueryGen run(s) failed.") from failures[-1][1]
 
 
-async def main():
+async def main(args):
     # Concurrent run records restore this handler, so SIGTERM always exits through their finally.
     signal.signal(signal.SIGTERM, terminate)
-    if CKPT_PATHS:
-        await run_querygen()
+    if args.resume:
+        await run_querygen(args)
     else:
-        await run_scengen()
+        await run_scengen(args)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main(parser().parse_args()))

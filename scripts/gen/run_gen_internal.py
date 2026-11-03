@@ -9,11 +9,13 @@ root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root))
 sys.path.insert(0, os.environ.get("BENCHMARK_ROOT", str(root.parent / "benchmark")))
 
-from benchmark.runtime import internal_gateway
-from scripts.gen.run_gen import main
+from scripts.gen.run_gen import main, parser
 
 
 def run():
+    args = parser().parse_args()
+    from benchmark.runtime import internal_gateway
+
     model_id = os.environ.get("INTERNAL_MODEL_ID", "internal/gpt-6.1-sol")
     # Read the same catalogue directly to avoid importing benchmark's web UI
     # and its Harbor dependencies into the generation environment.
@@ -42,7 +44,7 @@ def run():
         os.environ.update(INTERNAL_MODEL=f"openai/{model['name']}", INTERNAL_API_KEY=gateway.client_token,
                           INTERNAL_BASE_URL=url)
         print(f"Internal model: {model['id']}", flush=True)
-        asyncio.run(main())
+        asyncio.run(main(args))
     finally:
         gateway.close()
         print("Internal gateway diagnostics:", json.dumps(gateway.summary), flush=True)

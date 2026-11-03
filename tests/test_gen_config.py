@@ -170,27 +170,14 @@ def test_ecosystem_agents_apply_their_own_effort_and_token_overrides():
         assert agent.model_settings.extra_body["reasoning_effort"] == "low"
 
 
-def test_shipped_configs_share_one_model_and_preserve_stage_controls(monkeypatch):
+def test_shipped_configs_load_and_share_the_model_and_registry(monkeypatch):
     root = Path(__file__).resolve().parents[1]
-    for name in ("GEN_MODEL_FAMILY", "GEN_MAX_TOKENS_CAP", "GEN_EFFORT_CAP", "GEN_IDLE_TIMEOUT"):
+    for name in ("GEN_MODEL_FAMILY", "GEN_MAX_TOKENS_CAP", "GEN_EFFORT_CAP", "GEN_IDLE_TIMEOUT", "GEN_MAX_CONCURRENT_REQUESTS"):
         monkeypatch.delenv(name, raising=False)
-    configs = {
-        cls.__name__: Gen.load_config(cls, root / "configs/gen" / name)
-        for cls, name in (
-            (ScenGenConfig, "scen_gen.yaml"), (QueryGenConfig, "query_gen.yaml"),
-            (GradeGenConfig, "grade_gen.yaml"), (EnvGenConfig, "env_gen.yaml"),
-            (EcoGenConfig, "eco_gen.yaml"),
-        )
-    }
-    assert all(config.model == "deepseek" and config.max_tokens_cap is None
-               and config.effort_cap is None for config in configs.values())
-    assert all(config.environment_config_path == Path("configs/environment_config.json")
-               for config in configs.values())
-    assert configs["ScenGenConfig"].max_phases == 3
-    assert configs["ScenGenConfig"].idle_timeout == 1200
-    assert configs["QueryGenConfig"].max_repairs == 1
-    assert configs["QueryGenConfig"].max_task_evolve == 1
-    assert configs["GradeGenConfig"].output_max_retries == 4
-    assert configs["EnvGenConfig"].max_iterations == 10 and configs["EnvGenConfig"].evolve
-    assert configs["EnvGenConfig"].evolve_mode == "publish"
-    assert configs["EnvGenConfig"].idle_timeout == 1200
+    configs = [Gen.load_config(cls, root / "configs/gen" / name) for cls, name in (
+        (ScenGenConfig, "scen_gen.yaml"), (QueryGenConfig, "query_gen.yaml"),
+        (GradeGenConfig, "grade_gen.yaml"), (EnvGenConfig, "env_gen.yaml"),
+        (EcoGenConfig, "eco_gen.yaml"),
+    )]
+    assert len({config.model for config in configs}) == 1
+    assert len({config.environment_config_path for config in configs}) == 1

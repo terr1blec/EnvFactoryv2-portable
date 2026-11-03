@@ -28,8 +28,6 @@ CONFIG_FOLDER = ROOT / "configs" / "gen"
 
 def build_config(mode: str | None, guidance: str | None, path=None, **overrides) -> EnvGenConfig:
     """Build the EnvGenConfig for one example run, applying CLI overrides onto the yaml base."""
-    if "environment_config_path" not in overrides and (registry := os.getenv("ENVIRONMENT_CONFIG_PATH")):
-        overrides["environment_config_path"] = registry
     if mode is not None:
         overrides["mode"] = mode
     if guidance is not None:

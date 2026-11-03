@@ -29,6 +29,7 @@ def gen(tmp_path):
         sketch_folder=tmp_path / "envs/sketches", log_folder=tmp_path / "logs",
     )
     g.logger = SimpleNamespace(logger=logging.getLogger("test-binding"))
+    g.config.environment_config_path.write_text(json.dumps({name: {} for name in ("EnvA", "NewDesk", "OtherDesk")}))
     g._admit = lambda: (["EnvA", "NewDesk", "OtherDesk"], {})
     g.match = AsyncMock(return_value={"matches": [], "reason": "No shared setting"})
     g.plan_bindings = AsyncMock(return_value=[spec("NewWorld", "NewDesk")])

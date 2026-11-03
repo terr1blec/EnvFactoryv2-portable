@@ -1,7 +1,7 @@
 """Production entry-point lifecycle boundaries, with all model calls replaced offline."""
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,13 +40,10 @@ def runner(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_gen, "run_id", lambda: "offline_process")
     monkeypatch.setattr(run_gen, "_run_prefix", lambda: "20261015_offline_process")
-    monkeypatch.setenv("ENVIRONMENT_CONFIG_PATH", str(tmp_path / "registry.json"))
-    monkeypatch.setenv("ENV_EVO_ENABLED", "false")
-    for name in ("GEN_NUM_BATCHES", "GEN_BATCHES_PER_ROUND"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("QUERYGEN_SAVE_FOLDER", str(tmp_path / "task"))
-    for name in ("SCENGEN_SEED", "SCENGEN_MAX_PHASES", "ECOSYSTEM_NAME", "ECOSYSTEM_CONFIG_PATH"):
-        monkeypatch.delenv(name, raising=False)
+    options = run_gen.parser().parse_args([
+        "--environment-config", str(tmp_path / "registry.json"),
+        "--save-folder", str(tmp_path / "task"), "--no-evolve",
+    ])
     library = tmp_path / "envs" / "tools"
     library.mkdir(parents=True)
     source = library / "Example.py"
@@ -82,15 +79,17 @@ def runner(tmp_path, monkeypatch):
 
     monkeypatch.setattr(run_gen, "ScenGen", FakeScenGen)
     return SimpleNamespace(root=tmp_path, source=source, created=created, recovered=recovered,
-                           fake_scengen=FakeScenGen)
+                           fake_scengen=FakeScenGen, args=options)
 
 
 @pytest.mark.asyncio
 async def test_ten_batches_are_flat_fresh_and_local_even_when_evolution_disabled(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 10)
-    monkeypatch.setenv("ENV_EVO_ENABLED", "false")
+    assert runner.args.ecosystem_probability == 0
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _: pytest.fail("Default sampling must reuse ecosystems"))
+    runner.args.num_batches = 10
+    runner.args.evolve = False
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda *_args, **_kwargs: pytest.fail("Disabled evolution constructed a generator")))
-    await run_gen.run_scengen()
+    await run_gen.run_scengen(runner.args)
     folders = sorted((runner.root / "task").iterdir())
     assert len(folders) == len(runner.created) == 10
     # Recovery runs once, before the pool loads the library.
@@ -119,9 +118,9 @@ class Result:
 
 @pytest.mark.asyncio
 async def test_enabled_evolution_publishes_per_lifecycle_without_changing_old_snapshots(runner, monkeypatch):
-    monkeypatch.setenv("GEN_NUM_BATCHES", "4")
-    monkeypatch.setenv("GEN_BATCHES_PER_ROUND", "2")
-    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    runner.args.num_batches = 4
+    runner.args.concurrency = 2
+    runner.args.evolve = True
     evidence = []
 
     class FakeEvo:
@@ -134,7 +133,7 @@ async def test_enabled_evolution_publishes_per_lifecycle_without_changing_old_sn
             return Result("published", ["Example"])
 
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
-    await run_gen.run_scengen()
+    await run_gen.run_scengen(runner.args)
     # Each lifecycle publishes as it finishes; every later batch loads the latest library
     assert [gen.source for gen in runner.created] == [f"revision = {index}\n" for index in range(4)]
     assert runner.source.read_text() == "revision = 4\n"
@@ -149,14 +148,14 @@ async def test_requested_admission_delegates_binding_to_ecogen(runner, monkeypat
     from src.gen.env_gen import EnvGenConfig
     from src.gen.env_gen.evolve import EvolutionResult
 
-    folder = run_gen._new_batch_folder(0)
+    folder = run_gen._new_batch_folder(0, runner.args.save_folder)
     result = EvolutionResult("published", "Missing capability", "request", ["NewDesk"])
     evolve = AsyncMock(return_value=result)
     match = AsyncMock(return_value={"bindings": {"NewDesk": matches}})
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
     monkeypatch.setattr(run_gen, "EcoGen", lambda _config: SimpleNamespace(bind=match))
     config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
-    assert await run_gen._evolve(0, folder, config) is None
+    assert await run_gen._evolve(0, folder, config, runner.args) is None
     match.assert_awaited_once_with(["NewDesk"])
     saved = read(folder / "run.json")["evolution"]
     assert saved["outcome"] == "published" and saved["validation"]["ecosystems"] == matches
@@ -168,7 +167,7 @@ async def test_requested_admission_keeps_publication_if_matching_fails(runner, m
     from src.gen.env_gen import EnvGenConfig
     from src.gen.env_gen.evolve import EvolutionResult
 
-    folder = run_gen._new_batch_folder(0)
+    folder = run_gen._new_batch_folder(0, runner.args.save_folder)
     result = EvolutionResult("published", "Missing capability", "request", ["NewDesk"],
                              {"admitted": True}, {"NewDesk": {"after": "published-hash"}})
     evolve = AsyncMock(return_value=result)
@@ -176,7 +175,7 @@ async def test_requested_admission_keeps_publication_if_matching_fails(runner, m
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
     monkeypatch.setattr(run_gen, "EcoGen", lambda _config: SimpleNamespace(bind=match))
     config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
-    assert isinstance(await run_gen._evolve(0, folder, config), OSError)
+    assert isinstance(await run_gen._evolve(0, folder, config, runner.args), OSError)
     saved = read(folder / "run.json")["evolution"]
     assert saved["outcome"] == "published" and saved["validation"]["admitted"]
     assert saved["source_hashes"] == {"NewDesk": {"after": "published-hash"}}
@@ -190,7 +189,7 @@ async def test_each_requested_action_is_matched_without_losing_other_publication
     from src.gen.env_gen import EnvGenConfig
     from src.gen.env_gen.evolve import EvolutionResult
 
-    folder = run_gen._new_batch_folder(0)
+    folder = run_gen._new_batch_folder(0, runner.args.save_folder)
     actions = [
         {"action": "repair", "outcome": "published", "changed_environments": ["ExistingDesk"]},
         {"action": "request", "outcome": "published", "changed_environments": ["FirstDesk"],
@@ -207,7 +206,7 @@ async def test_each_requested_action_is_matched_without_losing_other_publication
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
     monkeypatch.setattr(run_gen, "EcoGen", lambda _config: SimpleNamespace(bind=match))
     config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
-    error = await run_gen._evolve(0, folder, config)
+    error = await run_gen._evolve(0, folder, config, runner.args)
     assert isinstance(error, OSError) if first_match_fails else error is None
     assert [call.args[0] for call in match.await_args_list] == [["FirstDesk"], ["SecondDesk"]]
     saved = read(folder / "run.json")["evolution"]
@@ -228,7 +227,7 @@ async def test_each_requested_action_is_matched_without_losing_other_publication
 async def test_evolution_exception_keeps_transactionally_saved_actions(runner, monkeypatch):
     from src.gen.env_gen import EnvGenConfig
 
-    folder = run_gen._new_batch_folder(0)
+    folder = run_gen._new_batch_folder(0, runner.args.save_folder)
     published = {"outcome": "published", "action": "repair", "environment": "ExistingDesk",
                  "changed_environments": ["ExistingDesk"], "edit_id": "committed-edit"}
 
@@ -239,7 +238,7 @@ async def test_evolution_exception_keeps_transactionally_saved_actions(runner, m
 
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
     config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
-    assert isinstance(await run_gen._evolve(0, folder, config), OSError)
+    assert isinstance(await run_gen._evolve(0, folder, config, runner.args), OSError)
     saved = read(folder / "run.json")["evolution"]
     assert saved["outcome"] == "failed"
     assert saved["actions"] == [published]
@@ -248,8 +247,8 @@ async def test_evolution_exception_keeps_transactionally_saved_actions(runner, m
 
 @pytest.mark.asyncio
 async def test_failed_generation_stays_local_is_eligible_for_critique_and_next_batch_continues(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
-    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    runner.args.num_batches = 3
+    runner.args.evolve = True
     original = runner.fake_scengen.gen
     seen = []
 
@@ -270,7 +269,7 @@ async def test_failed_generation_stays_local_is_eligible_for_critique_and_next_b
     monkeypatch.setattr(runner.fake_scengen, "gen", gen)
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
     with pytest.raises(RuntimeError, match="1/3"):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
     assert len(runner.created) == len(seen) == 3
     first = runner.created[0].folder
     assert read(first / "status.json")["stage"] == "seed"
@@ -281,22 +280,9 @@ async def test_failed_generation_stays_local_is_eligible_for_critique_and_next_b
 
 
 @pytest.mark.asyncio
-async def test_bad_config_has_one_folder_per_attempt_with_terminal_status(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
-    monkeypatch.setenv("SCENGEN_MAX_PHASES", "0")
-    with pytest.raises(RuntimeError, match="3/3"):
-        await run_gen.run_scengen()
-    assert not runner.created
-    folders = list((runner.root / "task").iterdir())
-    assert len(folders) == 3
-    assert all(read(folder / "status.json")["outcome"] == "failed" for folder in folders)
-    assert all(read(folder / "run.json")["evolution"]["outcome"] == "disabled" for folder in folders)
-
-
-@pytest.mark.asyncio
 async def test_evolution_exception_is_reported_separately_and_later_batches_continue(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
-    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    runner.args.num_batches = 2
+    runner.args.evolve = True
 
     class FakeEvo:
         def __init__(self, _config):
@@ -307,7 +293,7 @@ async def test_evolution_exception_is_reported_separately_and_later_batches_cont
 
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
     with pytest.raises(RuntimeError, match="2/2"):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
     for gen in runner.created:
         record = read(gen.folder / "run.json")
         assert record["generation_outcome"] == "completed"
@@ -317,8 +303,8 @@ async def test_evolution_exception_is_reported_separately_and_later_batches_cont
 
 @pytest.mark.asyncio
 async def test_returned_failed_evolution_is_a_failure_even_without_an_exception(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 1)
-    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    runner.args.num_batches = 1
+    runner.args.evolve = True
 
     class FakeEvo:
         def __init__(self, _config):
@@ -329,7 +315,7 @@ async def test_returned_failed_evolution_is_a_failure_even_without_an_exception(
 
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
     with pytest.raises(RuntimeError, match="1/1"):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
     record = read(runner.created[0].folder / "run.json")
     assert record["generation_outcome"] == "completed"
     assert record["evolution"]["outcome"] == "failed"
@@ -338,8 +324,8 @@ async def test_returned_failed_evolution_is_a_failure_even_without_an_exception(
 
 @pytest.mark.asyncio
 async def test_failed_recovery_blocks_generation_and_critique(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 1)
-    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    runner.args.num_batches = 1
+    runner.args.evolve = True
 
     def recover(*_args, **_kwargs):
         raise OSError("Cannot restore prior environment source")
@@ -347,15 +333,15 @@ async def test_failed_recovery_blocks_generation_and_critique(runner, monkeypatc
     monkeypatch.setattr(run_gen, "recover_pending_publication", recover)
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda *_args: pytest.fail("Critique started after failed recovery")))
     with pytest.raises(OSError, match="restore"):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
     assert not runner.created
     assert not (runner.root / "task").exists()
 
 
 @pytest.mark.asyncio
 async def test_cancellation_lets_running_batches_finish_and_starts_no_other(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 4)
-    monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 2)
+    runner.args.num_batches = 4
+    runner.args.concurrency = 2
     original = runner.fake_scengen.gen
 
     async def cancel_first(self):
@@ -367,7 +353,7 @@ async def test_cancellation_lets_running_batches_finish_and_starts_no_other(runn
 
     monkeypatch.setattr(runner.fake_scengen, "gen", cancel_first)
     with pytest.raises(asyncio.CancelledError):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
     assert len(runner.created) == len(list((runner.root / "task").iterdir())) == 2
     first, second = (gen.folder for gen in runner.created)
     assert read(first / "run.json")["outcome"] == "interrupted"
@@ -380,8 +366,8 @@ async def test_cancellation_lets_running_batches_finish_and_starts_no_other(runn
 
 @pytest.mark.asyncio
 async def test_batch_pool_refills_as_batches_finish(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 5)
-    monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 3)
+    runner.args.num_batches = 5
+    runner.args.concurrency = 3
     original = runner.fake_scengen.gen
     active, peaks = [], []
 
@@ -393,7 +379,7 @@ async def test_batch_pool_refills_as_batches_finish(runner, monkeypatch):
         active.remove(self)
 
     monkeypatch.setattr(runner.fake_scengen, "gen", slow)
-    await run_gen.run_scengen()
+    await run_gen.run_scengen(runner.args)
     # A finished batch's slot is refilled at once instead of waiting for a round
     assert peaks[:3] == [1, 2, 3] and peaks[3] >= 2 and max(peaks) == 3 and len(peaks) == 5
     assert len(list((runner.root / "task").iterdir())) == 5
@@ -426,8 +412,8 @@ async def test_resume_constructs_against_frozen_registry_and_phase_branch_is_fla
 
     monkeypatch.setattr(run_gen, "QueryGen", FakeQueryGen)
     monkeypatch.setattr(run_gen, "load_query_sample", checkpoint)
-    monkeypatch.setattr(run_gen, "CKPT_PATHS", [str(previous), str(phase)])
-    await run_gen.run_querygen()
+    runner.args.resume = [previous, phase]
+    await run_gen.run_querygen(runner.args)
     assert constructed[0] == previous
     assert constructed[1].parent == previous.parent and constructed[1] != previous
     assert len(list(previous.parent.iterdir())) == 2
@@ -447,12 +433,12 @@ async def test_checkpoint_outcomes_distinguish_failure_from_partial_yield(runner
     monkeypatch.setattr(run_gen, "load_query_sample", lambda _path: {
         "environment_config_path": str(runner.root / "registry.json"),
     })
-    monkeypatch.setattr(run_gen, "CKPT_PATHS", ["checkpoint.json"])
+    runner.args.resume = [Path("checkpoint.json")]
     if fails:
         with pytest.raises(RuntimeError, match="1/1 QueryGen run"):
-            await run_gen.run_querygen()
+            await run_gen.run_querygen(runner.args)
     else:
-        await run_gen.run_querygen()
+        await run_gen.run_querygen(runner.args)
     generation.assert_awaited_once()
 
 
@@ -463,27 +449,26 @@ def test_querygen_configuration_does_not_create_legacy_training_outputs(tmp_path
 
 
 def test_reused_run_id_gets_a_fresh_batch_folder(runner):
-    first, second = run_gen._new_batch_folder(0), run_gen._new_batch_folder(0)
+    first, second = run_gen._new_batch_folder(0, runner.args.save_folder), run_gen._new_batch_folder(0, runner.args.save_folder)
     assert first != second and second.name.startswith("20261015_offline_process_0000_")
     assert read(second / "run.json")["batch_id"] == second.name
 
 
 @pytest.mark.asyncio
 async def test_unwritable_batch_folder_is_a_batch_failure_not_an_interrupt(runner, monkeypatch):
-    def fail(index):
+    def fail(index, save_folder):
         raise OSError("disk full")
 
     monkeypatch.setattr(run_gen, "_new_batch_folder", fail)
     with pytest.raises(RuntimeError, match="1/1"):
-        await run_gen.run_scengen()
-
+        await run_gen.run_scengen(runner.args)
 
 
 @pytest.mark.asyncio
 async def test_each_lifecycle_is_evolved_as_soon_as_it_finishes(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
-    monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 2)
-    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    runner.args.num_batches = 2
+    runner.args.concurrency = 2
+    runner.args.evolve = True
     original = runner.fake_scengen.gen
     order = []
 
@@ -503,15 +488,15 @@ async def test_each_lifecycle_is_evolved_as_soon_as_it_finishes(runner, monkeypa
 
     monkeypatch.setattr(runner.fake_scengen, "gen", slow_first)
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
-    await run_gen.run_scengen()
+    await run_gen.run_scengen(runner.args)
     first, second = (gen.folder.name for gen in runner.created)
     assert order == [("generated", second), ("evolved", second), ("generated", first), ("evolved", first)]
 
 
 @pytest.mark.asyncio
 async def test_a_timed_out_batch_keeps_its_committed_phases_and_the_run_continues(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
-    monkeypatch.setenv("GEN_BATCH_TIMEOUT", "0.05")
+    runner.args.num_batches = 2
+    runner.args.batch_timeout = 0.05
     original = runner.fake_scengen.gen
 
     async def slow_first(self):
@@ -520,7 +505,7 @@ async def test_a_timed_out_batch_keeps_its_committed_phases_and_the_run_continue
             await asyncio.sleep(5)
 
     monkeypatch.setattr(runner.fake_scengen, "gen", slow_first)
-    await run_gen.run_scengen()
+    await run_gen.run_scengen(runner.args)
     first, second = (gen.folder for gen in runner.created)
     assert read(first / "run.json")["generation_outcome"] == "timeout"
     assert (read(first / "status.json")["outcome"], read(first / "status.json")["reason_code"]) == (
@@ -530,7 +515,7 @@ async def test_a_timed_out_batch_keeps_its_committed_phases_and_the_run_continue
 
 @pytest.mark.asyncio
 async def test_a_batch_without_valid_tasks_fails_the_run_only_when_no_batch_yields(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    runner.args.num_batches = 2
     original_init = runner.fake_scengen.__init__
 
     def init(self, *args, **kwargs):
@@ -539,22 +524,23 @@ async def test_a_batch_without_valid_tasks_fails_the_run_only_when_no_batch_yiel
             self.last_batch_summary = {**self.last_batch_summary, "valid_tasks": 0, "qualified_graders": 0}
 
     monkeypatch.setattr(runner.fake_scengen, "__init__", init)
-    await run_gen.run_scengen()
+    await run_gen.run_scengen(runner.args)
     assert read(runner.created[0].folder / "status.json")["reason_code"] == "no_valid_tasks"
 
 
 @pytest.mark.asyncio
 async def test_an_unreachable_provider_starts_no_batch(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    runner.args.num_batches = 2
+    runner.args.health_url = "http://offline.example/health"
     monkeypatch.setattr(run_gen, "_provider_ready", AsyncMock(return_value=False))
     with pytest.raises(RuntimeError, match="Provider unreachable"):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
     assert not runner.created
 
 
 @pytest.mark.asyncio
 async def test_a_run_where_no_batch_yields_fails(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    runner.args.num_batches = 2
     original_init = runner.fake_scengen.__init__
 
     def init(self, *args, **kwargs):
@@ -563,27 +549,27 @@ async def test_a_run_where_no_batch_yields_fails(runner, monkeypatch):
 
     monkeypatch.setattr(runner.fake_scengen, "__init__", init)
     with pytest.raises(RuntimeError, match="2/2 batch"):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
 
 
 @pytest.mark.asyncio
 async def test_a_timeout_error_inside_a_batch_is_a_failure_not_the_batch_limit(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 1)
+    runner.args.num_batches = 1
 
     async def raise_timeout(self):
         raise TimeoutError("a request timed out")
 
     monkeypatch.setattr(runner.fake_scengen, "gen", raise_timeout)
     with pytest.raises(RuntimeError, match="failed generation"):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
     assert read(runner.created[0].folder / "run.json")["generation_outcome"] == "failed"
 
 
 @pytest.mark.asyncio
 async def test_lifecycles_on_one_env_evolve_one_at_a_time_and_others_meanwhile(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
-    monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 3)
-    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    runner.args.num_batches = 3
+    runner.args.concurrency = 3
+    runner.args.evolve = True
     (runner.root / "registry.json").write_text(json.dumps({"Example": {}, "Other": {}}))
     original = runner.fake_scengen.gen
 
@@ -606,7 +592,7 @@ async def test_lifecycles_on_one_env_evolve_one_at_a_time_and_others_meanwhile(r
 
     monkeypatch.setattr(runner.fake_scengen, "gen", third_on_other)
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
-    await run_gen.run_scengen()
+    await run_gen.run_scengen(runner.args)
     first, second, third = sorted(gen.folder.name for gen in runner.created)
     assert not any({first, second} <= running for running in seen)
     assert any(third in running and len(running) == 2 for running in seen)
@@ -633,7 +619,7 @@ async def test_returned_chain_failure_is_not_completion_or_noyield(runner, monke
         save_status(self.folder, stage="done", outcome="failed", reason_code="pipeline_error", error=error)
 
     monkeypatch.setattr(runner.fake_scengen, "gen", failed_chain)
-    folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False))
+    folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args)
     assert isinstance(failure, RuntimeError) and not isinstance(failure, run_gen.NoYield)
     record = read(folder / "run.json")
     assert record["generation_outcome"] == record["outcome"] == "failed"
@@ -645,8 +631,8 @@ async def test_returned_chain_failure_is_not_completion_or_noyield(runner, monke
 
 @pytest.mark.asyncio
 async def test_failed_chain_with_valid_prefix_is_critiqued_and_later_batches_continue(runner, monkeypatch):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
-    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    runner.args.num_batches = 3
+    runner.args.evolve = True
     original = runner.fake_scengen.gen
     seen = []
 
@@ -669,7 +655,7 @@ async def test_failed_chain_with_valid_prefix_is_critiqued_and_later_batches_con
     monkeypatch.setattr(runner.fake_scengen, "gen", failed_first)
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
     with pytest.raises(RuntimeError, match="1/3"):
-        await run_gen.run_scengen()
+        await run_gen.run_scengen(runner.args)
     assert len(runner.created) == len(seen) == 3
     failed = next(record for record in seen if record["generation_outcome"] == "failed")
     assert failed["valid_tasks"] == 1 and failed["qualified_graders"] == 0
@@ -679,7 +665,7 @@ async def test_failed_chain_with_valid_prefix_is_critiqued_and_later_batches_con
 @pytest.mark.asyncio
 @pytest.mark.parametrize("valid_tasks", [0, 1])
 async def test_ordinary_blocked_chain_remains_yield_or_partial_not_infrastructure(runner, monkeypatch, valid_tasks):
-    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    runner.args.num_batches = 2
     original = runner.fake_scengen.gen
 
     async def blocked_first(self):
@@ -693,10 +679,197 @@ async def test_ordinary_blocked_chain_remains_yield_or_partial_not_infrastructur
                         reason_code="construction_budget_exhausted")
 
     monkeypatch.setattr(runner.fake_scengen, "gen", blocked_first)
-    await run_gen.run_scengen()
+    await run_gen.run_scengen(runner.args)
     first = runner.created[0].folder
     record = read(first / "run.json")
     assert record["generation_outcome"] == "blocked"
     assert record["valid_tasks"] == valid_tasks and "error_type" not in record
     assert record["outcome"] == ("partial" if valid_tasks else "failed")
     assert read(first / "status.json")["reason_code"] == "construction_budget_exhausted"
+
+
+@pytest.mark.parametrize("argv", [
+    ["--num-batches", "0"], ["--max-phases", "0"],
+    ["--ecosystem-probability", "-0.1"], ["--ecosystem-probability", "1.1"],
+    ["--ecosystem-probability", "nan"],
+    ["--ecosystem", "Existing", "--ecosystem-probability", "0.2"],
+])
+def test_run_cli_rejects_invalid_options(argv):
+    with pytest.raises(SystemExit):
+        run_gen.parser().parse_args(argv)
+
+
+@pytest.mark.asyncio
+async def test_new_ecosystem_probability_rejects_a_yaml_name(runner, monkeypatch):
+    runner.args.ecosystem_probability = 0.2
+    config = runner.root / "named_scenario.yaml"
+    config.write_text("ecosystem_name: Existing\n")
+    load_config = run_gen.Gen.load_config
+
+    def named_config(config_type, path, **kwargs):
+        return load_config(config_type, config if config_type is run_gen.ScenGenConfig else path, **kwargs)
+
+    monkeypatch.setattr(run_gen.Gen, "load_config", staticmethod(named_config))
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _: pytest.fail("Named selection must fail before creation"))
+    with pytest.raises(ValueError, match="(?i)ecosystem"):
+        await run_gen.run_scengen(runner.args)
+    assert not runner.created and not (runner.root / "task").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selector_cap,creator_cap,expected_cap", [(2, 16, 2), (16, 2, 2)])
+async def test_new_ecosystem_is_created_serially_in_the_selected_library(
+        runner, monkeypatch, selector_cap, creator_cap, expected_cap):
+    runner.args.ecosystem_probability = 1
+    runner.args.num_batches = 2
+    runner.args.concurrency = 2
+    runner.args.ecosystem_config_path = runner.root / 'ecosystems.json'
+    created, active = [], []
+    load_config = run_gen.Gen.load_config
+
+    def capped_config(config_type, *args, **kwargs):
+        config = load_config(config_type, *args, **kwargs)
+        if config_type is run_gen.ScenGenConfig:
+            return replace(config, max_ecosystem_envs=selector_cap)
+        if config_type is run_gen.EcoGenConfig:
+            return replace(config, max_ecosystem_envs=creator_cap)
+        return config
+
+    monkeypatch.setattr(run_gen.Gen, "load_config", staticmethod(capped_config))
+
+    class FakeEcoGen:
+        def __init__(self, config):
+            self.config = config
+
+        async def gen(self):
+            assert not active, "ecosystem creation must be serialized"
+            active.append(self)
+            await asyncio.sleep(0)
+            created.append(self.config)
+            active.clear()
+            return {"name": f"NewEco{len(created)}"}
+
+    monkeypatch.setattr(run_gen, "EcoGen", FakeEcoGen)
+    await run_gen.run_scengen(runner.args)
+    assert len(created) == 2
+    assert {item.config.ecosystem_name for item in runner.created} == {"NewEco1", "NewEco2"}
+    assert all(eco.max_ecosystem_envs == expected_cap for eco in created)
+    assert {read(path / "run.json")["created_ecosystem"] for path in (runner.root / "task").iterdir()} == {"NewEco1", "NewEco2"}
+
+
+@pytest.mark.asyncio
+async def test_new_ecosystem_failure_fails_the_batch_before_scenario_generation(runner, monkeypatch):
+    runner.args.ecosystem_probability = 1
+    build = AsyncMock(side_effect=RuntimeError("ecosystem build failed"))
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _: SimpleNamespace(gen=build))
+    with pytest.raises(RuntimeError, match="1/1"):
+        await run_gen.run_scengen(runner.args)
+    assert not runner.created and build.await_count == 1
+    record = read(next((runner.root / "task").iterdir()) / "run.json")
+    assert record["generation_outcome"] == "failed"
+    assert record["error_message"] == "ecosystem build failed"
+
+
+@pytest.mark.asyncio
+async def test_batch_timeout_covers_ecosystem_creation_and_lock_wait(runner, monkeypatch):
+    batches = 2
+    runner.args.ecosystem_probability = 1
+    runner.args.num_batches = batches
+    runner.args.concurrency = batches
+    runner.args.batch_timeout = 0.01
+
+    async def slow_build():
+        await asyncio.sleep(0.06)
+        return {"name": "SlowEco"}
+
+    build = AsyncMock(side_effect=slow_build)
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _: SimpleNamespace(gen=build))
+    with pytest.raises(RuntimeError, match=f"{batches}/{batches}"):
+        await run_gen.run_scengen(runner.args)
+    assert not runner.created and build.await_count >= 1
+    records = [read(path / "run.json") for path in (runner.root / "task").iterdir()]
+    assert len(records) == batches
+    assert all(record["generation_outcome"] == "timeout" for record in records)
+
+
+@pytest.mark.asyncio
+async def test_creation_and_scenario_share_one_batch_timeout(runner, monkeypatch):
+    runner.args.ecosystem_probability = 1
+    runner.args.batch_timeout = 0.08
+    original = runner.fake_scengen.gen
+
+    async def slow_build():
+        await asyncio.sleep(0.06)
+        return {"name": "SlowEco"}
+
+    async def slow_scenario(self):
+        completed = self.last_batch_summary
+        self.last_batch_summary = {"valid_tasks": 0}
+        await asyncio.sleep(0.06)
+        self.last_batch_summary = completed
+        await original(self)
+
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _: SimpleNamespace(gen=AsyncMock(side_effect=slow_build)))
+    monkeypatch.setattr(runner.fake_scengen, "gen", slow_scenario)
+    with pytest.raises(RuntimeError, match="1/1"):
+        await run_gen.run_scengen(runner.args)
+    record = read(next((runner.root / "task").iterdir()) / "run.json")
+    assert record["generation_outcome"] == "timeout"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("probability,explicit_overrides", [(0, False), (1, True)])
+async def test_selected_library_is_shared_by_generation_creation_and_evolution(
+        runner, monkeypatch, probability, explicit_overrides):
+    settings = runner.root / "selected_env.yaml"
+    library = runner.root / "selected_library"
+    environment = runner.root / "selected_environments.json"
+    ecosystem = runner.root / "selected_ecosystems.json"
+    settings.write_text("\n".join([
+        f"environment_config_path: {environment}", f"ecosystem_config_path: {ecosystem}",
+        *(f"{name}_folder: {library / name}" for name in
+          ("tool", "sketch", "research", "judge", "temp", "rejected")),
+    ]))
+    eco_settings = runner.root / "selected_eco.yaml"
+    eco_settings.write_text("ecosystem_guidance: Selected ecosystem configuration.\n")
+    runner.args.env_config = settings
+    runner.args.eco_config = eco_settings
+    runner.args.ecosystem_probability = probability
+    runner.args.evolve = True
+    if explicit_overrides:
+        environment, ecosystem = runner.root / "explicit_environments.json", runner.root / "explicit_ecosystems.json"
+        runner.args.environment_config_path = environment
+        runner.args.ecosystem_config_path = ecosystem
+    else:
+        runner.args.environment_config_path = None
+    configs, evolved = [], []
+
+    def matching_ecogen(config):
+        configs.append(config)
+        return SimpleNamespace(gen=AsyncMock(return_value={"name": "Created"}),
+            bind=AsyncMock(return_value={"bindings": {"NewSystem": ["Bound"]}}))
+
+    class Evolution:
+        def __init__(self, config):
+            evolved.append(config)
+
+        async def evolve(self, folder):
+            return Result("published", ["NewSystem"], action="request")
+
+    monkeypatch.setattr(run_gen, "EcoGen", matching_ecogen)
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=Evolution))
+    await run_gen.run_scengen(runner.args)
+    assert len(configs) == 1 + int(probability)
+    for config in configs:  # Both creation and post-evolution binding keep the selected library.
+        assert config.ecosystem_guidance == "Selected ecosystem configuration."
+        assert config.env_gen_config_path == settings
+        assert config.environment_config_path == environment and config.ecosystem_config_path == ecosystem
+        assert config.sketch_folder == library / "sketch"
+    assert len(evolved) == 1 and evolved[0].environment_config_path == environment
+    assert evolved[0].ecosystem_config_path == ecosystem and evolved[0].tool_folder == library / "tool"
+    generated = runner.created[0]
+    assert generated.config.environment_config_path == generated.query_config.environment_config_path == environment
+    assert generated.config.ecosystem_config_path == ecosystem and generated.config.sketch_folder == library / "sketch"
+    assert generated.config.ecosystem_name == ("Created" if probability == 1 else None)
+    assert runner.recovered[0] == ((environment,), {"tool_folder": library / "tool"})
+    assert read(generated.folder / "run.json")["evolution"]["validation"]["ecosystem_bound"]

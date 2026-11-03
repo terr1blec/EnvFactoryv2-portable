@@ -26,13 +26,23 @@ Return exactly one strict JSON block:
 """
 
 ECOSYSTEM_DESIGN_PROMPT = SETTING_RULES + """
-Design ONE new ecosystem from the requested direction. Reuse available environments
+Follow the supplied operation mode. In OPTIONAL EXTENSION mode, assess the saved
+named ecosystem for useful missing capabilities. You may add environments, or return
+it unchanged when no compatible addition fits. Keep its exact name, every existing
+member and responsibility, and its shared setting. Update description and keywords
+only to explain additions. Existing implementations are reused without code changes;
+do not invent capabilities for them or imply automatic integration. Reuse compatible
+available environments, or propose new names for missing capabilities. Never remove
+or rename existing members, and respect the member cap.
+
+In NEW DESIGN mode, design ONE new ecosystem from the requested direction. Reuse available environments
 when their actual capabilities fit. Propose new environment names and responsibilities
 for missing capabilities; those will be built separately by EnvGen.
 New environment names start with a letter and contain letters/digits only. Do not
 rename an existing environment or claim it has capabilities absent from its sketch.
-Use read_sketch when needed. Choose a new ecosystem name unless a requested name is
-provided, in which case use it exactly. Respect the member cap; do not pad to a minimum.
+Use read_sketch when needed. In NEW DESIGN mode, choose a new ecosystem name unless
+a requested name is provided, in which case use it exactly. In OPTIONAL EXTENSION
+mode, keep the saved name. Respect the member cap; do not pad to a minimum.
 Return exactly one strict JSON block:
 <ecosystem>
 {"name": "NewName", "description": "Shared setting and ownership boundaries",

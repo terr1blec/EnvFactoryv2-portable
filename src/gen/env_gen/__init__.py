@@ -147,6 +147,7 @@ class EnvGenConfig(GenConfig):
     max_interaction_steps: int = 100
 
     # File Management
+    ecosystem_config_path: str = "configs/ecosystem_config.json"
     temp_folder: str = "envs/temp"
     research_folder: str = "envs/research"
     sketch_folder: str = "envs/sketches"
@@ -194,6 +195,7 @@ class EnvGenConfig(GenConfig):
             raise ValueError("At least 2000 evidence characters required")
 
         self.temp_folder = Path(self.temp_folder)
+        self.ecosystem_config_path = Path(self.ecosystem_config_path)
         self.research_folder = Path(self.research_folder)
         self.sketch_folder = Path(self.sketch_folder)
         self.tool_folder = Path(self.tool_folder)

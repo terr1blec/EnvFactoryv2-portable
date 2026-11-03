@@ -46,10 +46,15 @@ python scripts/gen/bind_eco_env.py
 python scripts/gen/run_gen.py
 
 # Run with a reproducible scheduling seed.
-SCENGEN_SEED=30 python scripts/gen/run_gen.py
+python scripts/gen/run_gen.py --seed 30
 ```
 
-The production entry point also accepts `ECOSYSTEM_NAME`, `ECOSYSTEM_CONFIG_PATH`, and `ENVIRONMENT_CONFIG_PATH` environment overrides. A requested ecosystem that is absent, too large, or contains unavailable members fails selection; production does not implicitly create or shrink it. `run_gen.py` (with an empty `CKPT_PATHS`) runs `run_scengen()` and continues through QueryGen and GradeGen, rather than stopping after Seed.
+The production entry point accepts `--ecosystem NAME`, `--ecosystem-config PATH` and
+`--environment-config PATH`. A requested ecosystem that is absent, too large, or
+contains unavailable members fails selection. To build a new ecosystem before sampling,
+use `--ecosystem-probability` instead of a fixed name. Without `--resume`, `run_gen.py`
+starts with ScenGen and continues through QueryGen and GradeGen. `--resume PATH...`
+loads saved tasks or branches from saved phases.
 
 Model setup and production overrides are described in the [generation guide](../README.md).
 

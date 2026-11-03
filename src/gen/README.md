@@ -26,7 +26,7 @@ including overrides.
 
 The shared config uses `model: deepseek`. Configure
 `DEEPSEEK_MODEL`, `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` in `.env`. Use a LiteLLM
-identifier with its provider prefix. Launch variables take precedence over `.env`.
+identifier with its provider prefix. Exported provider settings take precedence over `.env`.
 Run `.venv/bin/python scripts/gen/run_gen.py`.
 
 For the internal gateway, set `model: internal` in `gen.yaml` and `INTERNAL_MODEL_ID`
@@ -55,19 +55,22 @@ results; native reasoning, calls and results from older rounds are evicted toget
 when needed, leaving a short list of the evicted calls so writes are not repeated.
 An oversized latest round stays intact and logs a budget warning.
 
-## Generate tasks from an existing ecosystem
+## Generate tasks
 
 ```bash
-ECOSYSTEM_NAME=SocialPlatformOperationsCompany \
-ECOSYSTEM_CONFIG_PATH=configs/ecosystem_config.json \
-.venv/bin/python scripts/gen/run_gen.py
+.venv/bin/python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
+
+# Create a new ecosystem for approximately 20% of batches.
+.venv/bin/python scripts/gen/run_gen.py --num-batches 20 --concurrency 3 --ecosystem-probability 0.2
+
+# Resume a whole task, or branch from a saved phase.
+.venv/bin/python scripts/gen/run_gen.py --resume tasks/<task_name>/phase_1
 ```
 
-With its default empty `CKPT_PATHS`,
 `run_gen.py` runs ScenGen → QueryGen → GradeGen
 on maintained environments. When enabled, EnvGen evolves the shared environments
 after each lifecycle; EcoGen creates ecosystems and builds their missing members separately.
-Leaving `ECOSYSTEM_NAME` unset selects an existing ecosystem using scheduling
+By default, leaving `--ecosystem` unset selects an existing ecosystem using scheduling
 counts. An unavailable or unknown requested ecosystem fails selection.
 
 The maintained library uses `configs/environment_config.json` and
@@ -84,47 +87,66 @@ later phases may retain the same set or add at most one system. Their new events
 change the operational focus and make cross-system contributions explicit, rather than
 adding unused systems. Actual multi-environment use still needs validation from generated traces.
 
-| Override | Purpose |
-|---|---|
-| `ECOSYSTEM_NAME` | Select an existing registry entry |
-| `ECOSYSTEM_CONFIG_PATH` | Select the ecosystem registry |
-| `ENVIRONMENT_CONFIG_PATH` | Select the environment registry for ScenGen and QueryGen |
-| `SCENGEN_SEED` | Set the scheduling seed; model outputs remain stochastic |
-| `SCENGEN_MAX_PHASES` | Set the maximum phase count; plans may use fewer phases |
+Run controls use CLI flags. Defaults are one batch, three concurrent batch slots and
+`--ecosystem-probability 0` (reuse existing ecosystems). A nonzero probability builds
+a new ecosystem before sampling it and cannot be combined with a fixed `--ecosystem`
+or YAML `ecosystem_name`. A fixed `--seed` reproduces the creation choices; model
+outputs remain stochastic.
 
-Every entry point (run_gen, run_envgen, run_ecogen, bind_eco_env, resume_gradegen) also reads serving
+`--env-config` selects the EnvGen YAML and shared library for all stages.
+`--eco-config` selects EcoGen settings for both probabilistic creation and binding
+after evolution. They default to `configs/gen/env_gen.yaml` and
+`configs/gen/eco_gen.yaml`. `--environment-config` and `--ecosystem-config` override
+the selected library's registry paths. Stable stage budgets and agent settings stay
+in YAML; explicit CLI values override them.
+
+Use `--max-phases` for the phase cap, `--save-folder` for new task output (default
+`tasks`), and `--evolve` / `--no-evolve` to override the EnvGen YAML's evolution
+switch. `--batch-timeout` bounds creation, its lock wait and scenario generation
+together; `--batch-soft-timeout` stops new phases and task evolution. Zero disables
+either timeout. `--health-url` optionally checks provider readiness before a batch.
+
+`--resume PATH...` continues task folders in place; a phase folder starts a new task
+branched from that phase. Resumes run serially and use their frozen environment bindings.
+`run_envgen`, `run_ecogen` and `bind_eco_env` select their YAML with `--config`;
+EcoGen and binding also accept `--env-config` to select their member library.
+
+Every entry point (run_gen, run_envgen, run_ecogen, bind_eco_env, resume_gradegen) reads model and transport
 overrides through `Gen.load_config`: `GEN_MODEL`, `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`,
-`GEN_PRESENCE_PENALTY`, `GEN_MAX_TOKENS_CAP` and `GEN_MAX_CONCURRENT_REQUESTS`. Set
+`GEN_PRESENCE_PENALTY`, `GEN_MAX_TOKENS_CAP`, `GEN_EFFORT_CAP`,
+`GEN_MAX_CONCURRENT_REQUESTS`, `GEN_CONNECTION_MAX_RETRIES`, `GEN_REQUEST_TIMEOUT`
+and `GEN_IDLE_TIMEOUT`. Set
 `GEN_DISABLE_WEB_TOOLS=1` on a cluster without internet; web tools are also off without
 `ANYSEARCH_API_KEY`.
 
 The existing `GEN_MAX_CONCURRENT_REQUESTS` launch variable overrides
-`max_concurrent_agent_runs`; it limits agent runs per instance, not process-wide
-HTTP requests. Lifecycle count and parallel scheduling remain entry-point controls
-(`GEN_NUM_BATCHES` and `GEN_BATCHES_PER_ROUND`), separate from stage configuration.
-
-The shipped entry point schedules one lifecycle with a rolling-pool capacity of three;
-each lifecycle has at most three phases.
-`run_gen.py` with an empty `CKPT_PATHS` runs ScenGen and continues through
-task generation and grading. To resume standalone QueryGen runs, set `CKPT_PATHS`
-in [run_gen.py](../../scripts/gen/run_gen.py) to task folders: a task continues in place,
-a phase folder starts a new task branched from that phase.
+`max_concurrent_agent_runs`; EcoGen shares this limit with its member builders, and
+QueryGen shares it with GradeGen. Separate generator instances have separate limits.
+`--concurrency` counts batches in run_gen, member builds in run_ecogen, or full
+environment pipelines in run_envgen; it is separate from the agent-run limit set by
+`GEN_MAX_CONCURRENT_REQUESTS`.
 
 ## Develop environments and maintain membership
 
 ```bash
 python scripts/gen/run_ecogen.py --ecosystem-guidance "A university and its regular partners"
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --max-env-retries 1
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --no-enable-envs-extension --max-env-retries 1
 python scripts/gen/run_envgen.py --environment-guidance "A payroll office" --num-envs 1
 python scripts/gen/bind_eco_env.py
 ```
 
 `ecosystem_guidance` describes the shared setting; `environment_guidance` describes
 the desired environment. EcoGen passes both the ecosystem brief and environment guidance
-to each member build. `max_env_retries: 1` allows one extra full attempt after failure.
-Resume missing builds by ecosystem name. Binding handles currently unbound admitted
+to each member build. The shipped EcoGen YAML allows five parallel member builds,
+with a shared limit of five agent runs and two additional attempts per missing member.
+Reuse a saved ecosystem by name. Binding handles currently unbound admitted
 environments immediately, creating settings for those that fit no existing ecosystem.
 It derives unfinished work from the registries; there is no threshold, flush, or pending file.
+With `--enable-envs-extension` (config: `enable_envs_extension`, default true), Design
+may add useful members to the saved ecosystem or leave it unchanged. Existing members
+and responsibilities stay fixed; only missing members are built. Use
+`--no-enable-envs-extension` to resume missing builds without redesigning.
 See [EcoGen](eco_gen/README.md) and [EnvGen](env_gen/README.md) for config and API details.
 
 EnvGen also evolves existing environments. `run_gen.py` evolves after each lifecycle when
@@ -170,6 +192,9 @@ python scripts/gen/resume_gradegen.py --batch tasks/<batch_id>/run.json --tag <n
 python scripts/gen/resume_gradegen.py tasks/<task_name> --only 0:1
 python scripts/gen/resume_gradegen.py tasks/<task_name>/phase_1 --keep-cases
 ```
+
+`--environment-config PATH` selects its default registry; checkpoints with frozen
+environment bindings keep those bindings.
 
 This is the fast GradeGen iteration loop: no Design, Propose or lifecycle work runs.
 `--keep-cases` reuses the task's saved Contrast cases and reruns only Grade and Audit.

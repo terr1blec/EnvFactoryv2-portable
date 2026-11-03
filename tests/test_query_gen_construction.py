@@ -1890,6 +1890,8 @@ def test_resume_persists_completed_work_and_skips_new_tasks_after_balance_error(
     context = SimpleNamespace(id="test-context")
     task = Task(query="Test")
     attempts = []
+    registry = tmp_path / "selected_registry.json"
+    registries = []
 
     async def grade(context, task):
         report_path = tmp_path / "log_v5/GradeGenResume/test/summary.json"
@@ -1904,13 +1906,15 @@ def test_resume_persists_completed_work_and_skips_new_tasks_after_balance_error(
     monkeypatch.setattr(resume, "ROOT", tmp_path)
     monkeypatch.setattr(resume.Gen, "load_config", lambda *args, **kwargs: SimpleNamespace(agent_settings={}))
     monkeypatch.setattr(resume, "QueryGen", lambda *args: gen)
-    monkeypatch.setattr(resume, "ToolManager", lambda *args: None)
+    monkeypatch.setattr(resume, "ToolManager", lambda path: registries.append(path))
     monkeypatch.setattr(resume, "_restore", lambda *args: (context, task))
     monkeypatch.setattr(resume, "_tasks", lambda *args: [(str(checkpoint), 0, t) for t in range(3)])
-    monkeypatch.setattr(resume.sys, "argv", ["resume", str(checkpoint), "--tag", "test", "--concurrency", "1"])
+    monkeypatch.setattr(resume.sys, "argv", ["resume", str(checkpoint), "--tag", "test", "--concurrency", "1",
+                                            "--environment-config", str(registry)])
     asyncio.run(resume.main())
     report = json.loads((tmp_path / "log_v5/GradeGenResume/test/summary.json").read_text())
     assert len(attempts) == 1
+    assert registries == [str(registry)]
     assert report["tasks"] == 3 and report["status"] == {"infra_error": 1, "not_started": 2}
     assert [s["status"] for s in report["summaries"]] == ["infra_error", "not_started", "not_started"]
     assert json.loads((tmp_path / "log_v5/GradeGenResume/test/tasks/test-context.json").read_text())["grade_status"] == "infra_error"

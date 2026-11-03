@@ -13,25 +13,30 @@ class EcoGenConfig(GenConfig):
 
     ecosystem_guidance: str | None = None
     environment_guidance: str | None = None
+    enable_envs_extension: bool = True
     max_ecosystem_envs: int = 16
     max_env_retries: int = 1
     concurrency: int = 2
     environment_config_path: str | None = None
     sketch_folder: str | None = None
-    ecosystem_config_path: str = "configs/ecosystem_config.json"
+    ecosystem_config_path: str | None = None
     env_gen_config_path: str = "configs/gen/env_gen.yaml"
 
     def __post_init__(self):
-        # One source for library paths: inherit EnvGen's library unless EcoGen
-        # explicitly selects another registry or sketch directory.
-        if self.environment_config_path is None or self.sketch_folder is None:
+        # Inherit omitted library paths; explicit EcoGen values keep precedence.
+        if (self.environment_config_path is None or self.sketch_folder is None
+                or self.ecosystem_config_path is None):
             base = (Gen.load_config(EnvGenConfig, self.env_gen_config_path)
                     if Path(self.env_gen_config_path).is_file() else None)
             if self.environment_config_path is None:
                 self.environment_config_path = base.environment_config_path if base else "configs/environment_config.json"
             if self.sketch_folder is None:
                 self.sketch_folder = base.sketch_folder if base else "envs/sketches"
+            if self.ecosystem_config_path is None:
+                self.ecosystem_config_path = base.ecosystem_config_path if base else "configs/ecosystem_config.json"
         super().__post_init__()
+        if type(self.enable_envs_extension) is not bool:
+            raise ValueError("enable_envs_extension must be a boolean")
         for key in ("ecosystem_guidance", "environment_guidance"):
             if getattr(self, key) is not None and not isinstance(getattr(self, key), str):
                 raise ValueError(f"{key} must be a string or None")

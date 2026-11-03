@@ -168,6 +168,8 @@ def _summary(task, context_id: str, label: str, log_folder: Path) -> dict:
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("checkpoints", nargs="*")
+    parser.add_argument("--environment-config", type=Path, default=ROOT / "configs/environment_config.json",
+                        help="Default registry when a checkpoint has no frozen environment binding.")
     parser.add_argument("--batch", action="append", default=[], help="A batch's task/<batch_id>/run.json.")
     parser.add_argument("--only", action="append", default=[], help="scenario:turn within one checkpoint")
     parser.add_argument("--concurrency", type=int, default=2)
@@ -187,7 +189,7 @@ async def main() -> None:
         contrast.build_contrast_cases = keep_packet
 
     log_folder = ROOT / "log_v5/GradeGenResume" / args.tag
-    env_config = os.getenv("ENVIRONMENT_CONFIG_PATH", os.fspath(ROOT / "configs/environment_config.json"))
+    env_config = os.fspath(args.environment_config)
     family = {} # Gen.load_config reads GEN_MODEL_FAMILY; --provider pins its own template
     models = {}
     if args.provider:

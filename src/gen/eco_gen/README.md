@@ -14,8 +14,11 @@ python scripts/gen/run_ecogen.py \
   --ecosystem-guidance "A university and its regular partner institutions" \
   --environment-guidance "Keep each department's records and permissions separate"
 
-# Resume missing member builds, or create this exact ecosystem name.
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --max-env-retries 1
+# Optionally extend a saved ecosystem, or create this exact name.
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity
+
+# Resume only missing builds without redesigning.
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --no-enable-envs-extension
 
 # Bind all currently unbound environments; create settings for those that do not fit.
 python scripts/gen/bind_eco_env.py
@@ -25,11 +28,15 @@ python scripts/gen/bind_eco_env.py --environments PayrollDesk \
   --ecosystem-guidance "An employer and its regular service partners"
 ```
 
-`run_ecogen` creates one ecosystem per invocation. `--ecosystem NAME` reuses its saved
-brief if the name exists. Registered members must be loadable, lifecycle-compatible and
+`run_ecogen` creates one ecosystem per invocation. For a saved `--ecosystem NAME`,
+`enable_envs_extension` defaults to true: Design may add useful members or leave the
+brief unchanged. It preserves the name and every existing member responsibility.
+CLI flags override YAML; `--no-enable-envs-extension` resumes missing builds without
+redesigning. Registered members must be loadable, lifecycle-compatible and
 have readable capability sketches, using the same checks as binding. Broken members
 are reported rather than rebuilt. Missing members are built in parallel with
-`concurrency` (default 2).
+`concurrency` (shipped YAML: 5). Member builders share EcoGen's
+`max_concurrent_agent_runs` limit (shipped YAML: 5).
 
 `max_env_retries` counts additional full EnvGen attempts: 1 means at most two attempts
 per missing member; 0 disables retries. Exceptions, no admitted result, and unexpected
@@ -38,11 +45,17 @@ ecosystem brief and guidance. Cancellation propagates. EnvGen's stage output ret
 and code/Judge iterations remain separate budgets.
 
 The ecosystem brief is saved before construction. If builds fail, rerun with the name
-printed in the logs or listed in the registry. Already registered members are reused.
-Build reports record each member's attempts under `log_v5/EcoGen/build_*.json`.
+printed in the logs or listed in the registry and `--no-enable-envs-extension`. Already registered members are reused.
+Build reports record each member's attempts under `log/EcoGen/build_*.json`.
 If publication succeeded before a logging error, EcoGen verifies and reuses the
 registered member. Cancellation stops sibling builds and waits for started registry
 transactions to settle before returning.
+
+For a custom library, pass `--env-config path/to/env_gen.yaml`. Its environment
+registry, sketches and ecosystem registry are inherited unless explicitly overridden.
+`run_gen.py --env-config` selects the same library across generation and evolution;
+`--eco-config` selects EcoGen settings for creation and post-evolution binding.
+The binding command also accepts `--env-config`.
 
 ## Binding
 
@@ -58,7 +71,7 @@ is permitted when there is no natural companion.
 There is no ecosystem maintenance queue, threshold, or flush operation. Registry commits
 make completed bindings resumable. A failed model operation raises and writes a binding report; rerunning
 discovers the still-unbound environments. Atomic writes and the ecosystem registry lock
-protect registry updates. Reports live in `log_v5/EcoGen/bindings_*.json`.
+protect registry updates. Reports live in `log/EcoGen/bindings_*.json`.
 
 The shared environment library retains its automatic transaction rollback receipt.
 EcoGen recovers interrupted publications before admitting or reusing members; this
@@ -80,8 +93,10 @@ Explicit EcoGen registry/sketch paths override the corresponding EnvGen paths.
 |---|---|
 | `ecosystem_guidance` | Short description of the desired shared setting |
 | `environment_guidance` | Short description applied to member construction; omitted values inherit EnvGen config |
-| `max_env_retries` | Additional attempts per missing environment; default 1 |
-| `concurrency` | Parallel member builds; default 2 |
+| `enable_envs_extension` | Optionally extend saved named ecosystems; default true |
+| `max_env_retries` | Additional attempts per missing environment; shipped YAML: 2 |
+| `concurrency` | Parallel member builds; shipped YAML: 5 |
+| `max_concurrent_agent_runs` | Shared agent-run limit for EcoGen and its builders; shipped YAML: 5 |
 | `max_ecosystem_envs` | Maximum members per ecosystem; default 16 |
 | `environment_config_path` | Canonical environment registry |
 | `ecosystem_config_path` | Ecosystem briefs and membership |
@@ -95,7 +110,9 @@ config = Gen.load_config(EcoGenConfig, "configs/gen/eco_gen.yaml",
                          ecosystem_guidance="A university community")
 gen = EcoGen(config)
 ecosystem = await gen.gen()                    # Design and build
-ecosystem = await gen.gen(name=ecosystem["name"])  # Resume missing builds
+ecosystem = await gen.gen(name=ecosystem["name"])  # Optionally extend, then build
+config.enable_envs_extension = False
+ecosystem = await gen.gen(name=ecosystem["name"])  # Resume only missing builds
 report = await gen.bind()                      # Bind unbound admitted environments
 ```
 

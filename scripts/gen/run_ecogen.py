@@ -1,4 +1,4 @@
-"""Design an ecosystem and build its missing environments; resume with --ecosystem NAME."""
+"""Design an ecosystem and build its missing environments; resume or optionally extend with --ecosystem NAME."""
 
 import argparse
 import asyncio
@@ -23,16 +23,18 @@ def parser(*, binding=False):
     result.add_argument("--config", default=str(ROOT / "configs/gen/eco_gen.yaml"))
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path")
     result.add_argument("--environment-config", dest="environment_config_path")
+    result.add_argument("--env-config", dest="env_gen_config_path")
     result.add_argument("--ecosystem-guidance")
     result.add_argument("--log-folder")
     if binding:
         result.add_argument("--environments", nargs="+", help="Limit binding to these environment names.")
     else:
-        result.add_argument("--ecosystem", help="Create this exact name, or resume its missing environment builds.")
-        result.add_argument("--env-config", dest="env_gen_config_path")
+        result.add_argument("--ecosystem", help="Create this exact name, or resume/optionally extend its saved ecosystem.")
+        result.add_argument("--enable-envs-extension", action=argparse.BooleanOptionalAction, default=None,
+                            help="Let Design optionally add members to the saved --ecosystem; defaults to config (true).")
         result.add_argument("--environment-guidance")
-        result.add_argument("--max-env-retries", type=int, help="Retries per missing environment (default: 1).")
-        result.add_argument("--concurrency", type=int, help="Maximum simultaneous environment builds (default: 2).")
+        result.add_argument("--max-env-retries", type=int, help="Additional attempts per missing environment; defaults to config.")
+        result.add_argument("--concurrency", type=int, help="Maximum simultaneous environment builds; defaults to config.")
     return result
 
 

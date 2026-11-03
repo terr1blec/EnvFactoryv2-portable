@@ -95,18 +95,30 @@ class EcoGen(Gen):
         return {"matches": specs, "reason": decision["reason"]}
 
     @retry("design_agent", fresh_session=True)
-    async def design(self, context, registry, available, name=None):
+    async def design(self, context, registry, available, name=None, *, existing=None):
         output = await self._run_stage(
             self.design_agent, id=context.id, sub_id=self.design_agent.name, tags=("ecosystem",),
             context=context, build_prompt=lambda: (
-                self._guidance() + f"Requested name: {name or 'Choose a new name'}\n"
+                self._guidance()
+                + ("Operation: OPTIONAL EXTENSION (no additions required).\n"
+                   f"Saved ecosystem to preserve and optionally extend:\n{json.dumps(existing, ensure_ascii=False)}\n\n"
+                   if existing is not None else "Operation: NEW DESIGN.\n")
+                + f"Requested name: {name or 'Choose a new name'}\n"
                 f"Maximum members: {self.config.max_ecosystem_envs}\n"
                 f"Existing ecosystems:\n{json.dumps(registry, ensure_ascii=False)}\n\n"
                 f"Available capabilities:\n{self._catalog(available)}"
             ),
         )
         spec = self._spec(last_payload(output["ecosystem"]))
-        assert spec["name"] not in registry, "New ecosystem names must be unique"
+        if existing is None:
+            assert spec["name"] not in registry, "New ecosystem names must be unique"
+        else:
+            assert spec["name"] == existing["name"], "Keep the saved ecosystem name"
+            assert all(spec["environments"].get(member) == role for member, role in existing["environments"].items()), (
+                "Keep every existing member and responsibility unchanged"
+            )
+            if set(spec["environments"]) == set(existing["environments"]):
+                return deepcopy(existing)
         assert not name or spec["name"] == name, "Keep the requested ecosystem name"
         known = {env.casefold(): env for env in available}
         for env in spec["environments"]:
@@ -139,10 +151,10 @@ class EcoGen(Gen):
         assert covered == set(unbound), "Account for every unbound environment"
         return specs
 
-    async def _operation(self, method, *args):
+    async def _operation(self, method, *args, **kwargs):
         context = EcoGenContext(uuid4().hex, self.config)
         try:
-            return await method(context, *args)
+            return await method(context, *args, **kwargs)
         finally:
             try:
                 await self.dump_log(context.id, method.__name__)
@@ -182,11 +194,38 @@ class EcoGen(Gen):
         def persist():
             with ecosystem_lock(self.config.ecosystem_config_path):
                 latest = load_ecosystems(self.config.ecosystem_config_path)
+                path = self.config.environment_config_path
+                admitted = json.loads(path.read_text()) if path.exists() else {}
+                reserved = {member.casefold() for other in latest.values()
+                            for member in other["environments"] if member not in admitted}
                 for spec in specs:
                     if spec["name"] in latest:
                         raise ValueError(f"Ecosystem {spec['name']!r} was created concurrently; retry with another name")
+                    new_members = {member.casefold() for member in spec["environments"] if member not in admitted}
+                    if collision := reserved & new_members:
+                        raise ValueError(f"Member names reserved by another ecosystem: {sorted(collision)}")
+                    reserved.update(new_members)
                     latest[spec["name"]] = spec
                 save_ecosystems(self.config.ecosystem_config_path, latest)
+        await settle_commit(persist)
+
+    async def _save_extension(self, existing, spec):
+        def persist():
+            with ecosystem_lock(self.config.ecosystem_config_path):
+                latest = load_ecosystems(self.config.ecosystem_config_path)
+                if latest.get(existing["name"]) != existing:
+                    raise RuntimeError("Ecosystem changed during extension design; rerun against the current brief.")
+                if spec != existing:
+                    path = self.config.environment_config_path
+                    admitted = json.loads(path.read_text()) if path.exists() else {}
+                    reserved = {member.casefold() for name, other in latest.items() if name != existing["name"]
+                                for member in other["environments"] if member not in admitted}
+                    new_members = {member.casefold() for member in spec["environments"]
+                                   if member not in existing["environments"] and member not in admitted}
+                    if collision := reserved & new_members:
+                        raise ValueError(f"Member names reserved by another ecosystem: {sorted(collision)}")
+                    latest[existing["name"]] = spec
+                    save_ecosystems(self.config.ecosystem_config_path, latest)
         await settle_commit(persist)
 
     async def _match_environment(self, env, admitted):
@@ -261,6 +300,7 @@ class EcoGen(Gen):
     def _env_config(self):
         overrides = dict(
             environment_config_path=self.config.environment_config_path,
+            ecosystem_config_path=self.config.ecosystem_config_path,
             sketch_folder=self.config.sketch_folder,
             evolve=False,
         )
@@ -273,7 +313,7 @@ class EcoGen(Gen):
         spec = self._spec(spec)
         base = self._env_config()
         recover_pending_publication(base.environment_config_path, base.tool_folder)
-        registry = json.loads(base.environment_config_path.read_text())
+        registry = json.loads(base.environment_config_path.read_text()) if base.environment_config_path.exists() else {}
         if not isinstance(registry, dict):
             raise ValueError("Environment registry must be a JSON object")
         missing = [name for name in spec["environments"] if name not in registry]
@@ -306,7 +346,10 @@ class EcoGen(Gen):
                 attempts = row["attempts"]
                 for attempt in range(self.config.max_env_retries + 1):
                     try:
-                        result = await EnvGen(replace(base, expected_name=name, environment_guidance=guidance)).gen()
+                        generator = EnvGen(replace(base, expected_name=name, environment_guidance=guidance))
+                        # All member builds and retries share the parent request cap.
+                        generator._request_gate = self._request_gate
+                        result = await generator.gen()
                         if result != name:
                             raise RuntimeError(f"Requested {name}, EnvGen returned {result!r}")
                     except asyncio.CancelledError:
@@ -318,7 +361,7 @@ class EcoGen(Gen):
                         # Publication may have succeeded before a log/cleanup error.
                         # Reuse that admitted member instead of generating it again.
                         recover_pending_publication(base.environment_config_path, base.tool_folder)
-                        latest = json.loads(base.environment_config_path.read_text())
+                        latest = json.loads(base.environment_config_path.read_text()) if base.environment_config_path.exists() else {}
                         if name in latest:
                             check = ToolManager(str(base.environment_config_path))
                             try:
@@ -352,17 +395,21 @@ class EcoGen(Gen):
         return report
 
     async def gen(self, *, name=None):
-        """Design and save a new ecosystem, then build its members; a saved name resumes missing builds."""
+        """Design/build a new ecosystem, or resume and optionally extend a saved one."""
         registry = load_ecosystems(self.config.ecosystem_config_path)
-        if name in registry:
-            spec = registry[name]
+        existing = registry.get(name)
+        if existing is not None and not self.config.enable_envs_extension:
+            spec = existing
         else:
             admitted, errors = self._admit()
             if errors:
                 raise ValueError(f"Repair registered environments before ecosystem design: {errors}")
-            spec = await self._operation(self.design, registry, admitted, name)
+            spec = await self._operation(self.design, registry, admitted, name, existing=existing)
             # Save the brief first so a failed build can resume by exact ecosystem name.
-            await self._save_new([spec])
+            if existing is not None:
+                await self._save_extension(existing, spec)
+            else:
+                await self._save_new([spec])
         self.logger.logger.info("Ecosystem %s: build missing members; resume with --ecosystem %s",
                                 spec["name"], spec["name"])
         await self.build_environments(spec)
