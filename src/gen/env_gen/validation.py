@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping
 from copy import deepcopy
 import difflib
 import hashlib
@@ -13,7 +14,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from src.gen.env_gen.evidence import reach, tool_methods
-from src.gen.env_gen.checks import contract_drift, declared_writers, is_read_tool, public_contract, run_checks
+from src.gen.env_gen.checks import contract_drift, declared_effects, is_read_tool, public_contract, run_checks
 from src.gen.query_gen.execute import _decode_tool_result, replay_public_calls, unopenable_world
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager, _snapshot_sources
 from src.tools.tool_parser import DeepSeek_V4ToolParser
@@ -164,7 +165,7 @@ def baseline_findings(folder: Path, env: str, baseline: bytes, sketch: dict, sta
     path.write_bytes(baseline)
     manager = _manager(folder, env, path, staging, "baseline_checks")
     try:
-        return run_checks(manager, env, declared_writers(sketch))
+        return run_checks(manager, env, declared_effects(sketch))
     finally:
         manager.shutdown()
 
@@ -589,7 +590,8 @@ def _reference_calls(trajectory: list) -> list[tuple[str, dict]]:
     return list(calls.values())
 
 
-def decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict, writers: frozenset = frozenset()) -> str:
+def decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict,
+                      writers: Mapping[str, bool] | frozenset = frozenset()) -> str:
     """Feedback when the decomposition cannot apply to the published source and this batch, or ""."""
     try:
         return _decompose_problem(folder, env, baseline, spec, writers)
@@ -597,7 +599,8 @@ def decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict, write
         return f"The decomposition cannot be checked on this batch: {type(exc).__name__}: {exc}"
 
 
-def _decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict, writers: frozenset) -> str:
+def _decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict,
+                       writers: Mapping[str, bool] | frozenset) -> str:
     with TemporaryDirectory(prefix="toolagent-decompose-") as temporary:
         staging = Path(temporary)
         path = staging / "baseline.py"
@@ -650,7 +653,8 @@ def _decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict, writ
             manager.shutdown()
 
 
-def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Path, spec: dict, writers: frozenset) -> dict:
+def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Path, spec: dict,
+                  writers: Mapping[str, bool] | frozenset) -> dict:
     """Re-run the references' calls to the decomposed tools on their opening and final worlds, before and after.
 
     Reconstruct each old result under explicit record/field projections, preserving every other field.
@@ -885,7 +889,7 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         added = sorted(set(new["tools"]) - set(old["tools"]))
         if decision.action == "extend" and not added:
             raise ValueError("Extension must add at least one tool")
-        writers = declared_writers(candidate.sketch)
+        writers = declared_effects(candidate.sketch)
         # A decomposed tool is an existing read tool whose result changes; only its resolver may be added
         targets = set(decision.decompose["tools"]) if decision.action == "decompose" else set()
         if targets and (not targets <= set(old["tools"]) or not all(

@@ -526,9 +526,9 @@ def test_decompose_preflight_uses_the_frozen_sketch_writer_classification(refere
     ("returns order state; state is unchanged", False),
 ])
 def test_decompose_writer_classification_respects_update_declarations_and_read_guarantees(behavior, writes):
-    from src.gen.env_gen.checks import declared_writers, is_read_tool
+    from src.gen.env_gen.checks import declared_effects, is_read_tool
 
-    writers = declared_writers({"tools": [{"name": "get_order", "behavior": behavior}]})
+    writers = declared_effects({"tools": [{"name": "get_order", "behavior": behavior}]})
     assert ("get_order" in writers) is writes
     assert is_read_tool("get_order", writers) is not writes
 

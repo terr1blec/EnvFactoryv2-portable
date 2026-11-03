@@ -30,7 +30,7 @@ def _generator(tmp_path):
         logger=SimpleNamespace(info=lambda *_a, **_k: None, warning=lambda *_a, **_k: None, exception=lambda *_a, **_k: None),
         logs={},
     )
-    generator.tool_manager = SimpleNamespace(unregister_server=lambda _name: None)
+    generator.tool_manager = SimpleNamespace(unregister_server=lambda _name: None, filter_tools=lambda _names: [])
     generator.context_manager = GenContextManager()
     generator.code_agent = SimpleNamespace(name="CodeAgent")
 

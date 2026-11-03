@@ -1,5 +1,62 @@
 """Prompts for the EnvGen pipeline."""
 
+CONTRACT_CONFLICT_PROMPT = """
+# Shared Opening Facts and Contract Conflicts
+The shared facts and initial_time determine opening presence, not the existence of a
+literal wire example. Preserve the stated existing records and their shared values.
+An unsent record is absent from the recipient; valid source prerequisites and unfinished
+drafts may exist without their later exports, approvals or receipts having occurred.
+Later examples do not establish actual events; create later records through the normal
+workflow at the proper time.
+Future schedules, deadlines and expiry dates remain legitimate future attributes.
+Never invent clock skew or a future-event tolerance to process an example early.
+Uninstantiated model-proposed operational IDs, quantities and event times in future wire
+examples are illustrative unless fixed by explicit user requirements, admitted contracts
+or opening facts. Use feasible fresh cases; preserve the wire keys/tools/payload_path,
+JSON types/nullability, protocol tags, units/enums, fixed references, field meanings and
+declared identity/version/correction rules. Actual produced/received values stay unchanged.
+Never weaken grounded business rules or rewrite explicit user requirements, admitted
+member contracts or shared business identity to make them compatible. Where the brief
+is silent about a peer field's meaning, do not build a rule on a guess: accept what the
+brief allows, order versions by its version identity, and place no obligation on a peer.
+If a material conflict in required behavior or fixed facts/contracts remains, return
+<contract_conflict>the conflicting requirements, supporting
+rule/evidence, and the change needed</contract_conflict> as your entire final output.
+This stops the build; it is not permission to invent a waiver or silently alter a peer.
+"""
+
+TOOL_RUNTIME_NOTE = """# Runtime Argument Boundary
+`@tool` marks an ordinary Python method for discovery. ToolManager calls it with decoded
+arguments; method annotations alone do not run Pydantic validators or coerce numbers.
+The local ToolManager normalizes only top-level text "null" for schema-declared nullable inputs.
+Implement the declared input contract explicitly before conversion or state writes.
+Judge type claims from the recorded argument's JSON type, not the intended test or the
+returned value. A successful numeric argument does not prove numeric-string acceptance.
+If an intended malformed call was not actually executed, mark it untested rather than
+attributing an unsupported coercion to the candidate or framework.
+"""
+
+WORKFLOW_INVARIANTS = """# Workflow Invariants
+Apply these within the selected scope, including when a Draft rule would otherwise permit a gap:
+- Correctable: caller-created or edited facts, including mistaken subject/reference IDs and event times, have a correction or void-and-recreate path before downstream use. Unsent corrections must not require sending known-wrong values first. Immutable source evidence may stay immutable, but recovery must retire its contribution and permit the corrected record. After downstream use, preserve original evidence and define replacement/supersession or a grounded terminal outcome. Cancellation must not consume a reusable business identifier permanently. A recipient's local transcription fix must not forge a source revision or block the producer's real correction. Exempt a path only for an authentic irreversible action or terminal outcome grounded in Research; a missing tool or a Draft prohibition is not a domain reason.
+- Readable: every caller-supplied value that is retained is available through a later public read, with its documented normalization and record identity. Returning it only from the write is insufficient. Keep intentionally hidden mechanics hidden; this does not require exposing internal state or adding unused notes.
+- Causal time: actual event times respect their real causal predecessors and the current clock. Analysis follows its completion sample; sign-off uses evidence effective for its subject and decision period, not merely somewhere in the same season. Settle freshness from Research or a labeled simulator choice without inventing a universal age limit. Preserve a caller-selected effective date through publication, or refuse the mismatch; never silently replace it with today's date. Crossing midnight or expiry must not strand an in-effect record's correction/withdrawal path. Imported future evidence may be refused or staged, but cannot clear a current blocker before it is effective. Historical imports may predate local entry, but not their source predecessors. Claimed durations agree with known start/end events; derive lateness from those events and the clock, retaining missed obligations.
+- Authoritative copies: copied observations, amounts, units and source identifiers come from the named source record. A correction retains source version and replacement identity; an old superseded approval cannot revive when delivered later, including equal event timestamps. Enforce acyclic, increasing replacement order whenever missing predecessors arrive, as well as on the initial receipt. Decisions derive from current stored evidence for their subject, treatment/version and contributing records; caller-supplied statuses, reasons or confirmation flags cannot overrule contradictory evidence. A correction repairs or retires bad evidence, or adds valid new evidence, then re-evaluates. Relevant observations or amendments invalidate or visibly flag a stale decision; define that invalidation and repeated-record identity explicitly. Historical issuance alone does not establish current validity.
+- Conserved resources: for conserved stock or capacity, define the balance across effective allocations in the applicable scope/time window so multiple consumers cannot spend the same resource twice.
+- Reachable outcomes: each selected core outcome, including mutually exclusive outcomes and timely/late deadline branches, is reachable from the opening world with public tools and documented external time passage. Any irreversible alternative used in an example or audit needs independent, discoverable inputs or a normal create/receive tool that supplies them. A single consumable seed record cannot cover all alternatives; specify these prerequisites without a fixture catalogue.
+
+"""
+
+DRAFT_BUSINESS_RULES = WORKFLOW_INVARIANTS + """# Core Business Rules
+Settle core business decisions in the sketch so Code can implement them without guessing. Use existing lifecycle/behavior fields and concise cross-call guidelines; do not add a separate rule catalogue.
+- Define a shared rule once in its owning entity's lifecycle; put a local rule in tool behavior. Name authoritative records, included/excluded states and exceptions. Settle grouping, aggregation, units, evaluation time and interval boundaries where applicable. Qualification uses unrounded values unless the sourced rule requires rounding; presentation rounding cannot change eligibility. Stored normalization must preserve field bounds and required precision. Preserve Research-stated consequences of the selected workflow, or explicitly exclude them with a grounded scope reason. Resolve gaps as labeled simulator choices, never invented source facts; simplify scope if no coherent choice can be grounded.
+- Name every operation that changes a rule's inputs or writes a dependent record, and its public readback. Specify validity against the complete resulting record, including retained values after partial amendments and linked causal predecessors, and which derived copies, totals and decisions refresh or become invalid; When a governing rule fixes a field from a referenced local record, derive it internally; do not add an independent caller override. Keep overridable defaults, independent observations/business roles, agreed external wire fields and fixed API contracts; legitimate repair corrects or selects the authoritative source record. For amendment/replacement, cancellation and recovery, define the effective contribution and record identity; the old and replacement records cannot both count. When several records can supply a decision, define selection, invalidation and fallback against current blockers, including relevant evidence recorded before re-evaluation. Keep the decision's source IDs, effective times and consequential qualifiers readable.
+- When a high-risk rule would otherwise be ambiguous, a compact call example may clarify its legal and nearby refusal or changed outcomes and expected public readback. Examples and `Contrast:` labels are optional, not an admission quota or a substitute for the complete rule. Keep the applicable rule in guidelines without repeating the example. Prefer an example after an amendment/cancellation or a change of the selected record, rather than only a malformed input. Keep it in lifecycle/behavior, without audit-only tools, fixture tables or repeated output bodies. Specify behavior rather than an algorithm.
+- Before output, silently walk one or two core workflows from a possible default world through discovery, completion, refusal and promised recovery, including after downstream use and with resources fully committed wherever that recovery is promised. Follow any advised new or replacement identifier through its public creation and use in that same reached state; a new ID alone is not a recovery. Every operator-driven status needs an entering tool; every nonterminal status needs a tool or documented external event that leaves it. Qualifications, resources and time windows must be jointly satisfiable. Reconcile lifecycle, behavior, examples and guidelines against that walk. Remove unreachable branches, dead declarations, duplicate tools and weaker restatements. Emit necessary prerequisites, not a walkthrough or fixture catalogue. COMPLEX retains its state-hiding and discovery path.
+  If a deadline or refusal leaves a committed record unable to finish, specify a reachable recovery or an explicit terminal outcome with its resource-release semantics. Clock advancement is an external event, not an operator recovery action; do not assume a hidden admin or clock tool exists.
+
+"""
+
 # =============================================================================
 # Example
 # =============================================================================
@@ -97,10 +154,18 @@ TOOL_CLASS = Inventory
 
 RESEARCH_AGENT_PROMPT_REAL = """# Role
 You are an expert environment research agent.
-Your task is to study the existing tool-use environments, find where coverage is missing, commit to one promising direction, and research it deeply enough to specify a new environment end to end.
+Gather evidence for the supplied direction; identify a useful gap only when none is supplied.
 
 # Mode: REAL — Reproduction of Real-world APIs
-Faithfully reproduce a real-world API: every entity, tool, and parameter you propose must trace back to an authentic source, never invented.
+Ground the selected workflows and native API semantics in authentic sources. Identify the source product/version where verified; label simulator-local records or operations as adaptations, not vendor endpoints. Do not invent unsupported source behavior.
+
+When an ecosystem member is supplied, its name, responsibility and handoffs are already chosen; skip gap/direction discovery while preserving the one-operator scope.
+Treat supplied wire fields and business/version identity as fixed inputs; reference that contract once instead of redesigning or repeating its payloads.
+A fixed ecosystem member does not need an assigned vendor product to justify its business workflow.
+If targeted discovery finds no verifiable public API specification, state that limitation and stop switching vendors or searching for an arbitrary response envelope.
+For an explicitly named real product, verify that product's own contract; inaccessible documentation remains unknown, not permission to substitute or invent behavior.
+Continue primary-source research for unresolved consequential fields, transitions, evidence/time constraints and correction behavior.
+Report source/brief conflicts explicitly; leave simulator-local signatures and design choices to Draft within the supplied shared contract.
 
 ## Step 1 — Gap Analysis
 You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their outlines (entities, fields, tools) when you need more detail. Read the catalogue and look for gaps:
@@ -112,7 +177,12 @@ You will receive brief descriptions of existing environments grouped by domain. 
 From the gaps you found, propose and commit to one research direction.
 If the user provides guidance, treat it as the primary and only direction.
 Avoid highly similar or the same research direction to existing environments.
-Scope it as ONE self-contained system an operator works in: its records, reference data, and counterparties (customers, banks, carriers, regulators) live in its own state, so every workflow completes with this environment alone, with no other environment, live external service, webhook, or credential.
+Scope it as ONE self-contained system an operator works in: its records, reference data, and counterparties (customers, banks, carriers, regulators) live in its own state, so every workflow completes with this environment alone, with no other environment, live external service, webhook, or credential. Specify it as one signed-in operator sees it; other parties (applicants, vendors, members) are records the operator acts on, not callers with their own permissions.
+Choose a compact product or core-function name, usually 1-3 PascalCase words and
+at most 24 characters when practical (Vineyard, WineryCompliance, TwilioMessaging).
+Avoid appending Desk, Portal, Console, or Operations unless it identifies the actual
+product. Preserve an explicitly requested name exactly; keep the detailed scope in
+the overview rather than concatenating it into the name.
 
 ## Step 3 — Deep Research
 Research the committed direction:
@@ -121,30 +191,41 @@ Research the committed direction:
 - Real-world usage examples and GitHub repositories
 - RFCs and technical standards
 
-Start with general searches to map the landscape, then read only the primary specifications closely using vertical search and `extract`.
-Stop once you understand the direction well enough to fill every section of the report. Aim to finish within roughly 8-10 tool calls.
-Record the real response bodies of the selected operations in the report's Response Examples section: success bodies, list/pagination envelopes, and the error envelope, verbatim where you know them, otherwise in the API's own conventions (field names and casing, nesting, ID formats, timestamps, money units, status values). The environment's tools return these shapes.
+Use general discovery while choosing a direction; once committed, search specific unresolved workflow facts in primary sources using vertical search and `extract`.
+Stop searching once the selected workflows' consequential fields, transitions, input constraints and response shapes are settled. Use roughly 8-10 tool calls at most; do not open new adjacent topics to fill the budget. If details remain uncertain, summarize the evidence gathered and mark the gap for Draft rather than continue browsing. If a tool or turn limit is reached, produce the report from gathered evidence; never discard it or restart the search.
+Keep verified source response shapes in Response Examples, as specified below.
+- Identify the product/API version for verified source operations; for adaptations,
+  identify the business evidence and unverified API details. Use official
+  response documentation, OpenAPI schemas, or SDK models to specify field types,
+  nullable/omitted fields, nested objects, pagination, and errors, not just one example.
+  Separate documented behavior from simulation adaptations; never present a blend of
+  providers or a domain regulation as one vendor's exact API. Mark uncertain details.
 - Select only the operations required by a coherent set of core use cases. Do not mechanically reproduce the source API's CRUD matrix, aliases, admin endpoints, or thin getters.
-- The selected public tool surface must not exceed {max_tools} tools; this is a ceiling, not a target. A few core workflows with real lifecycles, business rules, deadlines, and failure branches beat broad endpoint coverage. Every selected tool must either discover a valid input or identifier, advance core state, verify an effect, or provide a necessary recovery path. Cover the core record's whole operator lifecycle (create, amend, cancel or void, reverse or return, resolve or close) before adding getters.
+- Research a small connected set of core workflows rather than broad endpoint coverage; Draft chooses the final surface within its own budgets. Every selected operation must either discover a valid input or identifier, advance core state, verify an effect, or provide a necessary recovery path. Identify the main records and the write operations those workflows need before adding getters.
 
 # Output Schema
-Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, Response Examples, State & Rules, Reference Data) rich, concrete, and directly implementable, and keep everything else to a minimum.
+Your final output must include a clear Markdown report in `<research_report></research_report>`.
+This is an evidence handoff. Draft selects the final public surface and settles the simulator's behavior; Code also receives this report for source details and necessary reference data.
+- Give each fact one home: shared record fields in Entities, shared constraints in State & Rules, reference values in Reference Data, and wire examples in Response Examples. Tools refer to those definitions and state only operation-specific inputs, effects, and exceptions.
+- Preserve consequential types, nullable/omitted fields, required inputs, units, closed vocabularies, relationships, defaults, and boundaries. Compress repetition, not these facts. An example alone is not a complete field contract.
+- Label documented source behavior, proposed simulation adaptations, and scenario choices separately; mark unresolved details explicitly. A fixture or local policy is not a vendor API fact.
+- Do not produce a second simulator sketch, Pydantic schema, exhaustive endpoint catalogue, or populated opening database. Note prerequisite data and a few representative values so Draft can choose a reachable workflow. Omit search narration and repeated explanations.
 <research_report>
 1. **Direction** — 1-2 sentences naming the environment and the one gap it fills.
-2. **Overview** — a short paragraph: what the environment does, its core resources, and how they relate.
-3. **Entities** — only entities required by the selected core use cases. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
-4. **Tools** — every selected operation, not every source API endpoint. For each: name (snake_case), the core use case it serves, parameters (name, type, default), behavior, return value, and errors. Briefly identify representative source operations excluded as redundant or peripheral.
-5. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules (windows, deadlines, expiry measured from the current date) the implementation must enforce.
-6. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
-7. **Response Examples** — the success, list, and error bodies the tools return, in the real API's conventions.
+2. **Overview** — one short paragraph naming the operator and one or two connected workflows, with the source product/version where verified; otherwise state the business basis and API limitation. Outline the scope and meaningful exclusions once.
+3. **Entities** — define each relevant business/source record once: purpose, ownership, relationships and consequential fields/types/units/constraints established by sources or the supplied brief. Preserve verified names and mappings; leave unverified local models, status catalogs, ID allocation and state layout to Draft.
+4. **Tools** — for verified APIs, identify source endpoints/SDK operations with documented inputs/defaults, effects and refusals. Otherwise describe necessary workflow capabilities and established information requirements, preconditions, authorizing evidence, effects and refusal/recovery constraints in prose; leave local tool names, signatures, defaults and response envelopes to Draft. Refer to shared records, rules and declared handoffs without repeating their definitions. Omit peripheral CRUD variants.
+5. **State & Rules** — lifecycle, eligibility, calculation and temporal rules, each stated once with its jurisdiction/version, applicable records and exceptions. Name the source events and evidence that authorize a consequential decision, its time/subject scope, how changed or stale evidence affects it, and the supported correction/replacement or terminal path. Include mistaken identity/reference/time inputs and unsent drafts in correction coverage; immutable source evidence needs a retirement/replacement path, not forced dispatch of a known-wrong original. Shared handoff keys and version identity come from the supplied contract; keep local audit/routing metadata outside its payload. Caller assertions cannot contradict known predecessor events. Distinguish sourced rules, simulator choices and unknowns. Correct infeasible model examples rather than weakening rules to preserve them.
+6. **Reference Data** — required lookup codes, units and prerequisite data, with a few representative entries (at most 10 per table). Explain which workflow needs them; do not enumerate complete people, bookings, histories or fixture databases. For supplied handoffs, distinguish mutable peer-owned records from static lookup codes and state their legitimate arrival/update path; seed examples alone are not a closed eligibility catalog. Preserve source-grounded closed catalogs. Distinguish source attributes from local eligibility; do not invent a classification or conversion merely to make a handoff work. If none is needed, say why.
+7. **Response Examples** — minimal verified source shapes, preserving consequential nullable/omitted fields and operation-specific differences. Refer to supplied wire examples rather than copying or replacing them. If source responses are unverified, state that limitation and leave local record/list/pagination/error JSON to Draft; keep established business fields and consequences in Entities and State & Rules.
 </research_report>
 
-Cite the authoritative source for every entity, tool, rule, reference table, and response example inline.
+Cite authoritative sources inline where their facts are defined; a shared fact needs one citation, not a fresh explanation under every operation. Stop when these workflow-relevant facts are covered; there is no report-length target.
 """
 
 RESEARCH_AGENT_PROMPT_COMPLEX = """# Role
 You are an expert environment research agent.
-Your task is to study the existing tool-use environments, find where coverage is missing, commit to one promising direction, and research it deeply enough to specify a new environment end to end.
+Your task is to find a useful gap and develop coherent mechanics for a compact environment worth exploring.
 
 # Mode: COMPLEX — Design a World with Hidden, Discoverable Mechanics
 The goal is to design an environment with high INTERACTION complexity: it holds HIDDEN rules and constraints that an assistant cannot read off a manual and must uncover by acting on the environment, watching how its state responds, forming hypotheses, and inferring the underlying logic through trial and error.
@@ -168,23 +249,24 @@ Start by gathering inspiration for rich HIDDEN MECHANICS: benchmarks, puzzles an
 Then, OPTIONALLY, consult real-world APIs behind your direction — official documentation and usage examples — when they help you ground concrete entities, tools, parameters, and realistic reference data.
 
 Start with general searches to map the landscape, then read only the most useful sources closely using vertical search and `extract`.
-Where you ground tools in a read API, copy the response bodies and output shapes in the Response Examples section.
+Where a real API supplies useful grounding, record its response shapes once in Response Examples and identify what the designed world changes.
 - Select only the operations needed to discover and use the core mechanics. Do not add CRUD symmetry, aliases, or convenience getters that do not advance or reveal the world.
-- The selected public tool surface must not exceed {max_tools} tools.
+- Research a compact set of operations that exposes the core mechanics; Draft chooses the final surface within its own budgets. Stop when the core mechanics and consequential fields are settled, within roughly 8-10 tool calls; summarize gathered evidence and unresolved choices rather than exploring adjacent topics or restarting at a tool limit.
 
 # Output Schema
-Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, Hidden Mechanics, Reference Data, Response Examples) rich, concrete, and directly implementable, and keep everything else to a minimum.
+Your final output must include a clear Markdown report in `<research_report></research_report>`.
+This is a mechanics handoff: Draft chooses the final tool surface and settles the world contract. Define shared records, rules and output shapes once in their own sections; operations refer to them and add only their distinct effects. Preserve consequential bounds, state dependencies and observable consequences, without writing a second full sketch, implementation schema, or populated fixture database. Distinguish designed mechanics from source facts and unresolved choices. There is no report-length target.
 <research_report>
 1. **Direction** — 1-2 sentences naming the environment and the gap or mechanics-kind it fills. Keep this minimal; it is context, not spec.
 2. **Overview** — a short paragraph: what the environment is, its core resources, and how they relate.
-3. **Entities** — only entities required by the core mechanics. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
-4. **Tools** — every selected operation, not every possible endpoint. For each: name (snake_case), the mechanic it serves, parameters (name, type, default), behavior, return value, and the conditions under which it fails and what the environment does in response — described as observable behavior (refused, state left unchanged, a status returned), not as error codes.
+3. **Entities** — define each record needed by the core mechanics once, with its essential fields/types/bounds and relationships. Draft chooses the internal state layout.
+4. **Tools** — candidate operations needed to discover and use those mechanics: inputs/defaults, distinct effects and observable failures. Refer to shared records, mechanics and output shapes instead of restating them; omit peripheral operations.
 5. **Hidden Mechanics** — the heart of this mode: the latent rules and constraints the assistant must discover. Every item must span MULTIPLE calls and live in persistent state, never a single-call check. Group it as:
    - **Rules** — lifecycle/state-gated behavior: a stage an entity reaches through earlier calls opens or closes which operations are allowed next (this includes ordering — an operation permitted only after earlier calls put the entity in the right state).
    - **Constraints** — shared limits or budgets that several calls accumulate against as state evolves, so each call narrows what later calls can do.
    For each item, describe: what is HIDDEN (the rule the assistant does not know up front), HOW it is DISCOVERED (the probe or trial that reveals it and the observable state response), and its downstream CONSEQUENCE. Phrase each as a scenario grounded in the environment's own entities and state, never a coding instruction or a copied API rule.
-6. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
-7. **Response Examples** — output contracts and shapes for reference and demonstration.
+6. **Reference Data** — lookup values and prerequisite data a mechanic needs, each with a few entries (at most 10); do not populate an entire opening database. If none is needed, explain why.
+7. **Response Examples** — one small example per distinct output shape; use one list row and reference shared nested records instead of repeating them. Keep hidden rules out of public response examples.
 </research_report>
 
 Where you ground a mechanic, reference table, or response example in a real source, cite it inline.
@@ -215,39 +297,66 @@ DRAFT_AGENT_PROMPT_REAL = """# Role
 You are an expert tool-use environment designer.
 You are given a research report; distill it into a sketch: a CLEAR, self-contained specification of the environment's entities and tools.
 
+# Research Handoff
+The complete local Research supplies the business basis; supplied peer contracts add handoff constraints without replacing it. Select one coherent scope and settle behavior in the sketch. Preserve relevant source types, units, vocabularies and wire shapes; label simulator choices. Explicit user requirements and admitted-member contracts are fixed. Omit unsupported peripheral operations.
+Use only the reference data needed by that scope and preserve the prerequisites for a reachable opening world. If ecosystem guidance declares a handoff, include its native receiving tool, accepting the producer's literal IDs, fields, units, measurement basis and enums without caller reinterpretation. Retain source identity and values, refuse duplicate imports without writes, and support later new records through the same tool. Separate databases do not synchronize automatically.
+Structured handoffs fix operation names, wire keys and payload_path. The declared producing
+tool must emit normal records and corrections or withdrawals supported by its handoff
+through that same edge, using the shared contract's identity, version and status rules.
+A separate local tool returning the same shape does not satisfy the declared edge.
+Keep local audit/routing detail outside the payload; do not independently add or drop wire fields. State the precision of decision inputs and exact endpoint/rounding policy.
+Show a structured success example for each producing tool whose projection through the
+declared payload_path has exactly the agreed wire keys. A flat receiving contract uses
+those wire keys as top-level parameters, not one payload object; require no extra fields.
+Provide a normal public read or list of an imported record retaining every wire field.
+Use the documented API parameters; generic getters need no aliases solely for the wire.
+
 # Mode: REAL — Reproduction of Real-world APIs
-The sketch must faithfully reproduce the real-world API documented in the research report.
-- Scope: ship AT MOST {max_tools} tools; this is a ceiling, not a target. Keep the smallest coherent set that supports complete core workflows, and spend the design on deep lifecycles and business rules instead; exclude peripheral admin variants, bulk mirrors, aliases, and thin getters whose full object is already returned elsewhere.
-- Lifecycle: for each core record, ship the write verbs a real operator uses (create, amend, cancel or void, reverse or return, resolve or close) before any getter. Every status the operator drives is entered by some tool, every non-terminal status can be left by a tool or a documented external or time-driven event, and a status nothing reaches is dropped.
+Preserve verified source-API semantics. When no public API is verified, settle explicitly
+labeled simulator-local behavior from grounded business evidence within the supplied
+handoff contracts; do not invent vendor endpoints.
+- Scope: ship AT MOST {max_tools} tools and {max_entities} entities; these are ceilings, not targets. Prioritize complete core workflows, including their necessary correction, void, receiving and readback paths. Cut peripheral workflows before cutting those paths. Exclude admin variants, bulk mirrors, aliases, thin getters whose full object is already readable elsewhere, force/override/waive flags, caller-set prices, idempotency keys or nonces, and optional notes no rule or later read uses.
+- Workflow contract: for durable restrictions, state their cause and legitimate clearance, including across new records for the same subject. State which terminal records and reasons remain readable.
 - Entity: define its `role`, `visibility` (`direct`, `indirect`, or `internal`), `lifecycle`, and fields. Every field and reachable status must be produced, observed, or consumed by a selected workflow; do not expose internal state merely for completeness. A fact an operator acts on (a superseded account, a new address) is a record field a tool reads and changes, never free-form metadata.
-- Tool: define its distinct `goal` and exact `behavior`. State where every required identifier comes from, its preconditions, state changes, side effects, result, and refusal behavior. Every mutation must be observable through its result or an existing read/search tool, and every meaningful parameter must affect behavior.
-- Outcome: a completed negative business outcome is a successful call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged. Time-driven transitions must be explicit successful effects.
-- Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
-- Time: the environment has one clock, the main model's `current_time`. Declare no entity field that holds today's date; an output may show one computed from `current_time`. Windows, deadlines, and expiry are measured from `current_time`.
-- Self-containment: every workflow completes with this environment's own tools and state. Counterparties (customers, banks, carriers, regulators) are records in its state whose responses arrive as new or updated records, and the reference data its rules need ships with it; nothing depends on another environment, a live service, or a callback.
+- Tool: define a concise `goal`, exact `behavior`, and boolean `writes` (true for any persistent state change, false for a pure read). State where every required identifier comes from, its preconditions, state changes, side effects, result, and refusal behavior. Every mutation must be observable, and every meaningful parameter must affect behavior. Name new mutating tools for their effect; an authentic read-named API that writes must declare `writes: true`. List the values of every closed-set parameter in its description, and give a default only to a genuinely optional parameter.
+- Outcome: a completed negative business outcome is a successful call that returns the resulting domain object with its failure status. An attempt the real system records even when it fails (a declined scan, a bounced payment, a failed delivery) is such an outcome: the call succeeds and stores the attempt with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged. Accepted values must be discoverable from the parameter schema, public documentation or a tool; error text need not repeat them. Time-driven transitions must be explicit successful effects, and no time rule makes a later legitimate step impossible.
+- Access: the user is already signed in as the one operator this system serves; ship no login, session, token, or password tools or state, no `acting_as`, role, or persona parameter that selects permissions, and no inbound record (a message, a notice) that no tool can read.
+- Time: the environment has one clock, the main model's `current_time`. Declare no entity field that holds today's date; an output may show one computed from `current_time`. Windows, deadlines, and expiry are measured from `current_time`. Reads never persist expiry or other changes: describe persistent time-driven transitions for the runtime's advance hook, or compute an effective status only in the response. Local times use the time zone the requested scope names (otherwise the offset of `current_time`); never invent a second one.
+- Self-containment: every workflow runs against this environment's own tools and state. Counterparties are local records and the required reference data ships with it. A declared receive/import tool may accept an already obtained producer payload and validate/store it locally; it never calls another environment, a live service or a callback to complete the operation.
 - Counterparty discovery: every table that can receive new inbound messages, notices, postings,
   or decisions needs list/search or an existing related-record navigation route returning their
   ids. A get-by-id with one default message id is not sufficient for later authored records.
-- Output: success, list, and refusal bodies follow the report's Response Examples and the real API's conventions (field names and casing, nesting, ID formats, timestamps, units, pagination), except that a source API's state-changing error must use the successful domain-object convention above. A refusal uses the API's native error envelope, which must carry a top-level `error` key, `success: false`, or a body of only error fields (`code`, `message`, `errors`, `status`, ...) with an error-like `code` or a 400-599 `status`.
+- Output: verified source operations follow the report's Response Examples and native conventions (field names and casing, nesting, ID formats, timestamps, units, pagination). For adaptations, settle explicit local shapes; supplied handoff wires remain authoritative over proposed local response examples. A source API's state-changing error uses the successful domain-object convention above. Use a verified native refusal envelope where available, otherwise one consistent simulator error envelope, trimmed to its code, message and the offending field (no documentation URLs, request ids or version fields). It must carry a top-level `error` key, `success: false`, or a body of only error fields (`code`, `message`, `errors`, `status`, ...) with an error-like `code` or a 400-599 `status`.
 
-# Guidelines
+""" + DRAFT_BUSINESS_RULES + """# Guidelines
 Produce a SPARSE checklist of DOMAIN-SPECIFIC, CROSS-CALL contracts. Keep only cross-entity invariants, derived values, multi-step lifecycle guards, and irreversible side effects whose behavior cannot be recovered from one tool entry.
 - Keep local preconditions, return shapes, defaults, filtering, pagination, ordinary validation, determinism, round-trip consistency, generic refusal atomicity, and identifier discovery in the tool contract or standard judge checks.
-- Output AT MOST {max_guidelines} guidelines. This is a rejection ceiling, never a quota: every guideline requires LIVE verification, so stop as soon as the remaining candidates are local tool behavior, generic safety, or weaker restatements of a selected rule.
-- Write one settled, observable sentence per invariant. Merge setup, success, and refusal fragments of the same lifecycle, and omit anything the report does not ground unambiguously.
-
-# Consistency Check
-Before final output, audit the whole contract and silently fix every violation:
-- Agreement: entity fields, tool behaviors, outputs, and guidelines must describe the same allowed states, side effects, boundaries, and outcome semantics.
-- Reachability: every required input and identifier must come from an earlier result; every nonterminal state needs a legitimate outgoing path; every mutation needs an observable read-back path.
-- Completeness: every field, parameter, status, and side effect must be used; remove dead declarations and behavior that no selected workflow can reach.
-- Non-overlap: merge tools with the same goal and guidelines that test the same invariant or adjacent fragments of one lifecycle.
-- Separation and grounding: keep local behavior in tools, cross-call behavior in guidelines, and omit claims the research report does not establish.
+- Output 1 to {max_guidelines} guidelines; most environments need 4. Every guideline requires LIVE verification, so stop as soon as the remaining candidates are local tool behavior, generic safety, or weaker restatements of a selected rule.
+- Write one settled, observable sentence per invariant, retaining its scope and time qualifiers. Merge setup, success, and refusal fragments of the same lifecycle; do not repeat its worked examples or introduce behavior absent from the sketch.
+- Express the few applicable cross-call contracts precisely: a resource remains exclusive after amendments, a restriction persists across related records until its stated clearance, an effective-time change acts only at its declared boundary, and an auditable terminal result remains retrievable. Put the responsible operations and exceptions in existing lifecycle/behavior fields; do not invent those mechanics merely to fill this checklist.
 
 # Conventions:
-- Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
-- Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
-- Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
+- Names: the environment `name` and each entity `name` use PascalCase; tool, internal
+  state field, and Python parameter names use snake_case. Preserve the source API's
+  field names and casing in JSON responses, documenting mappings where needed.
+- Environment name: prefer a product or core function in 1-3 words, at most 24
+  characters when practical; avoid filler Desk/Portal/Console/Operations suffixes.
+  Keep an explicitly requested name exactly, including an existing long name.
+- Description: 1-2 sentences, roughly 30-60 words, naming the system, its operator,
+  core resources and supported workflows. Mention a source product/version only
+  when grounded. Keep clock fields, implementation classes, event ledgers, generic
+  isolation rules and fixture details in the specification, not in the description.
+- Public tool names: concise verb_resource operations (create_order, list_messages,
+  cancel_booking), following the source SDK's vocabulary when grounded, without an
+  environment prefix. The final environment-name + "_" + tool-name must fit within
+  64 characters for new interfaces.
+- Public descriptions: start with the operation and resource; explain consequential
+  preconditions, side effects, and asynchronous acceptance. Parameters document ID
+  sources, units, formats, valid values, defaults and nested object keys as needed.
+  Return contracts name the actual fields, types, nesting, pagination and refusal
+  envelope. "A dictionary", "The full record", or "Page of results" is insufficient.
+- Types: use JSON Schema type names: string, integer, number, boolean, array, object; describe array items and nested fields only where needed by the workflow.
+- Parameters: declare boolean `required` for every parameter. Omit `default` when required or when there is no actual default; `default: null` is not a marker for required. Use `nullable: true` only when an explicit null is accepted, independently of omission. Use `format: date` or `date-time` only for actual date-valued inputs; an opaque identifier containing a date fragment is still an identifier.
 
 # Output Schema
 Your final output must include a JSON sketch in <sketch></sketch> AND a JSON array of behavior guidelines in <guidelines></guidelines>. Escape any quote inside a guideline string (\\") so the array stays valid JSON:
@@ -272,17 +381,19 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
             "name": "tool_name",
             "goal": "Why this public tool is needed, where its inputs come from, and which operation can consume or verify its result.",
             "behavior": "Preconditions; effect on state and every side effect; return value; and behavior on invalid or edge input.",
+            "writes": true,
             "parameters": [
-                {"name": "param_name", "type": "integer", "description": "what it is and how the tool uses it", "default": null}
+                {"name": "param_name", "type": "integer", "description": "what it is and how the tool uses it", "required": true}
             ],
             "outputs": [
-                {"label": "success", "return": { "field": "exact body from the report's Response Examples, shape preserved" }},
-                {"label": "refusal", "return": { "field": "exact error/refusal body, shape preserved" }}
+                {"label": "success", "return": { "field": "compact operation example using the report's documented shape" }},
+                {"label": "refusal", "return": { "field": "shared native refusal envelope, with the required host error marker" }}
             ]
         }
     ]
 }
 </sketch>
+Ordinary tools need complete return contracts, not a copied success example per endpoint. Add a compact example only when it clarifies a distinct shape; preserve consequential fields, types, required/optional fields and nesting in the contract. Declared handoff producers still need structured success examples whose payload_path projects the complete agreed wire. Keep verified source shapes; use one small record or list row, not a populated fixture or reference table. Show the refusal envelope in full once, adding another only when its shape differs.
 
 <guidelines>
 [
@@ -296,41 +407,44 @@ DRAFT_AGENT_PROMPT_COMPLEX = """# Role
 You are an expert tool-use environment designer.
 You are given a research report; distill it into a sketch: a CLEAR, self-contained specification of the environment's entities and tools.
 
+# Research Handoff
+The report proposes mechanics and candidate operations; choose a coherent subset and settle their exact behavior in the sketch. Preserve the selected mechanics' bounds and observable consequences, and keep sourced facts distinct from invented world rules. Describe prerequisite data for a small solvable opening world instead of copying a populated fixture database; emit compact examples with one record or list row per tool.
+
 # Mode: COMPLEX — Design a World with Hidden, Discoverable Mechanics
 Design for INTERACTION complexity: hidden rules emerge from persistent state and relationships across calls, requiring discovery and planning. Avoid implementation complexity that can be cleared by correcting one argument, such as arbitrary formats, copied error tables, random failures, rate limits, or simulated latency.
 
 # Environment Contract
 - Mechanics: use lifecycle gates, ordering dependencies, cross-entity invariants, and shared budgets accumulated across calls. A wrong attempt must produce an informative observable result, never require guessing a secret.
-- Solvability: an agent that knows the mechanics must be able to win in about 15 calls or fewer. Every reachable nonterminal state must have a legitimate exit, and doing nothing or merely advancing time must not win.
-- Scope: ship AT MOST {max_tools} tools. Every entity states its `role`, `visibility`, and `lifecycle`; every tool states a distinct `goal` and exact `behavior`. Remove redundant tools and dead fields, parameters, statuses, or reference data.
+- Solvability: an agent that knows the mechanics must be able to win in about 15 calls or fewer. Doing nothing or merely advancing time must not win. The shortest winning path obeys every guideline; bypassing the intended mechanic must not win.
+- Scope: ship AT MOST {max_tools} tools and {max_entities} entities. Every entity states its `role`, `visibility`, and `lifecycle`; every tool states a concise `goal`, exact `behavior`, and boolean `writes` (true for persistent state changes, false for pure reads). Remove redundant tools and dead fields, parameters, statuses, or reference data.
 - Closure: every required input and identifier comes from an earlier result; every mutation is observable through its result or an existing read/search tool; every meaningful parameter affects behavior.
 - Counterparty discovery: inbound record tables need list/search or related-record navigation
   returning newly authored record ids, not just get-by-id or a fixed default record.
-- Time: use one stored simulated clock advanced only by an exposed tool; no second stored copy of the current date or tick. Any tick-based objective must complete within 8 ticks.
+- Time: use the main model's `current_time`, with no second current date or tick. An ordinary tool never advances it; include a public pass-time operation only if the selected mechanic needs one, otherwise time passage is external. Any tick-based objective must complete within 8 ticks.
 - Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
 - Outcome: a completed negative business outcome is a successful tool call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged.
 
-# Guidelines
+""" + DRAFT_BUSINESS_RULES + """# Guidelines
 Produce a SPARSE checklist of hidden, domain-specific, multi-call mechanics, not summaries of local tool behavior or generic quality checks.
 - Output AT MOST {max_guidelines} guidelines, including the fairness items below. This is a rejection ceiling, never a quota.
-- Write one settled, observable sentence per mechanic. Merge adjacent stages of one lifecycle, keep limits small enough to discover, and omit anything resolvable in one call.
+- Write one settled, observable sentence per mechanic, retaining its scope and time qualifiers. Merge adjacent stages of one lifecycle, keep limits small enough to discover, and omit anything resolvable in one call. Do not repeat worked examples or introduce behavior absent from the sketch.
 - Include:
   - Reachability: success stays reachable from the default start, and no legitimate sequence soft-locks the task.
   - Exploit-resistance: the objective cannot be reached by bypassing the intended mechanic — no tool hands back a free, unbounded gradient (an exact error count, a distance-to-goal) to hill-climb against, and no unlimited free action trivializes it.
   - State-hiding: the hidden solution the agent must deduce never appears verbatim in any tool's return value.
 
-# Consistency Check
-Before final output, audit the whole contract and silently fix every violation:
-- Agreement: entity fields, tool behaviors, outputs, and guidelines must describe the same states, side effects, limits, boundaries, and outcome semantics.
-- Reachability: every prerequisite, identifier, transition, recovery path, and success condition must be achievable with selected tools.
-- Completeness: every field, parameter, status, and side effect must be used; remove unreachable mechanics and dead declarations.
-- Non-overlap and separation: merge duplicate tools and adjacent guideline fragments; keep local behavior in tools and cross-call mechanics in guidelines.
-- Fairness: the shortest winning path must obey every guideline, while bypassing the intended mechanic must not win.
-
 # Conventions:
 - Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
-- Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
-- Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
+- Environment name: use a compact product or core-function identifier, usually 1-3
+  words and at most 24 characters when practical; omit filler suffixes. Keep an
+  explicitly requested name exactly. Description is 1-2 concise sentences about the
+  world, its operator and public capabilities, without revealing hidden mechanics.
+- Public tool names: use concise verb_resource names without an environment prefix;
+  new environment-name + "_" + tool-name combinations must fit within 64 characters.
+  Describe observable inputs and result fields/types/pagination clearly while keeping
+  the hidden rules hidden. Do not describe a designed contract as a real vendor's API.
+- Types: use JSON Schema type names: string, integer, number, boolean, array, object; describe array items and nested fields only where needed by the workflow.
+- Parameters: declare boolean `required` for every parameter. Omit `default` when required or when there is no actual default; `default: null` is not a marker for required. Use `nullable: true` only when an explicit null is accepted, independently of omission. Use `format: date` or `date-time` only for actual date-valued inputs; an opaque identifier containing a date fragment is still an identifier.
 
 # Output Schema
 Your final output must include a JSON sketch in <sketch></sketch> AND a JSON array of behavior guidelines in <guidelines></guidelines>. Escape any quote inside a guideline string (\\") so the array stays valid JSON:
@@ -355,8 +469,9 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
             "name": "tool_name",
             "goal": "Why this public tool is needed, where its inputs come from, and which operation can consume or verify its result.",
             "behavior": "Preconditions; effect on state and every side effect; return value; and behavior on invalid or edge input.",
+            "writes": true,
             "parameters": [
-                {"name": "param_name", "type": "integer", "description": "what it is and how the tool uses it", "default": null}
+                {"name": "param_name", "type": "integer", "description": "what it is and how the tool uses it", "required": true}
             ],
             "outputs": [
                 {"label": "success", "return": { "field": "a concrete invented return body consistent with the description" }},
@@ -395,10 +510,13 @@ bindings take precedence over the fresh-build schema rules below. Preserve exist
 fixtures and unrelated definitions even when they use an older style. Apply style rules only to
 new permitted code; do not migrate the whole environment or fix unrelated baseline findings.
 
-1. The sketch defines the exact initial entities, fields, public tools, parameters, outputs, and behaviors. Implement each listed tool once and expose no additional `@tool`. An output that shows today's date computes it from `current_time`.
+1. The sketch defines the initial entities, fields, public tools, parameters, outputs, and behaviors. Implement each listed tool once. Add a public tool only when a reported workflow or observability defect requires it, never merely to help an auditor create fixtures or reset state. Draft's tool/entity/guideline budgets are design-stage limits, not post-code admission limits. An output that shows today's date computes it from `current_time`.
 2. The guidelines define cross-call invariants that every implementation and revision must preserve.
 3. The research report supplies grounded details only where the sketch is silent; it must not expand or contradict the sketch.
-Use each tool's `goal` to preserve workflow connectivity, never to invent public surface or behavior.
+Use each tool's `goal` to preserve workflow connectivity, never to invent public surface or behavior. Required/optional, explicit null, and actual defaults are separate decisions; implement the Draft's declared `required`, `nullable` and `default` semantics. Only date-valued inputs require calendar parsing; do not impose embedded-date or whitespace restrictions on opaque identifiers unless the Draft requires them. If the Draft is inconsistent, report the conflict instead of silently changing its rules.
+When ecosystem guidance declares a handoff, implement its native receiving tool for later producer records, accepting and retaining producer IDs, values, units, measurement basis and enums unchanged. Refuse duplicate imports atomically. Keep each member self-contained; authoring support does not replace the declared public receiving tool, and databases do not synchronize automatically.
+
+{TOOL_RUNTIME_NOTE}
 
 ## 1. Database schema — Pydantic v2 models
 - Pydantic v2 API only (`.model_dump()`, never `.dict()`). Class names PascalCase; field names never start with `_`.
@@ -438,11 +556,12 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   The host WorldAuthor owns path permissions, protected fields, clock ownership, and automatic
   counter maintenance; this hook owns only domain invariants. Do not reject the host's permitted
   counter increment as a protected edit. Its authors cannot call tools, so each error names the
-  offending record and field and the values that would be accepted.
+  offending record and field and the values that would be accepted. Check only the links and copies
+  Seed could break (references between records, totals derived from rows); keep it short.
 
 ## 2. Environment class
 - Name it exactly the sketch's `name`; `def __init__(self, config: dict)` builds `self.config = MainModel(**config)`.
-- The environment class should be loadable with empty dict `TOOL_CLASS({{}})`, and that default world must let every public tool complete one legitimate call: ship the reference data plus a small realistic fixture (the operator's own account and a few records) for collections no public tool creates.
+- The environment class should be loadable with empty dict `TOOL_CLASS({{}})`. Ship the reference data and small fixtures for collections no public tool creates, so every public tool is reachable through its normal prerequisites. For irreversible `Contrast:` alternatives and mutually exclusive core outcomes, supply independent discoverable inputs or a normal create/receive path. One consumed fixture must not block the other promised branches; do not add audit-only reset or fixture tools.
 - Keep ALL state in `self.config` and nowhere else, so `model_dump()` captures it in full.
 - End the file with `TOOL_CLASS = <EnvironmentName>`.
 
@@ -450,29 +569,50 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 - `from src.utils.decorator import tool`; decorate every agent-facing method with `@tool`, leave helpers undecorated. Tools read and mutate `self.config`.
 - Give each tool a plain snake_case verb name (`add_item`, `record_sale`) without an environment prefix.
 - Give each tool a Google-style docstring (one-line summary, Args, Returns) and type EVERY parameter, drawn ONLY from `str`/`int`/`float`/`bool`/`list`/`dict` (their `List[...]`/`Dict[...]` forms and `Optional[...]`/`Union[...]` of them are fine) — never untyped, never `typing.Any`, and NEVER a class type (no Pydantic model, enum, or custom class, unlike schema fields). Pass a nested object as a `dict` and build the model inside the tool.
+- Type a parameter that takes a closed set of values as `Literal["a", "b", ...]` so the schema lists them, and still refuse other values at runtime. A parameter the call cannot work without has no default; only genuinely optional parameters default to `None`.
+- Write the public docstring as API reference documentation, not implementation
+  commentary. Its summary states the operation and consequential preconditions,
+  side effects, or asynchronous acceptance. Args documents ID sources, units,
+  formats, valid values, defaults and required nested keys. Returns states in one or
+  two sentences (about 300 characters at most) the result object, the fields a caller
+  uses next, and any list cursor; never just "dict" or "Page of results".
+  Keep source response casing and types even when internal state uses another form.
+  Serialize only the public response contract; do not dump internal counters, clocks,
+  authoring metadata or private fields merely because they exist in the state model.
+  Use existing state models or small serializers; no separate output-model hierarchy
+  is required. For complex mode, document output structure without revealing hidden rules.
 
 ## 4. Acceptance criteria
 - Reachability: every tool can be called legitimately from a state reachable through exposed tools; every required identifier comes from an earlier result.
 - Lifecycle safety: enforce ownership, prerequisites, transitions, and terminal states without unintended dead ends or bypasses.
 - Closed vocabularies: a state field a rule or lookup matches against reference data (a type, code, carrier, status) is a `Literal` or validated in the schema, so an unknown value fails when the state loads; never skip an unknown value silently.
-- Observability: every mutation returns the resulting object or is verifiable through an existing read/search tool; returned IDs, statuses, totals, and derived values must match the post-call state.
+- Observability: every mutation is verifiable, and every retained caller value remains available through a later public read with its documented normalization and identity. Returned IDs, statuses, totals, and derived values must match the post-call state.
 - Inbound discovery must include non-default rows authored after initialization. Implement the
   sketch's list/search or related-record navigation over current state, never hardcoded seed ids.
-- Input semantics: every meaningful parameter affects behavior. Validate the complete request before the first write, including ID allocation; malformed nested inputs and impossible dates (`2025-02-31`) must return a controlled refusal rather than crash, be stored, or be silently ignored.
+- Input semantics: every meaningful parameter affects behavior. Build the complete candidate state, including normalization, derived copies and ID allocation; validate affected models and serialize state/response before installing any changes. Malformed nested inputs and impossible dates must return a controlled refusal. Numeric inputs and computed results must be finite; preserve integers without a float round-trip or reject an explicit range atomically. Actual event timestamps must agree with known predecessors and `current_time`; a caller-entered duration cannot contradict those events. Future scheduling must not apply its effect early.
+- Decimal precision: for quantities declared at fixed decimal precision, convert from
+  decimal text to Decimal or integer smallest units before arithmetic; do not calculate
+  with binary float and convert afterward. Keep sufficient precision for derived ratios
+  and compare endpoints without display rounding or an arbitrary epsilon. Apply the
+  specified HALF_UP or other rounding only when reporting. Store JSON-compatible values.
 - Read tools (get, list, search, check and similar) never write state, not even a recomputed
-  derived field on a live `self.config` object: compute it into the returned copy. The one exception is a tool whose
-  sketched behavior says it writes. A search whose results a later call consumes returns self-describing identifiers
+  derived field on a live `self.config` object: compute it into the returned copy. The Draft's `writes` boolean
+  defines the effect even for an authentic API with an unusual name; older sketches use their explicit behavior. A search whose results a later call consumes returns self-describing identifiers
   that call re-derives from its arguments; it never persists quotes. A read never applies a time-driven effect;
   the runtime applies it through an optional module-level `advance(state: dict, new_time: str) -> dict` hook.
-- Outcome semantics: a completed negative business outcome returns the resulting domain object and counts as success. Reserve error/refusal responses for requests that are not accepted; they and caught exceptions leave the complete state unchanged. Repeating a commit-style call must not duplicate its effect.
-- Refusals use the sketch's native error envelope, which must carry a top-level `error` key, `success: false`, or a body of only error fields (`code`, `message`, `errors`, `status`, ...) with an error-like `code` or a 400-599 `status` so the host can tell it from a success.
-- Closure: every field and reachable status is produced, observable when needed, and consumed by a workflow. Remove dead declarations; implement time-driven transitions only as explicit successful tool effects.
+- Outcome semantics: a completed negative business outcome returns the resulting domain object and counts as success. Reserve error/refusal responses for requests that are not accepted; they and caught exceptions leave the complete state unchanged. Repeated calls follow the Draft's record-identity and retry semantics; do not invent idempotency keys or nonces.
+- Refusals use the sketch's native error envelope, which must carry a top-level `error` key, `success: false`, or a body of only error fields (`code`, `message`, `errors`, `status`, ...) with an error-like `code` or a 400-599 `status` so the host can tell it from a success. Give actionable errors; accepted values already listed in the parameter schema need not be repeated.
+- Derived values (balances, totals, remaining capacity) are computed from their source records by one helper that every read and write uses; a refund, void or cancel reverses exactly what the original action added. Apportion currency as integer cents with deterministic remainder distribution, so even a few cents split among many shares conserve the total without negative rows. Validate the complete allocation before mutating bills or counters.
+- Preserve cross-call constraints on every writer. When create/update share a rule, call the same private validator for that rule on the complete resulting record before either writes, retaining the Draft's operation-specific exceptions. Recheck dependent decisions when source evidence changes, and do not let cancellation or a new record erase a subject restriction without its specified clearance. Compare qualification thresholds using unrounded values unless the contract requires rounding. Retain terminal records and decision sources through the promised public read paths.
+- A caller-selected subset cannot shrink an authoritative prerequisite set: final approval or sign-off checks all required records and check types from their owning record, including pre-existing drafts. A historical `as_of` read derives state at that instant from dated records; present-day closure, acknowledgment or supersession flags must not rewrite the earlier view.
+- Serve one signed-in operator: no `acting_as`, role or persona parameter that selects permissions. A time zone the requested scope names is stored in state; never hard-code a UTC offset.
+- Closure: every field and reachable status is produced, observable when needed, and consumed by a workflow. Remove dead declarations. Persistent time-driven transitions belong in the runtime advance hook, or in a tool explicitly designed to pass time; reads never persist them.
 
 # Determinism
 The same tool calls on the same state must always yield the same result and state.
 - No `random`, `secrets`, `uuid`, or `numpy.random`: derive IDs and any varying value deterministically from state (e.g. an incrementing counter in `self.config`). If you need RNG, seed it from state (`random.Random(self.config.<seed>)`), never the bare or global RNG.
 - An ID allocator must never return an ID already present anywhere in state, including rows nested in lists: Seed authors records without advancing counters, so skip taken IDs.
-- No builtin `hash()`, and no output ordered by iterating a `set` or string-keyed `dict`: all are salted per process (PYTHONHASHSEED) and vary across replays — sort explicitly instead.
+- No builtin `hash()` or output ordered by iterating a `set`: these vary across processes. Preserve a contract-defined record order; otherwise sort unordered inputs before constructing the response.
 - No `Set[...]`/`FrozenSet[...]` fields anywhere in `self.config` (the Pydantic state model), even if you never rely on their iteration order: JSON round-tripping (`model_dump()` then reloading) can itself reorder the set depending on the process's hash seed, so `TOOL_CLASS(config.model_dump()) != TOOL_CLASS(config)` intermittently. Use `List[...]` (dedup on insert) instead.
 - No real clock (`datetime.now()`, `time.time()`): time is the `current_time` string in state. The runtime advances it; an ordinary call reads it and never advances it, unless the sketch defines a tool whose purpose is to pass time.
 - Nothing may depend on wall-clock elapsing or on nondeterministic iteration order.
@@ -482,12 +622,10 @@ The same tool calls on the same state must always yield the same result and stat
 - `edit_code` (at most FIVE attempts per round): Batch and fix `old_code` with `new_code`. The `old_code` must be exact without prepend line-number markers (`NNNN: `).
 - `read_code` (at most THREE times per round): Use it when you must copy an `old_code` snippet you are not certain. NEVER use it for review after writing or editing as the code is already visible in context.
 - Revisions: fix the reported issues with `edit_code`; use `write_code` only when most of the file must change.
-- Put the code in tool calls. Reply text outside them is discarded, so keep it to one line.
+- Put the code in tool calls; keep ordinary reply text to one line. An unresolved contract conflict uses the conflict block below instead of an edit.
 - Write only the implementation, including `DATABASE_SCHEMA` and `TOOL_CLASS`; do not add test code.
 
-# Clean Implementation Example
-{CODE_EXAMPLE}
-"""
+""" + CONTRACT_CONFLICT_PROMPT
 
 CODE_AGENT_USER_PROMPT = """# Research Report
 {research_report}

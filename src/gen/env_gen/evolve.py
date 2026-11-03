@@ -23,7 +23,7 @@ from src.utils.decorator import ModelOutputError, ModelOutputValidationError, re
 from src.utils.provenance import run_id, utc_now
 from src.utils.query_sample import load_query_sample
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
-from .checks import declared_writers
+from .checks import declared_effects
 from .evidence import (_excerpt, _read, batch_blocks, build_evidence, cited_tools, environment_context, failure_sites,
                        reference_evidence, tool_refusals)
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
@@ -605,7 +605,7 @@ class EnvEvolution:
                     "Keep the repair scope tied to the demonstrated defect; choose unchanged if unsupported.")
         if decision.action == "decompose":
             before = _baseline(folder, environments, decision.environment)
-            writers = declared_writers(environments[decision.environment]["sketch"])
+            writers = declared_effects(environments[decision.environment]["sketch"])
             if not (folder / "lifecycle.json").is_file():
                 raise ModelOutputValidationError("No saved reference is available for decomposition")
             try:

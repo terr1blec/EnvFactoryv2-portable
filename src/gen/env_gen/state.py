@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Optional, Set
 
 STATIC_IDS = ("S1",)
 LIVE_IDS = ("L1", "L2", "L3", "L4", "L5", "L6")
+# Audit clock control, never business evidence
+ADVANCE_TIME = "advance_time"
 
 
 class JudgeEvidenceError(ValueError):

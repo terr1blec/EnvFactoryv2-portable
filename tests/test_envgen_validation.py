@@ -1,13 +1,13 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
 import pytest
 
+import src.gen.env_gen as module
+from src.gen.env_gen import EnvGen, EnvGenMode, EnvGenState, REPORT_SECTIONS, _missing_research_sections
+
 from src.data.process_judge_sft import convert_envgen_judge_file
-from src.gen.env_gen.instructions import (
-    get_draft_agent_instructions,
-    get_research_agent_instructions,
-)
 from src.gen.env_gen.state import (
     Verdict,
     validate_judge_output,
@@ -518,39 +518,6 @@ def test_code_tool_count_is_bounded(tmp_path):
         )
 
 
-def test_draft_prompt_receives_guideline_limit():
-    context = SimpleNamespace(
-        context=SimpleNamespace(
-            config=SimpleNamespace(
-                mode=SimpleNamespace(value="real"),
-                max_guidelines=10,
-                max_tools=30,
-            )
-        )
-    )
-
-    prompt = get_draft_agent_instructions(context, SimpleNamespace())
-
-    assert "AT MOST 10 guidelines" in prompt
-    assert "{max_guidelines}" not in prompt
-
-
-def test_research_prompt_receives_hard_tool_limit():
-    context = SimpleNamespace(
-        context=SimpleNamespace(
-            config=SimpleNamespace(
-                mode=SimpleNamespace(value="real"),
-                max_tools=17,
-            )
-        )
-    )
-
-    prompt = get_research_agent_instructions(context, SimpleNamespace())
-
-    assert "must not exceed 17 tools" in prompt
-    assert "{max_tools}" not in prompt
-
-
 def test_final_audit_with_feedback_on_a_pass_is_a_failure():
     checks = _checks(["G1"])
     checks[0]["feedback"] = "Expired records cannot be voided"
@@ -639,3 +606,180 @@ def test_an_empty_config_failure_names_the_line_that_built_the_record(tmp_path):
     message = str(raised.value)
     assert "Cannot instantiate TOOL_CLASS with empty config {} at line" in message
     assert 'Row(row_id="r1")' in message and "give a required field a default" in message
+
+
+def report(mode, style="numbered", inline=False):
+    bodies = [
+        "Book shared lab resources for one station operator.",
+        "Find resources, create a reservation, then inspect or cancel it.",
+        "Resource has id:string and units:integer >= 1; Reservation refers to Resource.id.",
+        "create_reservation takes resource_id, start and units; rejects unavailable capacity.",
+        "At every instant, effective reservations cannot exceed resource units; cancellation frees them.",
+        "Resource R1 has 4 units. No external lookup is needed for this small workflow.",
+        'A created record is {"id":"B1","resource_id":"R1","status":"confirmed"}; refusals carry error.',
+    ]
+    rows = []
+    for index, (title, body) in enumerate(zip(REPORT_SECTIONS[mode], bodies), 1):
+        if style == "numbered":
+            heading = f"{index}. **{title}**"
+        elif style == "bold_numbered":
+            heading = f"**{index}. {title}**"
+        else:
+            heading = f"## {index}. {title}"
+        rows.append(f"{heading} — {body}" if inline else f"{heading}\n{body}")
+    return "\n\n".join(rows)
+
+
+@pytest.mark.parametrize("mode", list(EnvGenMode))
+@pytest.mark.parametrize("style", ["numbered", "markdown", "bold_numbered"])
+@pytest.mark.parametrize("inline", [False, True])
+def test_compact_report_accepts_existing_heading_formats(mode, style, inline):
+    text = report(mode, style, inline)
+    assert _missing_research_sections(text, REPORT_SECTIONS[mode]) == []
+
+
+@pytest.mark.parametrize("mode", list(EnvGenMode))
+def test_section_keywords_in_prose_do_not_pass_as_a_report(mode):
+    titles = REPORT_SECTIONS[mode]
+    assert _missing_research_sections("This report discusses " + ", ".join(titles), titles) == list(titles)
+
+
+@pytest.mark.parametrize("mode", list(EnvGenMode))
+@pytest.mark.parametrize("section_index", range(7))
+@pytest.mark.parametrize("style", ["numbered", "bold_numbered"])
+def test_an_empty_required_section_is_named_even_with_all_keywords_present(mode, section_index, style):
+    title = REPORT_SECTIONS[mode][section_index]
+    text = report(mode, style)
+    lines = text.splitlines()
+    index = section_index * 3
+    lines[index + 1] = ""
+    assert _missing_research_sections("\n".join(lines) + "\n</research_report>",
+                                      REPORT_SECTIONS[mode]) == [title]
+
+
+def test_other_mode_section_does_not_fill_the_required_section():
+    assert _missing_research_sections(report(EnvGenMode.Complex), REPORT_SECTIONS[EnvGenMode.Real]) == ["State & Rules"]
+    assert _missing_research_sections(report(EnvGenMode.Real), REPORT_SECTIONS[EnvGenMode.Complex]) == ["Hidden Mechanics"]
+
+
+def test_heading_prefix_is_not_a_required_section():
+    text = report(EnvGenMode.Real).replace("**Tools**", "**Toolshed**")
+    assert _missing_research_sections(text, REPORT_SECTIONS[EnvGenMode.Real]) == ["Tools"]
+
+
+def test_explicitly_unneeded_reference_data_is_allowed():
+    text = report(EnvGenMode.Real).replace(
+        "Resource R1 has 4 units. No external lookup is needed for this small workflow.",
+        "None: this workflow uses only records created by its public tools.",
+    )
+    assert _missing_research_sections(text, REPORT_SECTIONS[EnvGenMode.Real]) == []
+
+
+def test_existing_html_escaped_section_title_is_supported():
+    text = report(EnvGenMode.Real).replace("State & Rules", "State &amp; Rules")
+    assert _missing_research_sections(text, REPORT_SECTIONS[EnvGenMode.Real]) == []
+
+
+def test_existing_state_and_rules_heading_is_supported():
+    text = report(EnvGenMode.Real, "markdown").replace("State & Rules", "State and Rules")
+    assert _missing_research_sections(text, REPORT_SECTIONS[EnvGenMode.Real]) == []
+
+
+def test_existing_standalone_bold_heading_with_inline_body_is_supported():
+    text = report(EnvGenMode.Real, "markdown").replace(
+        "## 1. Direction\n", "**Direction.** ",
+    )
+    assert _missing_research_sections(text, REPORT_SECTIONS[EnvGenMode.Real]) == []
+
+
+@pytest.mark.parametrize("mode", list(EnvGenMode))
+def test_research_hands_a_short_report_to_draft_unchanged(monkeypatch, mode):
+    text = report(mode)
+    generator = object.__new__(EnvGen)
+    generator.config = SimpleNamespace(environment_config_path="unused", sketch_folder="unused")
+    generator.research_agent = SimpleNamespace(name="ResearchAgent")
+    generator.draft_agent = SimpleNamespace(name="DraftAgent")
+    context = SimpleNamespace(id="r1", offline_research=False,
+        config=SimpleNamespace(mode=mode, environment_guidance=None))
+    monkeypatch.setattr(module, "web_enabled", lambda: True)
+
+    async def research_stage(*_args, **kwargs):
+        return {"research_report": text}
+
+    generator._run_stage = research_stage
+    assert asyncio.run(EnvGen.research.__wrapped__(generator, context)) == EnvGenState.Drafting
+    assert context.research_report == text
+
+    # Stop at the actual Draft input, before the unrelated sketch-output validation.
+    class DraftInputObserved(Exception):
+        pass
+
+    async def draft_stage(*_args, **kwargs):
+        prompt = kwargs["build_prompt"]()
+        assert text in prompt
+        raise DraftInputObserved
+
+    generator._run_stage = draft_stage
+    with pytest.raises(DraftInputObserved):
+        asyncio.run(EnvGen.draft.__wrapped__(generator, context))
+
+
+def test_research_rejects_incomplete_output_before_forwarding(monkeypatch):
+    generator = object.__new__(EnvGen)
+    generator.config = SimpleNamespace(environment_config_path="unused", sketch_folder="unused")
+    generator.research_agent = SimpleNamespace(name="ResearchAgent")
+    context = SimpleNamespace(id="r1", offline_research=False,
+        config=SimpleNamespace(mode=EnvGenMode.Real, environment_guidance=None), research_report="")
+    monkeypatch.setattr(module, "load_sketches_from_config", lambda *_: "")
+    monkeypatch.setattr(module, "web_enabled", lambda: True)
+
+    async def stage(*_args, **_kwargs):
+        return {"research_report": {"unexpected": "JSON instead of the report"}}
+
+    generator._run_stage = stage
+    with pytest.raises(AssertionError, match="Missing or empty: Direction"):
+        asyncio.run(EnvGen.research.__wrapped__(generator, context))
+    assert context.research_report == ""
+
+
+@pytest.mark.parametrize("stage_name", ["research", "draft"])
+def test_contract_conflict_does_not_enter_the_next_stage(monkeypatch, stage_name):
+    generator = object.__new__(EnvGen)
+    generator.config = SimpleNamespace(environment_config_path="unused", sketch_folder="unused")
+    generator.research_agent = SimpleNamespace(name="ResearchAgent")
+    generator.draft_agent = SimpleNamespace(name="DraftAgent")
+    context = SimpleNamespace(
+        id="r1", offline_research=False, research_report="local research",
+        config=SimpleNamespace(mode=EnvGenMode.Real, environment_guidance=None), sketch={},
+    )
+    monkeypatch.setattr(module, "load_sketches_from_config", lambda *_: "")
+    monkeypatch.setattr(module, "web_enabled", lambda: True)
+
+    async def stage(*_args, **kwargs):
+        return {"contract_conflict": "The fixed opening approval predates the required sample."}
+
+    generator._run_stage = stage
+    with pytest.raises(module.ContractConflictError, match="predates"):
+        asyncio.run(getattr(EnvGen, stage_name).__wrapped__(generator, context))
+    assert context.sketch == {} and context.research_report == "local research"
+
+
+def test_research_without_web_tools_records_offline_provenance(monkeypatch):
+    generator = object.__new__(EnvGen)
+    generator.config = SimpleNamespace(environment_config_path="unused", sketch_folder="unused")
+    offline_agent = SimpleNamespace(name="ResearchAgent")
+    generator.research_agent = SimpleNamespace(clone=lambda **_: offline_agent)
+    context = SimpleNamespace(
+        id="r1", offline_research=False,
+        config=SimpleNamespace(mode=EnvGenMode.Real, environment_guidance=None),
+    )
+    monkeypatch.setattr(module, "web_enabled", lambda: False)
+    monkeypatch.setattr(module, "load_sketches_from_config", lambda *_: "")
+
+    async def stage(agent, **kwargs):
+        assert agent is offline_agent
+        return {"research_report": report(EnvGenMode.Real)}
+
+    generator._run_stage = stage
+    assert asyncio.run(EnvGen.research.__wrapped__(generator, context)) == EnvGenState.Drafting
+    assert context.offline_research and context.research_report == report(EnvGenMode.Real)

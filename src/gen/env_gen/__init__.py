@@ -1,8 +1,11 @@
 import asyncio
 import json
+import re
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from enum import Enum
+from html import unescape
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
@@ -15,10 +18,10 @@ from src.gen import Gen, GenConfig, GenContextManager
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
 from src.utils.hashing import sha256_json, sha256_text
-from src.gen.evidence import last_payload
+from src.gen.evidence import last_payload, wire_type_conflict
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
-    read_sketch, web_tools,
+    read_sketch, web_enabled, web_tools,
     write_code, edit_code, read_code,
 )
 from src.gen.env_gen.prompts import (
@@ -32,7 +35,7 @@ from src.gen.env_gen.instructions import (
     get_draft_agent_instructions,
     get_agent_judge_instructions,
 )
-from src.gen.env_gen.checks import contract_drift, declared_writers, probe_judge_calls, public_contract, run_checks
+from src.gen.env_gen.checks import STATE_ROUND_TRIP_PREFIX, contract_drift, declared_effects, probe_judge_calls, public_contract, run_checks
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
 from src.gen.env_gen.library import commit, recover_pending_publication, settle_commit
 from src.gen.env_gen.validation import out_of_scope
@@ -41,14 +44,14 @@ from src.gen.env_gen.state import (
     expected_checklist_ids, render_guidelines,
     validate_judge_output, verdict_artifact,
 )
-from src.tools.tool_manager import ToolManager
+from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
 from src.tools.tool_validation import ToolValidationError, release_module, validate_env_file
 from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.provenance import run_id, utc_now
 from src.utils.sketch import load_sketches_from_config
 from src.utils.tool_result import is_tool_error
-from src.utils.parser import json_error_context, to_JSON, strip_code_fences, truncate
+from src.utils.parser import json_error_context, parse_iso_time, to_JSON, strip_code_fences, truncate
 
 load_dotenv()
 set_tracing_disabled(True)
@@ -58,7 +61,6 @@ CODE_NUDGE = (
     "You replied without changing the implementation, and text outside tool calls is discarded. "
     "Call `edit_code` (or `write_code`) now."
 )
-MIN_REPORT_CHARS = 8000 # Reports that specify every entity and tool ran 15k+ chars; a 5.7k one listed bare names
 EVIDENCE_RETRIES = 2 # Judge re-prompts for omitted calls before the gap is charged to the code
 CODE_RESTARTS = 2 # Fresh-session restarts per run for a revision stuck on rejected outputs
 REASON_CHARS = 500
@@ -120,15 +122,52 @@ class EnvGenMode(Enum):
 
 # Report section titles and the keyword that marks each one present
 REPORT_SECTIONS = {
-    EnvGenMode.Real: {
-        "Direction": "direction", "Overview": "overview", "Entities": "entities", "Tools": "tools",
-        "State & Rules": "rules", "Reference Data": "reference data", "Response Examples": "response examples",
-    },
-    EnvGenMode.Complex: {
-        "Direction": "direction", "Overview": "overview", "Entities": "entities", "Tools": "tools",
-        "Hidden Mechanics": "mechanics", "Reference Data": "reference data", "Response Examples": "response examples",
-    },
+    EnvGenMode.Real: ("Direction", "Overview", "Entities", "Tools", "State & Rules",
+                      "Reference Data", "Response Examples"),
+    EnvGenMode.Complex: ("Direction", "Overview", "Entities", "Tools", "Hidden Mechanics",
+                         "Reference Data", "Response Examples"),
 }
+
+
+class ContractConflictError(RuntimeError):
+    """A material contract conflict that output retries or Code edits cannot settle."""
+
+def _check_contract_conflict(output: dict, *, final_output: Optional[str] = None) -> None:
+    if output and "contract_conflict" in output:
+        if final_output is not None and not re.fullmatch(
+            r"<contract_conflict>.*?</contract_conflict>",
+            strip_code_fences(final_output).strip(), re.DOTALL,
+        ):
+            return # The direct Code nudge bypasses _run_stage's alternate-tag filtering.
+        conflict = last_payload(output["contract_conflict"])
+        assert isinstance(conflict, str) and conflict.strip() not in {"", "...", "…"}, (
+            "The <contract_conflict> block must explain the conflicting requirements and evidence."
+        )
+        raise ContractConflictError(conflict.strip())
+
+def _missing_research_sections(report: str, titles) -> List[str]:
+    """Check section bodies, not prose length or the quality of their business claims."""
+    report = unescape(report) # Existing reports sometimes render State &amp; Rules.
+    # Accept numbered/bold report headings and Markdown headings, including inline bodies.
+    names = "|".join(re.escape(title) for title in dict.fromkeys(
+        title for sections in REPORT_SECTIONS.values() for title in sections
+    ))
+    names += "|State and Rules" # Equivalent heading used by existing reports.
+    headings = list(re.finditer(
+        rf"^[ \t]*(?:\#{{1,6}}[ \t]+(?:\d+[.)][ \t]+)?|\d+[.)][ \t]+|(?=\*\*))"
+        rf"(?:\*\*(?:\d+[.)][ \t]+)?)?(?P<title>{names})\.?(?:\*\*)?(?=[ \t\r\n:—–-]|$)"
+        rf"[ \t]*(?::|[—–-])?[ \t]*(?P<body>[^\n]*)",
+        report, re.MULTILINE | re.IGNORECASE,
+    ))
+    present = set()
+    for index, heading in enumerate(headings):
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(report)
+        body = heading["body"] + "\n" + report[heading.end():end]
+        body = re.sub(r"</?research_report>|```[^\n]*", "", body).strip(" \t\r\n#*:-")
+        if body:
+            title = heading["title"].lower()
+            present.add("state & rules" if title == "state and rules" else title)
+    return [title for title in titles if title.lower() not in present]
 
 
 @dataclass
@@ -139,9 +178,10 @@ class EnvGenConfig(GenConfig):
     max_iterations: int = 20
     mode: EnvGenMode = EnvGenMode.Real
 
-    # Draft Configuration
-    max_tools: int = 30
-    max_guidelines: int = 10
+    # Draft Configuration: ceilings on the designed surface, not targets
+    max_tools: int = 20
+    max_guidelines: int = 6
+    max_entities: int = 10
 
     # Judge Configuration
     max_interaction_steps: int = 100
@@ -158,6 +198,8 @@ class EnvGenConfig(GenConfig):
     # Extra Info
     environment_guidance: Optional[str] = None
     expected_name: Optional[str] = None # Ecosystem builds must not publish a different system
+    expected_initial_time: Optional[str] = None # Ecosystem members start at one shared instant
+    handoff_contracts: tuple = () # Shared contracts needing current-audit producer/recipient evidence
 
     # Evolution: revise shared envs from saved batches (run_gen calls it after each lifecycle)
     evolve: bool = False
@@ -173,6 +215,15 @@ class EnvGenConfig(GenConfig):
         super().__post_init__()
         if self.environment_guidance is not None and not isinstance(self.environment_guidance, str):
             raise ValueError("environment_guidance must be a string or None")
+        if self.expected_initial_time is not None:
+            parsed = parse_iso_time(self.expected_initial_time, require_timezone=True) if isinstance(self.expected_initial_time, str) else None
+            if parsed is None:
+                raise ValueError("expected_initial_time must be a timezone-aware ISO 8601 timestamp")
+            self.expected_initial_time = parsed
+        if (not isinstance(self.handoff_contracts, (list, tuple))
+                or any(not isinstance(contract, dict) for contract in self.handoff_contracts)):
+            raise ValueError("handoff_contracts must be a list of shared contract objects")
+        self.handoff_contracts = tuple(self.handoff_contracts)
         # These agents need different default completion budgets, including in direct constructors.
         self.agent_settings = {
             **self.agent_settings,
@@ -191,6 +242,9 @@ class EnvGenConfig(GenConfig):
             raise ValueError("max_evolve_repairs must be a nonnegative integer")
         if type(self.evolve_review) is not bool:
             raise ValueError("evolve_review must be a boolean")
+        for key in ("max_tools", "max_guidelines", "max_entities", "max_iterations", "max_interaction_steps"):
+            if type(getattr(self, key)) is not int or getattr(self, key) < 1:
+                raise ValueError(f"{key} must be a positive integer")
         if type(self.max_evidence_chars) is not int or self.max_evidence_chars < 2000:
             raise ValueError("At least 2000 evidence characters required")
 
@@ -239,9 +293,12 @@ class EnvGenContext:
 
     # Research & Draft
     research_report: str = ""
+    offline_research: bool = False # Research without fresh web verification
     sketch: dict = field(default_factory=dict)
     env_name: str = ""
     guidelines: List[str] = field(default_factory=list)
+    draft_feedback: str = ""
+    draft_revisions: List[Dict[str, Any]] = field(default_factory=list)
 
     # Code
     code: str = ""
@@ -560,8 +617,10 @@ class EnvGen(EnvEvolution, Gen):
 
     @retry("research_agent")
     async def research(self, context: EnvGenContext) -> EnvGenState:
-        """Analyze current environments, research a direction, and produce a comprehensive report."""
-        agent = self.research_agent
+        """Research a direction and hand source facts and mechanics to Draft."""
+        context.offline_research = context.offline_research or not web_enabled()
+        # The gateway refused web content once: research from the model's own knowledge of the API
+        agent = self.research_agent.clone(tools=[read_sketch]) if context.offline_research else self.research_agent
 
         def build_prompt() -> str:
             current_sketches = load_sketches_from_config(self.config.environment_config_path, self.config.sketch_folder)
@@ -574,22 +633,72 @@ class EnvGen(EnvEvolution, Gen):
 
         output_json = await self._run_stage(
             agent, id=context.id, sub_id=agent.name, context=context,
-            tags=("research_report",), build_prompt=build_prompt,
+            tags=("research_report",), alternative_tag="contract_conflict", build_prompt=build_prompt,
         )
-        # The last block is the report; an unclosed prose mention of the tag also parses, so check its body
+        _check_contract_conflict(output_json)
+        # The last block is the report; reject tag mentions and empty headings without rewarding padding.
         report = last_payload(output_json["research_report"])
         sections = REPORT_SECTIONS[context.config.mode]
-        text = report.lower() if isinstance(report, str) else ""
-        missing = [title for title, keyword in sections.items() if keyword not in text]
-        assert len(text) >= MIN_REPORT_CHARS and not missing, (
-            "Your output has no complete research report: write the full report, with its numbered sections ("
+        missing = _missing_research_sections(report, sections) if isinstance(report, str) else list(sections)
+        assert not missing, (
+            "Your output has no complete research report: supply substantive content under each section ("
             + ", ".join(sections) + "), between <research_report> and </research_report>."
-            + (f" Missing: {', '.join(missing)}." if text.strip() and missing else "")
-            + (" It is too short: give every entity its fields and every tool its parameters, behavior, "
-               "return value, and errors." if text.strip() and len(text) < MIN_REPORT_CHARS else "")
+            + f" Missing or empty: {', '.join(missing)}."
+            + " Define shared facts once and refer to them from operations; do not pad the report."
         )
         context.research_report = report
         return EnvGenState.Drafting
+
+    @staticmethod
+    def _validate_draft_handoffs(sketch: dict, contracts: tuple) -> None:
+        """Check declared wire structure before a Draft can become the implementation contract."""
+        tools = {tool["name"]: tool for tool in sketch["tools"]}
+        for contract in contracts:
+            keys = set(contract["payload"])
+            for role, operation in (("producer", "produce_tool"), ("recipient", "receive_tool")):
+                if contract[role] != sketch["name"]:
+                    continue
+                name = contract[operation]
+                assert name in tools, f"Shared handoff {role} tool {name!r} is missing from the Draft."
+                tool = tools[name]
+                if role == "recipient":
+                    parameters = {parameter["name"]: parameter for parameter in tool.get("parameters", [])}
+                    names = set(parameters)
+                    required = {name for name, parameter in parameters.items() if parameter["required"]}
+                    assert keys <= names and required <= keys, (
+                        f"Shared receiver {name} must accept the wire keys as top-level parameters: "
+                        f"missing {sorted(keys - names)}, required outside the wire {sorted(required - keys)}. "
+                        "Do not wrap flat wire fields in a payload argument or require extra caller metadata."
+                    )
+                    for key, value in contract["payload"].items():
+                        parameter = parameters[key]
+                        assert not wire_type_conflict(value, parameter), (
+                            f"Shared receiver {name}.{key} must accept the literal wire JSON type "
+                            f"{'null' if value is None else type(value).__name__}; its declared type is "
+                            f"{parameter['type']} with nullable={parameter.get('nullable', False)}. "
+                            "Preserve wire types; optional omission does not permit explicit null."
+                        )
+                    continue
+                examples = []
+                for output in tool.get("outputs", []):
+                    if not isinstance(output, dict) or "return" not in output:
+                        continue
+                    body = output["return"]
+                    if isinstance(body, str):
+                        continue # Do not interpret prose as a structured success sample.
+                    if is_tool_error(json.dumps(body)):
+                        continue
+                    projected = body
+                    for key in contract["payload_path"]:
+                        projected = projected.get(key) if isinstance(projected, dict) else None
+                    examples.append(isinstance(projected, dict) and set(projected) == keys)
+                assert examples and all(examples), (
+                    f"Shared producer {name} needs structured success examples whose declared payload_path "
+                    f"{contract['payload_path']} projects exactly the wire keys {sorted(keys)}. "
+                    "Every non-refusal object example must preserve that shape; do not add a wrapper, "
+                    "drop wire fields or rewrite the shared payload_path."
+                )
+
 
     @retry("draft_agent")
     async def draft(self, context: EnvGenContext) -> EnvGenState:
@@ -600,11 +709,13 @@ class EnvGen(EnvEvolution, Gen):
 
         agent = self.draft_agent
         output_json = await self._run_stage(
-            agent, id=context.id, sub_id=agent.name, context=context, tags=("sketch",),
+            agent, id=context.id, sub_id=agent.name, context=context, tags=("sketch", "guidelines"),
+            alternative_tag="contract_conflict",
             build_prompt=lambda: self._with_guidance(
                 DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
             ),
         )
+        _check_contract_conflict(output_json)
 
         # Models occasionally wrap the otherwise valid sketch in a JSON string,
         # Markdown fence, or a short explanatory prefix. Normalize those
@@ -631,16 +742,22 @@ class EnvGen(EnvEvolution, Gen):
                     "Reissue BOTH the <sketch> and <guidelines> blocks."
                 ) from exc
         assert isinstance(output_json["sketch"], dict), "The <sketch> block must contain a JSON object."
+        sketch = output_json["sketch"]
+        name = sketch.get("name")
+        assert isinstance(name, str) and ENVIRONMENT_NAME.fullmatch(name), (
+            "The sketch name must start with a letter and contain only letters and digits (PascalCase)."
+        )
+        assert name.casefold() not in {reserved.casefold() for reserved in BUILTIN_ENVS}, (
+            f"The sketch name {name!r} is reserved for a host-provided environment."
+        )
         expected_name = getattr(self.config, "expected_name", None)
         if expected_name:
-            assert output_json["sketch"].get("name") == expected_name, (
+            assert name == expected_name, (
                 f"This build must implement exactly {expected_name}; do not rename or replace another system."
             )
-        context.sketch = output_json["sketch"]
-        context.env_name = context.sketch["name"]
 
-        tools = context.sketch.get("tools") or []
-        assert isinstance(tools, list), "The sketch tools must be a JSON array."
+        tools = sketch.get("tools")
+        assert isinstance(tools, list) and tools, "The sketch tools must be a non-empty JSON array."
         tool_names = [
             tool.get("name")
             for tool in tools
@@ -651,11 +768,47 @@ class EnvGen(EnvEvolution, Gen):
             for name in tool_names
         ), "Every sketch tool must be an object with a non-empty string name."
         assert len(tool_names) == len(set(tool_names)), "Sketch tool names must be unique."
+        for tool in tools:
+            assert type(tool.get("writes")) is bool, f"{tool['name']} must declare a boolean writes."
+            assert isinstance(tool.get("outputs", []), list), f"{tool['name']} outputs must be an array."
+            parameters = tool.get("parameters", [])
+            assert isinstance(parameters, list), f"{tool['name']} parameters must be an array."
+            names = [p.get("name") for p in parameters if isinstance(p, dict)]
+            assert len(names) == len(parameters) and all(isinstance(n, str) and n for n in names), (
+                f"{tool['name']} parameters need non-empty names."
+            )
+            assert len(names) == len(set(names)), f"{tool['name']} parameter names must be unique."
+            for parameter in parameters:
+                label = f"{tool['name']}.{parameter['name']}"
+                assert type(parameter.get("required")) is bool, f"{label} must declare a boolean required."
+                assert isinstance(parameter.get("type"), str) and parameter["type"] in {
+                    "string", "integer", "number", "boolean", "array", "object"}, (
+                    f"{label} must use a JSON Schema type."
+                )
+                assert "nullable" not in parameter or type(parameter["nullable"]) is bool, f"{label} nullable must be boolean."
+                assert not parameter["required"] or "default" not in parameter, f"{label} is required; omit default."
+                assert "default" not in parameter or not wire_type_conflict(parameter["default"], parameter), (
+                    f"{label} default must match its declared JSON type and nullable semantics."
+                )
         assert len(tools) <= self.config.max_tools, (
             f"Too many tools ({len(tools)} > {self.config.max_tools}): remove at least {len(tools) - self.config.max_tools}. "
             "Keep the coherent core workflow and cut peripheral endpoints (admin variants, bulk mirrors of single-item tools, thin per-field getters). "
             "Reissue BOTH the <sketch> and <guidelines> blocks."
         )
+
+        entities = sketch.get("entities", [])
+        assert isinstance(entities, list), "The sketch entities must be a JSON array."
+        entity_names = [entity.get("name") for entity in entities if isinstance(entity, dict)]
+        assert len(entity_names) == len(entities) and all(isinstance(n, str) and n.strip() for n in entity_names), (
+            "Every sketch entity must be an object with a non-empty string name."
+        )
+        assert len(entity_names) == len(set(entity_names)), "Sketch entity names must be unique."
+        assert len(entities) <= self.config.max_entities, (
+            f"Too many entities ({len(entities)} > {self.config.max_entities}): keep the records the core workflows "
+            "act on and fold lookup tables into reference data or fields of their owning entity. "
+            "Reissue BOTH the <sketch> and <guidelines> blocks."
+        )
+
 
         unmarked = [
             f"{tool['name']} {sorted(body)}" for tool in tools for output in tool.get("outputs") or []
@@ -667,13 +820,14 @@ class EnvGen(EnvEvolution, Gen):
             "Keep the native fields and add a top-level `\"success\": false` (or an `error` key) to every refusal return. "
             "Reissue BOTH the <sketch> and <guidelines> blocks."
         )
+        self._validate_draft_handoffs(sketch, getattr(self.config, "handoff_contracts", ()))
 
-        guidelines = output_json.get("guidelines", [])
-        assert isinstance(guidelines, list) and all(
+        guidelines = output_json.get("guidelines")
+        assert isinstance(guidelines, list) and guidelines and all(
             isinstance(g, str) and g.strip()
             for g in guidelines
         ), (
-            "The guidelines must be a JSON array of non-empty strings."
+            "The <guidelines> block must be a non-empty JSON array of non-empty strings. Reissue BOTH blocks."
         )
         assert len(guidelines) == len(set(guidelines)), "Guidelines must be unique."
         assert len(guidelines) <= self.config.max_guidelines, (
@@ -681,6 +835,10 @@ class EnvGen(EnvEvolution, Gen):
             "Merge behaviors shared by several tools into one family-level statement and keep only the highest-value rules. "
             "Reissue BOTH the <sketch> and <guidelines> blocks."
         )
+        # Only a fully valid Draft may name the environment or make its report
+        # eligible for reuse after a later Code/Judge failure.
+        context.sketch = sketch
+        context.env_name = name
         context.guidelines = guidelines
         return EnvGenState.Coding
 
@@ -706,9 +864,11 @@ class EnvGen(EnvEvolution, Gen):
 
         # Reset tool-call budget
         context.tool_calls = {}
-        await self._run_stage(
+        output_json = await self._run_stage(
             agent, id=context.id, sub_id=agent.name, context=context, build_prompt=build_prompt,
+            alternative_tag="contract_conflict",
         )
+        _check_contract_conflict(output_json)
 
         # Prose without an edit gets one nudge on the same session, not a spent retry
         if not code_path.exists() or code_path.read_text(encoding="utf-8") == context.code:
@@ -716,7 +876,9 @@ class EnvGen(EnvEvolution, Gen):
                 agent, input=CODE_NUDGE, session=self.context_manager.get_session(id=context.id, sub_id=agent.name),
                 context=context, max_turns=self.config.max_sdk_turns,
             )
-            await self.log(id=context.id, sub_id=agent.name, agent=agent, output=nudge)
+            _check_contract_conflict(await self.log(
+                id=context.id, sub_id=agent.name, agent=agent, output=nudge,
+            ), final_output=getattr(nudge, "final_output", ""))
 
         # Validate the code implementation
         assert code_path.exists(), (
@@ -752,7 +914,8 @@ class EnvGen(EnvEvolution, Gen):
             checked = validate_env_file(
                 env_name,
                 str(code_path),
-                max_tools=int(self.config.max_tools * 1.2),
+                # Surface budgets constrain Draft. Code repairs may add a necessary read or recovery path.
+                max_tools=None,
             )
             # Only the check: register_server below loads its own copy
             release_module(getattr(checked, "module", None))
@@ -775,11 +938,30 @@ class EnvGen(EnvEvolution, Gen):
                 f"Authoring compatibility validation failed for {env_name}: {exc}"
             ) from exc
 
+        expected_time = getattr(self.config, "expected_initial_time", None)
+        if expected_time is not None:
+            current_time = self.tool_manager.default_world(env_name).get("current_time")
+            actual_time = parse_iso_time(current_time, require_timezone=True)
+            if actual_time is None or datetime.fromisoformat(actual_time) != datetime.fromisoformat(expected_time):
+                self.tool_manager.unregister_server(env_name)
+                raise ModelOutputValidationError(
+                    f"Default current_time {current_time!r} does not match the ecosystem initial_time {expected_time}. "
+                    "Set the default to this shared instant and align opening fixtures and deadlines with it; "
+                    "do not advance the world to hide an incompatible default."
+                )
+
         # Mechanical defects go back with exact feedback before a Judge audit is spent
+        effects = declared_effects(context.sketch)
         findings = await self._checks(
-            run_checks, self.tool_manager, env_name, declared_writers(context.sketch),
+            run_checks, self.tool_manager, env_name, effects,
             strict=context.strict_checks,
         )
+        if ledger := getattr(getattr(context, "verdict", None), "tool_ledger", None):
+            findings += await self._checks(
+                probe_judge_calls, self.tool_manager, env_name,
+                self.tool_manager.default_world(env_name), ledger, effects,
+                strict=context.strict_checks,
+            )
         findings = [finding for finding in findings if finding not in context.accepted_findings]
         drift = [] if context.frozen_contract is None else contract_drift(
             context.frozen_contract, public_contract(self.tool_manager, env_name), additive=context.additive)
@@ -803,11 +985,13 @@ class EnvGen(EnvEvolution, Gen):
         """Run a deterministic check off the event loop; a failure of the check itself is not the code's."""
         try:
             return await asyncio.to_thread(check, *args)
-        except Exception:
+        except Exception as exc:
             if strict:
                 raise
-            self.logger.logger.exception("⚠️  %s failed; continuing without its findings", check.__name__)
-            return []
+            raise RuntimeError(
+                f"Deterministic check {check.__name__} could not be completed; "
+                f"the candidate is unassessed and cannot be admitted: {type(exc).__name__}: {exc}"
+            ) from exc
 
     @staticmethod
     def _check_feedback(findings: List[str]) -> str:
@@ -914,11 +1098,14 @@ class EnvGen(EnvEvolution, Gen):
         )
 
         # Replay the Judge's calls with one argument made invalid, reaching branches the default world cannot
-        verdict.check_findings = await self._checks(
+        replay_findings = await self._checks(
             probe_judge_calls, self.tool_manager, env_name, default_state, verdict.tool_ledger,
-            declared_writers(context.sketch),
+            declared_effects(context.sketch),
             strict=context.strict_checks,
         )
+        required = [finding for finding in getattr(context, "check_findings", [])
+                    if finding.startswith(STATE_ROUND_TRIP_PREFIX)]
+        verdict.check_findings = list(dict.fromkeys([*required, *verdict.check_findings, *replay_findings]))
         if verdict.check_findings:
             verdict.decision = False
             verdict.feedback = "\n".join(
@@ -1142,7 +1329,14 @@ class EnvGen(EnvEvolution, Gen):
         try:
             return await stage(context)
         except Exception as exc:
-            transient = provider_failure_kind(exc) in ("provider", "rate_limit")
+            kind = provider_failure_kind(exc)
+            if kind == "content" and not self.revision_only and sub_id == self.research_agent.name and not context.offline_research:
+                # Web content the gateway refuses would be fetched again; research without it instead
+                self.logger.logger.warning("🔌 %s: the gateway refused web content; researching offline", sub_id)
+                context.offline_research = True
+                manager.close_session(context.id, sub_id)
+                return await stage(context)
+            transient = kind in ("provider", "rate_limit") # A content rejection refuses the same prompt again
             stuck = coding and bool(context.code) and not transient and isinstance(exc, ModelOutputError) and context.code_restarts < CODE_RESTARTS
             if not (transient or stuck):
                 raise
@@ -1193,10 +1387,12 @@ class EnvGen(EnvEvolution, Gen):
                 self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}",
             )
 
-    async def gen(self) -> Optional[str]:
+    async def gen(self, research_report: str = "", *, offline_research: bool = False) -> Optional[str]:
         if self.revision_only:
             raise RuntimeError("A revision-only EnvGen supports revise(), not gen().")
-        context = EnvGenContext(config=self.config, id=uuid4().hex)
+        context = EnvGenContext(config=self.config, id=uuid4().hex, research_report=research_report,
+                                offline_research=offline_research,
+                                state=EnvGenState.Drafting if research_report else EnvGenState.Researching)
         error = None
         exhausted = False
         try:
@@ -1212,7 +1408,7 @@ class EnvGen(EnvEvolution, Gen):
             self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs")
         finally:
             success = context.state == EnvGenState.Terminated
-            outcome = "admitted" if success else "max_iterations" if exhausted else "aborted" # Cancelled runs abort too
+            outcome = "admitted" if success else "contract_conflict" if isinstance(error, ContractConflictError) else "max_iterations" if exhausted else "aborted" # Cancelled runs abort too
             if error:
                 reason = f"{type(error).__name__}: {error}"
             elif exhausted:
@@ -1220,5 +1416,9 @@ class EnvGen(EnvEvolution, Gen):
             else:
                 reason = ""
             reason = reason[:REASON_CHARS]
+            self.research_report = context.research_report if context.sketch else ""
+            self.offline_research = context.offline_research if self.research_report else False
+            self.contract_conflict = isinstance(error, ContractConflictError)
+            self.failure_reason = reason
             await self.terminate(context, success=success, outcome=outcome, reason=reason)
         return (context.env_name or context.id) if success else None

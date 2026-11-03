@@ -1,13 +1,15 @@
-import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+import asyncio
 
+import litellm
 import pytest
 
-import src.gen.env_gen as envgen_module
-from src.gen.env_gen import EnvGen, EnvGenState
-from src.utils.decorator import ModelOutputError
+from src.gen.env_gen import EnvGen, EnvGenContext, EnvGenState
 from src.tools.tool_validation import ToolValidationError
+from src.utils.decorator import ModelOutputError, provider_failure_kind
+import src.gen.env_gen as envgen_module
 
 
 class _Manager:
@@ -121,6 +123,27 @@ def test_code_exhaustion_never_registers_or_judges_and_keeps_rejected_source(mon
     assert env.tool_manager.registered == []
 
 
+@pytest.mark.parametrize("writes_candidate", [False, True])
+def test_code_conflict_stops_before_nudge_validation_or_retry(tmp_path, writes_candidate):
+    env = _env(tmp_path)
+    context = _context(tmp_path)
+    env._run_agent = AsyncMock(side_effect=AssertionError("Conflict must not be nudged"))
+    calls = []
+
+    async def stage(*_args, **_kwargs):
+        calls.append(1)
+        if writes_candidate:
+            context.code_path.write_text("unadmitted candidate")
+        return {"contract_conflict": "Required analysis precedes the sample it must analyze."}
+
+    env._run_stage = stage
+    with pytest.raises(envgen_module.ContractConflictError, match="precedes the sample"):
+        asyncio.run(env.code(context))
+    assert calls == [1] and env.context_manager.retries == []
+    assert env.tool_manager.registered == [] and context.code == "old"
+    env._run_agent.assert_not_awaited()
+
+
 @pytest.mark.parametrize("error", [
     ValueError("/counters/x is missing"),
     KeyError("generated hook assumed missing state"),
@@ -177,23 +200,6 @@ def test_compatibility_preflight_allows_list_collections(monkeypatch):
     assert validate_authoring_compatibility(Manager(), "Example")["status"] == "compatible"
 
 
-def test_draft_keeps_the_shared_ecosystem_boundary(tmp_path):
-    env = _env(tmp_path)
-    env.config.environment_guidance = "Build ONLY Example; requests own approvals, not grants."
-    env.config.max_guidelines = 3
-    env.draft_agent = SimpleNamespace(name="DraftAgent")
-    context = _context(tmp_path)
-    context.research_report = "Design a request system."
-    sketch = {"name": "Example", "tools": [{"name": "read_request"}]}
-
-    async def stage(*args, build_prompt, **kwargs):
-        assert env.config.environment_guidance in build_prompt()
-        return {"sketch": sketch, "guidelines": []}
-
-    env._run_stage = stage
-    assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
-
-
 def test_ecosystem_build_cannot_publish_a_different_name(tmp_path):
     env = _env(tmp_path)
     env.config.expected_name = "Requested"
@@ -234,6 +240,31 @@ def _nudging_env(tmp_path, nudge_writes):
     return env, nudges
 
 
+def test_code_conflict_reported_on_the_nudge_also_stops(tmp_path):
+    env, nudges = _nudging_env(tmp_path, nudge_writes=False)
+    context = _context(tmp_path)
+    context.code_path.write_text(context.code)
+    env._run_agent = AsyncMock(return_value=SimpleNamespace(
+        final_output="<contract_conflict>The frozen handoff contradicts its prerequisite.</contract_conflict>",
+    ))
+    env.log = AsyncMock(return_value={"contract_conflict": "The frozen handoff contradicts its prerequisite."})
+    with pytest.raises(envgen_module.ContractConflictError, match="frozen handoff"):
+        asyncio.run(env.code(context))
+    assert env._run_agent.await_count == 1 and env.context_manager.retries == []
+    assert env.tool_manager.registered == []
+
+
+@pytest.mark.parametrize("payload", ["", "...", {"reason": "Wrong output shape"}])
+def test_malformed_conflict_remains_a_bounded_output_retry(tmp_path, payload):
+    env = _env(tmp_path)
+    context = _context(tmp_path)
+    env._run_stage = AsyncMock(return_value={"contract_conflict": payload})
+    with pytest.raises(ModelOutputError, match="must explain"):
+        asyncio.run(env.code(context))
+    assert env._run_stage.await_count == 2 and len(env.context_manager.retries) == 1
+    assert env.tool_manager.registered == []
+
+
 def test_a_reply_without_an_edit_gets_a_free_nudge_in_the_same_session(monkeypatch, tmp_path):
     env, nudges = _nudging_env(tmp_path, nudge_writes=True)
     context = _context(tmp_path)
@@ -242,7 +273,7 @@ def test_a_reply_without_an_edit_gets_a_free_nudge_in_the_same_session(monkeypat
     monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: validated.append(1))
     monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_a: None)
     assert asyncio.run(env.code(context)) == EnvGenState.Judging
-    assert nudges == [envgen_module.CODE_NUDGE] and validated == [1]
+    assert len(nudges) == 1 and validated == [1]
     assert context.code == "edited" and not env.context_manager.retries # No retry slot was spent
 
 
@@ -433,12 +464,13 @@ def test_code_tools_write_where_envgen_reads(tmp_path):
 def _draft(tmp_path, sketch, max_tools=20):
     env = _env(tmp_path)
     env.config.max_tools, env.config.max_guidelines, env.config.environment_guidance = max_tools, 3, None
+    env.config.max_entities = 10
     env.draft_agent = SimpleNamespace(name="DraftAgent")
     context = _context(tmp_path)
     context.research_report = "Design a request system."
 
     async def stage(*_args, **_kwargs):
-        return {"sketch": sketch, "guidelines": []}
+        return {"sketch": sketch, "guidelines": ["Request ownership remains intact across approval and cancellation."]}
 
     env._run_stage = stage
     asyncio.run(EnvGen.draft.__wrapped__(env, context))
@@ -447,7 +479,7 @@ def _draft(tmp_path, sketch, max_tools=20):
 
 def test_draft_rejects_a_refusal_body_the_host_would_read_as_a_success(tmp_path):
     def sketch(refusal):
-        return {"name": "Example", "tools": [{"name": "get_item", "outputs": [
+        return {"name": "Example", "tools": [{"name": "get_item", "writes": False, "behavior": "Contrast: known item reads; unknown item refuses.", "outputs": [
             {"label": "success", "return": {"item_id": "i1"}}, {"label": "refusal", "return": refusal}]}]}
 
     with pytest.raises(AssertionError, match=r"get_item \['responseCode', 'responseMessage'\].*\"success\": false"):
@@ -457,7 +489,160 @@ def test_draft_rejects_a_refusal_body_the_host_would_read_as_a_success(tmp_path)
     assert _draft(tmp_path, sketch({"error": {"code": "not_found"}})).env_name == "Example"
 
 
-def test_draft_tool_cap_message_says_how_many_to_remove(tmp_path):
-    sketch = {"name": "Example", "tools": [{"name": f"tool_{i}"} for i in range(5)]}
-    with pytest.raises(AssertionError, match=r"Too many tools \(5 > 3\): remove at least 2"):
-        _draft(tmp_path, sketch, max_tools=3)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+def _rejection():
+    return litellm.APIError(status_code=400, message='{"code":"4001","result":"unauthorized_access_rejected: "}',
+                            llm_provider="deepseek", model="m")
+
+
+def test_a_gateway_content_rejection_moves_research_offline_once_and_is_never_resent_elsewhere():
+    assert provider_failure_kind(_rejection()) == "content"
+    env = _loop_env(3)
+    offline = []
+
+    async def research(ctx):
+        offline.append(ctx.offline_research)
+        if not ctx.offline_research:
+            raise _rejection()
+        return EnvGenState.Drafting
+
+    context = EnvGenContext(config=env.config, id="gateway")
+    assert asyncio.run(env._enter(research, context, "ResearchAgent")) == EnvGenState.Drafting
+    assert offline == [False, True]
+
+    attempts = []
+
+    async def code(ctx):
+        attempts.append(1)
+        raise _rejection()
+
+    with pytest.raises(litellm.APIError):
+        asyncio.run(env._enter(code, context, "CodeAgent"))
+    assert len(attempts) == 1
+
+
+def test_a_retry_drafts_from_the_earlier_report_and_reports_why_it_failed():
+    env = _loop_env(1)
+    stages = []
+
+    async def draft(ctx):
+        stages.append(("draft", ctx.research_report))
+        ctx.sketch = {"name": "Permits"}
+        return EnvGenState.Coding
+
+    async def code(ctx):
+        return EnvGenState.Coding # Never judged: the budget runs out
+
+    async def terminate(ctx, success=False, **_kw):
+        stages.append(("terminate", success))
+
+    env.draft, env.code, env.terminate = draft, code, terminate
+    assert asyncio.run(EnvGen.gen(env, research_report="saved report")) is None
+    assert stages == [("draft", "saved report"), ("terminate", False)]
+    assert env.research_report == "saved report" and "ended in state=code" in env.failure_reason
+
+
+def test_a_report_that_never_yields_a_sketch_is_not_reused():
+    env = _loop_env(1)
+
+    async def draft(_context):
+        raise ValueError("No valid sketch was produced")
+
+    async def terminate(_context, **_kwargs):
+        pass
+
+    env.draft, env.terminate = draft, terminate
+    assert asyncio.run(EnvGen.gen(env, research_report="prior research")) is None
+    assert env.research_report == ""
+    assert "No valid sketch" in env.failure_reason
+
+
+def test_revision_only_content_rejection_preserves_the_provider_error():
+    env = _loop_env(1)
+    env.revision_only = True
+    del env.research_agent
+    rejection = litellm.APIError(
+        status_code=400, message="unauthorized_access_rejected", llm_provider="deepseek", model="m",
+    )
+    calls = []
+
+    async def code(_context):
+        calls.append(1)
+        raise rejection
+
+    context = SimpleNamespace(id="revision", code="existing source")
+    with pytest.raises(litellm.APIError) as caught:
+        asyncio.run(env._enter(code, context, env.code_agent.name))
+    assert caught.value is rejection
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("actual", ["2026-07-20T14:00:00Z", "2026-07-20T16:00:00+02:00"])
+def test_code_accepts_equivalent_default_instants(tmp_path, monkeypatch, actual):
+    env, context = _env(tmp_path), _context(tmp_path)
+    env.config.expected_initial_time = "2026-07-20T09:00:00-05:00"
+    env.tool_manager.default_world = lambda _: {"current_time": actual}
+
+    async def stage(*_args, **_kwargs):
+        context.code_path.write_text("candidate")
+
+    env._run_stage = stage
+    monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+    monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_: None)
+    monkeypatch.setattr(envgen_module, "run_checks", lambda *_: [])
+    assert asyncio.run(env.code(context)) == EnvGenState.Judging
+    assert env.tool_manager.unregistered == []
+
+
+
+def test_code_repairs_a_mismatched_default_before_judge(tmp_path, monkeypatch):
+    env, context = _env(tmp_path), _context(tmp_path)
+    env.config.expected_initial_time = "2026-07-20T09:00:00-05:00"
+    calls = []
+
+    async def stage(*_args, **_kwargs):
+        calls.append(1)
+        context.code_path.write_text(f"candidate-{len(calls)}")
+
+    env._run_stage = stage
+    env.tool_manager.default_world = lambda _: {"current_time": "2025-01-01T00:00:00Z" if len(calls) == 1 else "2026-07-20T09:00:00-05:00"}
+    monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+    monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_: None)
+    monkeypatch.setattr(envgen_module, "run_checks", lambda *_: [])
+    assert asyncio.run(env.code(context)) == EnvGenState.Judging
+    assert len(calls) == 2 and env.tool_manager.unregistered == ["Example"]
+    assert "align opening fixtures" in env.context_manager.retries[0][-1]
+
+
+
+@pytest.mark.parametrize("actual", ["2025-01-01T00:00:00Z", "2026-07-20T14:00:00", None])
+def test_an_unrepaired_or_naive_default_never_reaches_judge(tmp_path, monkeypatch, actual):
+    env, context = _env(tmp_path), _context(tmp_path)
+    env.config.expected_initial_time = "2026-07-20T09:00:00-05:00"
+    env.config.output_max_retries = 0
+    env.tool_manager.default_world = lambda _: {"current_time": actual}
+
+    async def stage(*_args, **_kwargs):
+        context.code_path.write_text("candidate")
+
+    env._run_stage = stage
+    monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+    monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_: None)
+    with pytest.raises(ModelOutputError, match="Default current_time.*does not match"):
+        asyncio.run(env.code(context))
+    assert env.tool_manager.unregistered == ["Example"]

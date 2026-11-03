@@ -4,6 +4,7 @@ from agents import RunContextWrapper, Agent
 
 from src.utils.agent_tools import web_enabled
 from src.gen.env_gen.prompts import (
+    CONTRACT_CONFLICT_PROMPT,
     OFFLINE_RESEARCH_NOTE,
     RESEARCH_AGENT_PROMPT_REAL,
     RESEARCH_AGENT_PROMPT_COMPLEX,
@@ -22,8 +23,8 @@ def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) ->
         prompt = RESEARCH_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
-    prompt = prompt.replace("{max_tools}", str(ctx.config.max_tools))
-    return prompt if web_enabled() else prompt + OFFLINE_RESEARCH_NOTE
+    prompt += CONTRACT_CONFLICT_PROMPT
+    return prompt if web_enabled() and not getattr(ctx, "offline_research", False) else prompt + OFFLINE_RESEARCH_NOTE
 
 
 def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
@@ -37,9 +38,10 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     else:
         raise ValueError(f"Unknown mode: {mode}")
     return (
-        prompt
+        (prompt + CONTRACT_CONFLICT_PROMPT)
         .replace("{max_guidelines}", str(ctx.config.max_guidelines))
         .replace("{max_tools}", str(ctx.config.max_tools))
+        .replace("{max_entities}", str(ctx.config.max_entities))
     )
 
 
