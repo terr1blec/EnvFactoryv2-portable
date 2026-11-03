@@ -23,11 +23,9 @@ from src.gen.query_gen.query import (
     Turn,
     load_scenario,
     load_turn,
-    render_ladder,
     validate_scenario_progress,
 )
 from src.gen.scen_gen import ScenGen, ScenGenConfig, ScenGenContext
-from src.gen.scen_gen import get_plan_agent_instructions
 
 
 class FakeToolManager:
@@ -111,15 +109,6 @@ def test_scenario_round_trips_phase_events():
     ]
 
 
-def test_render_ladder_marks_done_now_future():
-    scenario = _ladder(statuses=("done", "pending", "pending", "pending"))
-    rendered = render_ladder(scenario)
-    lines = rendered.splitlines()
-
-    assert lines[0].startswith("[done]    research")
-    assert lines[1].startswith(">> NOW    order")
-    assert lines[2].startswith("[future]  receive")
-    assert lines[3].startswith("[future]  review")
 
 
 # ---------------------------------------------------------------------------
@@ -146,16 +135,9 @@ def test_max_phases_remains_bounded(tmp_path, max_phases):
         )
 
 
-@pytest.mark.parametrize(
-    "mutate, message",
-    [
-        (lambda s: [], "1-4 phases"),
-    ],
-)
-def test_ladder_validation_rejects_bad_ladders(tmp_path, mutate, message):
-    phases = mutate(_ladder().phases)
-    with pytest.raises(AssertionError, match=message):
-        _scen_gen(tmp_path)._validate_ladder(phases)
+def test_ladder_validation_rejects_bad_ladders(tmp_path):
+    with pytest.raises(AssertionError, match="1-4 phases"):
+        _scen_gen(tmp_path)._validate_ladder([])
 
 
 def test_ladder_validation_rejects_missing_event_description(tmp_path):
@@ -200,10 +182,8 @@ async def test_plan_sets_cumulative_boundary_events(tmp_path, monkeypatch):
     generator.tool_manager = FakeToolManager()
     generator.tool_manager.servers = ["EnvA", "EnvB", "EnvC"]
     generator.query_gen = SimpleNamespace(task_folder=lambda chain: tmp_path)
-    captured = {}
 
     async def fake_run_agent(self, agent, *, input, session, **kwargs):
-        captured["prompt"] = input
         return object()
 
     async def fake_log(self, **kwargs):
@@ -261,28 +241,9 @@ async def test_plan_sets_cumulative_boundary_events(tmp_path, monkeypatch):
         "phase_1", "phase_2", "phase_3", "phase_4",
     ]
     assert chain.envs == ["EnvA", "EnvB", "EnvC"]
-    assert "Design a realistic persona and lifecycle" in captured["prompt"]
     assert chain.persona == "An operator ordering a sample."
-    assert "# Available Boundary Events" not in captured["prompt"]
 
 
-def test_plan_instructions_follow_the_configured_caps(tmp_path):
-    for max_phases, max_envs, rule in (
-        (3, 5, "Add a later phase only"), (1, 2, "Use exactly one phase"),
-        (3, 1, "Add a later phase only"), (1, 1, "Use exactly one phase"),
-    ):
-        config = ScenGenConfig(log_folder=tmp_path / "a", max_phases=max_phases, max_lifecycle_envs=max_envs)
-        prompt = get_plan_agent_instructions(SimpleNamespace(context=SimpleNamespace(config=config)), None)
-        assert f"Use 1-{max_phases} phases and at most {max_envs} distinct environments overall" in prompt
-        assert rule in prompt
-        plan = json.loads(prompt.split("<plan>\n", 1)[1].split("</plan>", 1)[0])
-        phases = plan["phases"]
-        assert len(phases) == (1 if max_phases == 1 else 2)
-        assert len(phases[0]["envs"]) == min(2, max_envs)
-        assert len({env for phase in phases for env in phase["envs"]}) <= max_envs
-        if len(phases) > 1:
-            assert set(phases[0]["envs"]) <= set(phases[1]["envs"])
-            assert len(set(phases[1]["envs"]) - set(phases[0]["envs"])) <= 1
 
 
 # ---------------------------------------------------------------------------

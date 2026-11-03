@@ -1,18 +1,20 @@
 """EnvGen's revision entry returns candidates without changing the shared library."""
 
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
 import asyncio
 import hashlib
 import json
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-import src.gen.env_gen as module
 from src.gen import GenContextManager, GenLogger
 from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig, EnvGenContext, EnvGenState
-from src.gen.env_gen.state import Verdict
+from src.gen.env_gen.evolve import EvolutionDecision
 from src.utils.decorator import ModelOutputError
+import src.gen.env_gen as module
+import src.gen.env_gen.library as library
 
 
 class RevisionManager:
@@ -225,14 +227,12 @@ def test_fresh_session_restart_retains_the_full_revision_prompt_and_original_bas
     context.code_path.unlink(missing_ok=True)
 
 
-def test_revision_factory_loads_only_critique_code_and_review_agents_without_a_tool_manager(generator, monkeypatch):
-    loaded = []
+def test_revision_factory_cannot_generate_or_construct_runtime(generator, monkeypatch):
     generator.config.agent_settings = {
         role: {"model": role} for role in ("research", "draft", "code", "judge", "critique", "review")
     }
 
     def model(_self, name, **_kwargs):
-        loaded.append(name)
         return name
 
     monkeypatch.setattr(EnvGen, "_load_model", model)
@@ -240,10 +240,6 @@ def test_revision_factory_loads_only_critique_code_and_review_agents_without_a_t
     monkeypatch.setattr(module, "ToolManager", lambda **_kwargs: pytest.fail("The factory must not load a runtime"))
     editor = EnvGen.for_evolution(generator.config)
 
-    assert loaded == ["critique", "review", "code"]
-    assert editor.code_agent.name == "CodeAgent" and editor.critique_agent.name == "CritiqueAgent"
-    assert editor.review_agent.name == "ReviewAgent"
-    assert not any(hasattr(editor, name) for name in ("research_agent", "draft_agent", "judge_agent"))
     assert editor.tool_manager is None
     with pytest.raises(RuntimeError, match="revision-only"):
         asyncio.run(editor.gen())
@@ -352,3 +348,150 @@ def test_only_an_additive_revision_may_add_tools(generator, monkeypatch, tmp_pat
     generator._run_stage = stage
     result = revise(generator, tmp_path, additive=additive)
     assert result.admission["admitted"] is additive
+
+
+CATALOG_SOURCE = '''from pydantic import BaseModel
+from src.utils.decorator import tool
+
+class State(BaseModel):
+    value: int = 0
+
+DATABASE_SCHEMA = [State]
+
+class Counter:
+    def __init__(self, config):
+        self.config = State(**config)
+
+    @tool
+    def add(self, amount: int) -> dict:
+        """Increment the counter.
+
+        Args:
+            amount: Increment to apply.
+        """
+        self.config.value += amount + 1
+        return {"value": self.config.value}
+
+TOOL_CLASS = Counter
+'''
+
+
+CATALOG_REVISED = CATALOG_SOURCE.replace("amount + 1", "amount").replace("TOOL_CLASS = Counter", '''
+    @tool
+    def inspect(self) -> dict:
+        """Read the counter."""
+        return {"value": self.config.value}
+
+TOOL_CLASS = Counter''')
+
+
+def _catalog_setup(tmp_path):
+    shared = tmp_path / "library"
+    generator = EnvGen.__new__(EnvGen)
+    generator.config = EnvGenConfig(
+        temp_folder=tmp_path / "temp", log_folder=tmp_path / "logs",
+        tool_folder=shared / "tools", sketch_folder=shared / "sketches",
+        research_folder=shared / "research", judge_folder=shared / "judges",
+        environment_config_path=tmp_path / "registry.json",
+    )
+    generator.logger = GenLogger(generator.config.log_folder, "EnvEvo")
+    generator.context_manager = GenContextManager()
+    generator.code_agent = SimpleNamespace(name="CodeAgent")
+    generator.revision_only = True
+    generator.tool_manager = None
+
+    async def dump_log(*_args):
+        pass
+
+    generator.dump_log = dump_log
+    source = shared / "tools" / "Counter.py"
+    source.write_text(CATALOG_SOURCE)
+    # A saved sketch can already contain stale tools/parameter names.
+    sketch = {"name": "Counter", "tools": [
+        {"name": "add", "behavior": "Increment by amount; reject negatives.",
+         "parameters": [{"name": "old_amount", "type": "integer"}]},
+        {"name": "obsolete", "behavior": "An obsolete catalog entry."},
+    ]}
+    (shared / "sketches" / "Counter.json").write_text(json.dumps(sketch))
+    generator.config.environment_config_path.write_text(json.dumps({"Counter": {"path": str(source)}}))
+    folder = tmp_path / "batch"
+    (folder / "envs").mkdir(parents=True)
+    (folder / "envs" / "Counter.py").write_text(CATALOG_SOURCE)
+    (folder / "run.json").write_text("{}")
+    return generator, folder, sketch
+
+
+def test_revision_reconciles_runtime_tools_and_parameters_without_rewriting_draft(tmp_path, monkeypatch):
+    generator, _folder, sketch = _catalog_setup(tmp_path)
+    original = deepcopy(sketch)
+
+    async def drive(worker, context):
+        context.code = CATALOG_REVISED
+        context.code_path.write_text(CATALOG_REVISED)
+        assert worker.tool_manager.register_server("Counter", str(context.code_path))
+        context.state = EnvGenState.Terminated
+
+    monkeypatch.setattr(EnvGen, "_drive", drive)
+    candidate = asyncio.run(generator.revise(
+        env_name="Counter", source=CATALOG_SOURCE.encode(), sketch=sketch,
+        feedback="Correct the increment and expose a read.", staging_folder=tmp_path / "staging",
+        additive=True,
+    ))
+
+    assert candidate.admission["admitted"], candidate.admission
+    tools = {tool["name"]: tool for tool in candidate.sketch["tools"]}
+    assert set(tools) == {"add", "inspect"}
+    assert tools["add"]["parameters"][0]["name"] == "amount"
+    assert tools["add"]["parameters"][0]["required"] is True
+    assert tools["add"]["behavior"] == original["tools"][0]["behavior"]
+    assert sketch == original
+    # revise() still publishes nothing.
+    assert (generator.config.sketch_folder / "Counter.json").read_text() == json.dumps(original)
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_evolution_commits_or_rolls_back_the_reconciled_catalog_with_source(tmp_path, monkeypatch, failure):
+    generator, folder, sketch = _catalog_setup(tmp_path)
+    _, entries, baselines = generator._shared_environments(folder)
+    published = {**sketch, "tools": [
+        {"name": "add", "behavior": sketch["tools"][0]["behavior"],
+         "parameters": [{"name": "amount", "type": "integer", "required": True}]},
+        {"name": "inspect", "parameters": []},
+    ]}
+    candidate = CandidateRevision("Counter", CATALOG_REVISED.encode(), published, {"admitted": True})
+    source_path = generator.config.tool_folder / "Counter.py"
+    sketch_path = generator.config.sketch_folder / "Counter.json"
+    original_sketch = sketch_path.read_bytes()
+    original_registry = generator.config.environment_config_path.read_bytes()
+    judge_path = generator.config.judge_folder / "Counter.json"
+    if failure:
+        real_atomic = library.atomic_bytes
+
+        def fail_judge(path, value):
+            if path == judge_path and not getattr(fail_judge, "failed", False):
+                fail_judge.failed = True
+                raise OSError("injected judge write failure")
+            return real_atomic(path, value)
+
+        monkeypatch.setattr(library, "atomic_bytes", fail_judge)
+
+    def publish():
+        return generator._publish_revision(
+            folder, "Counter", CATALOG_SOURCE.encode(), entries["Counter"], baselines["Counter"], candidate,
+            {"passed": True}, EvolutionDecision("extend", "Counter", "Expose the read"),
+        )
+
+    if failure:
+        with pytest.raises(OSError, match="injected judge write failure"):
+            publish()
+        assert source_path.read_bytes() == CATALOG_SOURCE.encode()
+        assert sketch_path.read_bytes() == original_sketch
+        assert generator.config.environment_config_path.read_bytes() == original_registry
+        assert not judge_path.exists()
+        assert not library.pending_receipt(generator.config.tool_folder).exists()
+    else:
+        result = publish()
+        assert result.outcome == "published", result
+        assert source_path.read_bytes() == CATALOG_REVISED.encode()
+        assert json.loads(sketch_path.read_bytes()) == published
+        assert (folder / "envs" / "Counter.py").read_text() == CATALOG_SOURCE

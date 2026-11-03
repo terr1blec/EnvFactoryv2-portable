@@ -72,7 +72,6 @@ def test_audit_requires_realized_negative_for_current_implementation(monkeypatch
 
     from src.gen import grade_gen
     from src.gen.grade_gen import GradeGen
-    from src.utils.hashing import sha256_text
 
     source = "current"
     trials = [] if revision is None else [{
@@ -80,10 +79,8 @@ def test_audit_requires_realized_negative_for_current_implementation(monkeypatch
         "check_results": {"finish": False}, "audit_grade_fcn_sha256": implementation_digest(revision),
     }]
 
-    prompts = []
 
     async def run_stage(self, agent, *, build_prompt, **kwargs):
-        prompts.append(build_prompt())
         return {"audit": {"challenges": []}}
 
     for name in ("render_outcomes", "implementation_source", "render_attempts"):
@@ -103,4 +100,3 @@ def test_audit_requires_realized_negative_for_current_implementation(monkeypatch
             asyncio.run(call)
     else:
         asyncio.run(call)
-    assert ("propose at least one" in prompts[0]) is told

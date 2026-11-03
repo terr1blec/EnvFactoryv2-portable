@@ -4,12 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.gen import (
-    Gen,
-    WorldAuthoringExhausted,
-    WorldBlocked,
-)
-from src.gen.lifecycle.runtime import LifecycleRuntime, replay_author_calls
+from src.gen import WorldBlocked
+from src.gen.lifecycle.runtime import replay_author_calls
 from src.gen.query_gen import QueryGen
 from src.gen.query_gen.query import Event, Phase, Scenario, load_scenario
 from src.tools.tool_manager import ToolManager
@@ -536,8 +532,6 @@ async def test_noop_advance_needs_only_deterministic_validation(manager):
     _, authored, calls = await gen._advance_world(SimpleNamespace(name="WorldAgent"), **kwargs)
     assert authored == original and calls == []
     assert state == original
-    assert "<summary>No changes required:" in WORLD_AGENT_PROMPT
-    assert 'Never emit a blocked tag for "none"' in WORLD_AGENT_PROMPT
 
 
 @pytest.mark.asyncio

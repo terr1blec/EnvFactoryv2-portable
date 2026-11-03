@@ -491,18 +491,120 @@ def test_draft_rejects_a_refusal_body_the_host_would_read_as_a_success(tmp_path)
 
 
 
+@pytest.mark.parametrize("limit", [1, 4])
+def test_judge_round_limit_stops_without_an_unjudgeable_extra_repair(limit):
+    env = _loop_env(50)
+    env.config.max_judge_rounds = limit
+    context = EnvGenContext(config=env.config, id="budget", state=EnvGenState.Coding)
+    calls = []
+
+    async def code(ctx):
+        calls.append("code")
+        return EnvGenState.Judging
+
+    async def judge(ctx):
+        calls.append("judge")
+        ctx.judge_round += 1
+        return EnvGenState.Coding
+
+    env.code, env.judge = code, judge
+    asyncio.run(env._drive(context))
+    assert calls == ["code", "judge"] * limit
+    assert context.state != EnvGenState.Terminated
 
 
+def test_last_judge_can_still_admit_at_the_round_limit():
+    env = _loop_env(2)
+    env.config.max_judge_rounds = 1
+    context = EnvGenContext(config=env.config, id="budget", state=EnvGenState.Coding)
+
+    async def code(ctx):
+        return EnvGenState.Judging
+
+    async def judge(ctx):
+        ctx.judge_round += 1
+        return EnvGenState.Terminated
+
+    env.code, env.judge = code, judge
+    asyncio.run(env._drive(context))
+    assert context.state == EnvGenState.Terminated and context.judge_round == 1
 
 
+def test_round_limit_never_runs_the_final_budget_fallback():
+    env = _loop_env(0)
+    env.config.max_judge_rounds = 4
+    context = EnvGenContext(config=env.config, id="budget", state=EnvGenState.Judging, judge_round=4)
+    env.judge = AsyncMock(side_effect=AssertionError("must not call a fifth judge"))
+    asyncio.run(env._drive(context))
+    env.judge.assert_not_called()
 
 
+def test_round_limit_never_starts_a_draft_revision_that_cannot_be_audited():
+    env = _loop_env(20)
+    env.config.max_judge_rounds = 4
+    context = EnvGenContext(config=env.config, id="budget", state=EnvGenState.Drafting,
+                            judge_round=4, draft_feedback="Correct a stranded workflow.")
+    env.draft = AsyncMock(side_effect=AssertionError("must not redraft after the final audit"))
+    asyncio.run(env._drive(context))
+    env.draft.assert_not_called()
 
 
+def test_provider_retry_cannot_start_another_audit_past_the_limit():
+    import litellm
+
+    env = _loop_env(20)
+    env.config.max_judge_rounds = 1
+    context = EnvGenContext(config=env.config, id="retry", state=EnvGenState.Judging)
+    attempts = []
+
+    async def judge(ctx):
+        if ctx.judge_round == env.config.max_judge_rounds:
+            # _enter retries the same stage after a provider failure; exercise the real cap guard.
+            return await EnvGen.judge(env, ctx)
+        ctx.judge_round += 1
+        attempts.append(ctx.judge_round)
+        raise litellm.Timeout("transient", model="m", llm_provider="p")
+
+    env.judge = judge
+    asyncio.run(env._drive(context))
+    assert attempts == [1] and context.state == EnvGenState.Judging
 
 
+def test_round_limit_rejection_is_reported_separately_from_iteration_budget():
+    env = _loop_env(50)
+    env.config.max_judge_rounds = 1
+    outcomes = []
+
+    async def research(ctx):
+        return EnvGenState.Judging
+
+    async def judge(ctx):
+        ctx.judge_round += 1
+        return EnvGenState.Coding
+
+    async def terminate(ctx, **kwargs):
+        outcomes.append(kwargs)
+
+    env.research, env.judge, env.terminate = research, judge, terminate
+    assert asyncio.run(env.gen()) is None
+    assert outcomes[0]["success"] is False and outcomes[0]["outcome"] == "judge_round_limit"
 
 
+def test_research_and_draft_do_not_spend_the_code_and_judge_budget():
+    env = _loop_env(1)
+    stages = []
+
+    def stage(name, after):
+        async def run(ctx):
+            stages.append(name)
+            return after
+        return run
+
+    env.research, env.draft = stage("research", EnvGenState.Drafting), stage("draft", EnvGenState.Coding)
+    env.code, env.judge = stage("code", EnvGenState.Judging), stage("judge", EnvGenState.Terminated)
+    context = EnvGenContext(config=env.config, id="budget")
+    asyncio.run(env._drive(context))
+    assert stages == ["research", "draft", "code", "judge"] and context.state == EnvGenState.Terminated
 
 
 def _rejection():

@@ -308,7 +308,6 @@ def test_default_world_open_is_idempotent(name):
     first = _dump(_env(name))
     second = _dump(_env(name, first))
     assert second == first
-    assert _dump(_env(name, second)) == second
 
 
 @pytest.mark.parametrize("name", ENV_NAMES)

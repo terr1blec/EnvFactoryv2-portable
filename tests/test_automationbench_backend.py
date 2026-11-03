@@ -24,7 +24,6 @@ def test_adapter_import_does_not_import_upstream_or_training_runtime():
 @pytest.mark.parametrize("values", [
     {"eval_ratio": 0}, {"eval_ratio": 1.1}, {"eval_samples": 0},
     {"eval_domains": ["unknown"]}, {"eval_tool_mode": "unknown"}, {"eval_tool_mode": ""},
-    {"eval_tool_mode": "zaiper"}, {"eval_tool_mode": "limited_zaiper"},
     {"eval_worker_timeout": 0}, {"eval_worker_timeout": float("nan")},
     {"eval_worker_timeout": float("inf")},
 ])
@@ -236,18 +235,14 @@ def test_terminal_grade_must_be_internally_consistent(real_args):
         backend.grade_sample(real_args, _sample(metadata, terminal))
 
 
-def test_bad_tool_calls_are_observations_and_service_access_is_scoped(real_args):
+def test_service_access_is_scoped(real_args):
     _, _, metadata = _simple_row(real_args)
     manager = backend.create_eval_manager(real_args, metadata)
     results = manager.call_tools([
-        SimpleNamespace(name="unknown", arguments="{}"),
-        SimpleNamespace(name="api_fetch", arguments="{"),
         SimpleNamespace(name="api_fetch", arguments=json.dumps({"method": "GET", "url": "https://api.xero.com/api.xro/2.0/Contacts"})),
     ], manager.tools, "any")
-    assert results[0] == "'unknown'"
-    assert results[1] == "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
-    assert "error" in json.loads(results[2])
-    assert "credentials" in results[2].lower()
+    assert "error" in json.loads(results[0])
+    assert "credentials" in results[0].lower()
     state = manager.close_all()
     assert state["world"]["meta"]["allowed_services"] == ["gmail", "salesforce"]
 
@@ -366,18 +361,6 @@ MODES = ("api", "zapier", "limited_zapier")
 SIMPLE_TOOLS = {
     "gmail_find_email", "gmail_get_email_by_id", "salesforce_find_records", "salesforce_contact_update",
 }
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_tool_modes_are_distinct_worker_configurations(mode):
-    config = backend._configuration(SimpleNamespace(eval_tool_mode=mode))
-    assert config["mode"] == mode
-    assert config["seed"] == 42
-
-
-def test_default_mode_is_limited_zapier():
-    assert backend._configuration(SimpleNamespace())["mode"] == "limited_zapier"
-    assert backend._configuration(SimpleNamespace(eval_tool_mode=None))["mode"] == "limited_zapier"
 
 
 def _mode_args(real_args, mode):

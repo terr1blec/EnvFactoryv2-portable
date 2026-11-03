@@ -7,16 +7,12 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
-import logging
 import os
 from pathlib import Path
 from typing import Callable, Optional
 from uuid import uuid4
 
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
-
-logger = logging.getLogger(__name__)
-
 
 async def settle_commit(function, *args, **kwargs):
     """Finish a started filesystem transaction before propagating cancellation."""
@@ -70,18 +66,16 @@ def _sync_directory(folder: Path) -> None:
 
 @contextmanager
 def library_lock(tool_folder):
-    """One committer or recovery at a time across processes, on the library directory; yields whether it is held."""
+    """One committer or recovery at a time across processes, on the library directory."""
     root = Path(tool_folder).resolve().parent
     root.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(root, os.O_RDONLY)
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
-            locked = True
-        except OSError:
-            logger.warning("No file locking on %s; concurrent library writers are unsafe", root)
-            locked = False
-        yield locked
+        except OSError as exc:
+            raise RuntimeError(f"Could not lock environment library {root}; refusing an unlocked transaction") from exc
+        yield
     finally:
         os.close(descriptor)
 
@@ -153,15 +147,16 @@ def commit(
     shares the same rollback receipt as the source, history and admission records.
     """
     tool_folder, registry_path = Path(tool_folder), Path(registry_path).resolve()
-    with library_lock(tool_folder) as locked:
-        if locked: # Under the lock a leftover receipt is a dead committer's, so every entry point heals it
-            _recover(registry_path, tool_folder)
+    with library_lock(tool_folder):
+        # Under the lock a leftover receipt is a dead committer's, so every entry point heals it.
+        _recover(registry_path, tool_folder)
         registry_bytes = registry_path.read_bytes() if registry_path.is_file() else b"{}"
         try:
             registry = json.loads(registry_bytes)
-        except ValueError:
-            registry = {}
-        registry = registry if isinstance(registry, dict) else {}
+        except ValueError as exc: # Writing back only this entry would erase the library
+            raise ValueError(f"Environment registry {registry_path} is not valid JSON; repair it before committing") from exc
+        if not isinstance(registry, dict):
+            raise ValueError(f"Environment registry {registry_path} must be a JSON object")
         if guard and (refusal := guard(registry)):
             return refusal
         replacements = {**{Path(path).resolve(): value for path, value in files.items()},

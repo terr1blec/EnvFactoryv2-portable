@@ -12,7 +12,7 @@ import pytest
 from src.tools import tool_manager as managers
 from src.tools import tool_validation
 from src.tools.tool_manager import ToolManager
-from src.tools.tool_validation import ToolValidationError, load_module_from_path, release_module, validate_env_file
+from src.tools.tool_validation import ToolValidationError, load_module_from_path, validate_env_file
 
 
 SOURCE = b'''from pydantic import BaseModel
@@ -308,7 +308,6 @@ def test_released_and_failed_env_modules_leave_sys_modules(tmp_path):
     manager._clients, manager._servers = {}, {"Example": {"module": module}}
     manager.shutdown()
     assert module.__name__ not in sys.modules
-    release_module(None)
 
     # A manager nobody shuts down releases its modules when it is collected
     module = load_module_from_path("Example", str(source))

@@ -14,11 +14,14 @@ python scripts/gen/run_ecogen.py \
   --ecosystem-guidance "A university and its regular partner institutions" \
   --environment-guidance "Keep each department's records and permissions separate"
 
-# Optionally extend a saved ecosystem, or create this exact name.
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity
+# Resume missing member builds, or create this exact ecosystem name.
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --no-enable-envs-extension --max-env-retries 1
 
-# Resume only missing builds without redesigning.
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --no-enable-envs-extension
+# Let Design optionally add systems that close gaps in a saved ecosystem's workflow.
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --enable-envs-extension
+
+# Design several ecosystems sequentially; a failed one does not stop the rest.
+python scripts/gen/run_ecogen.py --count 20
 
 # Bind all currently unbound environments; create settings for those that do not fit.
 python scripts/gen/bind_eco_env.py
@@ -28,50 +31,200 @@ python scripts/gen/bind_eco_env.py --environments PayrollDesk \
   --ecosystem-guidance "An employer and its regular service partners"
 ```
 
-`run_ecogen` creates one ecosystem per invocation. For a saved `--ecosystem NAME`,
-`enable_envs_extension` defaults to true: Design may add useful members or leave the
-brief unchanged. It preserves the name and every existing member responsibility.
-CLI flags override YAML; `--no-enable-envs-extension` resumes missing builds without
-redesigning. Registered members must be loadable, lifecycle-compatible and
+`run_ecogen` creates one ecosystem by default; `--count N` designs and builds N
+sequentially and reports a failed batch if any ecosystem fails. Each design sees the
+briefs already saved by earlier iterations. Member builds retain their configured
+concurrency and share the generator's request gate; there is no second ecosystem
+worker pool or consecutive-failure breaker. Completed results remain recorded if a
+later iteration is interrupted. Saved unfinished briefs reserve new member names;
+only admitted capabilities may be reused by another design. Library scans run off
+the event loop. The EnvGen config is read once per run. `--ecosystem NAME` loads its
+saved brief and optionally extends it according to
+`enable_envs_extension`. Registered members must be loadable, lifecycle-compatible and
 have readable capability sketches, using the same checks as binding. Broken members
 are reported rather than rebuilt. Missing members are built in parallel with
-`concurrency` (shipped YAML: 5). Member builders share EcoGen's
-`max_concurrent_agent_runs` limit (shipped YAML: 5).
+`concurrency` from configuration. The canonical configuration uses member concurrency 5,
+a shared request cap of 5 and two additional full EnvGen retries, without guidance.
+
+`--enable-envs-extension` (configuration: `enable_envs_extension`, default true) lets
+the same Design agent assess the saved `--ecosystem NAME` before construction. It may
+add useful compatible members, or return the ecosystem unchanged; no addition is required.
+The saved name, existing responsibilities, opening instant and handoffs stay fixed.
+Facts stay verbatim, with additional facts appended after a blank line. Added members
+must connect to the existing workflow through declared handoffs. Admitted members are
+reused, so new handoffs must fit their actual public APIs and wire formats.
+Extension Design receives the admitted members' public schemas, exact default opening
+worlds and source-bound audit examples, including legacy members whose saved brief has
+no facts. Proposed wires from reused producers must match their passing audit's actual
+output keys and payload_path before the expanded brief is saved or construction begins.
+The expanded brief is saved before builds, invalidating the old handoff receipt; all
+handoffs are then validated together before the ecosystem becomes ready again.
+A failed build retains the expanded brief and admitted members. Resume with
+`--no-enable-envs-extension` to finish its missing builds without another design pass,
+including when the YAML enables extension. Without a saved named ecosystem, generation
+still designs a new ecosystem. Binding and ScenGen selection do not initiate extensions.
+Concurrent changes to the saved brief cause the stale extension to be rejected.
+If no member is missing and the saved handoff receipt still matches the unchanged
+contract and every current source hash, resume keeps that receipt and does not
+start another audit. A changed contract, missing member, or stale/failed receipt
+still requires joint validation.
+
 
 `max_env_retries` counts additional full EnvGen attempts: 1 means at most two attempts
 per missing member; 0 disables retries. Exceptions, no admitted result, and unexpected
-names are failures. Every attempt uses a fresh EnvGen with the same expected name,
-ecosystem brief and guidance. Cancellation propagates. EnvGen's stage output retries
-and code/Judge iterations remain separate budgets.
+names are failures, and the build report records EnvGen's reason. Every attempt uses a
+fresh EnvGen with the same expected name, ecosystem brief and guidance; a retry drafts
+again from the previous report when it yielded a valid Draft; otherwise Research runs
+again, preserving its offline provenance. An explicit unresolved contract conflict
+stops that member's attempts and is retained in the build report; an unchanged brief
+is not retried as if the conflict were a transient generation error. Cancellation propagates.
+A member that still fails makes the ecosystem build fail. The complete proposed brief
+and admitted members are retained: rerunning with `--ecosystem NAME` retries only the
+missing members, without redesigning the ecosystem or discarding completed work.
+
+Without guidance, design picks a setting in a domain no existing ecosystem covers. Design
+sees a catalog capped at 12,000 characters from the live registry plus `catalog_paths`:
+keywords, place, members and workflow shapes, with aggregate cues when details exceed
+the cap. Full-catalog name collision validation still applies. A
+design that adopts more than `max(2, members // 3)` members of one existing ecosystem is
+rejected and redesigned. The brief's `facts` (place, IANA time zone, dates, currency)
+reach every member build.
+New multi-member designs must be connected by declared handoffs, ignoring direction.
+Shared theme or reference data alone is insufficient. Design feedback asks to remove
+peripheral members before inventing extra transfers. This check does not apply to
+historical registry entries or binding, and adds no member-count limit.
+New multi-member designs also provide `handoffs`: producer, recipient, producing and
+receiving tool names, one complete literal `payload`, and `payload_path` (an object-key
+array; `[]` means the producer's whole response). This defines the wire separately
+from native response envelopes and local routing/audit metadata. Corrections retain
+source version and replacement identity in the same wire shape. Facts state what both
+members must read identically: units, enums and null meaning; that version identity alone
+orders records (unrelated measurement corrections retain the source-event time).
+For each versioned wire, facts settle what the ID identifies, which wire identity fields
+stay fixed under it, which corrections change it,
+what the version counter orders and which prior ID/version a predecessor names.
+Members follow the same native correction policy; preserving received IDs does not
+imply one universal stable-ID revision model. Facts explain any supported composition
+of reissue and later revision, without prescribing artificial correction fixtures.
+Facts also name relevant stable shared parties, sites and lookup codes with their IDs
+and names. The receiving
+tool accepts every later producer record, including corrections, and refuses duplicate
+imports atomically; acknowledging a preloaded record is insufficient. Every new member
+receives these requirements (`HANDOFF_BUILD_RULES`). Facts specify which example records
+exist at `initial_time` and whether they have been sent. Existing records retain their
+shared values, while unsent records are absent from recipients. Later wire examples do
+not create completed opening events; source prerequisites and unfinished drafts may
+exist, as may future schedules, deadlines and expiry dates. Research, Draft and Code
+must not invent clock skew or future-event tolerances to process an example early.
+For already shared opening records, facts define the complete wire values once per
+business ID/version and identify their holders. Private state may differ. Fresh designs
+prefer a coherent minimal opening while preserving required workflows and fixed facts;
+only relevant stable references are seeded, and future business IDs do not become
+closed lookup catalogs merely because they appear in a wire example.
+Wrong identity or time entries need correction
+or retirement/reissue; an unsent correction never requires dispatching known-wrong data.
+Facts distinguish each response's own version from the upstream record/version it
+authorizes, the receiver's own current prerequisites and the exact handoff or physical
+event that changes ownership/custody. Peer-owned prerequisites use actually received
+records; ongoing peer-currentness requires a declared update handoff. A promised post-send correction needs a native
+peer path; otherwise its scope is an unsent draft or a Research-grounded terminal
+outcome. A reservation does not establish physical completion.
+
+After member admission, EcoGen retains the static check of actual producer wire shapes
+from the latest passing, source-matched member audits. It then runs one joint native
+workflow smoke using the configured ecosystem model and the shared request gate,
+bounded to at most 40 tool rounds. Members have separate worlds; the auditor prepares
+legitimate local prerequisites through public APIs, including the receiver's own prior
+request/order. An explicit shared-clock control permits real external time passage.
+Its committed or rolled-back transitions also enter each member's execution ledger,
+so later receipts retain state-hash continuity without treating clock controls as
+business-tool evidence. Observed producer wire values are checked against the loaded
+receiver's primitive JSON types/nullability; enum, format and business refusals stay
+outside this check. Validation protocol 4 invalidates older handoff receipts.
+There are no hidden world edits, fabricated peer payloads, field aliases or argument maps.
+
+Each declared edge needs at least one fresh successful transfer. The controller links
+an actual earlier producer output through the declared `payload_path` verbatim to a
+fresh receiver state change, a nonmutating public read retaining every typed wire
+value, and native duplicate refusal without writes in that held state. Ordinary public
+getter/list arguments are valid; they need not repeat wire field names. An already-held
+opening duplicate is not fresh proof. Every additional observed mutating receipt also
+needs a complete witness. Counts report both fresh and completed receipts.
+
+Duplicate classification uses the shared state-continuous evidence scanner, not an
+unbounded history of matching arguments. A legitimate native state change can permit
+the same wire to be received again; its new receipt still needs readback and duplicate
+proof. No-op acknowledgments, crashes, partial writes and incompatible observed wire
+types cannot be hidden by earlier successful witnesses. Controller-blocked fabricated
+calls never establish native duplicate safety.
+
+Where correction or withdrawal is promised, the auditor exercises that real path and
+checks that the old contribution is no longer actionable. Unresolved business blockers
+prevent success even when mechanical receipt evidence is complete. The auditor must
+read the last tool results and give a later tool-free final assessment within the same
+round budget. This is a bounded joint smoke, not certification of every business rule
+or arrival order. Per-member Judge supplies its own producing and receiving evidence.
+
+Failure remains in `build_*.json` and prevents `Ecosystem ready`; admitted members stay
+saved. A controller-owned `handoff_validation` receipt binds protocol version 4, shared
+scope/facts/wire and the actually loaded member source hashes. It remains necessary for
+model-free selection across runs; no receipt counts or duplicate derived closure state
+are persisted in the registry. Existing fully evidenced two-transfer audits remain valid.
+Pending, failed, stale or older-protocol receipts are unavailable to ScenGen selection
+and binding. Models cannot issue passing receipts. Briefs without `handoffs` remain
+valid descriptive memberships and retain their existing admission policy.
+New designs also specify a timezone-aware `initial_time`:
+each member's default `current_time` must represent that instant, with opening fixtures
+and deadlines aligned to it. Equivalent offsets are accepted. A mismatch is repaired
+before Judge; incompatible reused members are rejected before saving the proposal.
+Legacy briefs without this field remain valid. EnvGen's stage output retries and
+code/Judge iterations remain separate budgets.
+Design labels explicit user requirements and admitted-member contracts as fixed.
+Model-proposed examples remain subject to Research feasibility checks; prefer an
+unfinished opening handoff over prescribing an unsupported future approval.
+Uninstantiated future business IDs, quantities and times are illustrative unless fixed
+by user requirements, admitted contracts or opening facts. Use feasible fresh cases with
+the same wire structure, types, protocol tags, units/enums, fixed references and business
+meaning; preserve declared identity/correction rules and actual transferred values.
+Material fixed-contract changes still require a shared brief update. Never weaken
+grounded rules to reproduce an impossible future example. Member Research remains
+independent; the pipeline does not yet exchange peer reports or settle their joint
+unknowns automatically.
+ScenGen also passes the setting's facts and member responsibilities directly to Seed,
+so re-authored worlds preserve relevant shared formats and source values. Seed uses
+the scenario phase time and includes the literal example only when relevant; the
+ecosystem's default opening instant does not override the lifecycle clock.
+
+Binding existing members validates any proposed shared opening instant against their
+actual defaults. If a saved setting or opening instant changes during matching, the
+stale proposal is discarded instead of merged into the changed setting.
 
 The ecosystem brief is saved before construction. If builds fail, rerun with the name
-printed in the logs or listed in the registry and `--no-enable-envs-extension`. Already registered members are reused.
-Build reports record each member's attempts under `log/EcoGen/build_*.json`.
+printed in the logs or listed in the registry. Already registered members are reused.
+Build reports record each member's attempts under `log_v5/EcoGen/build_*.json`.
 If publication succeeded before a logging error, EcoGen verifies and reuses the
 registered member. Cancellation stops sibling builds and waits for started registry
 transactions to settle before returning.
-
-For a custom library, pass `--env-config path/to/env_gen.yaml`. Its environment
-registry, sketches and ecosystem registry are inherited unless explicitly overridden.
-`run_gen.py --env-config` selects the same library across generation and evolution;
-`--eco-config` selects EcoGen settings for creation and post-evolution binding.
-The binding command also accepts `--env-config`.
 
 ## Binding
 
 Binding derives unbound environments from the current environment and ecosystem
 registries. It skips environments already covered by a usable ecosystem.
 
-For each unbound environment, match against existing settings with capacity; a match
-may add that environment to several ecosystems. Preserve existing responsibilities.
-When no setting fits, plan new ecosystems for all unmatched environments together,
-reusing other admitted environments when useful. A concrete setting with one member
-is permitted when there is no natural companion.
+For each unbound environment, match against existing settings with capacity and no
+structured handoffs; a match may add that environment to several ecosystems. Preserve
+existing responsibilities. Already-bound members of validated handoff ecosystems stay
+bound. Automatic binding preserves those ecosystems' membership and execution receipts.
+When no setting fits, plan descriptive ecosystems for all unmatched environments together,
+reusing admitted environments when useful. Binding cannot introduce new handoffs or
+execution receipts: unvalidated wire proposals are rejected before the registry write.
+Use ecosystem design/build for new contracts. A one-member setting is permitted when
+there is no natural companion.
 
 There is no ecosystem maintenance queue, threshold, or flush operation. Registry commits
 make completed bindings resumable. A failed model operation raises and writes a binding report; rerunning
 discovers the still-unbound environments. Atomic writes and the ecosystem registry lock
-protect registry updates. Reports live in `log/EcoGen/bindings_*.json`.
+protect registry updates. Reports live in `log_v5/EcoGen/bindings_*.json`.
 
 The shared environment library retains its automatic transaction rollback receipt.
 EcoGen recovers interrupted publications before admitting or reusing members; this
@@ -89,15 +242,20 @@ matching and binding agents. Environment settings and default library paths come
 [env_gen.yaml](../../../configs/gen/env_gen.yaml); `--env-config` selects another file.
 Explicit EcoGen registry/sketch paths override the corresponding EnvGen paths.
 
+`run_gen.py --env-config` selects the same library across generation and evolution;
+`--eco-config` selects EcoGen settings for creation and post-evolution binding.
+The binding command also accepts `--env-config`.
+
 | Setting | Meaning |
 |---|---|
 | `ecosystem_guidance` | Short description of the desired shared setting |
 | `environment_guidance` | Short description applied to member construction; omitted values inherit EnvGen config |
-| `enable_envs_extension` | Optionally extend saved named ecosystems; default true |
+| `enable_envs_extension` | Let Design optionally add members to a saved named ecosystem; default true |
 | `max_env_retries` | Additional attempts per missing environment; shipped YAML: 2 |
 | `concurrency` | Parallel member builds; shipped YAML: 5 |
 | `max_concurrent_agent_runs` | Shared agent-run limit for EcoGen and its builders; shipped YAML: 5 |
 | `max_ecosystem_envs` | Maximum members per ecosystem; default 16 |
+| `catalog_paths` | Glob patterns of earlier ecosystem registries Design must not repeat; default none |
 | `environment_config_path` | Canonical environment registry |
 | `ecosystem_config_path` | Ecosystem briefs and membership |
 | `env_gen_config_path` | EnvGen configuration used for member builds |
@@ -110,13 +268,14 @@ config = Gen.load_config(EcoGenConfig, "configs/gen/eco_gen.yaml",
                          ecosystem_guidance="A university community")
 gen = EcoGen(config)
 ecosystem = await gen.gen()                    # Design and build
-ecosystem = await gen.gen(name=ecosystem["name"])  # Optionally extend, then build
 config.enable_envs_extension = False
-ecosystem = await gen.gen(name=ecosystem["name"])  # Resume only missing builds
+ecosystem = await gen.gen(name=ecosystem["name"])  # Resume missing builds
+config.enable_envs_extension = True
+ecosystem = await gen.gen(name=ecosystem["name"])  # Optionally extend, then build/validate
 report = await gen.bind()                      # Bind unbound admitted environments
 ```
 
-The registry contract remains `description`, `keywords`, and an `environments`
-mapping of names to responsibilities. Membership may overlap and does not imply
+The registry contract is `description`, `keywords`, optional `facts` and `initial_time`, and an
+`environments` mapping of names to responsibilities. Membership may overlap and does not imply
 shared state, automatic API integration, or authorization to use every member.
 ScenGen selection makes no model requests and never implicitly builds environments.

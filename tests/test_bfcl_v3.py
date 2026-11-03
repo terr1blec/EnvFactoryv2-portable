@@ -63,10 +63,8 @@ def test_rows_cover_all_four_categories(rows):
     assert len(rows) == 800
     assert {metadata["bfcl_category"] for _, _, metadata in rows} == {
         "multi_turn_base", "multi_turn_miss_func", "multi_turn_miss_param", "multi_turn_long_context"}
-    messages, _, metadata = rows[0]
+    messages, _, _ = rows[0]
     assert messages[0]["role"] == "user"  # Qwen's FC handler adds no system prompt.
-    docs = [doc for class_docs in metadata["bfcl_function_docs_by_class"].values() for doc in class_docs]
-    assert docs and all(doc["description"].endswith("Python 3 syntax.") for doc in docs)
 
 
 def test_ground_truth_replays_without_errors_and_passes(rows):

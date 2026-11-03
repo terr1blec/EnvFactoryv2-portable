@@ -8,17 +8,8 @@ from src.utils.decorator import ModelOutputValidationError, retry
 
 @pytest.mark.asyncio
 async def test_run_stage_retains_initial_contract_after_consuming_mailbox():
-    class BareGen(Gen):
-        def load_models(self):
-            raise NotImplementedError
 
-        def load_agents(self):
-            raise NotImplementedError
-
-        def gen(self, **_overrides):
-            raise NotImplementedError
-
-    generator = object.__new__(BareGen)
+    generator = SimpleNamespace()
     generator.config = SimpleNamespace(max_sdk_turns=3)
     generator.context_manager = GenContextManager()
     received = []
@@ -51,17 +42,8 @@ async def test_run_stage_retains_initial_contract_after_consuming_mailbox():
 
 @pytest.mark.asyncio
 async def test_run_stage_recovers_only_an_entire_bare_json_object():
-    class BareGen(Gen):
-        def load_models(self):
-            raise NotImplementedError
 
-        def load_agents(self):
-            raise NotImplementedError
-
-        def gen(self, **_overrides):
-            raise NotImplementedError
-
-    generator = object.__new__(BareGen)
+    generator = SimpleNamespace()
     generator.config = SimpleNamespace(max_sdk_turns=3)
     generator.context_manager = GenContextManager()
 
@@ -90,21 +72,12 @@ async def test_run_stage_recovers_only_an_entire_bare_json_object():
 
 @pytest.mark.asyncio
 async def test_run_stage_rejects_wrappers_and_reports_malformed_bare_json():
-    class BareGen(Gen):
-        def load_models(self):
-            raise NotImplementedError
-
-        def load_agents(self):
-            raise NotImplementedError
-
-        def gen(self, **_overrides):
-            raise NotImplementedError
 
     for raw, error in (
         ('Result: {"query": "Do it."}', "XML tag"),
         ('{"reply": "first line",}', "valid JSON"),
     ):
-        generator = object.__new__(BareGen)
+        generator = SimpleNamespace()
         generator.config = SimpleNamespace(max_sdk_turns=3)
         generator.context_manager = GenContextManager()
 
@@ -190,11 +163,13 @@ async def test_turn_exhaustion_retry_matches_the_session_policy():
 
     kept = _Generator([MaxTurnsExceeded("turns")])
     await kept.keep(SimpleNamespace(id="run"))
-    assert "finalize your output now" in kept.prompts[1]
+    assert kept.sessions[0] is kept.sessions[1]
+    assert "full contract" not in kept.prompts[1]
 
     fresh = _Generator([MaxTurnsExceeded("turns")])
     await fresh.fresh(SimpleNamespace(id="run"))
-    assert "ran out of turns" in fresh.prompts[1] and "full contract" in fresh.prompts[1]
+    assert fresh.sessions[0] is not fresh.sessions[1]
+    assert fresh.prompts[1].count("full contract") == 1
 
 
 @pytest.mark.asyncio
@@ -291,7 +266,7 @@ async def test_context_overflow_restarts_a_kept_session_with_the_contract():
 
     generator = _Generator([ContextOverflowError("Context limit reached.")])
     assert await generator.keep(SimpleNamespace(id="run")) == "planned"
-    assert "filled the context window" in generator.prompts[1] and "full contract" in generator.prompts[1]
+    assert generator.prompts[1].count("full contract") == 1
     assert generator.sessions[0] is not generator.sessions[1]
 
     exhausted = _Generator([ContextOverflowError("Context limit reached.")] * 3)
@@ -301,17 +276,8 @@ async def test_context_overflow_restarts_a_kept_session_with_the_contract():
 
 @pytest.mark.asyncio
 async def test_run_stage_nudges_once_in_session_when_the_block_is_missing():
-    class BareGen(Gen):
-        def load_models(self):
-            raise NotImplementedError
 
-        def load_agents(self):
-            raise NotImplementedError
-
-        def gen(self, **_overrides):
-            raise NotImplementedError
-
-    generator = object.__new__(BareGen)
+    generator = SimpleNamespace()
     generator.config = SimpleNamespace(max_sdk_turns=3)
     generator.context_manager = GenContextManager()
     replies = iter(["I am confident. Final output.", '<plan>{"a": 1}</plan>'])

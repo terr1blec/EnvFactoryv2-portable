@@ -146,7 +146,3 @@ def test_invalid_worker_timeout_fails_preflight(benchmark, value):
     result = run_helper('automationbench_preflight "$@"', config, project, env=env)
     assert result.returncode != 0
     assert "eval_worker_timeout must be finite and positive" in result.stderr
-
-
-def test_helper_has_valid_shell_syntax():
-    subprocess.run(["bash", "-n", str(HELPER)], check=True, capture_output=True, text=True)

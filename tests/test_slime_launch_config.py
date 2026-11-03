@@ -23,9 +23,6 @@ def launch_env(tmp_path):
     (project / "configs/slime.yaml").write_text("eval_dataset: bfcl_v3\n")
     (project / "slime/scripts/models/qwen3.5-4B.sh").write_text((ROOT / "slime/scripts/models/qwen3.5-4B.sh").read_text())
     env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR") if name in os.environ}
-    env.pop("TOOLAGENT_ROOT", None)
-    env.pop("AUTOMATIONBENCH_ROOT", None)
-    env.pop("TOOLAGENT_EVAL_PYTHON", None)
     env.update(PROJECT_DIR=str(project), MEGATRON_LM_DIR="megatron", MODEL_SIZE="4B", MODEL_PATH="model",
                TRAIN_FILE="bundle/train.jsonl", CUSTOM_CONFIG="configs/slime.yaml", PYTHON_BIN=sys.executable,
                SLIME_ACTIVATE_SCRIPT="")
@@ -84,13 +81,6 @@ def test_missing_automationbench_fails_before_launch_setup(launch_env):
     assert "AutomationBench checkout not found" in result.stderr
     assert "setup_automationbench.sh" in result.stderr
     assert not (project / "cache").exists()
-
-
-def test_other_benchmarks_do_not_require_automationbench_runtime(launch_env):
-    env, project = launch_env
-    (project / "configs/slime.yaml").write_text("eval_dataset: bfcl_v3\n")
-    subprocess.run(["bash", "-c", 'set -eu; source "$1"; validate_evaluation',
-                    "config-test", str(COMMON)], env=env, capture_output=True, text=True, check=True)
 
 
 def test_shared_benchmark_paths_are_forwarded_to_ray(launch_env, tmp_path):

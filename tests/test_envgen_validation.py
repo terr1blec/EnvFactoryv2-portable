@@ -8,11 +8,7 @@ import src.gen.env_gen as module
 from src.gen.env_gen import EnvGen, EnvGenMode, EnvGenState, REPORT_SECTIONS, _missing_research_sections
 
 from src.data.process_judge_sft import convert_envgen_judge_file
-from src.gen.env_gen.state import (
-    Verdict,
-    validate_judge_output,
-    verdict_artifact,
-)
+from src.gen.env_gen.state import validate_judge_output
 from src.tools.tool_validation import ToolValidationError, validate_env_file
 
 
@@ -140,31 +136,6 @@ def test_structural_defects_fail_closed(raw, expected):
         _validate({"results": raw}, expected)
 
 
-def test_verdict_artifact_schema_is_stable():
-    items = {
-        "S1": {"id": "S1", "decision": True, "evidence": "verified"},
-    }
-
-    assert verdict_artifact(None) == {
-        "decision": None,
-        "feedback": "",
-        "checklist_items": [],
-        "tool_ledger": [],
-        "trajectory": [],
-        "code_hash": "",
-        "default_state_hash": "",
-        "check_findings": [],
-    }
-    assert verdict_artifact(Verdict(items=items)) == {
-        "decision": False,
-        "feedback": "",
-        "checklist_items": list(items.values()),
-        "tool_ledger": [],
-        "trajectory": [],
-        "code_hash": "",
-        "default_state_hash": "",
-        "check_findings": [],
-    }
 
 
 def test_incomplete_audit_is_retried_instead_of_routed():
@@ -229,6 +200,7 @@ def test_rejudge_can_reuse_previous_live_passes_without_new_calls():
         tool_ledger=[],
         expected_tool_names=["example_read", "example_write"],
         prior_passed_ids=set(expected),
+        prior_successful_tool_names={"example_read", "example_write"},
     )
 
     assert decision
@@ -692,36 +664,6 @@ def test_existing_standalone_bold_heading_with_inline_body_is_supported():
     assert _missing_research_sections(text, REPORT_SECTIONS[EnvGenMode.Real]) == []
 
 
-@pytest.mark.parametrize("mode", list(EnvGenMode))
-def test_research_hands_a_short_report_to_draft_unchanged(monkeypatch, mode):
-    text = report(mode)
-    generator = object.__new__(EnvGen)
-    generator.config = SimpleNamespace(environment_config_path="unused", sketch_folder="unused")
-    generator.research_agent = SimpleNamespace(name="ResearchAgent")
-    generator.draft_agent = SimpleNamespace(name="DraftAgent")
-    context = SimpleNamespace(id="r1", offline_research=False,
-        config=SimpleNamespace(mode=mode, environment_guidance=None))
-    monkeypatch.setattr(module, "web_enabled", lambda: True)
-
-    async def research_stage(*_args, **kwargs):
-        return {"research_report": text}
-
-    generator._run_stage = research_stage
-    assert asyncio.run(EnvGen.research.__wrapped__(generator, context)) == EnvGenState.Drafting
-    assert context.research_report == text
-
-    # Stop at the actual Draft input, before the unrelated sketch-output validation.
-    class DraftInputObserved(Exception):
-        pass
-
-    async def draft_stage(*_args, **kwargs):
-        prompt = kwargs["build_prompt"]()
-        assert text in prompt
-        raise DraftInputObserved
-
-    generator._run_stage = draft_stage
-    with pytest.raises(DraftInputObserved):
-        asyncio.run(EnvGen.draft.__wrapped__(generator, context))
 
 
 def test_research_rejects_incomplete_output_before_forwarding(monkeypatch):

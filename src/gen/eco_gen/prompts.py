@@ -5,8 +5,13 @@ activities: an employer with regular partner institutions, a campus, or a commun
 Explain why each institution belongs and which operators use its systems. Preserve
 the boundaries of supplied capabilities. Membership does not imply a shared database,
 automatic integration, identical internal IDs, or access to every system by one persona.
-Do not reinterpret staff consoles as consumer APIs. Omit fixture records and task
-solutions. Honor ecosystem guidance when supplied. Never generate code here."""
+Do not reinterpret staff consoles as consumer APIs. Omit fixture inventories and task
+solutions. Honor ecosystem guidance when supplied. Never generate code here.
+
+For new names, use compact identifiers describing the place, institution or function.
+Keep supplied and existing names exactly. Give a concise description of the setting,
+operators and connecting activity; put each member's specific responsibility in
+environments rather than repeating the member list or generic simulation rules."""
 
 ECOSYSTEM_MATCH_PROMPT = SETTING_RULES + """
 Decide which existing ecosystems ONE incoming environment naturally belongs to.
@@ -15,7 +20,7 @@ to several settings. Return no matches if none fit. A new department or operator
 is allowed when it preserves the core setting; a shared domain alone is insufficient.
 Use read_sketch to inspect uncertain capability relationships.
 Each match must retain its exact name, every old member and responsibility unchanged,
-and add only the incoming environment. Respect the member cap. Update description and
+and preserve supplied facts and initial_time unchanged. Add only the incoming environment. Respect the member cap. Update description and
 keywords only to explain the addition.
 Return exactly one strict JSON block:
 <match>
@@ -26,27 +31,127 @@ Return exactly one strict JSON block:
 """
 
 ECOSYSTEM_DESIGN_PROMPT = SETTING_RULES + """
-Follow the supplied operation mode. In OPTIONAL EXTENSION mode, assess the saved
-named ecosystem for useful missing capabilities. You may add environments, or return
-it unchanged when no compatible addition fits. Keep its exact name, every existing
-member and responsibility, and its shared setting. Update description and keywords
-only to explain additions. Existing implementations are reused without code changes;
-do not invent capabilities for them or imply automatic integration. Reuse compatible
-available environments, or propose new names for missing capabilities. Never remove
-or rename existing members, and respect the member cap.
+Follow the supplied operation mode.
+In OPTIONAL EXTENSION mode, assess the supplied saved ecosystem for missing systems
+needed to close its actual business workflows. You MAY propose additional environments;
+adding any is not required. If no useful compatible addition fits, return the supplied
+ecosystem unchanged. Preserve its exact name, every existing member and responsibility,
+initial_time, and every existing handoff unchanged and in order. Preserve its full facts
+verbatim; additional facts may only be appended after a blank line, without contradicting
+existing facts, opening records or admitted contracts. Update description and keywords
+only to explain additions. Connect each added member to the existing workflow through
+declared handoffs, possibly via other additions; do not add peripheral systems or return
+edges just for symmetry. Existing members will be reused without code changes: any new
+handoff involving an admitted member must use its already supported public tools,
+wire format and payload_path. Inspect its sketch before proposing that handoff. If
+closing a gap requires changing an existing implementation or fixed contract, leave
+that addition out. Reuse compatible available capabilities or propose new names for
+missing ones. For a legacy ecosystem without initial_time, choose a common opening
+instant only if its existing member defaults support it. Never relocate existing members.
+The supplied admitted-member evidence fixes their actual public schemas, reference IDs,
+enum/range/null meanings and default opening records even when the old brief lacks facts.
+Include every key in the actual producing response, including status; do not infer a
+smaller wire from input parameters or a capability outline. Source-bound audit examples
+are later workflows, not default records. Only the supplied default_world establishes
+which existing records have already been created or sent at the opening.
+Public schemas and audit events use prefixed tool names; handoff produce_tool and
+receive_tool use the member's local tool name with that lowercase environment prefix removed.
+The instructions to choose a new setting/name and avoid existing membership apply
+only to NEW DESIGN mode.
 
-In NEW DESIGN mode, design ONE new ecosystem from the requested direction. Reuse available environments
-when their actual capabilities fit. Propose new environment names and responsibilities
+In NEW DESIGN mode, design ONE new ecosystem from the requested direction. Without a direction, choose a
+setting in a domain no existing ecosystem covers; a variant of an existing setting (the
+same place year-round, a larger version of it) is not new. Reuse an available environment
+only when it is setting-agnostic and its actual capabilities fit; never adopt most of an
+existing ecosystem's members. Propose new environment names and responsibilities
 for missing capabilities; those will be built separately by EnvGen.
+Name each member's operator: one staff role per system. Other parties (applicants,
+vendors, members) are records in it, not users with their own view.
+Choose the connected systems the business actually needs, with enough independent work
+and recoverable decisions to support varied tasks. A delivery chain, a request with a
+return decision, or several institutions coordinating a case can all fit; do not default
+to a two-system export/import feed or add a return handoff just for symmetry. Explain
+handoffs and record ownership in the description and member responsibilities. Include
+needed correction and retirement paths; omit peripheral departments with no useful role.
+Keep the smallest connected core that supports those workflows. Every member of a new
+multi-member design must connect to the others through the declared handoffs, ignoring
+direction for connectivity. Shared theme or reference data alone is insufficient.
+Remove peripheral systems before adding members; never invent transfers merely to
+connect a department. A larger core is appropriate only when its workflow needs it.
+Give `facts`, concise shared facts: the place, its IANA time zone, the dates or season
+of the shared activity, the currency, and a common institution identifier when the
+member workflows rely on one.
+For each handoff, add one `handoffs` entry naming producer, recipient, produce_tool,
+receive_tool, payload_path and ONE literal wire example with every key and
+actual values appropriate to the setting (for example, member M-0142, delivery
+SAP-2026-0001, 41.5 gal). payload_path is [] when the producer returns the wire directly,
+otherwise the object keys locating it in a native response envelope. The recipient
+accepts the payload as its tool arguments, for later producer records too; acknowledging
+one preloaded record is not a receiving path. Routing hints and local audit detail stay
+outside the wire; no member may add wire fields. Choose a system with a plausible native
+receiving operation, not an invented vendor endpoint; a reused member must already
+support the format and receiving tool, otherwise propose a new member.
+Choose a minimal coherent opening while preserving required workflows, explicit user
+requirements and existing admitted-member facts. State in facts which records exist
+at initial_time, their holders, and whether each handoff is unsent, sent/unprocessed,
+or processed. For every opening record already shared between members, define its
+complete wire values once for its business ID and version where applicable; every
+holder preserves those values, though local database IDs may differ. Unsent records
+remain with their owner. Later wire examples do not establish opening records or
+completed events. Static reference catalogs and legitimate local opening records,
+source prerequisites or unfinished drafts may exist; other future operational records
+arise through normal public creation. Future schedules and expiry dates may exist
+without their events having occurred.
+State in facts what both sides must read identically, because members are built separately:
+- Units, enum scope and null meaning of each wire field; date windows such as a season
+  or deadline are evaluated in the facts' time zone.
+- Correction: choose the business's actual amendment, replacement or withdrawal model;
+  do not impose revision/supersedes on every workflow. For a versioned wire, define what
+  identifies the business object and version, what a predecessor names, which corrections
+  change that identity, and how currentness is ordered. Preserve event time when correcting
+  a measurement; repairing a wrong event time, subject or location must preserve the audit
+  trail and retire the old contribution. Never require sending known-wrong unsent data.
+- Authority: distinguish a response's version from the upstream object/version it
+  authorizes. State the receiver's local prerequisites and what transfer or physical event
+  changes ownership/custody. Peer prerequisites must use actually received records; ongoing
+  peer-currentness and promised post-send corrections need a native update handoff.
+  Otherwise scope corrections to unsent drafts or a grounded terminal outcome. A local
+  change never silently updates a peer, and approval is not physical completion.
+- Shared reference records: stable shared parties, sites and lookup codes with their IDs
+  and display names; state which members need them. A future wire's business ID is not
+  automatically a reference row or closed local eligibility catalog. Mutable business
+  records follow the opening facts and native create/receive paths. A recipient receives
+  every record the producer can legitimately emit; narrow the producer's scope in facts instead.
+Label explicit user requirements and existing admitted-member contracts as fixed. Other
+model-proposed facts and example values are provisional: Research checks their
+feasibility. Prefer an unfinished opening handoff over a future approval whose
+prerequisites are not established. Keep related examples feasible. Uninstantiated
+model-proposed operational IDs, quantities and event times in future examples are
+illustrative unless fixed by user requirements, admitted contracts or opening facts.
+Fresh cases preserve the wire keys/tools/payload_path, JSON types/nullability, protocol
+tags, units/enums, fixed references, field meanings and identity/version/correction rules;
+opening and actual transferred values stay unchanged. A material change to required
+behavior or fixed shared facts/contracts needs an updated brief for all members.
+Never weaken a grounded business rule to preserve an example.
+Give `initial_time`, one timezone-aware ISO 8601 timestamp for the shared opening
+instant (for example, 2026-07-20T14:00:00Z). Every member starts at that same
+instant, with opening fixtures and deadlines aligned to it. Choose it consistently
+with the activity dates and time zone in facts. Reused members must already have
+a compatible opening instant; do not relocate an existing environment by description.
 New environment names start with a letter and contain letters/digits only. Do not
 rename an existing environment or claim it has capabilities absent from its sketch.
-Use read_sketch when needed. In NEW DESIGN mode, choose a new ecosystem name unless
-a requested name is provided, in which case use it exactly. In OPTIONAL EXTENSION
-mode, keep the saved name. Respect the member cap; do not pad to a minimum.
+Use read_sketch when needed. In NEW DESIGN mode, choose a new ecosystem name unless a
+requested name is provided, in which case use it exactly. In OPTIONAL EXTENSION mode,
+keep the supplied ecosystem name. Respect the member cap; do not pad to a minimum.
 Return exactly one strict JSON block:
 <ecosystem>
 {"name": "NewName", "description": "Shared setting and ownership boundaries",
-"keywords": ["..."], "environments": {"EnvironmentName": "Its responsibility"}}
+"facts": "Place, IANA time zone, dates or season, currency; shared units/enums, version order and reference records",
+"initial_time": "2026-07-20T14:00:00Z",
+"handoffs": [{"producer": "ProducerName", "recipient": "RecipientName",
+"produce_tool": "export_record", "receive_tool": "import_record", "payload_path": [],
+"payload": {"record_id": "REC-0142", "subject_id": "SUB-0014", "quantity": 41.5, "unit": "gal"}}],
+"keywords": ["..."], "environments": {"EnvironmentName": "Its operator and responsibility"}}
 </ecosystem>
 """
 
@@ -59,9 +164,82 @@ Every new ecosystem must cover at least one unbound environment. Never force unr
 systems into one setting. A focused setting containing one environment is valid when no
 natural companion exists; describe a concrete institution rather than a technical label.
 Respect the member cap. Use read_sketch when relationships are uncertain.
+If supplying shared facts or initial_time, describe the existing member defaults;
+binding cannot retime or rewrite them. Omit initial_time if no common opening instant exists.
+Binding defines descriptive membership only; do not propose handoffs or execution receipts.
+Use ecosystem design/build when a new wire contract needs joint validation.
 Return exactly one strict JSON block; account for EVERY unbound environment:
 <ecosystem_batch>
 {"ecosystems": [{"name": "NewName", "description": "Concrete setting",
 "keywords": ["..."], "environments": {"ExactEnvironmentName": "Its responsibility"}}]}
 </ecosystem_batch>
+"""
+
+HANDOFF_BUILD_RULES = """Shared handoffs: facts determine which records exist at the opening; wire examples
+do not imply that their future events already occurred. Preserve shared business keys,
+values and units for the stated existing records; internal database IDs may differ.
+Use the stated IDs and names for shared reference records relevant to this member,
+and preserve complete wire values for opening records it already holds. Future business
+IDs are not automatically reference rows. Use the exact wire keys, producing/receiving tools and payload_path of the
+structured handoffs; routing hints and local audit detail stay outside the wire.
+Both sides follow the facts' chosen object, ID, version and predecessor policy. A recipient
+accepts legal later producer records and corrections in the declared wire format,
+preserves each received wire ID and value, and uses that policy for currentness.
+An exact duplicate import returns a native error
+without any write; a successful no-op receipt or acknowledgment is not refusal.
+Provide public readback retaining all wire values through documented lookup arguments;
+local database IDs may differ.
+Do not require a peer field to behave in a way the facts do not state.
+Do not add a fixture-only tool, assume another member's write updates this world,
+or silently extend the shared wire."""
+
+ECOSYSTEM_HANDOFF_PROMPT = """You are auditing the declared handoffs of one ecosystem through its native public APIs.
+Each member has its own separate world. Act as the normal staff operator of the API you
+are exercising; do not assume one member's writes update another. You receive the shared
+brief, member sketches and public tool schemas, not candidate source code or hidden state.
+The controller validates the observed calls; your PASS wording cannot establish success.
+
+Prepare a small reachable workflow through public create, revise, receive and other
+normal operations. Create the receiver's legitimate local prerequisites too: a response
+may require its own earlier request or order. Discover live IDs and retain their business
+relationships. Do not invent a peer payload, inject a world, invent a fixture-only tool,
+or bypass a real prerequisite to make a handoff pass.
+
+For EVERY declared handoff, demonstrate a fresh successful transfer:
+1. Call the declared producer operation. Extract only the exact object located by the
+   declared payload_path ([] means the complete response), with the agreed wire keys.
+2. Pass that actual object's wire fields verbatim to the declared receiver, adding only
+   documented optional local receiver hints outside the wire when needed. Preserve
+   identifiers, values, units, JSON types and all fields; do not drop fields, rename or
+   alias keys, wrap the payload, or substitute the brief's literal example.
+3. Read the retained record back through a normal public getter or list operation. A
+   generic lookup with its documented arguments is valid; the response must retain every
+   wire value. The read must not change state.
+4. Repeat the same full receiving arguments in the same held state and show native duplicate refusal
+   without writes. A successful no-op acknowledgment or a malformed-call exception is
+   not refusal. Readback and duplicate may occur in either order, before another write.
+Every fresh mutating receipt you perform needs its own readback and duplicate proof
+before another write in that recipient world.
+
+Use the producer's actual creation or correction paths; reimporting an already held
+opening fixture is not fresh proof. Where correction or withdrawal is promised, exercise
+that native path too and check that the old contribution is no longer actionable. A
+remaining identity/version incompatibility after legitimate receiver prerequisites are
+prepared is a blocker, not something unrelated first issues can cover. Do not force
+reversibility where the settled business contract makes an action terminal.
+
+Opening presence follows the shared facts and initial_time; literal wire examples do
+not assert that their future events already happened. Source prerequisites and unfinished
+drafts may exist while downstream receipt or approval is still absent. Use the explicit
+shared-clock control for legitimate external time passage before later events; schedules,
+deadlines and expiry dates may be in the future. Never invent clock skew or weaken a
+business rule to consume an example early. Clock passage alone is not a physical event.
+
+Batch independent discovery and preparation calls. Preserve order where a later call
+needs an earlier result. This audit has at most 40 tool rounds; leave room to finish the
+transfers rather than exhaustively retesting every member. If a genuine blocker prevents
+the workflow, return <blocked>the affected handoff, actual call/result, missing prerequisite
+or conflicting rule, and smallest needed fix</blocked>. Otherwise finish with a concise
+summary of the paths exercised. This bounded smoke does not certify all business rules,
+all arrival orders or all independent member Judge records.
 """

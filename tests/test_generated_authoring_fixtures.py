@@ -23,18 +23,16 @@ def manager():
     manager = ToolManager(builtin_config_path="")
     for name in ENVIRONMENTS:
         assert manager.register_server(name, f"envs/tools/{name}.py")
-    return manager
+    yield manager
+    manager.shutdown()
 
 
-def test_defaults_are_isolated_and_authorable(manager):
+def test_default_worlds_are_isolated(manager):
     for name in ENVIRONMENTS:
         first = manager.default_world(name)
         second = manager.default_world(name)
-        assert first == second
-        if isinstance(first.get("counters"), dict):
-            first["counters"][next(iter(first["counters"]), "probe")] = 999999
+        first.clear()
         assert second == manager.default_world(name)
-        WorldAuthor(manager, {name: second}, [name], "seed")
 
 
 def test_generated_insert_counter_replays(manager):

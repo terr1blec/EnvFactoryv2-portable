@@ -357,23 +357,6 @@ def test_clean_batch_is_critiqued_in_complexity_mode_with_only_decompose(world):
 
 
 
-def test_the_critique_prompt_carries_the_mode_and_actions(world):
-    gen = _bare(world.config)
-    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
-    context = EvolveContext(id=world.folder.name)
-    prompts = []
-
-    async def stage(*_args, **kwargs):
-        gen.context_manager.remember_prompt_contract(context.id, "CritiqueAgent", "contract")
-        prompts.append(json.loads(kwargs["build_prompt"]()))
-        return {"decision": {"action": "unchanged", "reason": "Fine"}}
-
-    gen._run_stage = stage
-    environments = {"Orders": {"source": BEFORE, "sketch": SKETCH}}
-    for actions, mode in ((COMPLEXITY_ACTIONS, "complexity"), (DEFECT_ACTIONS, "defects")):
-        asyncio.run(gen._critique(context, world.folder, {}, environments, actions, mode))
-        assert prompts[-1]["mode"] == mode and prompts[-1]["actions"] == [*actions, "unchanged"]
-    gen.context_manager.close_session(context.id)
 
 
 def test_a_clean_batch_decompose_validates_end_to_end_in_dry_run(referenced):

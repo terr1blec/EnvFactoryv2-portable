@@ -1,14 +1,17 @@
 """EnvGen publishes only admitted envs, records each run's outcome, and restarts a stuck Code revision."""
 
+from copy import deepcopy
+from types import SimpleNamespace
+import errno
 import hashlib
 import json
-from types import SimpleNamespace
 
 import pytest
 
 from src.gen import GenContextManager
-from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenContext, EnvGenState
+from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenContext, EnvGenState, library
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
+from src.utils.sketch import load_sketches_from_config
 
 CODE = "# valid code\n"
 
@@ -68,7 +71,8 @@ async def test_an_admitted_env_publishes_with_provenance(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("collision", ["registry_case", "implementation", "admission"])
-async def test_expected_member_never_overwrites_case_collisions_or_unregistered_files(tmp_path, collision):
+@pytest.mark.parametrize("expected_name", [None, "Portal"])
+async def test_fresh_generation_never_overwrites_case_collisions_or_unregistered_files(tmp_path, collision, expected_name):
     generator = _generator(tmp_path)
     cfg = generator.config
     if collision == "registry_case":
@@ -77,7 +81,7 @@ async def test_expected_member_never_overwrites_case_collisions_or_unregistered_
         (cfg.tool_folder / "Portal.py").write_text("# existing user code\n")
     else:
         await generator.terminate(_context(generator), success=True, outcome="admitted")
-    cfg.expected_name = "Portal"
+    cfg.expected_name = expected_name
     registry_before = cfg.environment_config_path.read_bytes()
     published_before = {path: path.read_bytes() for folder in (
         cfg.tool_folder, cfg.sketch_folder, cfg.research_folder, cfg.judge_folder,
@@ -165,6 +169,35 @@ async def test_gen_reports_the_exception_as_an_aborted_outcome(tmp_path):
     generator.terminate = terminate
     assert await generator.gen() is None
     assert recorded == {"success": False, "outcome": "aborted", "reason": "RuntimeError: no model"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offline", [False, True])
+async def test_reused_research_keeps_provenance_and_conflict_is_not_admitted(tmp_path, offline):
+    from src.gen.env_gen import ContractConflictError, _judge_contract
+    generator = _generator(tmp_path)
+    generator.revision_only = False
+    recorded = {}
+
+    async def drive(context):
+        assert context.state == EnvGenState.Drafting
+        assert context.research_report == "saved evidence"
+        assert context.offline_research is offline
+        context.sketch = {"name": "Portal"}
+        context.env_name = "Portal"
+        if offline:
+            assert "Offline/model-knowledge research" in _judge_contract(context)
+        raise ContractConflictError("The fixed source identity contradicts the required handoff.")
+
+    async def terminate(context, **kwargs):
+        recorded.update(kwargs)
+
+    generator._drive, generator.terminate = drive, terminate
+    assert await generator.gen("saved evidence", offline_research=offline) is None
+    assert generator.research_report == "saved evidence" and generator.offline_research is offline
+    assert generator.contract_conflict
+    assert recorded["success"] is False and recorded["outcome"] == "contract_conflict"
+    assert "source identity" in recorded["reason"]
 
 
 def _stuck_setup(tmp_path, *, code=CODE):
@@ -257,3 +290,68 @@ async def test_a_first_code_stage_without_any_candidate_and_other_stages_do_not_
     with pytest.raises(ModelOutputError):
         await generator._enter(stuck, context, "DraftAgent")
     assert len(attempts) == 2
+
+
+@pytest.mark.asyncio
+async def test_publication_reconciles_tools_but_preserves_original_draft_and_business_rule(tmp_path):
+    generator = _generator(tmp_path)
+    original = {'name': 'Portal', 'entities': [], 'tools': [
+        {'name': 'get_case', 'goal': 'Inspect', 'behavior': 'Refuse another owner; Contrast: own case succeeds, another owner refuses.',
+         'parameters': [{'name': 'old_id', 'type': 'string'}]},
+        {'name': 'cancel_drill', 'behavior': 'Expected cancellation'},
+    ]}
+    expected = deepcopy(original)
+    generator.tool_manager.filter_tools = lambda _: [
+        {'function': {'name': 'portal_get_case', 'parameters': {'type': 'object', 'properties': {
+            'csid': {'type': 'string', 'description': 'Case identifier'}}, 'required': ['csid']}}},
+        {'function': {'name': 'portal_list_cases', 'description': 'Discover cases.\nOnly your cases.',
+                      'parameters': {'type': 'object', 'properties': {}}}},
+    ]
+    context = _context(generator, sketch=original)
+    await generator.terminate(context, success=True)
+    catalog = json.loads((generator.config.sketch_folder / 'Portal.json').read_text())
+    assert [t['name'] for t in catalog['tools']] == ['get_case', 'list_cases']
+    assert catalog['tools'][0]['behavior'] == original['tools'][0]['behavior']
+    assert catalog['tools'][0]['parameters'][0]['name'] == 'csid'
+    audit = json.loads((generator.config.judge_folder / 'Portal.json').read_text())
+    assert audit['draft_sketch'] == context.sketch == expected
+    assert audit['tool_catalog_changes'] == {'added': ['list_cases'], 'removed': ['cancel_drill']}
+    rendered = load_sketches_from_config(generator.config.environment_config_path, generator.config.sketch_folder)
+    assert 'get_case, list_cases' in rendered and 'cancel_drill' not in rendered
+
+
+@pytest.mark.parametrize("recover", [False, True])
+def test_a_failed_library_lock_never_commits_or_recovers_files(tmp_path, monkeypatch, recover):
+    tools = tmp_path / "envs" / "tools"
+    tools.mkdir(parents=True)
+    source = tools / "Office.py"
+    source.write_bytes(b"previous source\n")
+    registry = tmp_path / "registry.json"
+    registry.write_bytes(b'{"Office": {"version": 1}}')
+    receipt = library.pending_receipt(tools)
+    if recover:
+        receipt.write_text(json.dumps({"version": 2, "edit_id": "pending", "files": []}))
+    before = {path: path.read_bytes() for path in (source, registry, receipt) if path.exists()}
+
+    def no_lock(*_args):
+        raise OSError(errno.ENOTSUP, "file locking unavailable")
+
+    monkeypatch.setattr(library.fcntl, "flock", no_lock)
+    with pytest.raises(RuntimeError, match="refusing an unlocked transaction"):
+        if recover:
+            library.recover_pending_publication(registry, tools)
+        else:
+            library.commit(tools, registry, {source: b"replacement\n"},
+                           lambda current: {**current, "Office": {"version": 2}})
+    assert {path: path.read_bytes() for path in before} == before
+    assert receipt.exists() is recover
+
+
+def test_a_commit_never_overwrites_an_unreadable_registry(tmp_path):
+    from src.gen.env_gen.library import commit
+    registry = tmp_path / "environments.json"
+    registry.write_text('{"Existing": {"path": "a.py"}')
+    (tmp_path / "tools").mkdir()
+    with pytest.raises(ValueError, match="not valid JSON"):
+        commit(tmp_path / "tools", registry, {}, lambda current: {**current, "New": {}})
+    assert registry.read_text() == '{"Existing": {"path": "a.py"}'

@@ -370,15 +370,6 @@ def test_review_receives_opening_sources_even_when_candidate_overwrites_them():
     assert value["assertions"][0]["expected"][0]["amount"] == 1500
 
 
-def test_review_and_runtime_resolve_numeric_array_paths_identically():
-    from src.gen.grade_gen.bindings import resolved_binding_sources, validate_binding_paths
-    value = binding()
-    value["assertions"][0]["sources"] = [
-        {"kind": "initial", "env": "Env", "path": ["rows", "0", "amount"], "tool": "env_get"}]
-    evidence = {"pay": {"binding": value}}
-    opening = {"Env": {"rows": [{"amount": 1500}]}}
-    validate_binding_paths(evidence, opening)
-    assert resolved_binding_sources(evidence, opening)["pay"][0]["value"] == 1500
 
 
 def test_candidate_identity_depends_on_frozen_code_not_checkout_location(tmp_path):

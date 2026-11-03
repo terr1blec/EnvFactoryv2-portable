@@ -1,20 +1,25 @@
 """Registry and real stage wiring, with model/search boundaries strictly offline."""
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import json
 import logging
 import random
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from src.gen import GenContextManager
+from src.gen.eco_gen.registry import (
+    handoff_fingerprint, load_ecosystems, save_ecosystems, summarize_ecosystems,
+    usable_ecosystems, validate_ecosystem,
+)
 from src.gen.query_gen import QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig, ScenGenContext
-from src.gen.eco_gen.registry import (
-    load_ecosystems, save_ecosystems, validate_ecosystem,
-)
 from src.utils.decorator import ModelOutputError
+from src.utils.hashing import sha256_json
+
+
+from src.gen.eco_gen import EcoGen
 
 
 def spec(name="Requests", envs=("A", "B")):
@@ -63,7 +68,10 @@ def generator(tmp_path, **overrides):
     ("environments", []), ("environments", {}), ("environments", {"A": None}),
     ("environments", {"../escape": "role"}), ("environments", {"Bad Name": "role"}),
     ("environments", {"A_B": "role"}), ("environments", {"A-B": "role"}),
+    ("environments", {"Clock": "role"}), ("environments", {"cLoCk": "role"}),
+    ("environments", {"Author": "role"}), ("environments", {"aUtHoR": "role"}),
     ("environments", {"System": "one", "system": "two"}),
+    *(("initial_time", value) for value in (None, 123, "", "not-a-date", "2026-07-20", "2026-07-20T09:00:00")),
 ])
 def test_contract_rejects_bad_shapes(field, value):
     with pytest.raises(ValueError):
@@ -145,3 +153,66 @@ async def test_invalid_plan_scalar_retries_before_committing_any_scenario(tmp_pa
         await gen._plan_scenario(chain, context=ScenGenContext(gen.config, "batch"))
     assert chain.persona == "Previous" and not chain.scenarios and not chain.envs
     assert gen._run_agent.await_count == 2
+
+
+def _domain_spec(name, members, facts=None):
+    return {"name": name, "description": "A setting.", "keywords": ["k"],
+            **({"facts": facts, "initial_time": "2026-07-20T09:00:00-05:00"} if facts else {}), "environments": {m: f"{m} work" for m in members}}
+
+
+@pytest.mark.parametrize("initial_time", [None, "2026-07-20T09:00:00-05:00"])
+def test_ecosystem_facts_and_initial_time_round_trip(tmp_path, initial_time):
+    path = tmp_path / "ecosystems.json"
+    original = _domain_spec("Fair", ["Gate", "Stalls"], facts="Clearwater, Iowa; America/Chicago; July 20-26, 2026; USD")
+    if initial_time is None:
+        original.pop("initial_time")
+    save_ecosystems(path, {"Fair": original})
+    saved = load_ecosystems(path)["Fair"]
+    assert saved == original
+    assert "facts" not in validate_ecosystem(_domain_spec("Plain", ["Gate"]))
+
+
+def test_large_catalog_is_bounded_and_summarizes_older_domains_without_mutation():
+    registry = {
+        f"Setting{i}": {
+            **spec(f"Setting{i}"), "description": f"District {i}. " + "details " * 100,
+            "keywords": ["earlier shared domain" if i < 500 else "later shared domain", f"topic{i}"],
+        }
+        for i in range(1_000)
+    }
+    original = json.dumps(registry)
+    summary = summarize_ecosystems(registry)
+    assert len(summary) <= 12_000
+    assert json.dumps(registry) == original
+
+
+
+
+@pytest.mark.parametrize("version", [None, 2, 3])
+def test_old_handoff_receipt_requires_revalidation_under_current_protocol(version):
+    entry = spec()
+    entry["handoffs"] = [{"producer": "A", "recipient": "B", "produce_tool": "send",
+                          "receive_tool": "receive", "payload_path": [], "payload": {"id": "R1"}}]
+    hashes = {"A": "a" * 64, "B": "b" * 64}
+    old_contract = {key: entry.get(key) for key in ("facts", "initial_time", "environments", "handoffs")}
+    if version is not None:
+        old_contract["validation_version"] = version
+    old_hash = sha256_json(old_contract, strict=True)
+    entry["handoff_validation"] = {"passed": True, "contract_hash": old_hash, "source_hashes": hashes}
+    assert usable_ecosystems({"Requests": entry}, ["A", "B"], 16, hashes) == {}
+    entry["handoff_validation"]["contract_hash"] = handoff_fingerprint(entry)
+    assert usable_ecosystems({"Requests": entry}, ["A", "B"], 16, hashes) == {"Requests": entry}
+
+
+
+
+
+
+
+def test_prior_catalogs_join_the_live_registry(tmp_path):
+    old = {"name": "SugarwoodsCoop", "description": "Maple.", "keywords": ["maple"], "environments": {"SapIntake": "Sap"}}
+    save_ecosystems(tmp_path / "ecosystem_config_v7.json", {"SugarwoodsCoop": old})
+    generator = object.__new__(EcoGen)
+    generator.config = SimpleNamespace(catalog_paths=(str(tmp_path / "ecosystem_config_v*.json"),))
+    live = {"Live": {**old, "name": "Live"}}
+    assert list(generator._prior(live)) == ["SugarwoodsCoop", "Live"]

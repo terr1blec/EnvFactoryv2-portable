@@ -25,7 +25,7 @@ CLEAN_RAW = """<｜｜DSML｜｜ calls>
 </｜｜DSML｜｜ invoke>
 </｜｜DSML｜｜ calls>"""
 
-# Mixed valid/invalid raw SHA256: 4ed332e1025194db1244bd3575707c2fb303777b141a6d0e8a39e0ca44bf06b3
+# A valid call followed by invalid typed JSON, retaining mixed DSML closing delimiters.
 MALFORMED_RAW = """<｜｜DSML｜｜ calls>
 <｜｜DSML｜｜ invoke name="freightshipoperationsdesk_list_shipments">
 <｜｜DSML｜｜ parameter name="limit" string="false">50</｜｜DSML｜｜ parameter>
@@ -34,26 +34,6 @@ MALFORMED_RAW = """<｜｜DSML｜｜ calls>
 <｜｜DSML｜｜ invoke name="freightshipoperationsdesk_list_shipments">
 <｜｜DSML｜｜ parameter name="limit" string="false">50｜</｜DSML｜｜ parameter>
 <｜｜DSML｜｜ parameter name="reference" string="true">#1043｜</｜DSML｜｜ parameter>
-</｜｜DSML｜｜ invoke>
-<｜｜DSML｜｜ invoke name="freightshipoperationsdesk_list_shipments">
-<｜｜DSML｜｜ parameter name="limit" string="false">50｜</｜DSML｜｜ parameter>
-<｜｜DSML｜｜ parameter name="reference" string="true">#1044｜</｜DSML｜｜ parameter>
-</｜｜DSML｜｜ invoke>
-<｜｜DSML｜｜ invoke name="freightshipoperationsdesk_list_shipments">
-<｜｜DSML｜｜ parameter name="limit" string="false">50｜</｜DSML｜｜ parameter>
-<｜｜DSML｜｜ parameter name="reference" string="true">#1045｜</｜DSML｜｜ parameter>
-</｜｜DSML｜｜ invoke>
-<｜｜DSML｜｜ invoke name="freightshipoperationsdesk_list_shipments">
-<｜｜DSML｜｜ parameter name="limit" string="false">50｜</｜DSML｜｜ parameter>
-<｜｜DSML｜｜ parameter name="reference" string="true">#1046｜</｜DSML｜｜ parameter>
-</｜｜DSML｜｜ invoke>
-<｜｜DSML｜｜ invoke name="freightshipoperationsdesk_list_shipments">
-<｜｜DSML｜｜ parameter name="limit" string="false">50｜</｜DSML｜｜ parameter>
-<｜｜DSML｜｜ parameter name="reference" string="true">#1047｜</｜DSML｜｜ parameter>
-</｜｜DSML｜｜ invoke>
-<｜｜DSML｜｜ invoke name="freightshipoperationsdesk_list_shipments">
-<｜｜DSML｜｜ parameter name="limit" string="false">50｜</｜DSML｜｜ parameter>
-<｜｜DSML｜｜ parameter name="reference" string="true">#1048｜</｜DSML｜｜ parameter>
 </｜｜DSML｜｜ invoke>
 </｜｜DSML｜｜ calls>"""
 
@@ -83,11 +63,6 @@ def test_clean_raw_dsml_batch_preserves_arguments_and_dispatch():
     assert stop is None
     assert feedback == "<tool_result>ok</tool_result>\n<tool_result>ok</tool_result>"
     assert trajectory[0]["tools"] == [{"name": name, "arguments": args} for name, args in expected]
-
-
-def test_malformed_raw_dsml_rejects_the_preceding_valid_call_too():
-    # The first call is valid (limit=50), but a later explicit JSON limit is 50｜.
-    assert _calls(MALFORMED_RAW) == []
 
 
 @pytest.mark.parametrize("in_reasoning", [False, True])

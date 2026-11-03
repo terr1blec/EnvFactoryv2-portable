@@ -123,13 +123,25 @@ def test_no_call_headroom_skips_without_a_model_call(monkeypatch):
 
 
 def test_no_supported_change_and_a_failed_child_keep_the_parent(monkeypatch):
+    evolve_design = design_stage.evolve_design
     for proposal, child, outcome in ((None, None, "no_supported_change"),
                                      ((_spec(), DEPTH), None, "child_failed")):
         gen, context, parent = _setup()
         gen.construct_task = AsyncMock(return_value=child)
-        monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(return_value=proposal))
+        unchanged = deepcopy((parent.query, parent.spec, parent.reference))
+        if proposal is None:
+            gen.config.output_max_retries = 0
+            gen.design_agent.clone = lambda **kwargs: gen.design_agent
+            gen._run_stage = AsyncMock(return_value={"no_change": "The world supports no harder task."})
+            monkeypatch.setattr(design_stage, "evolve_design", evolve_design)
+        else:
+            monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(return_value=proposal))
         assert _run(gen, context, parent) is parent and context.current_turn.best_task is parent
         assert parent.construction["evolution"]["outcome"] == outcome
+        assert context.current_turn.tasks == [parent]
+        assert (parent.query, parent.spec, parent.reference) == unchanged
+        if proposal is None:
+            gen.construct_task.assert_not_awaited()
 
 
 def test_an_error_inside_evolution_keeps_the_parent(monkeypatch):
@@ -534,8 +546,7 @@ def test_a_fixed_spec_child_skips_design_and_is_repaired_and_judged_like_a_paren
 
 def test_evolution_config_coerces_and_validates(tmp_path):
     config = QueryGenConfig(save_folder=str(tmp_path / "tasks"), task_evolve_levels=["easy"])
-    assert config.max_task_evolve == 1 and config.task_evolve_levels == ("easy",)
-    assert QueryGenConfig(save_folder=str(tmp_path / "tasks")).task_evolve_levels == ("easy", "medium")
+    assert config.task_evolve_levels == ("easy",)
     for field, value in (("task_evolve_levels", ["trivial"]), ("max_task_evolve", -1), ("max_task_evolve", True)):
         with pytest.raises(ValueError, match=field):
             QueryGenConfig(save_folder=str(tmp_path / "tasks"), **{field: value})
@@ -549,36 +560,6 @@ def test_envgen_evidence_skips_evolution_candidates():
     assert [row["location"] for _, row in rows] == ["candidates[0].construction.rejection"]
 
 
-def test_evolve_design_shows_the_parent_and_marks_used_complications():
-    gen, context, parent = _setup()
-    context.current_scenario.seed_receipt = {"manifest": [
-        {"claim": "Order ORD-1 is late", "paths": ["/Shop/orders/ORD-1/status"], "resolved": ["/Shop/orders/ORD-1/status = late"]},
-        {"claim": "Order ORD-9 is damaged", "paths": ["/Shop/orders/ORD-9/status"]},
-    ]}
-    prompts, replies = [], [{"no_change": "nothing"}, {
-        "operator": DEPTH, "spec": json.loads(json.dumps({
-            "goal": "Settle and credit", "rationale": "r", "levers": _LEVERS,
-            "checks": [_check("refund"), _check("notify", "Credit the order")]})),
-    }]
-
-    async def run_stage(agent, *, id, sub_id, context, build_prompt, **kwargs):
-        prompts.append((agent.instructions, build_prompt()))
-        return replies.pop(0)
-    gen.config.output_max_retries = 0
-    gen.design_agent = SimpleNamespace(name="DesignAgent", clone=lambda instructions: SimpleNamespace(
-        name="DesignAgent", instructions=instructions))
-    gen.context_manager = SimpleNamespace(get_prompt_contract=lambda *a: "", clear_prompt_contract=lambda *a: None)
-    gen._run_stage, gen._active_envs = run_stage, lambda context: ["Shop"]
-    context.assistant_tools = []
-    run = lambda: asyncio.run(design_stage.evolve_design(gen, context, parent, headroom="{}", sub_id="s"))
-    assert run() is None
-    spec, operator = run()
-    assert operator == DEPTH and [check.id for check in spec.checks] == ["refund", "notify"]
-    instructions, prompt = prompts[0]
-    assert "# Evolution" in instructions and "# Parent Reference Solution" in prompt
-    assert "Shop_refund_line" in prompt and parent.query in prompt
-    assert "Order ORD-1 is late - /Shop/orders/ORD-1/status = late (used by the parent)" in prompt
-    assert "Order ORD-9 is damaged (unused)" in prompt and "# Rejected Designs" not in prompt
 
 
 def test_construct_grades_the_evolved_task_once(monkeypatch):
@@ -592,8 +573,14 @@ def test_construct_grades_the_evolved_task_once(monkeypatch):
                           _grade_for_commit=AsyncMock(side_effect=qualify), _commit_turn=AsyncMock())
     monkeypatch.setattr(evolve_stage, "evolve", AsyncMock(return_value=child))
     assert asyncio.run(QueryGen.construct(gen, context)) is child
+    gen._grade_for_commit.assert_awaited_once_with(context, child)
+    gen._commit_turn.assert_awaited_once_with(context, len(context.turns))
+    gen._grade_for_commit.reset_mock()
+    gen._commit_turn.reset_mock()
     gen.config.max_task_evolve = 0
     assert asyncio.run(QueryGen.construct(gen, context)) is parent
+    gen._grade_for_commit.assert_awaited_once_with(context, parent)
+    gen._commit_turn.assert_awaited_once_with(context, len(context.turns))
 
 
 def test_an_unqualified_child_falls_back_to_its_judged_parent(monkeypatch):

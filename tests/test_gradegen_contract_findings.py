@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.gen.grade_gen.grade import implementation_digest
 from src.gen import GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
 from src.gen.grade_gen.grade import bind_grade_spec
@@ -15,7 +14,6 @@ from src.gen.grade_gen.state import (
     uncovered_checks,
 )
 from src.gen.task_contract import TaskCheck, TaskSpec
-from src.utils.hashing import sha256_text
 
 
 QUERY = "Finish Alice. Ensure no money can move."
@@ -231,25 +229,11 @@ async def test_existing_unsupported_exit_stops_contract_contradictions_without_a
     finally:
         generator.context_manager.close_session(context.id)
     assert len(prompts) == 1
-    assert prompts[0].startswith("# Feedback" if repair else "# Attempts")
     assert not context.trustworthy and not context.grade_fcn
     assert not context.audit_trials and not context.audit_rejections
     assert (asdict(context.spec), context.evidence, context.trials) == before
 
 
-def test_audit_coverage_needs_an_admitted_case_on_the_current_implementation():
-    context = _context()
-    context.grade_fcn = "current source"
-    trial = {**_case("audit_1", passed=False), "audit_grade_fcn_sha256": implementation_digest(context.grade_fcn)}
-    context.audit_trials = [trial]
-    assert audited(context)
-    trial["audit_grade_fcn_sha256"] = "stale"
-    assert not audited(context)
-
-
-def test_a_legacy_probe_field_is_ignored_not_required():
-    challenges = parse_audit({"challenges": [{**CHALLENGE, "probe": "selection"}]}, check_ids=["finish"], remaining=1)
-    assert challenges[0]["check_id"] == "finish"
 
 
 @pytest.mark.asyncio

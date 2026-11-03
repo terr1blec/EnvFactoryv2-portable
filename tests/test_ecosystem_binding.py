@@ -11,8 +11,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
-from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems
+from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems, validate_ecosystem
 from src.gen.env_gen.library import settle_commit
+from src.utils.decorator import ModelOutputValidationError
+
+
+from src.gen.eco_gen.registry import handoff_fingerprint
 
 
 def spec(name, *members):
@@ -46,7 +50,6 @@ async def test_unmatched_environment_immediately_creates_a_setting(gen):
     report = await gen.bind(["NewDesk"])
     assert report["bindings"]["NewDesk"] == ["NewWorld"]
     assert report["created"] == ["NewWorld"] and report["unbound"] == []
-    assert not (gen.config.ecosystem_config_path.parent / "pending.json").exists()
 
 
 @pytest.mark.asyncio
@@ -147,6 +150,60 @@ async def test_real_binding_validation_rejects_dropped_names_or_new_capabilities
 
 
 @pytest.mark.asyncio
+async def test_binding_rejects_unvalidated_wire_contract_before_publishing(gen):
+    save_ecosystems(gen.config.ecosystem_config_path, {"Campus": spec("Campus", "EnvA")})
+    before = gen.config.ecosystem_config_path.read_bytes()
+    proposed = {**spec("NewWorld", "EnvA", "NewDesk"), "handoffs": [{
+        "producer": "EnvA", "recipient": "NewDesk", "produce_tool": "emit", "receive_tool": "receive",
+        "payload_path": [], "payload": {"id": "R1"}}]}
+    gen.bind_agent = SimpleNamespace(name="Bind")
+    gen._run_stage = AsyncMock(return_value={"ecosystem_batch": {"ecosystems": [proposed]}})
+    gen.plan_bindings = EcoGen.plan_bindings.__wrapped__.__get__(gen)
+    with pytest.raises(AssertionError, match="Binding cannot create unvalidated handoff contracts"):
+        await gen.bind(["NewDesk"])
+    assert gen.config.ecosystem_config_path.read_bytes() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("member_time", ["2026-07-20T14:00:00Z", "2025-01-01T00:00:00Z"])
+async def test_new_binding_cannot_invent_a_shared_opening_time(gen, monkeypatch, member_time):
+    gen.bind_agent = SimpleNamespace(name="Bind")
+    proposed = {**spec("NewWorld", "EnvA", "NewDesk"), "initial_time": "2026-07-20T09:00:00-05:00"}
+    gen._run_stage = AsyncMock(return_value={"ecosystem_batch": {"ecosystems": [proposed]}})
+    closed = []
+    monkeypatch.setattr("src.gen.eco_gen.ToolManager", lambda *_: SimpleNamespace(
+        default_world=lambda name: {"current_time": member_time if name == "EnvA" else proposed["initial_time"]},
+        shutdown=lambda: closed.append(True)))
+    call = EcoGen.plan_bindings.__wrapped__(gen, EcoGenContext("test"),
+        {"NewDesk": "missing"}, {}, ["EnvA", "NewDesk"])
+    if member_time.startswith("2025"):
+        with pytest.raises(ModelOutputValidationError, match="EnvA default current_time.*does not match"):
+            await call
+    else:
+        assert (await call)[0]["initial_time"] == proposed["initial_time"]
+    assert closed == [True]
+    assert not gen.config.ecosystem_config_path.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed_setting", [{"facts": "Another institution"}, {"initial_time": "2027-01-01T00:00:00Z"}])
+async def test_matching_rechecks_shared_setting_before_merging(gen, changed_setting):
+    original = {**spec("Campus", "EnvA"), "facts": "Original institution"}
+    save_ecosystems(gen.config.ecosystem_config_path, {"Campus": original})
+
+    async def match(*_):
+        save_ecosystems(gen.config.ecosystem_config_path, {"Campus": {**original, **changed_setting}})
+        return {"matches": [{**original, "environments": spec("Campus", "EnvA", "NewDesk")["environments"]}],
+                "reason": "Fits the original setting"}
+
+    gen.match.side_effect = match
+    report = await gen.bind(["NewDesk"])
+    latest = load_ecosystems(gen.config.ecosystem_config_path)
+    assert report["bindings"]["NewDesk"] == ["NewWorld"]
+    assert latest["Campus"] == validate_ecosystem({**original, **changed_setting})
+
+
+@pytest.mark.asyncio
 async def test_real_match_validation_keeps_old_roles_and_rejects_duplicates(gen):
     gen.match_agent = SimpleNamespace(name="Match")
     gen._run_stage = AsyncMock()
@@ -160,11 +217,9 @@ async def test_real_match_validation_keeps_old_roles_and_rejects_duplicates(gen)
 
 
 @pytest.mark.asyncio
-async def test_design_receives_guidance_and_enforces_requested_name(gen):
-    gen.config.ecosystem_guidance = "A regional hospital."
+async def test_design_enforces_requested_name(gen):
     gen.design_agent = SimpleNamespace(name="Design")
-    async def stage(*args, build_prompt, **kwargs):
-        assert "regional hospital" in build_prompt()
+    async def stage(*args, **kwargs):
         return {"ecosystem": spec("WrongName", "NewDesk")}
     gen._run_stage = stage
     with pytest.raises(AssertionError, match="requested ecosystem name"):
@@ -229,3 +284,76 @@ async def test_read_sketch_uses_operation_config_directory(tmp_path):
                           tool_call_id="1", tool_arguments=arguments)
     result = await read_sketch.on_invoke_tool(context, arguments)
     assert "Custom library ownership" in result
+
+
+ORIGINAL = {"id": "S-1-R1", "subject": "S-1", "revision": 1, "supersedes": None, "received_at": "2026-03-10T13:30:00Z"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("incoming, expected", [("Added", []), ("Intake", ["Maple"])])
+async def test_binding_keeps_a_validated_handoff_ecosystem_usable(tmp_path, incoming, expected):
+    paths = {name: tmp_path / f"{name}.py" for name in ("Intake", "Lab", "Added")}
+    for name, path in paths.items():
+        path.write_text(f"# {name}\n")
+    registry = tmp_path / "environments.json"
+    registry.write_text(json.dumps({name: {"path": str(path)} for name, path in paths.items()}))
+    generator = object.__new__(EcoGen)
+    generator.config = SimpleNamespace(environment_config_path=registry, max_ecosystem_envs=16,
+                                       ecosystem_config_path=tmp_path / "ecosystems.json")
+    spec = {"name": "Maple", "description": "A co-op.", "keywords": ["maple"],
+            "environments": {"Intake": "Exports", "Lab": "Imports"},
+            "handoffs": [{"producer": "Intake", "recipient": "Lab", "produce_tool": "export",
+                          "receive_tool": "import", "payload_path": [], "payload": ORIGINAL}]}
+    spec["handoff_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(spec),
+                                  "source_hashes": generator._library_hashes(spec["environments"])}
+    # bind() used to drop this spec because it compared receipts against no source hashes
+    assert list(generator._usable({"Maple": spec}, list(paths))) == ["Maple"]
+    save_ecosystems(generator.config.ecosystem_config_path, {"Maple": spec})
+    before = generator.config.ecosystem_config_path.read_bytes()
+    proposed = {**spec, "environments": {**spec["environments"], "Added": "Owns added capabilities"}}
+    generator.match = AsyncMock(return_value={"matches": [proposed], "reason": "Fits"})
+
+    async def operation(method, *args):
+        return await method(EcoGenContext("test"), *args)
+
+    generator._operation = operation
+    matched, _ = await generator._match_environment(incoming, list(paths))
+
+    assert matched == expected
+    assert generator.config.ecosystem_config_path.read_bytes() == before
+    saved = load_ecosystems(generator.config.ecosystem_config_path)
+    assert saved["Maple"] == spec
+    assert list(generator._usable(saved, list(paths))) == ["Maple"]
+    generator.match.assert_not_awaited()
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actual", ["2026-07-20T14:00:00Z", "2025-01-01T09:00:00Z"])
+async def test_reused_member_clock_is_checked_during_design_before_persistence(gen, monkeypatch, actual):
+    gen.design_agent = SimpleNamespace(name="Design")
+    proposed = {**spec("Campus", "EnvA", "NewDesk"),
+                "facts": "Iowa; America/Chicago; summer 2026; USD", "initial_time": "2026-07-20T09:00:00-05:00",
+                "handoffs": [{"producer": "EnvA", "recipient": "NewDesk", "produce_tool": "export_record",
+                              "receive_tool": "import_record", "payload_path": [], "payload": {"id": "R1"}}]}
+    gen._run_stage = AsyncMock(return_value={"ecosystem": proposed})
+    monkeypatch.setattr("src.gen.eco_gen.ToolManager", lambda *_: SimpleNamespace(
+        default_world=lambda _: {"current_time": actual}, shutdown=lambda: None))
+    call = EcoGen.design.__wrapped__(gen, EcoGenContext("test"), {}, ["EnvA"])
+    if actual.startswith("2025"):
+        with pytest.raises(ModelOutputValidationError, match="EnvA default current_time.*2025.*2026"):
+            await call
+    else:
+        assert (await call)["initial_time"] == proposed["initial_time"]
+    assert not gen.config.ecosystem_config_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_incoming_member_with_wrong_clock_is_not_matched_into_timed_ecosystem(gen, monkeypatch):
+    old = {**spec("Campus", "EnvA"), "initial_time": "2026-07-20T09:00:00-05:00"}
+    save_ecosystems(gen.config.ecosystem_config_path, {"Campus": old})
+    monkeypatch.setattr("src.gen.eco_gen.ToolManager", lambda *_: SimpleNamespace(
+        default_world=lambda _: {"current_time": "2025-01-01T00:00:00Z"}, shutdown=lambda: None))
+    assert (await gen._match_environment("NewDesk", ["EnvA", "NewDesk"]))[0] == []
+    gen.match.assert_not_awaited()
+    assert load_ecosystems(gen.config.ecosystem_config_path)["Campus"] == old

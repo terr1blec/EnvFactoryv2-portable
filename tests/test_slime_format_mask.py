@@ -104,10 +104,6 @@ def test_adjacent_bad_calls_keep_individual_spans_for_per_call_weighting():
     ]
 
 
-def test_native_parser_without_text_wrappers_has_no_local_text_spans():
-    assert get_tool_parser("responses").malformed_call_spans("ordinary text") == []
-
-
 SCHEMAS = [{"function": {"name": "lookup", "parameters": {
     "type": "object", "properties": {"id": {"type": "string"}},
     "required": ["id"], "additionalProperties": False,

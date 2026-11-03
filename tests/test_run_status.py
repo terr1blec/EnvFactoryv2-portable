@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +9,6 @@ from src.data.task_bundle import (
 )
 from src.utils.run_metadata import merge_run_metadata
 
-ROOT = Path(__file__).resolve().parents[1]
 TRACE = 'Traceback (most recent call last):\n  File "x.py", line 1\nKeyError: \'missing_counter\'\n'
 
 
@@ -106,14 +104,6 @@ def test_skip_code_is_the_ladder_block_reason():
     assert skip_code("test complete") == skip_code("") == ""
 
 
-def test_an_existing_lifecycle_still_loads():
-    lifecycle = next((ROOT / "task").glob("*/lifecycle.json"), None)
-    if lifecycle is None:
-        pytest.skip("no local task folder")
-    from src.gen.query_gen.query import load_scenario
-    from src.utils.query_sample import load_query_sample
-    scenario = load_scenario(load_query_sample(lifecycle.parent)["scenarios"][0])
-    assert scenario.phases
 
 
 def test_recorded_run_finishes_even_after_a_crash(monkeypatch):

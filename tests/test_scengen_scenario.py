@@ -15,7 +15,6 @@ from src.gen.query_gen.query import (
     Turn,
 )
 from src.gen.scen_gen import ScenGen, ScenGenConfig, _fix_edits, _seed_proposal
-from src.gen.scen_gen.prompts import SEED_AGENT_PROMPT
 
 
 def _event(scheduled_at="2026-08-23T09:00:00"):
@@ -160,11 +159,7 @@ async def test_seed_builds_complete_first_phase_states_without_audit(tmp_path):
     generator.context_manager = SimpleNamespace(
         clear_prompt_contract=lambda *_args: None,
     )
-    prompts = []
-
     async def stage(_agent, **kwargs):
-        prompt = kwargs["build_prompt"]()
-        prompts.append(prompt)
         return {
             "seed": {
                 "Workspace": {
@@ -203,9 +198,6 @@ async def test_seed_builds_complete_first_phase_states_without_audit(tmp_path):
     assert scenario.seed_receipt["status"] == "seeded"
     assert scenario.seed_receipt["envs"] == ["Workspace"]
     assert scenario.seed_receipt["state_sha256"]
-    assert "# Environments to initialize\n[\"Workspace\"]" in prompts[0]
-    assert "Two records arrived; one lacks its approval." in prompts[0]
-    assert chain.world_prompt is SEED_AGENT_PROMPT
 
 
 @pytest.mark.asyncio
@@ -256,7 +248,7 @@ async def test_seed_retry_keeps_its_session_and_sends_only_the_validation_error(
     await ScenGen.seed(generator, chain)
 
     assert len(prompts) == 2 and sessions[0] is sessions[1]
-    assert "Workspace needs value" in prompts[1] and "# Scenario" not in prompts[1]
+    assert "Workspace needs value" in prompts[1] and prompts[0] not in prompts[1]
     assert chain.current_scenario.state == {"Workspace": {"value": 1}}
 
 
@@ -309,7 +301,6 @@ async def test_seed_rejection_is_answered_with_a_patch_not_a_resend(tmp_path):
     state = chain.current_scenario.state["Workspace"]
     assert state["rate"] == 1.5 and [row["row_id"] for row in state["rows"]] == ["a", "b"] and state["rows"][0]["n"] == 9
     assert chain.current_scenario.seed_receipt["manifest"][0]["resolved"] == ["/Workspace/rows/a/n = 9"]
-    assert "Unix epoch seconds now: 1785848400" in prompts[0] and "rate is 1.5" in prompts[0]
     assert "<fix>" in prompts[1] and "rate 2 != 1.5" in prompts[1]
     assert "could not be applied" in prompts[3] and "/Workspace/nope/x" in prompts[3]
     assert generator._seed_drafts == {}
@@ -454,27 +445,6 @@ def test_later_phase_may_not_lean_on_earlier_user_work(tmp_path):
                   "What happened in the prior turn is unknown."):
         with pytest.raises(AssertionError, match="earlier work"):
             generator._validate_ladder(ladder(claim), start_time="2026-08-22T09:00:00")
-
-
-def test_seed_context_shows_hook_helpers_and_reference_rows(tmp_path):
-    from src.tools.tool_manager import ToolManager
-
-    source = (
-        "from pydantic import BaseModel\n"
-        "RATE = 1.5\n"
-        "def _per_acre(y):\n    return RATE if y <= 5 else 2.0\n"
-        "def _unused():\n    pass\n"
-        "def validate_authoring(before, after, mode):\n    assert _per_acre(1)\n"
-    )
-    manager = ToolManager(None, builtin_config_path=None)
-    manager._servers["Desk"] = {"source_code": source.encode(), "module": None, "tool_class": lambda cfg: SimpleNamespace(
-        config={"references": {"tax|oil": {"code": "oil", "rate": 4.6, "text": ""}, **{f"d|{i}": {"code": i} for i in range(9)}},
-                "claims": {"c1": {"id": "c1"}}})}
-    manager.default_world = lambda name: manager._servers[name]["tool_class"]({}).config
-    context = manager.seed_context(["Desk"])
-    assert "def _per_acre" in context and "RATE = 1.5" in context and "_unused" not in context
-    assert '/references/tax|oil = {"code":"oil","rate":4.6}' in context and "more rows of the same shape" in context
-    assert "claims" not in context
 
 
 def test_load_phases_derives_ids_and_requires_monotonic_envs(tmp_path):

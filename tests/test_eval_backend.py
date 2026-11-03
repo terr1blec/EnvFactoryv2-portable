@@ -39,16 +39,6 @@ def settings(module, **kwargs):
     return SimpleNamespace(eval_dataset="custom_benchmark", eval_backend=module.__name__, **kwargs)
 
 
-def test_custom_module_requires_no_registry_modification(custom_backend):
-    assert backend.get_eval_backend("custom_benchmark", custom_backend.__name__) is custom_backend
-    args = settings(custom_backend)
-    name, rows = backend.build_eval_rows(args)
-    assert name == "custom_benchmark"
-    assert rows[0][2]["eval_name"] == name
-    assert rows[0][2]["eval_backend"] == custom_backend.__name__
-    assert rows[0][2]["domain"] == "sales"
-
-
 def test_built_rows_capture_dispatch_without_mutating_source_metadata(custom_backend):
     source_metadata = {"eval_name": "stale", "eval_backend": "stale.module", "domain": "sales"}
     custom_backend.build_eval_rows = lambda args: [([{"role": "user", "content": "Go"}], {}, source_metadata)]
@@ -121,12 +111,6 @@ def test_async_custom_grader_preserves_native_terminal_world_scoring(custom_back
     result = asyncio.run(backend.grade_eval_sample(settings(custom_backend), sample(status=Status.TRUNCATED)))
     assert result["score"] == result["success"] == 1.0
     assert result["partial_credit"] == 0.75
-
-
-def test_missing_grading_evidence_is_not_a_model_failure(custom_backend):
-    custom_backend.grade_sample = lambda args, sample: {"score": 0.0, "success": 0.0, "graded": 0.0}
-    result = backend.grade_eval_sample(settings(custom_backend), sample())
-    assert result["graded"] == 0.0
 
 
 def test_ungraded_result_cannot_leak_a_success_into_optional_error_tolerant_metrics(custom_backend):

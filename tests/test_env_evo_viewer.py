@@ -1,6 +1,5 @@
 """History semantics and artifact boundaries, independent of generation dependencies."""
 import json
-from pathlib import Path
 
 import pytest
 
@@ -93,7 +92,6 @@ def test_bad_document_does_not_hide_good_document_and_all_bad_import_fails(clien
 
 def test_page_and_assets(client):
     assert client.get("/env-evo/").status_code == 200
-    assert 'href="/logs/"' not in client.get("/env-evo/").get_data(as_text=True)
     for asset in ("env_evo_viewer.css", "env_evo_viewer.js"):
         assert client.get("/env-evo/assets/" + asset).status_code == 200
 

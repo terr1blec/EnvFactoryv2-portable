@@ -2,29 +2,49 @@
 
 import asyncio
 import json
+import hashlib
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from datetime import datetime
+from glob import glob
+from pathlib import Path
 from uuid import uuid4
 
 from agents import Agent
+from agents.exceptions import MaxTurnsExceeded
 
-from src.gen import Gen
+from src.gen import Gen, _final_blocked_reason
 from src.gen.eco_gen.config import EcoGenConfig
+from src.gen.eco_gen.handoffs import HandoffAudit, _admitted_ledger, check_handoff_sources
 from src.gen.eco_gen.prompts import (
     ECOSYSTEM_BIND_PROMPT, ECOSYSTEM_DESIGN_PROMPT, ECOSYSTEM_MATCH_PROMPT,
+    ECOSYSTEM_HANDOFF_PROMPT, HANDOFF_BUILD_RULES,
 )
 from src.gen.eco_gen.registry import (
-    covered_environments, ecosystem_lock, least_scheduled, load_ecosystems, render_ecosystem,
-    save_ecosystems, usable_ecosystems, validate_ecosystem, write_ecosystem_json,
+    covered_environments, ecosystem_lock, handoff_fingerprint, least_scheduled, load_ecosystems, render_ecosystem,
+    save_ecosystems, summarize_ecosystems, usable_ecosystems, validate_ecosystem, write_ecosystem_json,
 )
 from src.gen.env_gen import EnvGen, EnvGenConfig
+from src.gen.env_gen.checks import advance_clock
 from src.gen.env_gen.library import recover_pending_publication, settle_commit
-from src.gen.evidence import last_payload
+from src.gen.evidence import handoff_payload, last_payload
+from src.gen.query_gen.execute import shown_tool_result
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import validate_authoring_compatibility
 from src.utils.agent_tools import read_sketch
-from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.decorator import ContextOverflowError, ModelOutputValidationError, retry
+from src.utils.hashing import sha256_json
+from src.utils.parser import json_object, parse_iso_time
+from src.utils.tool_result import is_tool_error
 from src.utils.sketch import load_sketches_from_config
+
+ECOSYSTEM_TIME_TOOL = "advance_ecosystem_time"
+ECOSYSTEM_TIME_SCHEMA = {"type": "function", "function": {
+    "name": ECOSYSTEM_TIME_TOOL,
+    "description": "Audit control: advance every member's private world to the same later ISO 8601 instant, "
+                   "applying its normal time-driven effects. This does not create physical business events.",
+    "parameters": {"type": "object", "properties": {"new_time": {"type": "string"}},
+                   "required": ["new_time"]}}}
 
 
 @dataclass
@@ -51,11 +71,27 @@ class EcoGen(Gen):
             name="EcosystemBindAgent", model=self.model, model_settings=settings,
             instructions=ECOSYSTEM_BIND_PROMPT, tools=[read_sketch],
         )
+        self.handoff_agent = Agent(
+            name="EcosystemHandoffAgent", model=self.model, model_settings=settings,
+            instructions=ECOSYSTEM_HANDOFF_PROMPT,
+        )
 
     def _catalog(self, envs):
         return load_sketches_from_config(
             self.config.environment_config_path, self.config.sketch_folder, env_names=envs,
         ) if envs else "No available environments."
+
+    def _prior(self, registry):
+        """The live registry plus earlier catalogs, so a fresh registry does not repeat their settings."""
+        prior = {}
+        for pattern in getattr(self.config, "catalog_paths", ()):
+            for path in sorted(glob(pattern)):
+                prior.update(load_ecosystems(path))
+        return {**prior, **registry}
+
+    def _usable(self, registry, admitted):
+        hashes = self._library_hashes(admitted) if any(spec.get("handoffs") for spec in registry.values()) else None
+        return usable_ecosystems(registry, admitted, self.config.max_ecosystem_envs, hashes)
 
     def _guidance(self):
         return f"Ecosystem guidance:\n{self.config.ecosystem_guidance or 'Choose a coherent setting.'}\n\n"
@@ -90,40 +126,186 @@ class EcoGen(Gen):
             old = registry[spec["name"]]["environments"]
             assert set(spec["environments"]) == set(old) | {env}, "Keep old members; add only the incoming env"
             assert all(spec["environments"][n] == role for n, role in old.items()), "Keep old member responsibilities"
+            # Binding adds capabilities; it must not relocate or reschedule the shared setting.
+            for key in ("facts", "initial_time", "handoffs", "handoff_validation"):
+                spec.pop(key, None)
+                if key in registry[spec["name"]]:
+                    spec[key] = registry[spec["name"]][key]
             names.add(spec["name"])
             specs.append(spec)
         return {"matches": specs, "reason": decision["reason"]}
 
     @retry("design_agent", fresh_session=True)
-    async def design(self, context, registry, available, name=None, *, existing=None):
+    async def design(self, context, registry, available, name=None, unavailable=(), *, existing=None):
         output = await self._run_stage(
             self.design_agent, id=context.id, sub_id=self.design_agent.name, tags=("ecosystem",),
             context=context, build_prompt=lambda: (
                 self._guidance()
-                + ("Operation: OPTIONAL EXTENSION (no additions required).\n"
-                   f"Saved ecosystem to preserve and optionally extend:\n{json.dumps(existing, ensure_ascii=False)}\n\n"
+                + (f"Operation: OPTIONAL EXTENSION (no additions required).\n"
+                   f"Saved ecosystem to preserve and optionally extend:\n"
+                   f"{json.dumps({k: v for k, v in existing.items() if k != 'handoff_validation'}, ensure_ascii=False)}\n\n"
+                   f"{self._extension_context(existing, available)}\n\n"
                    if existing is not None else "Operation: NEW DESIGN.\n")
                 + f"Requested name: {name or 'Choose a new name'}\n"
                 f"Maximum members: {self.config.max_ecosystem_envs}\n"
-                f"Existing ecosystems:\n{json.dumps(registry, ensure_ascii=False)}\n\n"
+                f"Other ecosystems (do not duplicate their settings):\n"
+                f"{summarize_ecosystems({n: s for n, s in self._prior(registry).items() if not existing or n != existing['name']})}\n\n"
+                f"Unavailable or reserved member names (choose other names): {', '.join(unavailable) or 'None'}\n"
                 f"Available capabilities:\n{self._catalog(available)}"
             ),
         )
         spec = self._spec(last_payload(output["ecosystem"]))
-        if existing is None:
-            assert spec["name"] not in registry, "New ecosystem names must be unique"
+        spec.pop("handoff_validation", None) # A model cannot issue its own execution receipt.
+        if existing is not None:
+            spec = self._extension_spec(existing, spec)
         else:
-            assert spec["name"] == existing["name"], "Keep the saved ecosystem name"
-            assert all(spec["environments"].get(member) == role for member, role in existing["environments"].items()), (
-                "Keep every existing member and responsibility unchanged"
-            )
-            if set(spec["environments"]) == set(existing["environments"]):
-                return deepcopy(existing)
+            assert spec["name"] not in self._prior(registry), "New ecosystem names must be unique"
         assert not name or spec["name"] == name, "Keep the requested ecosystem name"
+        if existing is not None and spec == existing:
+            return spec
+        assert spec.get("facts"), "New ecosystem designs must include shared facts: place, time zone, dates or season, and currency"
+        assert spec.get("initial_time"), "New ecosystem designs must include a shared initial_time with a UTC offset"
+        assert len(spec["environments"]) == 1 or spec.get("handoffs"), (
+            "New multi-member ecosystem designs must include at least one explicit shared handoff"
+        )
         known = {env.casefold(): env for env in available}
+        broken = {env.casefold() for env in unavailable}
         for env in spec["environments"]:
             assert env.casefold() not in known or env == known[env.casefold()], "Reuse existing environment names exactly"
+            if existing is not None and env in existing["environments"]:
+                continue # Retain this ecosystem's own unfinished members.
+            assert env.casefold() not in broken, f"{env} is unavailable or reserved by another ecosystem; choose another name"
+        members = set(spec["environments"])
+        for other, prior in ({} if existing is not None or self.config.ecosystem_guidance else registry).items():
+            shared = sorted(members & set(prior["environments"]))
+            assert len(shared) <= max(2, min(len(members), len(prior["environments"])) // 3), (
+                f"This design adopts {len(shared)} members of the existing ecosystem {other} ({', '.join(shared)}), "
+                "so it repeats that setting. Choose a setting in another domain and reuse at most a few "
+                "setting-agnostic environments.")
+        connected = set(existing["environments"]) if existing is not None else {next(iter(members))}
+        while True:
+            expanded = connected | {
+                endpoint for handoff in spec.get("handoffs", [])
+                if handoff["producer"] in connected or handoff["recipient"] in connected
+                for endpoint in (handoff["producer"], handoff["recipient"])
+            }
+            if expanded == connected:
+                break
+            connected = expanded
+        assert connected == members, (
+            "New ecosystem members must form one connected workflow through declared handoffs, "
+            "attached to the existing members when extending. "
+            "Remove peripheral members or choose a genuinely connected core; do not invent "
+            "unnecessary transfers just to connect the graph."
+        )
+        self._validate_initial_times(spec, members & set(available))
+        if existing is not None:
+            self._validate_extension_tools(
+                spec.get("handoffs", [])[len(existing.get("handoffs", [])):], members & set(available))
         return spec
+
+    @staticmethod
+    def _extension_spec(existing, proposed):
+        """An extension can add members and contracts, never rewrite the saved core."""
+        assert proposed["name"] == existing["name"], "Keep the saved ecosystem name"
+        assert all(proposed["environments"].get(n) == role for n, role in existing["environments"].items()), (
+            "Keep every existing member and responsibility unchanged"
+        )
+        old_facts, facts = existing.get("facts"), proposed.get("facts")
+        assert not old_facts or facts == old_facts or (facts and facts.startswith(old_facts + "\n\n")), (
+            "Preserve existing facts verbatim; append additional facts after a blank line"
+        )
+        assert "initial_time" not in existing or proposed.get("initial_time") == existing["initial_time"], (
+            "Keep the saved initial_time unchanged"
+        )
+        old_handoffs = existing.get("handoffs", [])
+        handoffs = proposed.get("handoffs", [])
+        assert sha256_json(handoffs[:len(old_handoffs)], strict=True) == sha256_json(old_handoffs, strict=True), (
+            "Keep every existing handoff unchanged and in order"
+        )
+        added = set(proposed["environments"]) - set(existing["environments"])
+        if not added:
+            assert handoffs == old_handoffs, "New handoffs require an added environment"
+            return deepcopy(existing) # A declined extension preserves even the controller receipt.
+        assert all(h["producer"] in added or h["recipient"] in added
+                   for h in handoffs[len(old_handoffs):]), "New handoffs must involve an added environment"
+        return proposed
+
+    def _extension_context(self, existing, available):
+        """Ground additions in the admitted implementation, especially legacy briefs with no facts."""
+        members = sorted(set(existing["environments"]) & set(available))
+        if not members:
+            return "No existing members are admitted yet; retain their saved responsibilities."
+        registry = json.loads(self.config.environment_config_path.read_text())
+        base = self._env_config()
+        manager = ToolManager(str(self.config.environment_config_path))
+        evidence = {}
+        try:
+            for name in members:
+                examples = {}
+                try:
+                    ledger, digest = _admitted_ledger(registry, base, name)
+                except (OSError, KeyError, TypeError, ValueError) as exc:
+                    digest, note = None, f"No source-bound audit available: {exc}"
+                else:
+                    note = "Audit examples are later public workflows, not opening fixtures."
+                    for event in ledger:
+                        tool = event.get("tool_name", "")
+                        if event.get("outcome") == "success" and tool not in examples and not is_tool_error(event["result"]):
+                            examples[tool] = {"arguments": event.get("arguments"),
+                                              "result": json_object(event["result"])}
+                evidence[name] = {
+                    "public_tools": manager.filter_tools([name]),
+                    "default_world": manager.default_world(name),
+                    "source_hash": digest, "audit_note": note, "public_examples": examples,
+                }
+        finally:
+            manager.shutdown()
+        return ("Existing admitted member evidence (FIXED): public APIs, exact default opening state and "
+                "source-bound public results. Preserve actual reference IDs, names, enum/range/null meanings "
+                "and opening records; never invent different fixtures for an existing member. "
+                "Schema and audit tool names include the lowercase member prefix; strip that prefix "
+                "in handoff produce_tool/receive_tool (donorhospital_submit_donor_referral becomes submit_donor_referral). "
+                "Read the full producing result: every wire key, including status, must be retained. "
+                "Successful audit examples illustrate subsequent workflows and do not create opening events.\n"
+                + json.dumps(evidence, ensure_ascii=False, allow_nan=False))
+
+    def _validate_extension_tools(self, handoffs, reused):
+        """Reject proposed new endpoints that would require changing admitted member code."""
+        if not handoffs or not reused:
+            return
+        manager = ToolManager(str(self.config.environment_config_path))
+        try:
+            tools = {schema["function"]["name"] for schema in manager.filter_tools(sorted(reused))}
+            for handoff in handoffs:
+                for endpoint, operation in (("producer", "produce_tool"), ("recipient", "receive_tool")):
+                    name, tool = handoff[endpoint], handoff[operation]
+                    assert name not in reused or f"{name.lower()}_{tool}" in tools, (
+                        f"{name} does not expose {tool}; extensions cannot change existing member code"
+                    )
+            registry = json.loads(self.config.environment_config_path.read_text())
+            bound = {}
+            for handoff in handoffs:
+                producer = handoff["producer"]
+                if producer not in reused:
+                    continue
+                tool = f"{producer.lower()}_{handoff['produce_tool']}"
+                try:
+                    if producer not in bound:
+                        bound[producer] = _admitted_ledger(registry, self._env_config(), producer)[0]
+                    outputs = [event["result"] for event in bound[producer]
+                               if event.get("tool_name") == tool and event.get("outcome") == "success"
+                               and not is_tool_error(event["result"])]
+                    if not outputs:
+                        raise ValueError("No successful producing call in the current source-bound audit.")
+                    for result in outputs:
+                        handoff_payload(handoff, result)
+                except (OSError, KeyError, TypeError, ValueError) as exc:
+                    raise ModelOutputValidationError(
+                        f"Extension wire for {tool} is not supported by its admitted producer evidence: {exc}"
+                    ) from exc
+        finally:
+            manager.shutdown()
 
     @retry("bind_agent", fresh_session=True)
     async def plan_bindings(self, context, unbound, registry, available):
@@ -141,6 +323,7 @@ class EcoGen(Gen):
         specs, names, covered = [], set(registry), set()
         for raw in result["ecosystems"]:
             spec = self._spec(raw)
+            assert not spec.get("handoffs"), "Binding cannot create unvalidated handoff contracts; use ecosystem design/build"
             members = set(spec["environments"])
             assert spec["name"] not in names, "New ecosystem names must be unique"
             assert members <= set(available), "Only available environments may be used"
@@ -149,6 +332,8 @@ class EcoGen(Gen):
             covered.update(members & set(unbound))
             specs.append(spec)
         assert covered == set(unbound), "Account for every unbound environment"
+        for spec in specs:
+            self._validate_initial_times(spec, spec["environments"])
         return specs
 
     async def _operation(self, method, *args, **kwargs):
@@ -160,6 +345,30 @@ class EcoGen(Gen):
                 await self.dump_log(context.id, method.__name__)
             finally:
                 self.context_manager.close_session(context.id)
+
+    @staticmethod
+    def _initial_time_problem(manager, name, expected):
+        try:
+            current = manager.default_world(name).get("current_time")
+        except Exception as exc:
+            raise RuntimeError(f"Could not assess default current_time for {name}; initial-time compatibility is unassessed") from exc
+        parsed = parse_iso_time(current, require_timezone=True)
+        if parsed is None or datetime.fromisoformat(parsed) != datetime.fromisoformat(expected):
+            return f"{name} default current_time {current!r} does not match ecosystem initial_time {expected}"
+        return ""
+
+    def _validate_initial_times(self, spec, members):
+        """A saved opening instant must describe every reused member's actual default."""
+        if not spec.get("initial_time") or not members:
+            return
+        manager = ToolManager(str(self.config.environment_config_path))
+        try:
+            for name in sorted(members):
+                problem = self._initial_time_problem(manager, name, spec["initial_time"])
+                if problem:
+                    raise ModelOutputValidationError(problem + "; choose a compatible opening instant or member")
+        finally:
+            manager.shutdown()
 
     def _check_member(self, manager, name):
         if name not in manager.servers:
@@ -196,8 +405,8 @@ class EcoGen(Gen):
                 latest = load_ecosystems(self.config.ecosystem_config_path)
                 path = self.config.environment_config_path
                 admitted = json.loads(path.read_text()) if path.exists() else {}
-                reserved = {member.casefold() for other in latest.values()
-                            for member in other["environments"] if member not in admitted}
+                reserved = {member.casefold() for existing in latest.values()
+                            for member in existing["environments"] if member not in admitted}
                 for spec in specs:
                     if spec["name"] in latest:
                         raise ValueError(f"Ecosystem {spec['name']!r} was created concurrently; retry with another name")
@@ -205,7 +414,7 @@ class EcoGen(Gen):
                     if collision := reserved & new_members:
                         raise ValueError(f"Member names reserved by another ecosystem: {sorted(collision)}")
                     reserved.update(new_members)
-                    latest[spec["name"]] = spec
+                    latest[spec["name"]] = {k: v for k, v in spec.items() if k != "handoff_validation"}
                 save_ecosystems(self.config.ecosystem_config_path, latest)
         await settle_commit(persist)
 
@@ -213,29 +422,38 @@ class EcoGen(Gen):
         def persist():
             with ecosystem_lock(self.config.ecosystem_config_path):
                 latest = load_ecosystems(self.config.ecosystem_config_path)
-                if latest.get(existing["name"]) != existing:
+                if sha256_json(latest.get(existing["name"]), strict=True) != sha256_json(existing, strict=True):
                     raise RuntimeError("Ecosystem changed during extension design; rerun against the current brief.")
-                if spec != existing:
-                    path = self.config.environment_config_path
-                    admitted = json.loads(path.read_text()) if path.exists() else {}
-                    reserved = {member.casefold() for name, other in latest.items() if name != existing["name"]
-                                for member in other["environments"] if member not in admitted}
-                    new_members = {member.casefold() for member in spec["environments"]
-                                   if member not in existing["environments"] and member not in admitted}
-                    if collision := reserved & new_members:
-                        raise ValueError(f"Member names reserved by another ecosystem: {sorted(collision)}")
-                    latest[existing["name"]] = spec
-                    save_ecosystems(self.config.ecosystem_config_path, latest)
+                if spec == existing:
+                    return # A declined extension does not rewrite the registry.
+                path = self.config.environment_config_path
+                admitted = json.loads(path.read_text()) if path.exists() else {}
+                reserved = {member.casefold() for name, other in latest.items() if name != existing["name"]
+                            for member in other["environments"] if member not in admitted}
+                new_members = {member.casefold() for member in spec["environments"]
+                               if member not in existing["environments"] and member not in admitted}
+                if collision := reserved & new_members:
+                    raise ValueError(f"Member names reserved by another ecosystem: {sorted(collision)}")
+                latest[existing["name"]] = {k: v for k, v in spec.items() if k != "handoff_validation"}
+                save_ecosystems(self.config.ecosystem_config_path, latest)
         await settle_commit(persist)
 
     async def _match_environment(self, env, admitted):
-        registry = load_ecosystems(self.config.ecosystem_config_path)
-        usable = usable_ecosystems(registry, admitted, self.config.max_ecosystem_envs)
+        usable = self._usable(load_ecosystems(self.config.ecosystem_config_path), admitted)
         existing = [name for name, spec in usable.items() if env in spec["environments"]]
         if existing:
             return existing, "Already bound."
+        # Adding a member changes the scope certified by a handoff receipt.
         choices = {name: spec for name, spec in usable.items()
-                   if len(spec["environments"]) < self.config.max_ecosystem_envs}
+                   if not spec.get("handoffs") and len(spec["environments"]) < self.config.max_ecosystem_envs}
+        if any(spec.get("initial_time") for spec in choices.values()):
+            manager = ToolManager(str(self.config.environment_config_path))
+            try:
+                choices = {name: spec for name, spec in choices.items()
+                           if not spec.get("initial_time")
+                           or not self._initial_time_problem(manager, env, spec["initial_time"])}
+            finally:
+                manager.shutdown()
         decision = await self._operation(self.match, env, choices) if choices else {
             "matches": [], "reason": "No compatible ecosystem has capacity.",
         }
@@ -252,16 +470,231 @@ class EcoGen(Gen):
                     old = choices[spec["name"]]
                     if (current
                             and all(current["environments"].get(n) == role for n, role in old["environments"].items())
+                            and all(current.get(key) == old.get(key) for key in ("facts", "initial_time", "handoffs", "handoff_validation"))
                             and len(current["environments"]) < self.config.max_ecosystem_envs):
-                        if current == old:
+                        if current == old: # Membership edits preserve the saved setting and clock.
                             latest[spec["name"]] = spec
                         else:
                             current["environments"].setdefault(env, spec["environments"][env])
                 save_ecosystems(self.config.ecosystem_config_path, latest)
-                return [name for name, spec in usable_ecosystems(
-                    latest, admitted, self.config.max_ecosystem_envs).items() if env in spec["environments"]]
+                return [name for name, spec in self._usable(latest, admitted).items() if env in spec["environments"]]
         matched = await settle_commit(persist)
         return matched, decision["reason"] if matched else "Proposed ecosystem changed or reached its member cap."
+
+    def _library_hashes(self, names):
+        registry = json.loads(self.config.environment_config_path.read_text())
+        return {name: hashlib.sha256(Path(registry[name]["path"]).read_bytes()).hexdigest()
+                for name in names if name in registry and Path(registry[name]["path"]).is_file()}
+
+    async def _record_handoff_validation(self, spec, passed, source_hashes=None):
+        receipt = {"passed": passed, "contract_hash": handoff_fingerprint(spec),
+                   "source_hashes": (dict(source_hashes) if source_hashes is not None else
+                                     self._library_hashes(spec["environments"])) if passed else {}}
+        def persist():
+            with ecosystem_lock(self.config.ecosystem_config_path):
+                latest = load_ecosystems(self.config.ecosystem_config_path)
+                current = latest.get(spec["name"])
+                if current is not None:
+                    if handoff_fingerprint(current) != receipt["contract_hash"]:
+                        raise RuntimeError("Shared contract changed during handoff validation.")
+                    current["handoff_validation"] = receipt
+                    save_ecosystems(self.config.ecosystem_config_path, latest)
+        await settle_commit(persist)
+
+    async def audit_handoffs(self, context, spec, base):
+        """Exercise linked native workflows in separate private worlds, with controller-owned evidence."""
+        contracts = spec.get("handoffs", [])
+        audit = HandoffAudit(contracts)
+        report = {"ecosystem": spec["name"], "checks": [], "source_hashes": {}, "rounds": 0,
+                  "ledger": audit.ledger, "blocked_attempts": [], "clock_controls": [], "error": None}
+        artifact = self.config.log_folder / f"handoff_audit_{spec['name']}_{context.id}.json"
+        report["artifact"] = str(artifact)
+        manager, started = None, False
+        sub_id = self.handoff_agent.name
+
+        def fail(reason):
+            report["error"] = reason
+            report["checks"] = audit.results() + [{"passed": False, "error": reason, "phase": "joint_audit"}]
+
+        try:
+            source_checks = await asyncio.to_thread(check_handoff_sources, contracts, base)
+            report["checks"] = source_checks
+            if any(not check["passed"] for check in source_checks):
+                report["error"] = "Current admitted producer/recipient source checks failed."
+                return report
+            expected = {name: digest for row in source_checks for name, digest in row["source_hashes"].items()}
+            manager = ToolManager(builtin_config_path="")
+
+            def prepare():
+                registry = json.loads(base.environment_config_path.read_text())
+                hashes = {}
+                for name in spec["environments"]:
+                    entry = registry[name]
+                    source = Path(entry["path"]).read_bytes()
+                    if (hashlib.sha256(source).hexdigest() != entry.get("code_sha256")
+                            or not manager.register_server(name, entry["path"], source_code=source)):
+                        raise ValueError(f"Cannot load the registered source for {name}.")
+                    hashes[name] = hashlib.sha256(manager._servers[name]["source_code"]).hexdigest()
+                    if name in expected and hashes[name] != expected[name]:
+                        raise ValueError(f"{name} source changed after the source-bound wire check.")
+                return hashes
+
+            # A cancelled import must finish before shutdown; otherwise its thread
+            # could register another module after the private manager was closed.
+            report["source_hashes"] = await settle_commit(prepare)
+            clients = {name: f"{name}-joint-audit-{context.id}" for name in spec["environments"]}
+            for name, client in clients.items():
+                world = manager.default_world(name)
+                if spec.get("initial_time") and self._initial_time_problem(manager, name, spec["initial_time"]):
+                    raise ValueError(f"{name} no longer shares the ecosystem opening clock.")
+                manager.get_or_create_client(client, world)
+            member_tools = {schema["function"]["name"]: name for name in clients
+                            for schema in manager.filter_tools([name])}
+            if ECOSYSTEM_TIME_TOOL in member_tools:
+                raise ValueError("A public tool collides with the ecosystem audit clock control.")
+            schemas = manager.filter_tools(list(clients)) + [ECOSYSTEM_TIME_SCHEMA]
+            audit = HandoffAudit(contracts, {schema["function"]["name"]: schema["function"]["parameters"]
+                                             for schema in schemas})
+            report["ledger"] = audit.ledger
+
+            def refusal(message):
+                return json.dumps({"error": {"code": "AUDIT_CALL_REFUSED", "message": message}})
+
+            def public_call_count():
+                return sum(event["tool_name"] != ECOSYSTEM_TIME_TOOL for event in audit.ledger)
+
+            def advance_all(args):
+                before = {name: manager.get_config(client) for name, client in clients.items()}
+                parsed = parse_iso_time(args.get("new_time"), require_timezone=True)
+                invalid = set(args) != {"new_time"} or parsed is None or any(
+                    (now := parse_iso_time(world.get("current_time"), require_timezone=True)) is None
+                    or datetime.fromisoformat(parsed) <= datetime.fromisoformat(now) for world in before.values()
+                )
+                results = {}
+                for name, client in (() if invalid else clients.items()):
+                    results[name] = advance_clock(manager, client, name, {"new_time": parsed})
+                    actual = parse_iso_time(manager.get_config(client).get("current_time"), require_timezone=True)
+                    if not is_tool_error(results[name]) and (actual is None
+                            or datetime.fromisoformat(actual) != datetime.fromisoformat(parsed)):
+                        results[name] = refusal(f"{name} did not settle at the requested shared instant.")
+                    if is_tool_error(results[name]):
+                        for restore, previous in before.items():
+                            manager.close_client(clients[restore])
+                            manager.get_or_create_client(clients[restore], previous)
+                        break
+                failed = next((name for name, result in results.items() if is_tool_error(result)), None)
+                after = {name: manager.get_config(client) for name, client in clients.items()}
+                result = (refusal("new_time must be a timezone-aware instant later than every member's clock.") if invalid else
+                          refusal(f"{failed} could not advance; all member worlds were restored: {results[failed]}") if failed else
+                          json.dumps({"success": True, "current_time": parsed}))
+                control = {"after_public_call": public_call_count(), "arguments": args,
+                    "result": result, "member_results": results,
+                    "before_state_hashes": {name: sha256_json(world, strict=True) for name, world in before.items()},
+                    "after_state_hashes": {name: sha256_json(world, strict=True) for name, world in after.items()}}
+                report["clock_controls"].append(control)
+                # Join the observed final transition to each member's execution chain,
+                # after every member has committed or all worlds have been restored.
+                for name, world in after.items():
+                    audit.record(name, ECOSYSTEM_TIME_TOOL, args, result,
+                                 control["before_state_hashes"][name], control["after_state_hashes"][name],
+                                 world.get("current_time"))
+                return result
+
+            def call_tool(call):
+                args = json_object(call.arguments)
+                name = member_tools.get(call.name)
+                error = None
+                if not isinstance(args, dict):
+                    error = "Arguments must be a JSON object."
+                elif call.name == ECOSYSTEM_TIME_TOOL:
+                    return advance_all(args)
+                elif name is None:
+                    error = "Only the supplied public member tools and shared-clock control are available."
+                else:
+                    error = audit.receiver_error(name, call.name, args)
+                if error:
+                    result = refusal(error)
+                    report["blocked_attempts"].append({"after_public_call": public_call_count(),
+                        "environment": name, "tool_name": call.name, "arguments": args, "result": result})
+                    return result # Controller refusals are not evidence of native duplicate safety.
+                before = manager.get_config(clients[name])
+                before_hash = sha256_json(before, strict=True)
+                original_args = deepcopy(args)
+                result = manager.call_tool(clients[name], call.name, args)
+                try:
+                    after = manager.get_config(clients[name])
+                    after_hash = sha256_json(after, strict=True)
+                except (TypeError, ValueError) as exc:
+                    audit.record(name, call.name, original_args, result, before_hash, "", before.get("current_time"))
+                    raise ValueError(f"{call.name} left an unreadable or non-JSON member world: {exc}") from exc
+                audit.record(name, call.name, original_args, result, before_hash, after_hash, after.get("current_time"))
+                return result
+
+            agent = self.handoff_agent.clone(instructions=self.template.build_system(ECOSYSTEM_HANDOFF_PROMPT, schemas))
+            session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+            prompt = render_ecosystem(spec) + "\n\n# Member capabilities\n" + self._catalog(list(clients))
+            trajectory = [{"role": "user", "content": prompt}]
+            shown = lambda result: shown_tool_result(result, 4000)
+            native = getattr(self.template, "native_tool_calls", False)
+            limit = min(40, base.max_interaction_steps)
+            self.logger.reset_run(context.id, sub_id, agent)
+            started = True
+            for step in range(limit):
+                before_checks = audit.results()
+                coverage_before_turn = bool(before_checks) and all(check["passed"] for check in before_checks)
+                calls_before = (len(audit.ledger), len(report["blocked_attempts"]), len(report["clock_controls"]))
+                output = await self._run_agent(agent, input=prompt, session=session, context=context,
+                    max_turns=self.config.max_sdk_turns, tool_schemas=schemas if native else None,
+                    call_tool=call_tool, shown_result=shown)
+                parsed = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True)
+                raw_output = output if native else output.final_output
+                tool_calls = self.template.tool_parser.extract_tool_calls(raw_output)
+                prompt, stop_reason = self._handle_agent_output(trajectory, raw_output,
+                    parsed.get("reasoning_content", ""), call_tool, shown_result=shown)
+                report["rounds"] = step + 1
+                report["summary"] = str(output.final_output or "")
+                if blocked := _final_blocked_reason(output.final_output, parsed):
+                    fail("Auditor reported a blocked workflow: " + blocked)
+                    break
+                report["checks"] = audit.results()
+                complete = bool(report["checks"]) and all(check["passed"] for check in report["checks"])
+                used_tools = bool(tool_calls) or calls_before != (
+                    len(audit.ledger), len(report["blocked_attempts"]), len(report["clock_controls"]))
+                if (coverage_before_turn and complete and not used_tools and stop_reason == "assistant_final"
+                        and str(output.final_output or "").strip()):
+                    if report["source_hashes"] != await asyncio.to_thread(self._library_hashes, spec["environments"]):
+                        fail("Member source changed during the audit; its evidence cannot certify the new source.")
+                    break
+                status = [{key: check.get(key) for key in (
+                    "producer", "recipient", "passed", "fresh_receipts",
+                    "completed_receipts", "required_receipts", "errors")}
+                    for check in report["checks"]]
+                progress = (f"Controller evidence, {limit - step - 1} rounds remain: "
+                            + json.dumps(status, ensure_ascii=False)
+                            + (". Coverage is complete. Review the latest results and finish any promised contrasts, "
+                               "then give a concise final assessment without tool calls, or report a blocker."
+                               if complete else ". Continue the linked workflow; prose PASS does not supply missing evidence."))
+                if isinstance(prompt, list):
+                    prompt = prompt + [{"role": "user", "content": progress}]
+                else:
+                    prompt = f"{prompt}\n\n{progress}" if prompt else progress
+            else:
+                fail(f"Joint handoff audit exhausted its {limit} tool rounds without complete evidence.")
+            return report
+        except (ContextOverflowError, MaxTurnsExceeded) as exc:
+            fail(f"Joint audit exhausted its context or SDK turn budget: {type(exc).__name__}: {exc}")
+            return report
+        except BaseException as exc:
+            fail(f"{type(exc).__name__}: {exc}")
+            raise
+        finally:
+            try:
+                if manager is not None:
+                    manager.shutdown()
+            finally:
+                if started:
+                    self.logger.flush_run(context.id, sub_id)
+                write_ecosystem_json(artifact, report)
 
     async def bind(self, env_names=None):
         """Bind currently unbound admitted environments; create settings for every unmatched member."""
@@ -284,8 +717,8 @@ class EcoGen(Gen):
                 specs = await self._operation(self.plan_bindings, unbound, registry, admitted)
                 await self._save_new(specs)
                 report["created"] = [spec["name"] for spec in specs]
-            registry = usable_ecosystems(
-                load_ecosystems(self.config.ecosystem_config_path), admitted, self.config.max_ecosystem_envs)
+            # Handoff ecosystems are usable only with current source hashes, as in ScenGen selection.
+            registry = self._usable(load_ecosystems(self.config.ecosystem_config_path), admitted)
             report["bindings"] = {env: [n for n, s in registry.items() if env in s["environments"]] for env in selected}
             report["unbound"] = sorted(set(selected) - covered_environments(registry))
             if report["unbound"]:
@@ -298,6 +731,12 @@ class EcoGen(Gen):
         return report
 
     def _env_config(self):
+        # Loaded once: a long --count run must not pick up a config edited mid-run.
+        if getattr(self, "_env_base", None) is None:
+            self._env_base = self._load_env_config()
+        return self._env_base
+
+    def _load_env_config(self):
         overrides = dict(
             environment_config_path=self.config.environment_config_path,
             ecosystem_config_path=self.config.ecosystem_config_path,
@@ -323,6 +762,10 @@ class EcoGen(Gen):
             for name in existing:
                 try:
                     self._check_member(manager, name)
+                    if spec.get("initial_time"):
+                        problem = self._initial_time_problem(manager, name, spec["initial_time"])
+                        if problem:
+                            raise ValueError(problem)
                 except Exception as exc:
                     raise RuntimeError(f"Registered ecosystem system {name!r} is incompatible: {exc}") from exc
         finally:
@@ -333,6 +776,15 @@ class EcoGen(Gen):
         report = {"ecosystem": spec["name"], "existing": sorted(existing),
                   "environments": list(rows.values()), "error": None}
         report_path = self.config.log_folder / f"build_{spec['name']}_{uuid4().hex}.json"
+        if spec.get("handoffs"):
+            if not missing:
+                saved = load_ecosystems(self.config.ecosystem_config_path).get(spec["name"])
+                if (saved and handoff_fingerprint(saved) == handoff_fingerprint(spec)
+                        and spec["name"] in self._usable({spec["name"]: saved}, existing)):
+                    report.update(handoff_checks=[], handoff_validation_reused=True)
+                    write_ecosystem_json(report_path, report)
+                    return report
+            await self._record_handoff_validation(spec, False) # Pending/failed builds cannot be selected.
 
         async def build(name):
             async with semaphore:
@@ -341,17 +793,30 @@ class EcoGen(Gen):
                     self._guidance(), render_ecosystem(spec),
                     f"Build ONLY the environment named {name}. Its exact responsibility is: "
                     f"{spec['environments'][name]}. Do not implement or rename any other system.",
+                    HANDOFF_BUILD_RULES if spec.get("handoffs") else "",
                 )))
                 row = rows[name]
                 attempts = row["attempts"]
+                research = "" # A retry drafts again from the report an earlier attempt researched
+                offline_research = False
                 for attempt in range(self.config.max_env_retries + 1):
+                    generator = None
                     try:
-                        generator = EnvGen(replace(base, expected_name=name, environment_guidance=guidance))
-                        # All member builds and retries share the parent request cap.
+                        generator = EnvGen(replace(base, expected_name=name, environment_guidance=guidance,
+                                                   expected_initial_time=spec.get("initial_time"),
+                                                   handoff_contracts=tuple(
+                                                       handoff for handoff in spec.get("handoffs", [])
+                                                       if name in (handoff["producer"], handoff["recipient"]))))
+                        # Like QueryGen/GradeGen, the entire batch shares its parent's
+                        # request gate, including retries and overlapping ecosystems.
                         generator._request_gate = self._request_gate
-                        result = await generator.gen()
+                        result = await generator.gen(
+                            research_report=research,
+                            **({"offline_research": True} if research and offline_research else {}),
+                        )
                         if result != name:
-                            raise RuntimeError(f"Requested {name}, EnvGen returned {result!r}")
+                            raise RuntimeError(f"Requested {name}, EnvGen returned {result!r}: "
+                                               f"{getattr(generator, 'failure_reason', '') or 'no reason recorded'}")
                     except asyncio.CancelledError:
                         attempts.append({"attempt": attempt + 1, "error": "CancelledError"})
                         raise
@@ -366,15 +831,27 @@ class EcoGen(Gen):
                             check = ToolManager(str(base.environment_config_path))
                             try:
                                 self._check_member(check, name)
+                                if spec.get("initial_time"):
+                                    problem = self._initial_time_problem(check, name, spec["initial_time"])
+                                    if problem:
+                                        raise ValueError(problem)
+                            except Exception as invalid: # Registered but unusable: a retry would only hit the name guard
+                                attempts[-1]["error"] += f"; the registered member is unusable: {invalid}"
+                                return row
                             finally:
                                 check.shutdown()
                             row.update(admitted=True, recovered_publication=True)
                             return row
+                        if getattr(generator, "contract_conflict", False):
+                            row["contract_conflict"] = getattr(generator, "failure_reason", str(exc))
+                            return row # The unchanged shared brief cannot be fixed by another local attempt.
                     else:
                         attempts.append({"attempt": attempt + 1, "error": None})
                         row["admitted"] = True
                         return row
                     finally:
+                        research = getattr(generator, "research_report", research)
+                        offline_research = getattr(generator, "offline_research", offline_research) if research else False
                         write_ecosystem_json(report_path, report)
                 return row
 
@@ -384,6 +861,17 @@ class EcoGen(Gen):
             failures = [name for name, row in rows.items() if not row["admitted"]]
             if failures:
                 raise RuntimeError(f"Ecosystem system(s) failed or returned an unexpected name after retries: {failures}")
+            report["handoff_checks"] = []
+            if spec.get("handoffs"):
+                audited = await self._operation(self.audit_handoffs, spec, base)
+                report["handoff_audit"] = {key: audited.get(key) for key in ("artifact", "rounds", "source_hashes", "error")}
+                report["handoff_checks"] = audited["checks"]
+                await self._record_handoff_validation(spec, bool(report["handoff_checks"]) and
+                                                       all(check["passed"] for check in report["handoff_checks"]),
+                                                       audited["source_hashes"])
+            if spec.get("handoffs") and (not report["handoff_checks"] or
+                                         any(not check["passed"] for check in report["handoff_checks"])):
+                raise RuntimeError("Ecosystem members were admitted, but actual producer-to-recipient handoff checks failed.")
         except BaseException as exc:
             report["error"] = f"{type(exc).__name__}: {exc}"
             for task in tasks:
@@ -401,10 +889,15 @@ class EcoGen(Gen):
         if existing is not None and not self.config.enable_envs_extension:
             spec = existing
         else:
-            admitted, errors = self._admit()
-            if errors:
-                raise ValueError(f"Repair registered environments before ecosystem design: {errors}")
-            spec = await self._operation(self.design, registry, admitted, name, existing=existing)
+            admitted, errors = await asyncio.to_thread(self._admit)
+            if existing is not None and (broken := set(existing["environments"]) & set(errors)):
+                raise RuntimeError(f"Cannot extend an ecosystem with incompatible registered members: {sorted(broken)}")
+            if errors: # A broken member stays out of new designs; it does not block them
+                self.logger.logger.warning("Ecosystem design skips unloadable environments: %s", errors)
+            reserved = {member for prior in registry.values() for member in prior["environments"]
+                        if member not in admitted}
+            args = (registry, admitted, name, sorted(set(errors) | reserved))
+            spec = await self._operation(self.design, *args, **({"existing": existing} if existing else {}))
             # Save the brief first so a failed build can resume by exact ecosystem name.
             if existing is not None:
                 await self._save_extension(existing, spec)
@@ -416,13 +909,13 @@ class EcoGen(Gen):
         return spec
 
     @staticmethod
-    def select(registry, admitted, *, max_envs, name, counts, rng):
+    def select(registry, admitted, *, max_envs, name, counts, rng, source_hashes=None):
         """ScenGen uses this model-free selection; generation remains an explicit development step."""
-        choices = usable_ecosystems(registry, admitted, max_envs)
+        choices = usable_ecosystems(registry, admitted, max_envs, source_hashes)
         if name is not None:
             if name not in choices:
                 raise ValueError(
-                    f"Ecosystem {name!r} is absent, exceeds max_ecosystem_envs, or has unavailable members. "
+                    f"Ecosystem {name!r} is absent, exceeds max_ecosystem_envs, has unavailable members, or lacks current handoff validation. "
                     "Run scripts/gen/run_ecogen.py --ecosystem NAME or repair its members."
                 )
             spec = choices[name]

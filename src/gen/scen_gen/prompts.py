@@ -49,6 +49,8 @@ tasks, goals, answers, tool sequences, or success criteria.
      handoff or coordinated action that makes it relevant. A system may supply evidence without
      being mutated. Mere background membership or a redundant lookup is not a contribution.
      Ground handoffs in supported tools and records; do not invent integration or operator authority.
+     An import tool does not expose its source. If the receiver cannot discover the incoming
+     wire, include the producer's public read/export tools; private author context is not evidence.
    - `envs` is the cumulative available set, not a requirement to repeat work in every old system.
      Each later phase retains every earlier environment and may add zero or one new environment
      when its new event needs that capability. Do not add systems merely to make adjacent lists differ.
@@ -155,9 +157,14 @@ do not describe edits, and do not preserve or patch a default fixture.
    A record of a third party's submission (a report, filing or request) is authored by the
    receiving system or service account the schema documents, never by the submitter; the
    submitter goes in the record's reporter or requester field.
+   Preserve applicable ecosystem facts and ownership. Shared records use the producer's
+   business keys, source values, units/basis and enums across newly seeded and existing
+   systems; local database ids may differ. Use the literal shared example only when the
+   current situation needs it, rather than inserting default work into every lifecycle.
 5. Useful records must be discoverable through the supplied public tools without hidden ids.
 6. The runtime owns clocks and reconciles declared counters, but those fields must still be
-   present with schema-valid values in the complete state.
+   present with schema-valid values in the complete state. Phase Time is the current
+   instant; ecosystem activity dates and schema defaults do not override it.
 7. The host enforces the listed authoring invariants: satisfy their arithmetic exactly (sums,
    rates, per-unit schedules), choosing base amounts that make every derived value exact rather
    than rounded, and reuse the listed reference keys instead of inventing others.
@@ -203,6 +210,9 @@ SEED_AGENT_USER_PROMPT = """# Scenario
 
 # User Persona
 {persona}
+
+# Ecosystem facts and responsibilities (context for the current situation)
+{ecosystem}
 
 # Phase Time
 {time}

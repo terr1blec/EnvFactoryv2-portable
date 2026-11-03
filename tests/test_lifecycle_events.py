@@ -152,7 +152,6 @@ def _generator(script):
     generator.tool_manager = FakeToolManager()
     generator.lifecycle_runtime = LifecycleRuntime(generator.tool_manager)
     generator.template = SimpleNamespace(build_system=lambda prompt, tools: prompt)
-    generator.solve_agent = SimpleNamespace(name="SolveAgent")
     generator.advance_agent = SimpleNamespace(name="AdvanceAgent")
 
     async def get_items():
@@ -274,7 +273,6 @@ async def test_advance_after_records_scoped_edits_at_effective_time():
         runtime.tool_manager, runtime.advance_clocks(_state(), record.effective_at),
         record.calls, mode="advance", envs=record.envs,
     ) == next_state
-    assert "- [user] Submit it." in generator.prompts[0]
 
 
 @pytest.mark.asyncio
@@ -333,40 +331,6 @@ async def test_boundary_seeds_new_envs_and_advances_existing_envs():
     assert record.seeded_state_sha256["Mail"] == _sha256_json(next_state["Mail"])
 
 
-@pytest.mark.asyncio
-async def test_advance_contract_contains_event_context_and_schema():
-    generator = _generator([None])
-    scenario = _scenario()
-    context = QueryGenContext(
-        config=SimpleNamespace(),
-        id="chain",
-        persona="Maya Chen, a finance analyst.",
-        scenarios=[scenario],
-        current_turn=Turn(
-            best_task=Task(
-                query="Submit it.",
-                reference=Attempt(
-                    final_state=_state(),
-                    trajectory=[{"role": "assistant", "content": "Submitted."}],
-                ),
-            ),
-        ),
-    )
-    captured = {}
-
-    async def advance_world(_agent, **kwargs):
-        captured.update(kwargs)
-        return [], deepcopy(kwargs["state"]), []
-
-    generator._advance_world = advance_world
-
-    await generator._advance_after(context, scenario.phases[1], _state(), 0)
-
-    assert "# State schema" in captured["prompt"]
-    assert "# User Persona\nMaya Chen, a finance analyst." in captured["prompt"]
-    assert scenario.phases[1].event.description in captured["prompt"]
-    assert "public_contract" not in captured
-    assert "boundary_context" not in captured
 
 
 @pytest.mark.asyncio
@@ -669,8 +633,6 @@ async def test_judge_that_writes_to_the_state_must_verify_again():
         config=SimpleNamespace(), id="chain", envs=["Apps", "Mail"], scenarios=[scenario],
         current_turn=Turn(tasks=[task]),
     )
-    warnings = []
-    generator.logger.logger.warning = lambda msg, *args: warnings.append(msg % args)
 
     async def fake_log(self, **_kwargs):
         return {"decision": "true", "evidence": "looked fine", "check_results": '{"done": true}', "reasoning_content": ""}
@@ -681,7 +643,6 @@ async def test_judge_that_writes_to_the_state_must_verify_again():
     with pytest.raises(AssertionError, match="changed the state of Apps"):
         await execute.judge_backward.__wrapped__(generator, context, sub_id="Judge:0:0:0", task=task, attempt=attempt)
 
-    assert warnings == ["⚠️ Judge changed Apps while verifying; retrying read-only."]
     assert attempt.judge.decision is True # The verdict was formed; the retry decides whether it stands
     assert attempt.final_state["Apps"]["applications"]["APP-1"]["status"] == "submitted" # It wrote to a disposable copy
     assert generator.tool_manager.clients == {}

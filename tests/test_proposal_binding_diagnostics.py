@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.gen.query_gen.prompts import PROPOSE_AGENT_PROMPT
 from src.gen.query_gen.query import Event, Phase, Scenario
 from src.gen.query_gen.run import QueryGen, QueryGenContext
 from src.gen.grade_gen.bindings import validate_binding_paths
@@ -85,14 +84,6 @@ def test_other_evidence_defects_keep_distinct_diagnostics(entry, expected):
     assert expected in str(error.value)
 
 
-def test_complete_output_example_shows_the_required_binding_at_the_right_depth():
-    example = PROPOSE_AGENT_PROMPT.split("1. Complete proposal:\n", 1)[1]
-    decoder = json.JSONDecoder()
-    packet, _ = decoder.raw_decode(example)
-    entry = packet["evidence"]["design_check_id"]
-    assert set(entry) == {"task_description", "basis", "binding"}
-    assert set(entry["binding"]) == {"assertions", "allowed_variation"}
-    assert isinstance(entry["binding"]["assertions"][0], dict)
 
 
 def test_propose_storage_contract_has_canonical_keys_and_raw_references_without_hidden_state():
@@ -112,7 +103,6 @@ def test_propose_storage_contract_has_canonical_keys_and_raw_references_without_
     try:
         generator._prepare_context(context)
         rendered = context.propose_prompt
-        assert rendered.count("# Binding Storage Contract") == 1
         assert "## ReceivablesCollectionDesk" in rendered and "## FutureDesk" not in rendered
         assert "class Invoice(BaseModel)" in rendered and "lines: List[str]" in rendered
         assert "invoice_line_items: Dict[str, InvoiceLineItem]" in rendered

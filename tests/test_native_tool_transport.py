@@ -1,26 +1,30 @@
 """Native tools work across Chat Completions and Responses with host execution and budgets intact."""
 
-import asyncio
-import json
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Literal, Optional
+import asyncio
+import json
 
-import litellm
-import httpx
-import pytest
-from agents import Agent, RunConfig, RunResult, SQLiteSession
+from agents import Agent, RunConfig, SQLiteSession
 from agents.exceptions import MaxTurnsExceeded
+from agents.extensions.models.litellm_model import LitellmModel
 from agents.items import ModelResponse
 from agents.models.interface import Model, ModelTracing
-from agents.extensions.models.litellm_model import LitellmModel
 from agents.usage import Usage
-from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 from openai import AsyncOpenAI
+from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
+import httpx
+import litellm
+import pytest
 
-from src.gen import Gen, GenConfig
+from src.gen import GenConfig
 from src.gen.query_gen import QueryGen
 from src.gen.query_gen.execute import bound_history
-from src.tools.tool_template import get_template, NativeToolTemplate
+from src.tools.tool_manager import ToolManager
+from src.tools.tool_schema import build_schema_from_fn
+from src.tools.tool_template import NativeToolTemplate, get_template
+from src.tools.tool_validation import _is_allowed_param_type
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 
 
@@ -56,8 +60,6 @@ def test_native_tools_do_not_select_the_responses_transport(monkeypatch, family,
     assert settings.max_tokens == 65536
     if expected is DegenGuardLitellmModel:
         assert settings.extra_body["reasoning_effort"] == "high"
-        assert settings.frequency_penalty == 0
-        assert settings.presence_penalty == 0
         if provider == "openai":
             assert model.model == "openai/fake"
         if family == "Native":
@@ -75,6 +77,22 @@ def test_native_tools_do_not_select_the_responses_transport(monkeypatch, family,
 async def test_sdk_serializes_dynamic_function_schemas_to_litellm_tools(monkeypatch, provider):
     sent = {}
 
+    def read_records(ids: list[str], weights: dict[str, float], rows: list[list[int]],
+                     extra: list | None = None) -> dict:
+        """Read matching records.
+
+        Args:
+            ids: Record identifiers.
+            weights: Numeric weight by identifier.
+            rows: Integer rows.
+            extra: Optional additional values.
+
+        Returns:
+            Object with data (record array) and next_cursor (string or null).
+        """
+        return {}
+
+    schema = build_schema_from_fn(read_records, "env_read").model_dump(exclude_none=True)
     async def complete(**kwargs):
         sent.update(kwargs)
         return litellm.ModelResponse(choices=[{"index": 0, "finish_reason": "stop",
@@ -82,16 +100,22 @@ async def test_sdk_serializes_dynamic_function_schemas_to_litellm_tools(monkeypa
 
     monkeypatch.setattr(litellm, "acompletion", complete)
     gen = _gen()
-    tools = gen.template.build_tools([SCHEMA], lambda call: "unused")
+    tools = gen.template.build_tools([schema], lambda call: "unused")
     await LitellmModel._fetch_response(
         DegenGuardLitellmModel(model=f"{provider}/fake"), "instruction", "read", gen.agent_model_settings("propose"),
         tools, None, [], None, ModelTracing.DISABLED,
     )
-    assert sent["tools"][0]["function"]["name"] == "env_read"
-    assert sent["tools"][0]["function"]["parameters"] == SCHEMA["function"]["parameters"]
+    function = sent["tools"][0]["function"]
+    assert function["name"] == "env_read"
+    parameters = function["parameters"]
+    assert parameters["properties"]["ids"]["items"] == {"type": "string"}
+    assert parameters["properties"]["weights"]["additionalProperties"] == {"type": "number"}
+    assert parameters["properties"]["rows"]["items"] == {"type": "array", "items": {"type": "integer"}}
+    assert parameters["properties"]["extra"]["type"] == "array"
+    assert parameters["properties"]["extra"]["nullable"] is True
+    assert parameters["required"] == ["ids", "weights", "rows"]
+    assert "return" not in function
     assert sent["max_tokens"] == 65536
-    assert sent["frequency_penalty"] == 0
-    assert sent["presence_penalty"] == 0
 
 
 @pytest.mark.asyncio
@@ -415,49 +439,46 @@ async def test_non_object_arguments_never_reach_the_toolmanager_callback(argumen
     assert "error" in result
 
 
-@pytest.mark.asyncio
-async def test_envgen_judge_passes_native_schemas_and_continues_after_a_tool_batch(monkeypatch):
-    import src.gen.env_gen as env_module
+@pytest.mark.parametrize("optional", [False, True])
+def test_allowed_complex_unions_preserve_their_schema_branches(optional):
+    def choose(value: Literal["food", "craft"] | list[str]) -> dict:
+        """Choose a kind or specific records.
 
-    gen = object.__new__(env_module.EnvGen)
-    gen.config = SimpleNamespace(max_interaction_steps=3, max_sdk_turns=1)
-    gen.template = NativeToolTemplate
-    gen.judge_agent = SimpleNamespace(name="JudgeAgent")
-    gen.context_manager = SimpleNamespace(get_session=lambda **kwargs: object(), get_prompt=lambda **kwargs: None)
-    gen.logger = SimpleNamespace(reset_run=lambda *args: None, flush_run=lambda *args: None)
-    executed = []
-    gen.tool_manager = SimpleNamespace(
-        filter_tools=lambda envs: [SCHEMA], get_or_create_client=lambda *args: None,
-        get_config=lambda *args: {}, close_client=lambda *args: None,
-        call_tool=lambda *args: executed.append(args) or "record",
-    )
-    steps = []
+        Args:
+            value: One kind or a list of record identifiers.
+        """
+        return {}
 
-    def output(text, items):
-        result = object.__new__(RunResult)
-        result.final_output, result.new_items = text, items
-        return result
+    if optional:
+        choose.__annotations__["value"] |= None
+    assert _is_allowed_param_type(choose.__annotations__["value"])
+    function = build_schema_from_fn(choose).model_dump(exclude_none=True)["function"]
+    value = function["parameters"]["properties"]["value"]
+    assert "type" not in value
+    assert value["anyOf"] == [
+        {"type": "string", "enum": ["food", "craft"]},
+        {"type": "array", "items": {"type": "string"}},
+    ]
+    assert value.get("nullable", False) is optional
+    assert function["parameters"]["required"] == ["value"]
 
-    async def run(agent, **kwargs):
-        assert kwargs["tool_schemas"] == [SCHEMA]
-        steps.append(kwargs["input"])
-        if len(steps) == 1:
-            from src.tools.tool_parser import NativeToolCall
-            kwargs["call_tool"](NativeToolCall(name="env_read", arguments="{}", call_id="call_1"))
-            return output("", [
-                {"type": "function_call", "name": "env_read", "arguments": "{}", "call_id": "call_1"},
-                {"type": "function_call_output", "call_id": "call_1", "output": "record"},
-            ])
-        return output("<results>ok</results>", [])
 
-    async def log(**kwargs):
-        return {"reasoning_content": ""}
 
-    gen._run_agent, gen.log = run, log
-    monkeypatch.setattr(env_module, "validate_judge_output", lambda *args, **kwargs: ({}, True, ""))
-    context = SimpleNamespace(id="audit", env_name="Env", code="code", code_prev="", sketch={},
-        guidelines=[], draft_guidelines="None", judge_attempts=[], verdict=None)
-    verdict = await gen._judge_one(context, state={}, sub_id="Judge", expected_tools=["env_read"])
-    assert verdict.decision and len(executed) == 1
-    assert len(steps) == 2 and steps[1] == []
-    assert len(verdict.tool_ledger) == 1
+
+def test_text_null_for_a_nullable_parameter_arrives_as_json_null():
+    def import_record(record_id: str, supersedes_id: Optional[str] = None) -> dict:
+        """Import a record.
+
+        Args:
+            record_id: The record.
+            supersedes_id: The replaced record, or null on the original.
+        """
+        return {"record_id": record_id, "supersedes_id": supersedes_id}
+
+    manager = object.__new__(ToolManager)
+    manager._tool_schemas = {"lab_import_record": build_schema_from_fn(import_record, "lab_import_record")}
+    manager._clients = {"Lab-1": {"tools": {"import_record": import_record}}}
+    result = json.loads(manager.call_tool("Lab-1", "lab_import_record", {"record_id": "null", "supersedes_id": "null"}))
+    assert result == {"record_id": "null", "supersedes_id": None} # Only nullable parameters change
+
+

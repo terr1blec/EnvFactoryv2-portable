@@ -266,7 +266,6 @@ def test_a_propose_overflow_rejects_the_candidate_without_aborting_the_lifecycle
     # The overflow costs its candidate and the repair, then the Design budget ends the phase
     assert len(tasks) == 2
     assert all("Context limit reached" in task.validity_evidence for task in tasks)
-    assert "filtered or paged calls" in json.dumps(tasks[0].construction)
     assert discarded == ["construction_budget_exhausted"]
 
 

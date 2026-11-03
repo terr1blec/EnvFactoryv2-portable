@@ -1,3 +1,4 @@
+import ast
 import asyncio
 import json
 import re
@@ -18,7 +19,7 @@ from src.gen import Gen, GenConfig, GenContextManager
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
 from src.utils.hashing import sha256_json, sha256_text
-from src.gen.evidence import last_payload, wire_type_conflict
+from src.gen.evidence import handoff_payload, last_payload, scan_handoff_receipts, wire_type_conflict
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
     read_sketch, web_enabled, web_tools,
@@ -26,7 +27,7 @@ from src.utils.agent_tools import (
 )
 from src.gen.env_gen.prompts import (
     CRITIQUE_PROMPT, EDIT_REVIEW_PROMPT, RESEARCH_AGENT_USER_PROMPT,
-    DRAFT_AGENT_USER_PROMPT,
+    DRAFT_AGENT_USER_PROMPT, DRAFT_REVISE_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT, CODE_REVISE_PROMPT,
     AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT,
 )
@@ -35,23 +36,27 @@ from src.gen.env_gen.instructions import (
     get_draft_agent_instructions,
     get_agent_judge_instructions,
 )
-from src.gen.env_gen.checks import STATE_ROUND_TRIP_PREFIX, contract_drift, declared_effects, probe_judge_calls, public_contract, run_checks
+from src.gen.env_gen.checks import (
+    ADVANCE_TIME_SCHEMA, STATE_ROUND_TRIP_PREFIX, contract_drift, declared_effects, probe_judge_calls, public_contract, run_checks,
+    advance_clock,
+)
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
 from src.gen.env_gen.library import commit, recover_pending_publication, settle_commit
 from src.gen.env_gen.validation import out_of_scope
 from src.gen.env_gen.state import (
-    JudgeEvidenceError, Verdict,
+    ADVANCE_TIME, JudgeEvidenceError, Verdict,
     expected_checklist_ids, render_guidelines,
     validate_judge_output, verdict_artifact,
 )
+from src.gen.query_gen.execute import BUDGET_HINT_ROUNDS, shown_tool_result
 from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
 from src.tools.tool_validation import ToolValidationError, release_module, validate_env_file
 from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.provenance import run_id, utc_now
 from src.utils.sketch import load_sketches_from_config
-from src.utils.tool_result import is_tool_error
-from src.utils.parser import json_error_context, parse_iso_time, to_JSON, strip_code_fences, truncate
+from src.utils.tool_result import is_tool_crash, is_tool_error
+from src.utils.parser import json_error_context, json_object, parse_iso_time, to_JSON, strip_code_fences, truncate
 
 load_dotenv()
 set_tracing_disabled(True)
@@ -61,9 +66,52 @@ CODE_NUDGE = (
     "You replied without changing the implementation, and text outside tool calls is discarded. "
     "Call `edit_code` (or `write_code`) now."
 )
-EVIDENCE_RETRIES = 2 # Judge re-prompts for omitted calls before the gap is charged to the code
+EVIDENCE_RETRIES = 2 # Corrections for missing live evidence before routing or incomplete-audit finalization
 CODE_RESTARTS = 2 # Fresh-session restarts per run for a revision stuck on rejected outputs
 REASON_CHARS = 500
+CRASH_GRACE_ROUNDS = 3 # Judge rounds left after a tool crashes inside its code: report the blocker, not wider coverage
+CRASH_NOTE = (
+    "[Controller: a tool call crashed inside the implementation. That is a blocker the next revision must fix. "
+    "Use at most {left} more tool rounds for checks that do not depend on it, then return the complete "
+    "<results> block with the blocker in the affected items.]"
+)
+JUDGE_RESULT_CHARS = 4000 # A tool result the Judge sees; every later step re-sends it, and its ledger keeps the whole
+TOOL_DOCS_NOTE = "Public documentation: see this tool's schema."
+
+
+def _judge_contract(context) -> str:
+    """Business expectations from the sketch and relevant research, separate from the candidate code."""
+    sketch = context.sketch
+    # Entity fields and examples also carry business promises. A second, smaller
+    # schema silently drops those promises and lets the candidate redefine them.
+    report = getattr(context, "research_report", "") or ""
+    provenance = ("Offline/model-knowledge research; no fresh web verification."
+                  if getattr(context, "offline_research", False) else
+                  "Saved ResearchAgent output; source retrieval is not certified by this report.")
+    return ("Settled Draft contract (candidate schemas and docstrings cannot override it):\n"
+            + json.dumps(sketch, ensure_ascii=False)
+            + "\n\nSaved supporting research. " + provenance + "\n"
+            + (report or "No research report is available; do not invent external requirements."))
+
+
+def _published_sketch(sketch: dict, schemas: List[dict]) -> dict:
+    """Publish callable names/parameters without rewriting Draft business rules."""
+    published = deepcopy(sketch)
+    drafted = {tool["name"]: tool for tool in sketch.get("tools", [])}
+    prefix = sketch["name"].lower() + "_"
+    tools = []
+    for schema in schemas:
+        function = schema["function"]
+        name = function["name"].removeprefix(prefix)
+        tool = deepcopy(drafted.get(name, {"name": name, "goal": function.get("description", "").split("\n", 1)[0]}))
+        parameters = function.get("parameters", {})
+        tool["parameters"] = [
+            {**prop, "name": key, "required": key in parameters.get("required", [])}
+            for key, prop in parameters.get("properties", {}).items()
+        ]
+        tools.append(tool)
+    published["tools"] = tools
+    return published
 
 
 def _tool_outcome(result: str) -> str:
@@ -82,6 +130,27 @@ JUDGE_OVERFLOW_NOTE = (
 )
 LEDGER_DIGEST_CHARS = 60000 # About 15k tokens next to the code and the audit prompt
 PROMPT_CHARS = 300000 # Audit prompt plus digest that leaves room in a 131k-token context for system prompt and answer
+
+
+def _without_tool_docstrings(code: str) -> str:
+    """The Judge reads each tool's docstring in its schema; the source copy would send it again every step."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+    lines = code.split("\n") # The parser's line numbers count only newlines
+    spans = [
+        (node.body[0].lineno, node.body[0].end_lineno, node.body[0].col_offset)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and ast.get_docstring(node) is not None
+        and any(getattr(d, "id", getattr(d, "attr", None)) == "tool" for d in node.decorator_list)
+        and node.body[0].lineno > node.lineno # A docstring on the def line stays
+        # AST columns are UTF-8 byte offsets. Keep a line with a following statement intact.
+        and not lines[node.body[0].end_lineno - 1].encode("utf-8")[node.body[0].end_col_offset:].strip()
+    ]
+    for start, end, indent in sorted(spans, reverse=True):
+        lines[start - 1:end] = [" " * indent + f'"""{TOOL_DOCS_NOTE}"""']
+    return "\n".join(lines)
 
 
 def _ledger_digest(tool_ledger: List[Dict[str, Any]], budget: int = LEDGER_DIGEST_CHARS) -> str:
@@ -109,28 +178,9 @@ class EnvGenState(Enum):
     Terminated = "terminate"
 
 
-class EnvGenMode(Enum):
-    """
-    Mode for environment construction.
-
-    Real: Faithfully reproduce real-world APIs,
-    Complex: Design complex APIs with rules, dependencies, and constraints.
-    """
-    Real = "real"
-    Complex = "complex"
-
-
-# Report section titles and the keyword that marks each one present
-REPORT_SECTIONS = {
-    EnvGenMode.Real: ("Direction", "Overview", "Entities", "Tools", "State & Rules",
-                      "Reference Data", "Response Examples"),
-    EnvGenMode.Complex: ("Direction", "Overview", "Entities", "Tools", "Hidden Mechanics",
-                         "Reference Data", "Response Examples"),
-}
-
-
 class ContractConflictError(RuntimeError):
     """A material contract conflict that output retries or Code edits cannot settle."""
+
 
 def _check_contract_conflict(output: dict, *, final_output: Optional[str] = None) -> None:
     if output and "contract_conflict" in output:
@@ -144,6 +194,27 @@ def _check_contract_conflict(output: dict, *, final_output: Optional[str] = None
             "The <contract_conflict> block must explain the conflicting requirements and evidence."
         )
         raise ContractConflictError(conflict.strip())
+
+
+class EnvGenMode(Enum):
+    """
+    Mode for environment construction.
+
+    Real: Faithfully reproduce real-world APIs,
+    Complex: Design complex APIs with rules, dependencies, and constraints.
+    """
+    Real = "real"
+    Complex = "complex"
+
+
+# Keep the report handoff compatible across modes; length is not a completeness signal.
+REPORT_SECTIONS = {
+    EnvGenMode.Real: ("Direction", "Overview", "Entities", "Tools", "State & Rules",
+                      "Reference Data", "Response Examples"),
+    EnvGenMode.Complex: ("Direction", "Overview", "Entities", "Tools", "Hidden Mechanics",
+                         "Reference Data", "Response Examples"),
+}
+
 
 def _missing_research_sections(report: str, titles) -> List[str]:
     """Check section bodies, not prose length or the quality of their business claims."""
@@ -175,7 +246,7 @@ class EnvGenConfig(GenConfig):
     agent_names = ("research", "draft", "code", "judge", "critique", "review")
 
     # Pipeline Configuration
-    max_iterations: int = 20
+    max_iterations: int = 20 # Code and Judge stages; research and draft have their own output retries
     mode: EnvGenMode = EnvGenMode.Real
 
     # Draft Configuration: ceilings on the designed surface, not targets
@@ -184,7 +255,8 @@ class EnvGenConfig(GenConfig):
     max_entities: int = 10
 
     # Judge Configuration
-    max_interaction_steps: int = 100
+    max_judge_rounds: int = 4 # Started audits per attempt, including incomplete/provider-failed audits
+    max_interaction_steps: int = 80
 
     # File Management
     ecosystem_config_path: str = "configs/ecosystem_config.json"
@@ -242,7 +314,7 @@ class EnvGenConfig(GenConfig):
             raise ValueError("max_evolve_repairs must be a nonnegative integer")
         if type(self.evolve_review) is not bool:
             raise ValueError("evolve_review must be a boolean")
-        for key in ("max_tools", "max_guidelines", "max_entities", "max_iterations", "max_interaction_steps"):
+        for key in ("max_tools", "max_guidelines", "max_entities", "max_iterations", "max_judge_rounds", "max_interaction_steps"):
             if type(getattr(self, key)) is not int or getattr(self, key) < 1:
                 raise ValueError(f"{key} must be a positive integer")
         if type(self.max_evidence_chars) is not int or self.max_evidence_chars < 2000:
@@ -293,11 +365,11 @@ class EnvGenContext:
 
     # Research & Draft
     research_report: str = ""
-    offline_research: bool = False # Research without fresh web verification
+    offline_research: bool = False # The gateway refused web content; research from the model's own knowledge
     sketch: dict = field(default_factory=dict)
     env_name: str = ""
     guidelines: List[str] = field(default_factory=list)
-    draft_feedback: str = ""
+    draft_feedback: str = "" # A Judge-identified contract defect reuses Draft, without repeating Research
     draft_revisions: List[Dict[str, Any]] = field(default_factory=list)
 
     # Code
@@ -450,7 +522,10 @@ class EnvGen(EnvEvolution, Gen):
                     self.tool_manager.get_config(client_id), strict=True,
                 )
             before_hash = current_state_hash
-            result = self.tool_manager.call_tool(client_id, tc.name, tc.arguments)
+            if tc.name == ADVANCE_TIME:
+                result = advance_clock(self.tool_manager, client_id, context.env_name, json_object(tc.arguments))
+            else:
+                result = self.tool_manager.call_tool(client_id, tc.name, tc.arguments)
             after = self.tool_manager.get_config(client_id)
             after_hash = sha256_json(after, strict=True)
             current_state_hash = after_hash
@@ -461,61 +536,128 @@ class EnvGen(EnvEvolution, Gen):
                 "outcome": _tool_outcome(result),
                 "before_state_hash": before_hash,
                 "after_state_hash": after_hash,
+                "current_time": after.get("current_time"),
             })
             return result
 
         evidence_retries = 0
+        prior_successful_tools = set()
+        if context.verdict and context.verdict.items.get("L1", {}).get("decision") is True:
+            prior_successful_tools.update(getattr(context.verdict, "successful_tool_names", set()))
+            prior_successful_tools.update(
+                entry.get("tool_name") for entry in context.verdict.tool_ledger
+                if entry.get("outcome") == "success" and entry.get("tool_name") != ADVANCE_TIME
+            )
 
         def validate_output(output: Dict[str, Any], *, can_retry: bool = True) -> Verdict:
             nonlocal evidence_retries
+            # Reuse is an explicit source/diff review, never an inference from an omission.
+            reused_ids = {
+                item.get("id") for item in output.get("results", [])
+                if isinstance(item, dict) and item.get("decision") is True
+                and isinstance(item.get("id"), str)
+                and isinstance(item.get("evidence"), str) and item["evidence"].lstrip().startswith("Reused:")
+            } if isinstance(output, dict) and isinstance(output.get("results"), list) else set()
+            prior_passed = {item_id for item_id, item in context.verdict.items.items()
+                            if item["decision"] is True} if context.verdict else set()
+            if reused_ids - prior_passed:
+                raise ValueError("Only a previous PASS may use Reused: evidence; freshly verify "
+                                 + ", ".join(sorted(reused_ids - prior_passed)) + ".")
+            missing_evidence = None
             try:
                 items, decision, feedback = validate_judge_output(
                     output,
                     expected_checklist_ids(len(context.guidelines)),
                     tool_ledger=tool_ledger,
                     expected_tool_names=expected_tools,
-                    prior_passed_ids=(
-                        {
-                            item_id
-                            for item_id, item in context.verdict.items.items()
-                            if item["decision"] is True
-                        }
-                        if context.verdict
-                        else None
-                    ),
+                    prior_passed_ids=reused_ids,
+                    prior_successful_tool_names=prior_successful_tools,
                     final=not can_retry,
                 )
             except JudgeEvidenceError as exc:
-                # Calls the Judge omitted are its own to make; only implementation defects reach the code
-                if can_retry and evidence_retries < EVIDENCE_RETRIES and set(exc.failures) - exc.defects:
-                    evidence_retries += 1
-                    raise
-                items = {item_id: dict(item) for item_id, item in exc.items.items()}
-                for item_id, message in exc.failures.items():
+                # Omitted calls are unassessed, never implementation defects or reusable PASSes.
+                omitted = set(exc.failures) - exc.defects
+                items = {item_id: dict(item) for item_id, item in exc.items.items() if item_id not in omitted}
+                missing_evidence = exc if omitted else None
+                for item_id in exc.defects:
+                    message = exc.failures[item_id]
                     items[item_id] = {
                         "id": item_id,
                         "decision": False,
                         "evidence": f"Controller tool-ledger check: {message}",
-                        "feedback": (
-                            f"Controller rejected {item_id}: {message} "
-                            "Revise the implementation or its observable error contract "
-                            "so the evidence requirement is satisfied."
-                        ),
+                        "feedback": f"Fix the observed implementation defect: {message}",
                     }
-                decision = False
+                decision = not any(item["decision"] is False for item in items.values())
                 feedback = "\n".join(
                     f"[{item['id']}] {item['feedback']}"
                     for item in items.values()
                     if item["decision"] is False
                 )
+            produced = {entry["tool_name"] for entry in tool_ledger if entry.get("outcome") == "success"}
+            missing, violations = [], []
+            for contract in getattr(self.config, "handoff_contracts", ()):
+                if contract["producer"] == context.env_name:
+                    produce = f"{context.env_name.lower()}_{contract['produce_tool']}"
+                    if produce not in produced:
+                        missing.append(f"a fresh successful producing call to {produce}")
+                if contract["recipient"] == context.env_name:
+                    receive = f"{context.env_name.lower()}_{contract['receive_tool']}"
+                    schema = next((tool["function"]["parameters"]
+                                   for tool in self.tool_manager.filter_tools([context.env_name])
+                                   if tool["function"]["name"] == receive), {})
+                    witnesses, defects = scan_handoff_receipts(tool_ledger, receive, set(contract["payload"]), schema)
+                    if defects:
+                        defect = defects[0]
+                        violations.append(
+                            f"{receive}: {len(defects)} exact-repeat violation(s); after fresh receipt "
+                            f"tool_ledger[{defect['receipt']}], exact repeat tool_ledger[{defect['duplicate']}] "
+                            f"returned {truncate(defect['result'], REASON_CHARS)!r} "
+                            f"(outcome={defect['outcome']}, changed_state={defect['changed_state']}); "
+                            "the shared handoff requires a native duplicate refusal without writes."
+                        )
+                    if not witnesses:
+                        missing.append(f"a fresh successful receipt via {receive}, a nonmutating public lookup "
+                                       "or list that reads all received wire values verbatim, "
+                                       "and the exact duplicate refused natively without writes in that same state")
+            if violations:
+                # The executed implementation violates the wire contract. Preserve an explicit
+                # Judge attribution, but do not invent a Draft defect from this observation.
+                item = dict(items["S1"])
+                item.update(decision=False)
+                item["evidence"] += "\nController handoff check: " + "\n".join(violations)
+                item["feedback"] = "\n".join(filter(None, [item.get("feedback", ""),
+                    "Align the receiving implementation with the shared handoff's native "
+                    "duplicate-refusal contract; preserve the fresh receipt and public readback. "
+                    + "\n".join(violations)]))
+                items["S1"] = item
+                decision = False
+                feedback = "\n".join(f"[{item['id']}] {item['feedback']}"
+                                     for item in items.values() if item["decision"] is False)
+            if decision and missing_evidence is not None:
+                if can_retry:
+                    evidence_retries += 1
+                raise missing_evidence
+            if decision and missing:
+                # This is missing audit evidence, not an implementation defect. Re-prompt
+                # in this world; exhaustion leaves an incomplete audit instead of a Code repair.
+                if can_retry:
+                    evidence_retries += 1
+                raise ValueError("Before PASS, this audit still needs: " + "; ".join(missing)
+                                 + ". Previous calls cannot supply the handoff check. If the workflow cannot "
+                                 "provide this evidence, report the concrete defect as FAIL instead of claiming PASS.")
             return Verdict(
                 decision=decision,
                 feedback=feedback,
                 items=items,
                 trajectory=trajectory,
                 tool_ledger=tool_ledger,
+                successful_tool_names=prior_successful_tools | {
+                    entry["tool_name"] for entry in tool_ledger
+                    if entry.get("outcome") == "success" and entry.get("tool_name") != ADVANCE_TIME
+                },
                 code_hash=code_hash,
                 default_state_hash=default_state_hash,
+                incomplete=missing_evidence is not None,
             )
 
         # Prepare session and prompt
@@ -523,16 +665,27 @@ class EnvGen(EnvEvolution, Gen):
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             fields = dict(
-                code=context.code,
+                code=_without_tool_docstrings(context.code),
                 description=context.sketch.get("description", ""),
                 domain=context.sketch.get("domain", ""),
                 guidelines=context.draft_guidelines,
+                contract=_judge_contract(context),
             )
             if context.verdict is None:
                 prompt = AGENT_JUDGE_USER_PROMPT.format(**fields)
             else:
                 prompt = AGENT_REJUDGE_USER_PROMPT.format(**fields, **self._rejudge_fields(context))
             prompt = self._with_guidance(prompt)
+        if contracts := getattr(self.config, "handoff_contracts", ()):
+            requirements = []
+            for contract in contracts:
+                if contract["producer"] == context.env_name:
+                    requirements.append(f"produce via {contract['produce_tool']}")
+                if contract["recipient"] == context.env_name:
+                    requirements.append(f"receive via {contract['receive_tool']}, read every wire value back publicly, "
+                                        "and repeat that exact receipt to verify native refusal without writes")
+            prompt += ("\n\n# Required Current-Audit Handoff Evidence\nBefore PASS, exercise these operations "
+                       "successfully in this audit, including after a repair: " + "; ".join(requirements) + ".")
         trajectory.append({"role": "user", "content": prompt})
 
         # Run the tool agentic loop
@@ -540,13 +693,18 @@ class EnvGen(EnvEvolution, Gen):
         self.logger.reset_run(context.id, sub_id, agent)
         final_session, overflow, error = session, None, None
         native = getattr(getattr(self, "template", None), "native_tool_calls", False)
-        tools = self.tool_manager.filter_tools([context.env_name]) if native else None
+        tools = self.tool_manager.filter_tools([context.env_name]) + [ADVANCE_TIME_SCHEMA] if native else None
+        shown = lambda result: shown_tool_result(result, JUDGE_RESULT_CHARS)
+        limit, crashed = self.config.max_interaction_steps, False
+        producer_contracts = [contract for contract in getattr(self.config, "handoff_contracts", ())
+                              if contract["producer"] == context.env_name]
+        checked_outputs = 0
         try:
             try:
-                while step < self.config.max_interaction_steps:
+                while step < limit:
                     output = await self._run_agent(
                         agent, input=prompt, session=session, context=context, max_turns=self.config.max_sdk_turns,
-                        tool_schemas=tools, call_tool=call_tool,
+                        tool_schemas=tools, call_tool=call_tool, shown_result=shown,
                     )
                     output_json = await self.log(
                         id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
@@ -554,13 +712,56 @@ class EnvGen(EnvEvolution, Gen):
                     reasoning_content = output_json["reasoning_content"]
                     prompt, _ = self._handle_agent_output(
                         trajectory, output if native else output.final_output, reasoning_content, call_tool,
+                        shown_result=shown,
                     )
                     step += 1
+                    # Native calls have finished their batch; text calls were just executed above.
+                    # Keep the original results and partial audit, but do not spend another model
+                    # request on a deterministic wire defect already witnessed by the controller.
+                    findings = []
+                    for index, entry in enumerate(tool_ledger[checked_outputs:], checked_outputs):
+                        if entry["outcome"] != "success":
+                            continue
+                        for contract in producer_contracts:
+                            if entry["tool_name"] != f"{context.env_name.lower()}_{contract['produce_tool']}":
+                                continue
+                            try:
+                                handoff_payload(contract, entry["result"])
+                            except (TypeError, ValueError) as exc:
+                                findings.append(
+                                    f"Shared producer {entry['tool_name']} tool_ledger[{index}]: {exc} "
+                                    f"Expected payload_path {contract['payload_path']} and exactly wire keys "
+                                    f"{sorted(contract['payload'])}. Keep local audit detail outside the wire."
+                                )
+                    checked_outputs = len(tool_ledger)
+                    if findings:
+                        record_attempt(False, "incomplete audit: observed producer-wire violation: "
+                                       + "; ".join(findings))
+                        return Verdict(
+                            feedback="The Judge audit stopped after an observed producer-wire violation; "
+                                     "the remaining checklist is unassessed.",
+                            trajectory=trajectory, tool_ledger=tool_ledger,
+                            code_hash=code_hash, default_state_hash=default_state_hash,
+                            check_findings=findings, incomplete=True,
+                        )
+                    left = limit - step
+                    hint = None
+                    if not crashed and any(is_tool_crash(entry["result"]) for entry in tool_ledger):
+                        crashed, limit = True, min(limit, step + CRASH_GRACE_ROUNDS)
+                        left = limit - step
+                        hint = CRASH_NOTE.format(left=left)
+                    elif left <= BUDGET_HINT_ROUNDS:
+                        hint = f"[{left} tool rounds remain. Settle the open items now; then return the <results> block.]"
+                    if prompt is not None and hint:
+                        prompt = f"{prompt}\n\n{hint}" if isinstance(prompt, str) else prompt + [{"role": "user", "content": hint}]
                     if prompt is not None:
                         continue
                     try:
                         verdict = validate_output(output_json)
                     except ValueError as e:
+                        if evidence_retries > EVIDENCE_RETRIES:
+                            error = e
+                            break
                         prompt = (
                             f"Your audit is invalid: {e}. Please check or continue the judge and return a complete correct <results> block. Continue this audit in the current world."
                         )
@@ -699,7 +900,6 @@ class EnvGen(EnvEvolution, Gen):
                     "drop wire fields or rewrite the shared payload_path."
                 )
 
-
     @retry("draft_agent")
     async def draft(self, context: EnvGenContext) -> EnvGenState:
         """Generate a sketch from the research report."""
@@ -708,11 +908,16 @@ class EnvGen(EnvEvolution, Gen):
             return EnvGenState.Researching
 
         agent = self.draft_agent
+        feedback = getattr(context, "draft_feedback", "")
         output_json = await self._run_stage(
             agent, id=context.id, sub_id=agent.name, context=context, tags=("sketch", "guidelines"),
             alternative_tag="contract_conflict",
             build_prompt=lambda: self._with_guidance(
-                DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
+                DRAFT_REVISE_USER_PROMPT.format(
+                    sketch=json.dumps(context.sketch, ensure_ascii=False),
+                    guidelines=json.dumps(context.guidelines, ensure_ascii=False),
+                    feedback=feedback, research_report=research_report,
+                ) if feedback else DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
             ),
         )
         _check_contract_conflict(output_json)
@@ -750,7 +955,7 @@ class EnvGen(EnvEvolution, Gen):
         assert name.casefold() not in {reserved.casefold() for reserved in BUILTIN_ENVS}, (
             f"The sketch name {name!r} is reserved for a host-provided environment."
         )
-        expected_name = getattr(self.config, "expected_name", None)
+        expected_name = getattr(self.config, "expected_name", None) or (context.env_name if feedback else None)
         if expected_name:
             assert name == expected_name, (
                 f"This build must implement exactly {expected_name}; do not rename or replace another system."
@@ -837,9 +1042,35 @@ class EnvGen(EnvEvolution, Gen):
         )
         # Only a fully valid Draft may name the environment or make its report
         # eligible for reuse after a later Code/Judge failure.
+        if feedback:
+            previous = {"sketch": context.sketch, "guidelines": context.guidelines}
+            revised = {"sketch": sketch, "guidelines": guidelines}
+            assert revised != previous, "The Draft revision must address the reported defect; reissue both blocks."
+            revision = {
+                "judge_round": context.judge_round, "feedback": feedback,
+                "diff": unified_text_diff(
+                    json.dumps(previous, ensure_ascii=False, indent=2),
+                    json.dumps(revised, ensure_ascii=False, indent=2),
+                    "previous Draft", "revised Draft",
+                ),
+            }
+            if not context.draft_revisions:
+                revision["original"] = deepcopy(previous)
+            context.draft_revisions.append(revision)
         context.sketch = sketch
         context.env_name = name
         context.guidelines = guidelines
+        if feedback:
+            context.draft_feedback = ""
+            # A changed contract invalidates old checklist IDs and reusable PASS evidence.
+            # It does not earn a new audit or iteration budget.
+            context.verdict = None
+            context.code_prev = ""
+            context.check_findings = []
+            context.check_bounces = 0
+            context.default_state = {}
+            context.judge_incomplete = False
+            return self._route_code_revision(context, feedback, judged=False)
         return EnvGenState.Coding
 
     def _with_guidance(self, prompt: str) -> str:
@@ -1013,6 +1244,12 @@ class EnvGen(EnvEvolution, Gen):
         prompt = CODE_REVISE_PROMPT.format(
             code=context.code, design_guidelines=context.draft_guidelines, feedback=feedback,
         )
+        if not instruction:
+            prompt = ("# Original Draft Contract\n"
+                      "Keep these business rules, parameter semantics and output expectations through every repair. "
+                      "Candidate schemas, docstrings and mechanical feedback do not redefine this contract. "
+                      "Report a contradiction instead of inventing an extra restriction.\n"
+                      + json.dumps(context.sketch, ensure_ascii=False) + "\n\n" + prompt)
         if instruction:
             tools = "New public tools are allowed." if context.additive else "Do not add public tools."
             contract = (
@@ -1023,6 +1260,11 @@ class EnvGen(EnvEvolution, Gen):
                 "# Host-Enforced Scope\n"
                 f"You may only {self._allowed_revision_scope(context)}. "
                 f"Existing tool parameters and the state schema stay fixed. {tools}\n"
+                "For a scope bounce, restore every protected definition in full from the Frozen Repair Source (or the "
+                "original '-' lines in the baseline diff), including fixtures, not just the value named in the feedback. The Current "
+                "Implementation may be a rejected candidate; it is not the frozen baseline. Keep the original witness "
+                "and scope: missing witness records require critique correction, never new seed fixtures, changed "
+                "defaults, or broader repair scope.\n"
             )
             if context.research_report:
                 contract += (
@@ -1065,13 +1307,15 @@ class EnvGen(EnvEvolution, Gen):
 
     async def judge(self, context: EnvGenContext) -> EnvGenState:
         """Judge the code against a fresh canonical default world."""
+        if context.judge_round >= getattr(self.config, "max_judge_rounds", 4):
+            return EnvGenState.Judging # A provider retry must not start an audit beyond the cap.
         if not context.code:
             return EnvGenState.Coding
 
         # Build the judge system prompt
         env_name = context.env_name
         tools = self.tool_manager.filter_tools([env_name])
-        context.judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools)
+        context.judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools + [ADVANCE_TIME_SCHEMA])
 
         # Build the seed with default state
         client_id = f"{env_name}-{context.id}-judge"
@@ -1103,6 +1347,7 @@ class EnvGen(EnvEvolution, Gen):
             declared_effects(context.sketch),
             strict=context.strict_checks,
         )
+        # A Judge that avoids the corrupting input cannot clear a schema failure on this same candidate.
         required = [finding for finding in getattr(context, "check_findings", [])
                     if finding.startswith(STATE_ROUND_TRIP_PREFIX)]
         verdict.check_findings = list(dict.fromkeys([*required, *verdict.check_findings, *replay_findings]))
@@ -1114,12 +1359,16 @@ class EnvGen(EnvEvolution, Gen):
 
         context.default_state = default_state
         context.judge_incomplete = verdict.incomplete
-        if verdict.incomplete: # Not a verdict: the last real one stays the rejudge baseline
-            self.context_manager.close_session(id=context.id, sub_id=judge_sub_id)
+        if verdict.incomplete:
             self.logger.logger.warning("⚠️  %s judge round %d was incomplete", env_name, context.judge_round)
-            if not verdict.check_findings:
-                return EnvGenState.Judging
-            return self._route_code_revision(context, verdict.feedback, client_id=client_id, judged=False)
+            if not any(item["decision"] is False for item in verdict.items.values()):
+                self.context_manager.close_session(id=context.id, sub_id=judge_sub_id)
+                # No concrete item finding: retain the previous audited evidence baseline.
+                if not verdict.check_findings:
+                    return EnvGenState.Judging
+                return self._route_code_revision(context, verdict.feedback, client_id=client_id, judged=False)
+            # A partial audit can still prove a defect. Its validated items replace the
+            # baseline; omitted PASS claims must not be reusable on the next revision.
         context.verdict = verdict
         context.check_bounces = 0 # Each verdict earns the Code stage its free check bounces again
 
@@ -1129,6 +1378,14 @@ class EnvGen(EnvEvolution, Gen):
         # Judge pass
         if verdict.decision:
             return EnvGenState.Terminated
+
+        if (any(item.get("target") == "draft" for item in verdict.items.values() if item["decision"] is False)
+                and not getattr(context, "revision_instruction", "")
+                and getattr(context, "frozen_contract", None) is None
+                and getattr(context, "scope", None) is None and not self.revision_only):
+            context.draft_feedback = verdict.feedback
+            self.context_manager.close_session(id=context.id, sub_id=self.draft_agent.name)
+            return EnvGenState.Drafting
 
         return self._route_code_revision(
             context,
@@ -1187,6 +1444,7 @@ class EnvGen(EnvEvolution, Gen):
             state=EnvGenState.Coding,
         )
         error = None
+        revision_sketch = context.sketch
         try:
             context.code_path.write_bytes(source)
             if not worker.tool_manager.register_server(env_name, str(context.code_path)):
@@ -1195,6 +1453,8 @@ class EnvGen(EnvEvolution, Gen):
             worker.tool_manager.unregister_server(env_name)
             worker._route_code_revision(context, feedback, judged=False)
             await worker._drive(context)
+            if context.state == EnvGenState.Terminated and context.code.encode("utf-8") != source:
+                revision_sketch = _published_sketch(context.sketch, worker.tool_manager.filter_tools([env_name]))
         except Exception as exc:
             error = exc
             worker.logger.logger.exception("Environment revision was not admitted")
@@ -1213,7 +1473,8 @@ class EnvGen(EnvEvolution, Gen):
         passed = error is None and context.state == EnvGenState.Terminated
         changed = context.code.encode("utf-8") != source
         admitted = passed and changed
-        outcome = "admitted" if admitted else "unchanged" if passed else "aborted" if error else "max_iterations"
+        outcome = ("admitted" if admitted else "unchanged" if passed else "aborted" if error else
+                   "judge_round_limit" if context.judge_round >= worker.config.max_judge_rounds else "max_iterations")
         reason = (
             f"{type(error).__name__}: {error}" if error else
             "The candidate did not change the implementation." if passed and not changed else
@@ -1225,7 +1486,7 @@ class EnvGen(EnvEvolution, Gen):
             "code_sha256": sha256_text(context.code), "finished_at": utc_now(),
             "check_findings": context.check_findings,
         }
-        return CandidateRevision(env_name, context.code.encode("utf-8"), context.sketch, admission)
+        return CandidateRevision(env_name, context.code.encode("utf-8"), revision_sketch, admission)
 
     async def terminate(
         self, context: EnvGenContext, success: bool = False, outcome: str = "", reason: str = "",
@@ -1251,6 +1512,7 @@ class EnvGen(EnvEvolution, Gen):
             judge_path = self.config.rejected_folder / f"{stem}.judge.json"
 
         files = {}
+        tool_changes = {}
         if context.research_report and context.env_name:
             files[report_path] = context.research_report.encode("utf-8")
         elif context.research_report:
@@ -1260,7 +1522,15 @@ class EnvGen(EnvEvolution, Gen):
                 context.id,
             )
         if context.sketch:
-            files[sketch_path] = json.dumps(context.sketch, ensure_ascii=False, indent=2).encode("utf-8")
+            sketch = (_published_sketch(context.sketch, self.tool_manager.filter_tools([env_name]))
+                      if success else context.sketch)
+            if success:
+                drafted = {tool["name"] for tool in context.sketch.get("tools", [])}
+                published = {tool["name"] for tool in sketch["tools"]}
+                tool_changes = {"added": sorted(published - drafted), "removed": sorted(drafted - published)}
+                if any(tool_changes.values()):
+                    self.logger.logger.info("📒 %s callable catalog changes: %s", env_name, tool_changes)
+            files[sketch_path] = json.dumps(sketch, ensure_ascii=False, indent=2).encode("utf-8")
         code_sha256 = sha256_text(context.code) if context.code else ""
         if context.code:
             files[tool_path] = context.code.encode("utf-8")
@@ -1277,6 +1547,10 @@ class EnvGen(EnvEvolution, Gen):
                 "code_sha256": code_sha256,
                 "finished_at": finished_at,
                 "guidelines": context.guidelines,
+                # Keep the oracle even when Code added a recovery tool or removed an endpoint.
+                "draft_sketch": context.sketch,
+                "draft_revisions": context.draft_revisions,
+                "tool_catalog_changes": tool_changes,
                 "scenarios": [
                     {
                         "schema": context.default_state,
@@ -1296,14 +1570,14 @@ class EnvGen(EnvEvolution, Gen):
                     commit, self.config.tool_folder, self.config.environment_config_path, files,
                     lambda registry: {**registry, env_name: entry},
                     guard=lambda registry: f"Requested environment {env_name} is already registered or its implementation exists"
-                    if self.config.expected_name and (
+                    if (
                         any(name.casefold() == env_name.casefold() for name in registry)
                         or tool_path.exists()
                     ) else "")
                 if refusal:
                     raise ValueError(refusal)
                 self.logger.logger.info("📒 Registered %s in %s", env_name, self.config.environment_config_path)
-            else:
+            elif files:
                 for path, value in files.items():
                     path.write_bytes(value)
                 self.logger.logger.info("🗂️  Rejected artifacts saved under %s", self.config.rejected_folder)
@@ -1360,14 +1634,21 @@ class EnvGen(EnvEvolution, Gen):
         """Run bounded stages, including a final audit of the last written revision."""
         while context.iterations < context.config.max_iterations:
             state = context.state
+            if state == EnvGenState.Terminated:
+                return
+            if context.judge_round >= getattr(context.config, "max_judge_rounds", 4):
+                self.logger.logger.warning("Judge round limit reached; environment was not admitted")
+                return # No repair or Draft revision can receive another audit.
             self.logger.logger.info(
                 "🔄 Iter: %d | State: %s | Mode: %s",
                 context.iterations, state.value, context.config.mode.name,
             )
-            if state == EnvGenState.Researching:
+            if state == EnvGenState.Researching: # Research and draft spend their own output retries, not this budget
                 context.state = await self._enter(self.research, context, self.research_agent.name)
+                continue
             elif state == EnvGenState.Drafting:
                 context.state = await self._enter(self.draft, context, self.draft_agent.name)
+                continue
             elif state == EnvGenState.Coding:
                 bounces = context.check_bounces
                 context.state = await self._enter(self.code, context, self.code_agent.name)
@@ -1378,16 +1659,19 @@ class EnvGen(EnvEvolution, Gen):
                 context.state = await self._enter(
                     self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}",
                 )
-            elif state == EnvGenState.Terminated:
-                return
             context.iterations += 1
-        if context.state == EnvGenState.Judging:
+        if context.state == EnvGenState.Judging and context.judge_round < getattr(context.config, "max_judge_rounds", 4):
             self.logger.logger.info("⚖️  Budget spent with an unjudged revision; running one last Judge round")
             context.state = await self._enter(
                 self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}",
             )
 
     async def gen(self, research_report: str = "", *, offline_research: bool = False) -> Optional[str]:
+        """Build and admit one environment; a report from an earlier attempt skips research.
+
+        Reuse offline provenance with the report. Afterwards `research_report`,
+        `offline_research`, `contract_conflict` and `failure_reason` describe the attempt.
+        """
         if self.revision_only:
             raise RuntimeError("A revision-only EnvGen supports revise(), not gen().")
         context = EnvGenContext(config=self.config, id=uuid4().hex, research_report=research_report,
@@ -1400,15 +1684,18 @@ class EnvGen(EnvEvolution, Gen):
             exhausted = context.state != EnvGenState.Terminated
             if exhausted:
                 self.logger.logger.error(
-                    "❌ EnvGen exhausted max_iterations=%d in state=%s; environment was not admitted",
-                    context.config.max_iterations, context.state.value,
+                    "❌ EnvGen exhausted its generation budget in state=%s (iterations=%d, judge_rounds=%d); environment was not admitted",
+                    context.state.value, context.iterations, context.judge_round,
                 )
         except Exception as exc:
             error = exc
             self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs")
         finally:
             success = context.state == EnvGenState.Terminated
-            outcome = "admitted" if success else "contract_conflict" if isinstance(error, ContractConflictError) else "max_iterations" if exhausted else "aborted" # Cancelled runs abort too
+            outcome = ("admitted" if success else "contract_conflict"
+                       if isinstance(error, ContractConflictError) else "judge_round_limit"
+                       if exhausted and context.judge_round >= getattr(context.config, "max_judge_rounds", 4)
+                       else "max_iterations" if exhausted else "aborted") # Cancelled runs abort too
             if error:
                 reason = f"{type(error).__name__}: {error}"
             elif exhausted:
@@ -1416,6 +1703,7 @@ class EnvGen(EnvEvolution, Gen):
             else:
                 reason = ""
             reason = reason[:REASON_CHARS]
+            # A report that never yielded a valid sketch is not worth drafting from again
             self.research_report = context.research_report if context.sketch else ""
             self.offline_research = context.offline_research if self.research_report else False
             self.contract_conflict = isinstance(error, ContractConflictError)

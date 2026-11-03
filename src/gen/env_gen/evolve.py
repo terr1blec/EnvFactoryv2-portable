@@ -636,6 +636,7 @@ class EnvEvolution:
         artifact = _artifact_path(folder, logs)
         summary = _validation_summary(report, f"{artifact}/validation.json")
         source_path = Path(entry["path"]).resolve()
+        sketch_path = (config.sketch_folder / f"{env}.json").resolve()
         judge_path = (config.judge_folder / f"{env}.json").resolve()
         history_path = self._evolution_path(env).resolve()
         edit_id = uuid4().hex
@@ -673,7 +674,8 @@ class EnvEvolution:
 
         refusal = commit(
             config.tool_folder, config.environment_config_path,
-            {source_path: candidate.source, judge_path: json_bytes(judge), history_path: json_bytes(history),
+            {source_path: candidate.source, sketch_path: json_bytes(candidate.sketch),
+             judge_path: json_bytes(judge), history_path: json_bytes(history),
              run_path: json_bytes(run_record)},
             lambda registry: {**registry, env: {**entry, "code_sha256": sha256_bytes(candidate.source),
                                                 "run_id": run_id(), "admitted_at": utc_now()}},

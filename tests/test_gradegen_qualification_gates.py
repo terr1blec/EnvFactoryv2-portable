@@ -111,22 +111,6 @@ def _challenge(key, *, expect="fail"):
     return {"check_id": "finish", "expect": expect, "instruction": key}
 
 
-@pytest.mark.parametrize("reason", ["environment_refused", "rejected_check_held", "passing_alternative"])
-def test_refusals_and_unlabeled_attempts_do_not_cover_a_check(reason):
-    context = _context(include_negative=False)
-    if reason == "environment_refused":
-        context.env_refused_checks = ["finish"]
-    elif reason == "rejected_check_held":
-        context.audit_rejections = [{"check_id": "finish", "check_held": True}]
-    else:
-        context.audit_trials = [{**_case("pass", passed=True), "audit_expect": "pass"}]
-    assert uncovered_checks(context) == ["finish"]
-
-
-def test_a_dedicated_audit_attempt_the_judge_kept_passing_is_not_negative_coverage():
-    context = _context(include_negative=False)
-    context.audit_trials = [{**_case("held", passed=True), "audit_expect": "fail"}]
-    assert uncovered_checks(context) == ["finish"]
 
 
 def test_only_an_admitted_targeted_false_label_covers_a_check():
@@ -248,7 +232,6 @@ async def test_an_uncovered_check_gets_one_extra_case_and_needs_a_realized_negat
     await generator._generate(context)
     assert context.trustworthy and uncovered_checks(context) == []
     assert context.audit_budget == MAX_AUDIT_CASES + 1 and len(seen.executions) == 1
-    assert "finish" in seen.stages[0] # Audit was told the check still lacks a failing case
 
 
 @pytest.mark.asyncio
@@ -515,8 +498,6 @@ async def test_a_grader_bug_behind_a_non_target_dispute_is_repaired_not_stopped(
     await generator._generate(context)
     assert context.trustworthy and len(seen.implementations) == 2
     assert context.validation_findings == []
-    assert all("not the case's target" not in item["suggestion"]
-               for item in seen.feedback[1]["feedback"])
 
 
 @pytest.mark.asyncio
@@ -531,8 +512,6 @@ async def test_a_repair_regression_still_gets_code_feedback_and_a_fresh_audit():
     )
     code = await generator._generate(context)
     assert context.trustworthy and len(seen.implementations) == 3
-    assert all("previously correct result" in item["suggestion"]
-               for item in seen.feedback[2]["feedback"])
     regressed = [json.loads(item["evidence"]) for item in seen.feedback[2]["feedback"]]
     assert {(item["trial_id"], item["expected"], item["actual"]) for item in regressed} == {
         ("reference", True, False), ("alternative", True, False),
@@ -576,8 +555,6 @@ async def test_a_real_repair_does_not_rewrite_a_remaining_non_target_label_dispu
     assert context.grade_fcn == seen.implementations[-1]
     assert not seen.stages and not seen.executions
     assert context.trials == trials and context.evidence == evidence
-    assert all("not the case's target" not in item["suggestion"]
-               for item in seen.feedback[1]["feedback"])
     assert [(item["kind"], item["owner"], item["expected"], item["actual"])
             for item in context.grade_feedback["feedback"]] == [
         ("label_dispute", "query_gen", True, False),

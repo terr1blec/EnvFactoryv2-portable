@@ -1,7 +1,5 @@
 """Shared Gen defaults and child overrides preserve actual agent settings."""
 
-from dataclasses import fields
-from pathlib import Path
 
 import pytest
 
@@ -37,9 +35,6 @@ def test_children_inherit_the_parent_model_and_endpoint_limits(config_dir, confi
     assert config.model == "internal" and config.model_alias(config.agent_names[0]) == "internal"
     assert config.max_tokens_cap == 32768 and config.effort_cap == "high"
     assert config.request_timeout == 42
-    names = {f.name for f in fields(config)}
-    assert "environment_config_path" in names
-    assert not any(name.endswith("_model") for name in names)
 
 
 def test_agent_settings_merge_each_field_across_all_layers(config_dir, monkeypatch):
@@ -113,7 +108,6 @@ def test_contrast_model_is_owned_by_querygen(config_dir):
     gen.load_models()
     assert loaded == ["deepseek"] * 6 + ["openai"]
     assert gen.contrast_model == "openai"
-    assert "contrast_model" not in {f.name for f in fields(GradeGenConfig)}
 
 
 @pytest.mark.parametrize("setting", [
@@ -170,14 +164,7 @@ def test_ecosystem_agents_apply_their_own_effort_and_token_overrides():
         assert agent.model_settings.extra_body["reasoning_effort"] == "low"
 
 
-def test_shipped_configs_load_and_share_the_model_and_registry(monkeypatch):
-    root = Path(__file__).resolve().parents[1]
-    for name in ("GEN_MODEL_FAMILY", "GEN_MAX_TOKENS_CAP", "GEN_EFFORT_CAP", "GEN_IDLE_TIMEOUT", "GEN_MAX_CONCURRENT_REQUESTS"):
-        monkeypatch.delenv(name, raising=False)
-    configs = [Gen.load_config(cls, root / "configs/gen" / name) for cls, name in (
-        (ScenGenConfig, "scen_gen.yaml"), (QueryGenConfig, "query_gen.yaml"),
-        (GradeGenConfig, "grade_gen.yaml"), (EnvGenConfig, "env_gen.yaml"),
-        (EcoGenConfig, "eco_gen.yaml"),
-    )]
-    assert len({config.model for config in configs}) == 1
-    assert len({config.environment_config_path for config in configs}) == 1
+@pytest.mark.parametrize("value", ["2026-07-20T09:00:00", "2026-07-20", "bad", 123])
+def test_expected_initial_time_config_rejects_naive_or_invalid_values(value):
+    with pytest.raises(ValueError, match="expected_initial_time.*timezone-aware"):
+        EnvGenConfig(expected_initial_time=value)

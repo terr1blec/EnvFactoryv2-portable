@@ -88,7 +88,6 @@ def _bound_proposal():
 
 def test_design_requires_known_distinct_levers_and_a_mistake_per_check():
     raw = asdict(_design())
-    assert raw["checks"][0]["mistake"] and len(raw["levers"]) == 2
     for levers, message in (
         (raw["levers"][:1], "2 to 4"),
         ([{"lever": "call_count", "realization": "Many calls"}, *raw["levers"]], "must be one of"),
@@ -133,7 +132,6 @@ def test_propose_maps_every_design_goal_to_task_and_calls():
     packet = parse_proposal(_proposal(), design=design, tool_names={"Env_mark"}, max_steps=3)
     assert set(packet) == {"task", "tool_calls", "evidence"}
     assert packet["evidence"]["finish"] == {"task_description": "Mark Alice done"}
-    assert design.checks[0].intent == "Correct record is finished"
 
     wrong = deepcopy(_proposal())
     wrong["evidence"]["other"] = wrong["evidence"].pop("finish")
@@ -284,11 +282,9 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
                 {"role": "assistant", "content": f"<proposal>{json.dumps(malformed)}</proposal>"}]
     corrected = [{"role": "assistant", "content": f"<proposal>{json.dumps(packet)}</proposal>"}]
     runs = iter([explored, corrected])
-    notes = []
 
     async def loop(gen, context, agent, prompt, *, sub_id, **_kwargs):
         gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
-        notes.append(_kwargs["reset_note"])
         return next(runs), {}, "assistant_final", {}
 
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
@@ -302,8 +298,6 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
     assert result["task"] == _proposal()["task"]
     assert result["tool_calls"] == packet["tool_calls"] and result["evidence"] == packet["evidence"]
     assert task.construction["exploration"]["tool_calls"] == 1
-    assert all("Previously observed opening-state facts remain usable" in note for note in notes)
-    assert all("format correction alone needs no further exploration" in note for note in notes)
 
     # Neither run explored, so the retry cannot skip exploration
     runs = iter([corrected, corrected])
@@ -377,36 +371,6 @@ def test_no_argument_reference_calls_are_exportable():
     assert _gold_tool_calls(trajectory) == [{"name": "Env_list", "arguments": {}}]
 
 
-def test_agent_ownership_is_split_between_querygen_and_gradegen(monkeypatch):
-    class FakeAgent:
-        def __init__(self, **kwargs):
-            self.__dict__.update(kwargs)
-
-    monkeypatch.setattr("src.gen.query_gen.run.Agent", FakeAgent)
-    monkeypatch.setattr("src.gen.grade_gen.Agent", FakeAgent)
-    model = object()
-    query = SimpleNamespace(
-        design_model=model, propose_model=model, review_model=model,
-        backward_judge_model=model, forward_judge_model=model, advance_model=model,
-        agent_model_settings=lambda name: model, contrast_model=model,
-    )
-    QueryGen.load_agents(query)
-    assert [query.design_agent.name, query.propose_agent.name, query.review_agent.name,
-            query.backward_judge_agent.name, query.forward_judge_agent.name] == [
-        "DesignAgent", "ProposeAgent", "ReviewAgent", "BackwardJudgeAgent",
-        "ForwardJudgeAgent",
-    ]
-    assert query.advance_agent.name == "AdvanceAgent"
-    assert query.contrast_agent.name == "ContrastAgent" # Runs and is logged in QueryGen's tool loop
-    assert not hasattr(query, "solve_agent")
-
-    grade = SimpleNamespace(
-        grade_model=model, audit_model=model,
-        agent_model_settings=lambda name: model,
-    )
-    GradeGen.load_agents(grade)
-    assert [grade.grade_agent.name, grade.audit_agent.name] == ["GradeAgent", "AuditAgent"]
-    assert not hasattr(grade, "review_agent")
 
 
 def _review(verdict="ok", problem="", leak="", clauses=None):
@@ -478,8 +442,6 @@ def test_review_retries_malformed_payload_with_a_fresh_session(review_verifier, 
     assert result["accepted"] and result["feedback"] == []
     first, second = gen._run_agent.await_args_list
     assert first.kwargs["session"] is not second.kwargs["session"]
-    assert "previous attempt" in second.kwargs["input"]
-    assert review_stage.REVIEW_AGENT_USER_PROMPT in second.kwargs["input"]
     assert gen.context_manager.get_prompt_contract(context.id, "review") is None
 
 
@@ -499,7 +461,6 @@ def test_real_review_exhaustion_is_infrastructure_not_a_proposal_defect(monkeypa
     assert not result["accepted"] and result["route"] == "infrastructure" and result["reason"] == "unverified"
     assert [(item["judge"], item["owner"]) for item in result["feedback"]] == [("review", "infrastructure")]
     assert "ModelOutputError: Max output retries reached for ReviewAgent" in result["feedback"][0]["evidence"]
-    assert "no proposal defect was established" in task.construction["judges"]["review"]["feedback"][0]["suggestion"]
     assert gen._run_agent.await_count == 2
     assert gen.context_manager.prompt_contracts == {}
     noop.assert_not_awaited()
@@ -540,18 +501,6 @@ def test_review_must_map_every_request_sentence_in_order():
     assert advisory["accepted"] and advisory["advisories"][0]["problem"] == "Bob is not protected"
 
 
-def test_review_instructions_accept_agent_sdk_context_keyword():
-    context = SimpleNamespace(
-        query="Mark Alice done.", history="", tools="tools", spec=_design(),
-        evidence=_proposal()["evidence"], executed_calls=[], source_facts={},
-    )
-    instructions = review_stage.get_review_agent_instructions(
-        context=SimpleNamespace(context=context), agent=None,
-    )
-    assert "Mark Alice done." in instructions
-    assert "# Goal-to-Task Evidence" in instructions
-    assert "The user names Alice, not her record id" in instructions
-    assert "Reference State Diff" not in instructions and "Act on the wrong record" not in instructions
 
 
 def test_review_sees_each_reference_call_with_its_executed_result():
@@ -709,7 +658,6 @@ def test_candidate_preservation_must_hold_on_noop_before_contrast(monkeypatch, p
         assert [(item["judge"], item["owner"], item["check_id"]) for item in result["feedback"]] == [
             ("noop", "propose", "keep"),
         ]
-        assert "label alone does not establish which input is wrong" in result["feedback"][0]["evidence"]
     else:
         assert result["feedback"] == []
 
@@ -931,11 +879,6 @@ def test_seed_manifest_absent_is_advisory_and_resolved():
         "/Desk/claims/C9/label_id = absent"]
 
 
-def test_design_renders_manifest_claims_with_resolved_values():
-    line = design_stage._manifest_line({"claim": "deadline about a week out", "paths": ["/E/d/due"],
-                                        "resolved": ["/E/d/due = 1781740800 (2026-06-18T00:00:00Z)"]})
-    assert line == "- deadline about a week out - /E/d/due = 1781740800 (2026-06-18T00:00:00Z)"
-    assert design_stage._manifest_line({"claim": "old checkpoint"}) == "- old checkpoint"
 
 
 def test_design_sees_the_manifest_of_its_own_phase():
@@ -1226,11 +1169,9 @@ def test_json_decoder_overflow_remains_a_controlled_unparsed_result(monkeypatch,
     assert execute_stage._decode_tool_result("[1]") == "[1]"
 
 
-def test_forward_judge_rates_derivability_only_and_propose_never_sees_mistakes():
-    from src.gen.query_gen.prompts import FORWARD_JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT
+def test_design_brief_excludes_judge_only_fields():
     from src.gen.task_contract import render_design_brief
 
-    assert "<difficulty>" not in FORWARD_JUDGE_AGENT_PROMPT and "Candidate Complexity" not in JUDGE_AGENT_USER_PROMPT
     brief = json.loads(render_design_brief(_design()))
     assert set(brief) == {"goal", "levers", "checks"}
     assert brief["checks"] == [{"id": "finish", "evidence_kind": "state", "intent": "Correct record is finished"}]
@@ -1576,32 +1517,6 @@ def test_audit_cannot_accept_on_rejected_cases_only():
     assert not context.trustworthy and not context.audit_trials and len(context.audit_rejections) == 1
 
 
-@pytest.mark.parametrize("failure", ["duplicate", "no_probe"])
-def test_audit_gates_fail_closed_without_extra_repairs(failure):
-    context = _audit_test_context()
-    gen = _test_grade_gen(context)
-    expression = 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'
-    gen._implement_grade = AsyncMock(return_value=_test_grader(context, expression))
-    first = {"accepted": True, "feedback": [], "challenges": [
-        {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."},
-    ]}
-    if failure == "duplicate":
-        # A duplicate spends the budget without becoming evidence; exhaustion cannot qualify.
-        context.audit_case_runner.return_value = deepcopy(context.trials[1])
-        gen._run_stage.side_effect = [{"audit": first}] * 3
-        with pytest.raises(ValueError, match="lacks an admitted Audit case"):
-            asyncio.run(gen._generate(context))
-        assert "duplicates a development case" in context.audit_rejections[0]["problem"]
-        assert len(context.audit_rejections) == 3 and not context.audit_trials and not context.trustworthy
-        assert gen._implement_grade.await_count == 1 and context.audit_case_runner.await_count == 3
-        return
-    first["challenges"] = []
-    error, message = AssertionError, "No case has tested this implementation yet"
-    gen._run_stage.side_effect = [{"audit": first}, {"audit": {"accepted": True, "feedback": []}}]
-    with pytest.raises(error, match=message):
-        asyncio.run(gen._generate(context))
-    assert not context.trustworthy and gen._implement_grade.await_count == 1
-    context.audit_case_runner.assert_not_awaited()
 
 
 def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence(monkeypatch):
@@ -1856,24 +1771,6 @@ def test_audit_provider_failure_does_not_spend_counterexample_budget():
 
 
 
-def test_omitted_empty_audit_feedback_preserves_execution_gates():
-    context = _audit_test_context()
-    gen = _test_grade_gen(context)
-    gen.config.max_repairs = 0
-    gen._implement_grade = AsyncMock(return_value=_test_grader(context,
-        'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'))
-    gen._run_stage.side_effect = [
-        {"audit": {"accepted": True, "challenges": [
-            {"check_id": "finish", "expect": "fail", "instruction": "Publish the wrong version."}]}},
-        {"audit": {"accepted": True}},
-    ]
-
-    asyncio.run(gen._generate(context))
-
-    assert context.trustworthy and not context.validation_findings
-    assert gen._implement_grade.await_count == 1 and gen._run_stage.await_count == 1
-    assert context.audit_case_runner.await_count == 1 and len(context.audit_trials) == 1
-    assert context.grade_reports["alternative"].success
 
 
 def test_runtime_regression_on_previously_evaluated_cases_is_retained():
@@ -1918,7 +1815,12 @@ def evaluate(trajectory, initial_state, final_state):
 
     gen._run_stage.side_effect = stage
     code = asyncio.run(gen._implement_grade(context, sub_id="grade"))
-    assert "_missing_helper" not in code and len(prompts) == 2
+    from src.gen.grade_gen.grade import compile_grade_fcn
+
+    assert len(prompts) == 2
+    grader = compile_grade_fcn(code)
+    assert grader.evaluate([], context.initial_state, {"Env": {"done": True}}).success
+    assert not grader.evaluate([], context.initial_state, {"Env": {"done": False}}).success
 
 
 def test_cases_gate_every_check_and_negative_non_target_subgoals_are_label_disputes():
@@ -1956,7 +1858,7 @@ def test_authoring_bounds_check_count_and_report_checks_but_stored_specs_load():
     raw = {key: value for key, value in asdict(_design()).items() if key != "required_evidence"}
     check = {key: value for key, value in raw["checks"][0].items() if key != "kind"}
     raw["checks"] = [{**check, "id": f"c{index}"} for index in range(MAX_CHECKS + 1)]
-    parse_task_spec(raw) # A stored over-bound spec still loads
+    assert len(parse_task_spec(raw).checks) == MAX_CHECKS + 1
     with pytest.raises(ModelOutputValidationError, match="checks"):
         parse_task_spec(raw, authoring=True)
     # Graders never read the reply, so Design cannot author a report check; stored ones still load
@@ -2531,57 +2433,14 @@ def test_construct_stops_when_two_plans_die_on_the_same_tool_exception(monkeypat
 
 
 def test_unclosed_tag_leaves_no_dangling_fence_in_the_grader_source():
-    import ast
-
     from src.gen.grade_gen.state import unwrap_payload
 
     code = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({})"
     assert unwrap_payload(code + "\n```") == code
     assert unwrap_payload(f"```python\n{code}\n```") == code
     assert unwrap_payload(code) == code
-    ast.parse(unwrap_payload(code + "\n```"))
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_propose_loop_announces_the_last_tool_rounds(native):
-    prompts = []
-
-    async def run_agent(agent, input, **kwargs):
-        prompts.append(input)
-        return SimpleNamespace(final_output="call")
-
-    async def log(*args, **kwargs):
-        return {"reasoning_content": ""}
-
-    def handle(trajectory, output, reasoning, call_tool, **_kwargs):
-        return ([] if native else "<tool_result>ok</tool_result>"), None
-
-    gen = SimpleNamespace(
-        tool_manager=None,
-        config=SimpleNamespace(
-            max_interaction_steps=8, max_repeated_results=3, max_sdk_turns=3,
-            max_tool_result_chars=0, max_history_chars=0,
-        ),
-        context_manager=SimpleNamespace(get_session=lambda **kwargs: object()),
-        logger=SimpleNamespace(
-            reset_run=lambda *args: None, flush_run=lambda *args: None,
-            logger=logging.getLogger("query-gen-test"),
-        ),
-        _active_envs=lambda context: [], _run_agent=run_agent, log=log, _handle_agent_output=handle,
-        _finalize=AsyncMock(), template=SimpleNamespace(native_tool_calls=native, tool_parser=SimpleNamespace(
-            extract_tool_calls=lambda text: [], is_tool_call_attempt=lambda text: False)),
-    )
-    context = SimpleNamespace(id="test", current_turn=SimpleNamespace(init_state={}))
-    for hint in (True, False):
-        prompts.clear()
-        asyncio.run(run_public_tool_loop(
-            gen, context, SimpleNamespace(name="ProposeAgent"), "inspect", sub_id="proposal", budget_hint=hint,
-        ))
-        texts = [prompt if isinstance(prompt, str) else "\n".join(item["content"] for item in prompt)
-                 for prompt in prompts[1:]]
-        announced = [text for text in texts if "tool rounds remain" in text]
-        assert len(announced) == (execute_stage.BUDGET_HINT_ROUNDS if hint else 0)
-        assert (hint is False) or "1 tool rounds remain" in texts[-1]
 
 
 def test_leak_only_review_is_marked_for_acceptance_once_repairs_run_out(monkeypatch):

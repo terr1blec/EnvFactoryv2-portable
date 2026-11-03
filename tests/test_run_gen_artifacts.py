@@ -1,18 +1,22 @@
 """Production entry-point lifecycle boundaries, with all model calls replaced offline."""
-import asyncio
-import json
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+import asyncio
+import json
 
 import pytest
 
-from scripts.gen import run_gen
+from scripts.gen import run_ecogen, run_gen
 from src.data.task_bundle import save_status
-from src.utils.run_metadata import merge_run_metadata
+from src.gen import Gen, GenConfig
+from src.gen.env_gen import EnvGenConfig
+from src.gen.env_gen.evolve import EvolutionResult
 from src.gen.query_gen import QueryGenConfig
+from src.utils import provenance
+from src.utils.run_metadata import merge_run_metadata
 
 
 def read(path):
@@ -83,19 +87,18 @@ def runner(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_ten_batches_are_flat_fresh_and_local_even_when_evolution_disabled(runner, monkeypatch):
-    assert runner.args.ecosystem_probability == 0
+async def test_batches_are_flat_fresh_and_local_even_when_evolution_disabled(runner, monkeypatch):
     monkeypatch.setattr(run_gen, "EcoGen", lambda _: pytest.fail("Default sampling must reuse ecosystems"))
-    runner.args.num_batches = 10
+    runner.args.num_batches = 3
     runner.args.evolve = False
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda *_args, **_kwargs: pytest.fail("Disabled evolution constructed a generator")))
     await run_gen.run_scengen(runner.args)
     folders = sorted((runner.root / "task").iterdir())
-    assert len(folders) == len(runner.created) == 10
+    assert len(folders) == len(runner.created) == 3
     # Recovery runs once, before the pool loads the library.
     assert len(runner.recovered) == 1
-    assert len({id(gen) for gen in runner.created}) == 10
-    assert [gen.config.seed for gen in runner.created] == list(range(30, 40))
+    assert len({id(gen) for gen in runner.created}) == 3
+    assert [gen.config.seed for gen in runner.created] == list(range(30, 33))
     for folder, gen in zip(folders, runner.created):
         assert folder.name.startswith("20261015_offline_process_")
         assert gen.config.log_folder == folder / "logs" / "ScenGen"
@@ -143,8 +146,8 @@ async def test_enabled_evolution_publishes_per_lifecycle_without_changing_old_sn
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("matches", [["NewWorld"], ["ExistingWorld"]])
-async def test_requested_admission_delegates_binding_to_ecogen(runner, monkeypatch, matches):
+async def test_requested_admission_delegates_binding_to_ecogen(runner, monkeypatch):
+    matches = ["ExistingWorld"]
     from src.gen.env_gen import EnvGenConfig
     from src.gen.env_gen.evolve import EvolutionResult
 
@@ -277,6 +280,8 @@ async def test_failed_generation_stays_local_is_eligible_for_critique_and_next_b
     assert read(first / "run.json")["generation_outcome"] == "failed"
     assert read(first / "run.json")["evolution"]["outcome"] == "unchanged"
     assert not (runner.root / "log_v5").exists()
+
+
 
 
 @pytest.mark.asyncio
@@ -442,10 +447,6 @@ async def test_checkpoint_outcomes_distinguish_failure_from_partial_yield(runner
     generation.assert_awaited_once()
 
 
-def test_querygen_configuration_does_not_create_legacy_training_outputs(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    QueryGenConfig(save_folder=tmp_path / "task")
-    assert not (tmp_path / "data_v5").exists()
 
 
 def test_reused_run_id_gets_a_fresh_batch_folder(runner):
@@ -717,6 +718,49 @@ async def test_new_ecosystem_probability_rejects_a_yaml_name(runner, monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcomes, expected", [
+    ([RuntimeError("member failed"), {"name": "Second", "environments": {"Member": "work"}}], "partial"),
+    ([RuntimeError("first failed"), RuntimeError("second failed")], "failed"),
+])
+async def test_ecogen_count_retains_failures_in_exit_and_provenance(tmp_path, monkeypatch, outcomes, expected):
+    records = []
+    monkeypatch.setattr(run_ecogen, "load_settings", lambda _: GenConfig(log_folder=tmp_path))
+    generate = AsyncMock(side_effect=outcomes)
+    monkeypatch.setattr(run_ecogen, "EcoGen", lambda _: SimpleNamespace(gen=generate))
+    monkeypatch.setattr(provenance, "save_run_record", lambda _stage, **fields: records.append(dict(fields)))
+    args = run_ecogen.parser().parse_args(["--count", "2"])
+
+    with pytest.raises(RuntimeError, match="ecosystem"):
+        await run_ecogen.main(args)
+
+    assert generate.await_count == 2
+    assert records[-1]["outcome"] == expected
+    assert len(records[-1]["failures"]) == (1 if expected == "partial" else 2)
+
+
+@pytest.mark.parametrize("count", ["0", "-1"])
+def test_ecogen_count_must_be_positive(count):
+    with pytest.raises(SystemExit):
+        run_ecogen.parser().parse_args(["--count", count])
+
+
+@pytest.mark.asyncio
+async def test_interrupted_ecosystem_batch_retains_completed_results(tmp_path, monkeypatch):
+
+    records = []
+    monkeypatch.setattr(run_ecogen, "load_settings", lambda _: GenConfig(log_folder=tmp_path))
+    generate = AsyncMock(side_effect=[{"name": "Campus", "environments": {"Enrollment": "Owns enrollment."}}, asyncio.CancelledError()])
+    monkeypatch.setattr(run_ecogen, "EcoGen", lambda _: SimpleNamespace(gen=generate))
+    monkeypatch.setattr(provenance, "save_run_record", lambda _stage, **fields: records.append(dict(fields)))
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_ecogen.main(run_ecogen.parser().parse_args(["--count", "2"]))
+
+    assert records[-1]["outcome"] == "interrupted"
+    assert records[-1]["ecosystems"] == [{"ecosystem": "Campus", "environments": ["Enrollment"]}]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("selector_cap,creator_cap,expected_cap", [(2, 16, 2), (16, 2, 2)])
 async def test_new_ecosystem_is_created_serially_in_the_selected_library(
         runner, monkeypatch, selector_cap, creator_cap, expected_cap):
@@ -873,3 +917,5 @@ async def test_selected_library_is_shared_by_generation_creation_and_evolution(
     assert generated.config.ecosystem_name == ("Created" if probability == 1 else None)
     assert runner.recovered[0] == ((environment,), {"tool_folder": library / "tool"})
     assert read(generated.folder / "run.json")["evolution"]["validation"]["ecosystem_bound"]
+
+

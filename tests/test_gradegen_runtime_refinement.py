@@ -11,7 +11,6 @@ from agents.models.openai_responses import OpenAIResponsesModel
 from src.gen import Gen, GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
 from src.gen.grade_gen.grade import GradeSpec
-from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardResponsesModel
 from src.utils.pricing import estimate_cost
 
@@ -68,8 +67,7 @@ async def test_request_gate_bounds_case_fanout(monkeypatch):
     assert maximum == 2
 
 
-def test_sol_alias_and_additive_short_context_pricing():
-    assert get_template('gpt-6.1-sol').native_tool_calls
+def test_sol_short_context_cost_is_additive():
     assert estimate_cost('openai/gpt-6.1-sol', 1000, 100, 100) == pytest.approx(0.00281)
     # Flattened logs cannot determine whether one request exceeded the context tier.
     assert estimate_cost('gpt-6.1-sol', 300000, 0, 3000) == pytest.approx(
@@ -240,12 +238,11 @@ async def test_grade_repair_attaches_new_cases_and_restarts_with_source_and_all_
         assert all(source in contract and "base evidence" in contract
                    and "previous evidence" in contract and "new evidence" in contract for contract in contracts)
         if mode != "fresh":
-            assert "# New Audit Attempts" in received[0] and "new evidence" in received[0]
+            assert "new evidence" in received[0]
             assert "base evidence" not in received[0] and "previous evidence" not in received[0]
             assert source not in received[0]
         if mode == "overflow":
             assert sessions[0] is not sessions[1]
-            assert received[1].startswith("# Attempts\n")
             assert source in received[1] and "base evidence" in received[1]
         if mode == "fresh":
             assert source in received[0] and "previous evidence" in received[0]
@@ -258,7 +255,7 @@ async def test_grade_repair_attaches_new_cases_and_restarts_with_source_and_all_
         await generator._implement_grade(
             context, sub_id=sub_id, feedback=feedback, audit_start=2,
         )
-        assert len(received) == 1 and "# New Audit Attempts" not in received[0]
+        assert len(received) == 1
         assert "new evidence" not in received[0]
         assert source in contracts[0] and previous_source not in contracts[0]
         assert "Repair the currency" in contracts[0] and "Repair the selector" not in contracts[0]

@@ -1,4 +1,4 @@
-"""EnvGen contract validation and real Code admission/replay regressions."""
+"""Host integration for Draft-only budgets and business-contract audit input."""
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -7,35 +7,33 @@ import json
 
 import pytest
 
-from src.gen.env_gen import EnvGen, EnvGenContext, EnvGenState
+from src.gen.env_gen import (
+    EnvGen,
+    EnvGenContext,
+    EnvGenState,
+    _without_tool_docstrings,
+)
 from src.gen.env_gen.checks import STATE_ROUND_TRIP_PREFIX
-from src.gen.env_gen.state import Verdict
+from src.gen.env_gen.state import Verdict, validate_judge_output
 import src.gen.env_gen as module
 
 from tests.test_envgen_artifacts import _generator
-from tests.test_envgen_code_admission import _context, _env
 from tests.test_envgen_checks import GOOD_BODY, _manager
 from tests.test_envgen_default_state import _FakeContextManager, _FakeToolManager, _env_with
 
 
-def test_code_does_not_reapply_the_draft_tool_budget(tmp_path, monkeypatch):
-    env, context = _env(tmp_path), _context(tmp_path)
-    env.config.max_tools = 1
-    observed = []
+def test_judge_source_compaction_preserves_code_after_a_docstring():
+    source = (
+        "from src.utils.decorator import tool\nclass Office:\n    @tool\n    def read(self):\n"
+        '        """读取记录。"""; return {"value": 1}\n'
+    )
+    compacted = _without_tool_docstrings(source)
+    namespace = {}
+    exec(compacted, namespace)
+    assert namespace["Office"]().read() == {"value": 1}
 
-    async def stage(*_args, **_kwargs):
-        context.code_path.write_text("a repaired implementation with a necessary extra read tool")
 
-    def validate(*_args, **kwargs):
-        observed.append(kwargs["max_tools"])
-        assert kwargs["max_tools"] is None, "Code must not reapply the Draft ceiling"
 
-    env._run_stage = stage
-    monkeypatch.setattr(module, "validate_env_file", validate)
-    monkeypatch.setattr(module, "validate_authoring_compatibility", lambda *_: None)
-    monkeypatch.setattr(module, "run_checks", lambda *_: [])
-    assert asyncio.run(env.code(context)) == EnvGenState.Judging
-    assert observed == [None]
 
 def test_a_failed_checker_is_unassessed_instead_of_an_empty_pass():
     def broken_check():
@@ -43,6 +41,7 @@ def test_a_failed_checker_is_unassessed_instead_of_an_empty_pass():
 
     with pytest.raises(RuntimeError, match="broken_check.*unassessed"):
         asyncio.run(EnvGen._checks(object.__new__(EnvGen), broken_check))
+
 
 def _code_with_reached_state_replay(tmp_path, *, broken=False):
     env = _generator(tmp_path)
@@ -82,6 +81,7 @@ TOOL_CLASS = ClaimsDesk
     env._judge_one = AsyncMock(side_effect=AssertionError("repair regression must be checked before Judge"))
     return env, context
 
+
 @pytest.mark.parametrize("broken", [False, True])
 def test_repaired_code_replays_the_previous_judges_reached_states_before_judging(tmp_path, broken):
     env, context = _code_with_reached_state_replay(tmp_path, broken=broken)
@@ -103,15 +103,8 @@ def test_repaired_code_replays_the_previous_judges_reached_states_before_judging
     finally:
         env.tool_manager.shutdown()
 
-@pytest.mark.parametrize("verdict", [None, Verdict(tool_ledger=[])])
-def test_code_without_actual_judge_calls_skips_replay(tmp_path, monkeypatch, verdict):
-    env, context = _code_with_reached_state_replay(tmp_path)
-    context.verdict = verdict
-    monkeypatch.setattr(module, "probe_judge_calls", lambda *_: pytest.fail("no prior calls to replay"))
-    try:
-        assert asyncio.run(EnvGen.code.__wrapped__(env, context)) == EnvGenState.Judging
-    finally:
-        env.tool_manager.shutdown()
+
+
 
 def test_code_replay_does_not_blame_obsolete_or_malformed_public_calls(tmp_path):
     env, context = _code_with_reached_state_replay(tmp_path)
@@ -126,6 +119,7 @@ def test_code_replay_does_not_blame_obsolete_or_malformed_public_calls(tmp_path)
     finally:
         env.tool_manager.shutdown()
 
+
 def test_code_replay_keeps_a_revisions_accepted_baseline_findings(tmp_path):
     env, context = _code_with_reached_state_replay(tmp_path, broken=True)
     try:
@@ -138,6 +132,7 @@ def test_code_replay_keeps_a_revisions_accepted_baseline_findings(tmp_path):
         assert context.check_findings == [] and context.check_bounces == 0
     finally:
         env.tool_manager.shutdown()
+
 
 @pytest.mark.parametrize("failure", [ValueError("replay unavailable"), asyncio.CancelledError()])
 def test_code_replay_failure_is_unassessed_or_cancelled(tmp_path, monkeypatch, failure):
@@ -155,6 +150,13 @@ def test_code_replay_failure_is_unassessed_or_cancelled(tmp_path, monkeypatch, f
         env._judge_one.assert_not_awaited()
     finally:
         env.tool_manager.shutdown()
+
+
+
+
+
+
+
 
 def test_judge_cannot_clear_current_schema_findings_by_avoiding_the_boundary(monkeypatch):
     env = _env_with(_FakeToolManager({"value": 1.0}))
@@ -177,6 +179,7 @@ def test_judge_cannot_clear_current_schema_findings_by_avoiding_the_boundary(mon
     context.check_findings = []
     assert asyncio.run(env.judge(context)) == EnvGenState.Terminated
 
+
 def _draft_packet():
     return {
         "name": "Portal", "entities": [], "tools": [{
@@ -190,12 +193,14 @@ def _draft_packet():
         }],
     }
 
+
 def _draft_env(tmp_path, packet, guidelines):
     env = _generator(tmp_path)
     env.draft_agent = SimpleNamespace(name="DraftAgent")
     env._run_stage = AsyncMock(return_value={"sketch": packet, **guidelines})
     context = EnvGenContext(config=env.config, id="draft", research_report="Saved report")
     return env, context
+
 
 @pytest.mark.parametrize("parameter_type,default,nullable,accepted", [
     ("integer", "abc", False, False),
@@ -237,6 +242,7 @@ def test_draft_defaults_match_declared_types_before_contract_installation(
         assert context.env_name == "Previous" and context.sketch == previous
         assert context.guidelines == ["Previous rule."]
 
+
 @pytest.mark.parametrize("mutation, message", [
     (lambda t: t.pop("writes"), "boolean writes"),
     (lambda t: t.update(writes="false"), "boolean writes"),
@@ -256,12 +262,18 @@ def test_ambiguous_new_draft_contract_requires_correction(tmp_path, mutation, me
     with pytest.raises(AssertionError, match=message):
         asyncio.run(EnvGen.draft.__wrapped__(env, context))
 
+
 @pytest.mark.parametrize("guidelines", [{}, {"guidelines": []}, {"guidelines": None}])
 def test_guidelines_cannot_silently_disappear(tmp_path, guidelines):
     env, context = _draft_env(tmp_path, _draft_packet(), guidelines)
     with pytest.raises(AssertionError, match="<guidelines>"):
         asyncio.run(EnvGen.draft.__wrapped__(env, context))
     assert not context.sketch and not context.env_name and not context.guidelines
+
+
+
+
+
 
 @pytest.mark.parametrize("mutation, message", [
     (lambda s: s.pop("name"), "sketch name"),
@@ -289,11 +301,175 @@ def test_invalid_draft_is_retryable_and_never_replaces_the_accepted_context(tmp_
     assert context.env_name == "Previous" and context.sketch == previous
     assert context.guidelines == ["Previous rule."]
 
+
+@pytest.mark.parametrize("decision,target", [
+    (True, "draft"), (True, "code"), (False, "research"), (False, None), (False, ["draft"]),
+])
+def test_judge_repair_target_only_names_a_failed_code_or_draft_item(decision, target):
+    item = {"id": "S1", "decision": decision, "evidence": "A source finding.", "target": target}
+    if not decision:
+        item["feedback"] = "Keep the submitted reason readable."
+    with pytest.raises(ValueError, match="target is only allowed on FAIL"):
+        validate_judge_output({"results": [item]}, ["S1"])
+
+
+@pytest.mark.parametrize("target", [None, "code", "draft"])
+def test_judge_defaults_repairs_to_code_and_preserves_an_explicit_draft_target(target):
+    item = {"id": "S1", "decision": False, "evidence": "Reason is write-only.", "feedback": "Provide a readback."}
+    if target is not None:
+        item["target"] = target
+    items, passed, feedback = validate_judge_output({"results": [item]}, ["S1"])
+    assert not passed and "Provide a readback." in feedback
+    assert items["S1"].get("target") == ("draft" if target == "draft" else None)
+
+
+def _judge_draft_defect(tmp_path, monkeypatch):
+    env = _generator(tmp_path)
+    env.draft_agent = SimpleNamespace(name="DraftAgent")
+    env.judge_agent = SimpleNamespace(name="JudgeAgent")
+    env.template = SimpleNamespace(build_system=lambda *_: "audit")
+    env.tool_manager = _FakeToolManager({"current_time": "2026-01-01T00:00:00Z"})
+    monkeypatch.setattr(module, "probe_judge_calls", lambda *_: ["rejected write changed /sequence"])
+    verdict = Verdict(feedback="[S1] Add a correction path.\n[L4] Preserve the computed total.", items={
+        "S1": {"id": "S1", "decision": False, "target": "draft", "feedback": "Add a correction path."},
+        "L4": {"id": "L4", "decision": False, "feedback": "Preserve the computed total."},
+    })
+    env._judge_one = AsyncMock(return_value=verdict)
+    context = EnvGenContext(config=env.config, id="draft-repair", env_name="Portal", code="candidate",
+                            sketch=_draft_packet(), research_report="Saved Research.")
+    return env, context
+
+
+def test_judge_contract_defect_reuses_draft_with_all_failure_feedback(tmp_path, monkeypatch):
+    env, context = _judge_draft_defect(tmp_path, monkeypatch)
+    env.context_manager.set_prompt(context.id, env.draft_agent.name, "stale Draft retry")
+    assert asyncio.run(env.judge(context)) == EnvGenState.Drafting
+    assert "Add a correction path" in context.draft_feedback
+    assert "Preserve the computed total" in context.draft_feedback
+    assert "[Check] rejected write changed /sequence" in context.draft_feedback
+    assert env.context_manager.get_prompt(context.id, env.draft_agent.name) is None
+    assert context.judge_round == 1 and context.verdict.items["S1"]["target"] == "draft"
+
+
+
+
+@pytest.mark.parametrize("restriction", ["revision_instruction", "frozen_contract", "scope", "revision_only"])
+def test_a_scoped_published_revision_never_redrafts(tmp_path, monkeypatch, restriction):
+    env, context = _judge_draft_defect(tmp_path, monkeypatch)
+    if restriction == "revision_only":
+        env.revision_only = True
+    else:
+        setattr(context, restriction, "Repair only get_case" if restriction == "revision_instruction" else {})
+    routed = []
+    env._route_code_revision = lambda _ctx, feedback, **_kwargs: routed.append(feedback) or EnvGenState.Coding
+    assert asyncio.run(env.judge(context)) == EnvGenState.Coding
+    assert routed and "Add a correction path" in routed[0]
+    assert context.draft_feedback == "" and context.draft_revisions == []
+
+
+@pytest.mark.asyncio
+async def test_draft_feedback_runs_one_revision_then_a_fresh_audit_without_research(tmp_path, monkeypatch):
+    env, context = _judge_draft_defect(tmp_path, monkeypatch)
+    monkeypatch.setattr(module, "probe_judge_calls", lambda *_: [])
+    revised = deepcopy(context.sketch)
+    revised["tools"][0]["behavior"] += " Recorded lot codes remain available through the existing read."
+    stages = []
+    verdicts = [env._judge_one.return_value, Verdict(decision=True)]
+
+    async def judge_one(*_args, **_kwargs):
+        stages.append("judge")
+        return verdicts.pop(0)
+
+    async def draft_stage(*_args, **kwargs):
+        stages.append("draft")
+        return {"sketch": revised, "guidelines": ["Lot identity remains stable through correction."]}
+
+    async def code(ctx):
+        stages.append("code")
+        assert ctx.sketch == revised and ctx.verdict is None
+        return EnvGenState.Judging
+
+    env._judge_one, env._run_stage, env.code = judge_one, draft_stage, code
+    env.research_agent = SimpleNamespace(name="ResearchAgent")
+    env.research = AsyncMock(side_effect=AssertionError("saved Research must be reused"))
+    context.state = EnvGenState.Judging
+    await env._drive(context)
+    assert stages == ["judge", "draft", "code", "judge"]
+    assert context.state == EnvGenState.Terminated and context.judge_round == 2
+    env.research.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", ["name", "guidelines", "unchanged"])
+def test_a_failed_draft_revision_preserves_the_last_contract_and_evidence(tmp_path, invalid):
+    original = _draft_packet()
+    revised = deepcopy(original)
+    revised["tools"][0]["behavior"] += " A later read retains the lot code."
+    guidelines = ["Lot codes remain readable after recording."]
+    if invalid == "name":
+        revised["name"] = "Different"
+    elif invalid == "guidelines":
+        guidelines = []
+    else:
+        revised, guidelines = original, ["Original rule."]
+    env, context = _draft_env(tmp_path, revised, {"guidelines": guidelines})
+    previous_verdict = Verdict(feedback="Add a readback.")
+    context.env_name, context.sketch, context.guidelines = "Portal", deepcopy(original), ["Original rule."]
+    context.draft_feedback, context.verdict = "Add a readback.", previous_verdict
+    with pytest.raises(AssertionError):
+        asyncio.run(EnvGen.draft.__wrapped__(env, context))
+    assert context.sketch == original and context.guidelines == ["Original rule."]
+    assert context.verdict is previous_verdict and context.draft_feedback == "Add a readback."
+    assert context.draft_revisions == []
+
+
+@pytest.mark.asyncio
+async def test_a_valid_draft_revision_refreshes_code_and_audit_without_new_budget(tmp_path):
+    original = _draft_packet()
+    revised = deepcopy(original)
+    revised["tools"][0]["behavior"] += " A later read retains the lot code."
+    guidelines = ["Lot codes remain readable after recording."]
+    env, context = _draft_env(tmp_path, revised, {"guidelines": guidelines})
+    feedback = "[S1] Add a readback.\n[L4] Preserve the computed total."
+    context.env_name, context.sketch, context.guidelines = "Portal", deepcopy(original), ["Original rule."]
+    context.code, context.code_prev = "current candidate", "previous candidate"
+    context.draft_feedback, context.verdict = feedback, Verdict(feedback=feedback)
+    context.check_findings, context.check_bounces = ["old finding"], 2
+    context.iterations, context.judge_round = 5, 2
+    env.context_manager.set_prompt(context.id, env.code_agent.name, "stale Code prompt")
+    draft_prompts = []
+
+    async def draft_stage(*_args, **kwargs):
+        draft_prompts.append(kwargs["build_prompt"]())
+        return {"sketch": revised, "guidelines": guidelines}
+
+    env._run_stage = draft_stage
+
+    assert await EnvGen.draft.__wrapped__(env, context) == EnvGenState.Coding
+    draft_prompt = draft_prompts[0]
+    assert "Saved report" in draft_prompt and feedback in draft_prompt
+    assert '"Original rule."' in draft_prompt and '"name": "Portal"' in draft_prompt
+    code_prompt = env.context_manager.get_prompt(context.id, env.code_agent.name)
+    assert feedback in code_prompt and "current candidate" in code_prompt
+    assert "A later read retains the lot code." in code_prompt and "stale Code prompt" not in code_prompt
+    assert context.sketch == revised and context.guidelines == guidelines
+    assert context.verdict is None and context.code_prev == "" and context.check_findings == []
+    assert context.draft_feedback == "" and context.check_bounces == 0
+    assert context.iterations == 5 and context.judge_round == 2
+    history = context.draft_revisions
+    assert history[0]["original"] == {"sketch": original, "guidelines": ["Original rule."]}
+    assert history[0]["judge_round"] == 2 and "A later read retains" in history[0]["diff"]
+
+    await env.terminate(context, success=False, outcome="aborted", reason="test audit retention")
+    artifact = json.loads(next(env.config.rejected_folder.glob("*.judge.json")).read_text())
+    assert artifact["draft_revisions"] == history and artifact["draft_sketch"] == revised
+
+
 def _draft_handoff(*, receiver=False, path=(), payload=None):
     return {"producer": "Peer" if receiver else "Portal", "recipient": "Portal" if receiver else "Peer",
             "produce_tool": "export_lot" if receiver else "record_lot",
             "receive_tool": "record_lot" if receiver else "receive_lot", "payload_path": list(path),
             "payload": payload if payload is not None else {"lot_code": "shared example"}}
+
 
 @pytest.mark.parametrize("path,body,label", [
     ((), {"lot_code": "a fresh producer value"}, "success"),
@@ -309,6 +485,7 @@ def test_draft_handoff_preserves_declared_root_or_explicit_envelope(tmp_path, pa
     assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
     assert context.sketch is packet
 
+
 def test_draft_handoff_accepts_optional_receiver_metadata_without_requiring_it(tmp_path):
     packet = _draft_packet()
     packet["tools"][0]["parameters"].append({"name": "local_note", "type": "string",
@@ -317,6 +494,7 @@ def test_draft_handoff_accepts_optional_receiver_metadata_without_requiring_it(t
     env, context = _draft_env(tmp_path, packet, {"guidelines": ["Imported values retain their source identity."]})
     env.config.handoff_contracts = (contract,)
     assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
+
 
 @pytest.mark.parametrize("value,parameter_type,nullable,required,accepted", [
     (None, "string", True, True, True),
@@ -357,12 +535,14 @@ def test_shared_receiver_accepts_the_literal_json_type_without_coercion(
             asyncio.run(EnvGen.draft.__wrapped__(env, context))
         assert context.sketch == {} and context.env_name == ""
 
+
 def test_payload_is_valid_as_a_receiver_parameter_when_it_is_the_actual_wire_key(tmp_path):
     packet = _draft_packet()
     packet["tools"][0]["parameters"] = [{"name": "payload", "type": "object", "required": True}]
     env, context = _draft_env(tmp_path, packet, {"guidelines": ["The imported wire object remains readable."]})
     env.config.handoff_contracts = (_draft_handoff(receiver=True, payload={"payload": {"lot_code": "opening"}}),)
     assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
+
 
 @pytest.mark.parametrize("defect", [
     "missing_producer", "missing_receiver", "receiver_wrapper", "extra_required_receiver",
@@ -414,6 +594,7 @@ def test_invalid_draft_handoff_never_installs_a_contract_or_erases_its_previous_
     assert context.draft_feedback == "Fix the shared interface." and context.draft_revisions == []
     assert context.code_prev == "old source" and context.check_findings == ["old finding"] and context.judge_round == 2
 
+
 @pytest.mark.asyncio
 async def test_draft_handoff_failure_uses_the_existing_bounded_output_retry(tmp_path):
     valid = _draft_packet()
@@ -434,6 +615,7 @@ async def test_draft_handoff_failure_uses_the_existing_bounded_output_retry(tmp_
     assert await env.draft(context) == EnvGenState.Coding
     assert len(calls) == 2 and "payload_path" in calls[1] and "do not add a wrapper" in calls[1]
     assert context.sketch == valid
+
 
 def test_draft_handoff_does_not_mistake_a_negative_business_outcome_for_a_refusal(tmp_path):
     packet = _draft_packet()

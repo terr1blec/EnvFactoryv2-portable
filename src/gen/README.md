@@ -26,7 +26,7 @@ including overrides.
 
 The shared config uses `model: deepseek`. Configure
 `DEEPSEEK_MODEL`, `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` in `.env`. Use a LiteLLM
-identifier with its provider prefix. Exported provider settings take precedence over `.env`.
+identifier with its provider prefix. Launch variables take precedence over `.env`.
 Run `.venv/bin/python scripts/gen/run_gen.py`.
 
 For the internal gateway, set `model: internal` in `gen.yaml` and `INTERNAL_MODEL_ID`
@@ -160,13 +160,14 @@ python scripts/gen/bind_eco_env.py
 the desired environment. EcoGen passes both the ecosystem brief and environment guidance
 to each member build. The shipped EcoGen YAML allows five parallel member builds,
 with a shared limit of five agent runs and two additional attempts per missing member.
-Reuse a saved ecosystem by name. Binding handles currently unbound admitted
+With a saved ecosystem name, `enable_envs_extension` defaults to true:
+Design may add compatible members to that saved ecosystem to close workflow gaps;
+it may also keep the ecosystem unchanged. Use `--no-enable-envs-extension` to resume
+missing builds without redesigning. Existing contracts stay fixed, missing
+members are built, and the expanded handoffs are validated together.
+Binding handles currently unbound admitted
 environments immediately, creating settings for those that fit no existing ecosystem.
 It derives unfinished work from the registries; there is no threshold, flush, or pending file.
-With `--enable-envs-extension` (config: `enable_envs_extension`, default true), Design
-may add useful members to the saved ecosystem or leave it unchanged. Existing members
-and responsibilities stay fixed; only missing members are built. Use
-`--no-enable-envs-extension` to resume missing builds without redesigning.
 See [EcoGen](eco_gen/README.md) and [EnvGen](env_gen/README.md) for config and API details.
 
 EnvGen also evolves existing environments. `run_gen.py` evolves after each lifecycle when

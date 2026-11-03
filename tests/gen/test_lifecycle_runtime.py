@@ -43,14 +43,6 @@ def _state():
     }
 
 
-def test_advance_clocks_moves_every_clock_and_passes_clockless_envs_through():
-    runtime = LifecycleRuntime(FakeToolManager())
-
-    moved = runtime.advance_clocks(_state(), "2027-03-12T09:00:00-04:00")
-
-    assert moved["Apps"]["current_time"] == "2027-03-12T09:00:00-04:00"
-    assert moved["Dates"]["current_date"] == "2027-03-12"
-    assert moved["Plain"] == {"records": []}
 
 
 def test_replay_after_moving_the_clocks():

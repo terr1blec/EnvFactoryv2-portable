@@ -1,4 +1,5 @@
 import json
+import hashlib
 import logging
 import random
 import re
@@ -494,11 +495,14 @@ class ScenGen(Gen):
         assert envs, "Seed requires at least one new environment."
         chain.world_prompt = SEED_AGENT_PROMPT
         drafts = self._seed_drafts
+        ecosystem = {key: value for key, value in getattr(self, "ecosystem", {}).items()
+                     if key in ("name", "description", "facts", "environments")}
         try:
             output = await self._run_stage(
                 self.seed_agent, id=chain.id, sub_id=sub_id, context=chain,
                 build_prompt=lambda: SEED_AGENT_USER_PROMPT.format(
                     scenario=scenario.narrative, persona=chain.persona,
+                    ecosystem=json.dumps(ecosystem, ensure_ascii=False, indent=2) if ecosystem else "None",
                     time=effective_at, epoch=_epoch(effective_at),
                     opening_event=phase.event.description,
                     situation=phase.event.situation,
@@ -618,6 +622,9 @@ class ScenGen(Gen):
         self.ecosystem, self._first_target = EcoGen.select(
             registry, self._admitted_envs, max_envs=self.config.max_ecosystem_envs,
             name=self.config.ecosystem_name, counts=self._target_counts, rng=self._rng,
+            source_hashes={name: hashlib.sha256(entry["source_code"]).hexdigest()
+                           for name, entry in getattr(self.tool_manager, "_servers", {}).items()
+                           if entry.get("source_code") is not None},
         )
 
     def _write_batch_summary(self, context: ScenGenContext, chain: Optional[QueryGenContext],

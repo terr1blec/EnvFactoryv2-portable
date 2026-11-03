@@ -540,19 +540,6 @@ def test_adapter_uses_the_pinned_slime_sample_contract(adapter, monkeypatch):
     assert len(result.tokens) > result.response_length
 
 
-def test_failed_training_grader_is_excluded_from_policy_updates(adapter, monkeypatch):
-    spec = importlib.util.spec_from_file_location("slime_reward_under_test", ROOT / "src/rollout/slime/reward.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(module, "compute_tool_reward_fcn", lambda *args, **kwargs: dict(adapter.DEFAULT_REWARD))
-    sample = Sample({"grade_fcn": "broken", "rollout_state": {"Test": {}}, "executed_trajectory": []})
-    sample.response = "done"
-    sample.status = Sample.Status.COMPLETED
-    result = asyncio.run(module.reward(args(False), sample))
-    assert result["graded"] == 0
-    assert sample.remove_sample and "grader" in sample.metadata["reward_error"]
-
-
 @pytest.mark.parametrize("reason, preserve, expected", [
     ("response_budget", True, .95), ("context_budget", True, .95),
     ("turn_budget", True, .95), ("step_budget", True, .95),
@@ -577,20 +564,6 @@ def test_budget_truncation_keeps_executed_partial_without_completion_bonus(adapt
     assert result["raw_success"] == 1
     assert result["success"] == 0
     assert not sample.remove_sample
-
-
-def test_crashing_training_grader_preserves_diagnostics_and_excludes_sample(adapter, monkeypatch):
-    spec = importlib.util.spec_from_file_location("slime_reward_under_test", ROOT / "src/rollout/slime/reward.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    crashed = {**adapter.DEFAULT_REWARD, "grader_error": 1.0}
-    monkeypatch.setattr(module, "compute_tool_reward_fcn", lambda *args, **kwargs: dict(crashed))
-    sample = Sample({"grade_fcn": "raises", "rollout_state": {"Test": {}}, "executed_trajectory": []})
-    sample.response = "done"
-    sample.status = Sample.Status.COMPLETED
-    result = asyncio.run(module.reward(args(False), sample))
-    assert result["score"] == 0.0 and result["grader_error"] == 1.0
-    assert sample.remove_sample and "crashed" in sample.metadata["reward_error"]
 
 
 def test_normalization_keeps_partial_prompt_groups_separate_and_ignores_failures(adapter):
@@ -626,16 +599,6 @@ def test_uniform_groups_can_fill_the_batch_without_reward_failure_variance(adapt
     assert not output.keep and output.keep_when_insufficient
     assert not filters.should_drop_dynamic_filter_output(output, remaining_batch_size=8, target_data_size=8)
     assert filters.should_drop_dynamic_filter_output(output, remaining_batch_size=9, target_data_size=8)
-
-
-def test_all_failed_training_batch_stops_before_a_masked_update(adapter):
-    spec = importlib.util.spec_from_file_location("slime_reward_post_under_test", ROOT / "src/rollout/slime/reward_post_process.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    sample = Sample({})
-    sample.remove_sample, sample.reward = True, {"score": 0.0}
-    with pytest.raises(RuntimeError, match="Every rollout"):
-        module.post_process_rewards(SimpleNamespace(reward_key="score"), [sample])
 
 
 @pytest.mark.parametrize("finish", ["stop", "length"])

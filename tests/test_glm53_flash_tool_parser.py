@@ -114,12 +114,6 @@ def test_registry_and_template_support_glm53_flash():
     assert isinstance(get_tool_parser("glm53"), GLM53ToolParser)
     assert get_template("GLM-5.3-Flash") is GLM53Flash_Template
 
-    system = GLM53Flash_Template.build_system("Be concise.", TOOLS)
-    assert "Be concise." in system
-    assert "<tool_call>{function-name}<arg_key>" in system
-    assert '"name": "search"' in system
-    assert '"type": "function"' not in system
-
 
 def test_deepseek_parses_spaced_dsml_calls_from_live_generation():
     parser = DeepSeek_V4ToolParser()

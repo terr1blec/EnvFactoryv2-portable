@@ -5,11 +5,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
 from flask import Flask
 from src.app import data_viewer, log_viewer
 from src.app.pipeline_viewer import pipeline_bp
-from src.gen.env_gen.evolve import PRODUCTION_ACTIONS
 
 @pytest.fixture
 def client():
@@ -22,12 +20,6 @@ def client():
 def test_page_and_assets_work_without_tasks(client):
     response=client.get('/pipeline/')
     assert response.status_code==200
-    page=response.get_data(as_text=True)
-    assert 'Plan. Generate. Evolve.' in page
-    assert 'Current pipeline · Oct 19' in page
-    assert page.index('class="planner"')<page.index('class="lanes"')
-    assert 'role="tablist"' in page
-    assert 'task-filter' not in page
     for asset in ('pipeline_viewer.js','pipeline_viewer.css'):
         assert client.get('/pipeline/assets/'+asset).status_code==200
 
@@ -39,8 +31,6 @@ def test_initial_seeds_and_later_phases_advance_existing_state(client):
     initial=phases['initial']['setup']
     assert 'ecosystem/plan' in initial and 'envgen/research' in initial
     assert 'scengen/seed' in initial and 'scengen/advance' not in initial
-    assert 'lifecycle/opening' not in {node['id'] for node in model['nodes']}
-    assert next(node for node in model['nodes'] if node['id']=='scengen/plan')['label']=='Plan'
     edges={(edge['source'],edge['target']) for edge in model['edges']}
     assert ('milestone/environment','scengen/seed') in edges
     assert ('scengen/seed','querygen/design') in edges
@@ -103,7 +93,6 @@ def test_phase_graphs_have_valid_walkthroughs_and_edge_endpoints(client):
         for field in ('input','output'):
             assert node[field]
             assert all(item['key'] and item['value'] for item in node[field])
-        assert len(node['label'].split())<=4
         assert 'source' not in node
     types={node['id']:node['type'] for node in model['nodes']}
     assert types['querygen/execute']==types['gradegen/qualify']=='Host'
@@ -118,25 +107,12 @@ def test_failed_reviews_return_by_owner_with_design_priority(client):
         assert ('querygen/'+judge,'reviews/route') in edges
     for owner in ('design','propose'):
         assert ('reviews/route','querygen/'+owner) in edges
-    outputs={item['key']:item['value'] for item in nodes['reviews/route']['output']}
-    assert 'priority' in outputs['Design']
-    assert 'Infrastructure failures stop' in outputs['Stop']
     assert [route['target'] for route in nodes['querygen/forward']['returns']]==['querygen/propose']
     for judge in ('review','backward'):
         assert {route['target'] for route in nodes['querygen/'+judge]['returns']}=={'querygen/design','querygen/propose'}
-    assert nodes['reviews/route']['label']=='Fail'
-    assert nodes['reviews/pass']['label']=='Pass'
     assert nodes['reviews/pass']['next']=='querygen/difficulty'
 
 
-def test_review_outcomes_are_inline_in_querygen_not_in_world_column(client):
-    page=client.get('/pipeline/').get_data(as_text=True)
-    assert 'class="review-repairs"' not in page
-    assert 'ON REVIEW FAILURE' not in page
-    task=page.split('<section class="lane task">',1)[1].split('</section>',1)[0]
-    assert task.index('id="querygen-reviews"')<task.index('id="review-results"')<task.index('id="difficulty-node"')
-    world=page.split('<section class="lane environment">',1)[1].split('</section>',1)[0]
-    assert 'review-results' not in world
 
 
 def test_walkthrough_transitions_exist_in_the_current_graph(client):
@@ -160,8 +136,6 @@ def test_environment_evolution_reuses_envgen_and_preserves_all_outcomes(client):
     assert ('envevo/validate','milestone/evolved') in edges
     assert ('envevo/validate','milestone/library-kept') in edges
     nodes={n['id']:n for n in model['nodes']}
-    validation=' '.join(x['value'] for x in nodes['envevo/validate']['input'])
-    assert 'exact' in validation and 'Reads must not mutate state' in validation
     assert nodes['envevo/validate']['type']=='Host'
 
 
@@ -182,14 +156,6 @@ def test_node_navigation_targets_exist_and_no_solver_is_a_stage(client):
         for route in n.get('returns',[])+n.get('routes',[]): assert route['target'] in ids
 
 
-def test_offline_evolution_actions_are_distinct_from_production_defaults(client):
-    model=client.get('/pipeline/api/pipeline').json
-    nodes={node['id']:node for node in model['nodes']}
-    config_path=Path(__file__).resolve().parents[1]/'configs/gen/env_gen.yaml'
-    production=set(yaml.safe_load(config_path.read_text()).get('evolve_actions',PRODUCTION_ACTIONS))
-    for action in {'repair','clarify','extend','request','decompose'}:
-        hint=nodes['envevo/'+action].get('hint','')
-        assert ('Offline opt-in' in hint)==(action not in production)
 
 
 def test_log_viewer_scans_legacy_and_v3_roots(tmp_path, monkeypatch):

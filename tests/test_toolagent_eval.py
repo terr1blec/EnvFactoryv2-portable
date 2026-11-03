@@ -1,5 +1,4 @@
 """ToolAgent evaluation regressions: isolation, public inputs, budgets, resume and denominators."""
-import asyncio
 import copy
 import hashlib
 import json
@@ -10,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.eval.toolagent.runtime.backends import api_messages, APIBackend, SGLangBackend
-from src.eval.toolagent.core.config import ROOT, PACKAGE_DIR, CONFIG_DIR, OUTPUT_DIR, load
+from src.eval.toolagent.core.config import ROOT, CONFIG_DIR, OUTPUT_DIR, load
 from src.eval.toolagent.evaluation.judge import inspect_state, validate_verdict, parse_verdict, reparse_errors
 from src.eval.toolagent.evaluation.metrics import pass_at_k, summarize
 from src.eval.toolagent.runtime.rollout import rollout
@@ -21,7 +20,7 @@ from src.eval.toolagent.core.storage import read, write, evidence_dir
 from src.eval.toolagent.core.tasks import load_tasks
 from rich.console import Console
 from src.eval.toolagent.ui.terminal import Terminal
-from src.eval.toolagent.runtime.common import _truncate, _trajectory_to_messages, parse_turn, turn_action
+from src.eval.toolagent.runtime.common import _trajectory_to_messages, parse_turn, turn_action
 from src.tools.tool_parser import ToolCall, get_tool_parser
 
 
@@ -96,9 +95,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
             manager.call_tool('client', 'test_add', {}, raise_execution_errors=True)
         manager._clients.clear()
 
-    def test_eval_budget_does_not_read_training_config(self):
-        self.assertEqual(ROOT, Path(__file__).resolve().parents[1])
-        self.assertEqual(PACKAGE_DIR, ROOT / 'src/eval/toolagent')
+    def test_eval_does_not_read_training_config(self):
         original_read = Path.read_text
 
         def read_without_training(path, *args, **kwargs):
@@ -109,10 +106,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict('os.environ', {'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
                                     'DEEPSEEK_OFFICIAL_API_KEY': 'test'}):
             with patch.object(Path, 'read_text', read_without_training):
-                config = load(CONFIG_DIR / 'rl_api.yaml', input_path='/tmp/example.jsonl')
-        self.assertEqual(config['runtime']['max_interaction_turns'], 64)
-        self.assertEqual(config['runtime']['max_tool_response_length'], 0)
-        self.assertEqual(config['runtime']['rollout_max_response_len'], 131072)
+                load(CONFIG_DIR / 'rl_api.yaml', input_path='/tmp/example.jsonl')
 
     def test_independence_replay_and_uncalled_states(self):
         source = task()
@@ -140,7 +134,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['termination_reason'], 'assistant_final')
         observation = result['steps'][0]['tool_results'][0]
         self.assertEqual(len(observation['raw']), 2048)
-        self.assertEqual(observation['visible'], _truncate(observation['raw'], 1024, 'middle'))
+        self.assertEqual(observation['visible'], 'x' * 512 + '...(truncated)...' + 'x' * 512)
         self.assertEqual(result['final_state']['Test']['value'], 1)
         self.assertFalse(manager.clients)
         self.assertTrue(client.closed)
@@ -154,11 +148,6 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(observation['visible']), 2048)
         self.assertEqual(observation['visible'], observation['raw'])
         self.assertEqual(result['termination_reason'], 'assistant_final')
-        with patch.dict('os.environ', {'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid'}):
-            cfg = load(CONFIG_DIR / 'iter6_pass4.yaml')
-        self.assertEqual(cfg['runtime']['max_tool_response_length'], 0)
-        self.assertEqual(cfg['runtime']['rollout_max_response_len'], 131072)
-        self.assertEqual(cfg['solvers'][0]['n_samples'], 4)
 
     async def test_api_response_cap_is_distinct_from_rollout_budget(self):
         from unittest.mock import AsyncMock
@@ -240,9 +229,6 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['initial_state']['Test']['value'], 1)
 
     def test_query_json_uses_committed_openings_without_grade_function(self):
-        from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT
-        from src.eval.toolagent.runtime.prompts import SOLVER_INSTRUCTION
-        self.assertEqual(SOLVER_INSTRUCTION, REFERENCE_ASSISTANT_PROMPT)
         first = {'query': 'first', 'covered': ['p'], 'validity_status': 'valid',
                  'construction': {'difficulty': {'level': 'medium', 'reason': 'lookup'}},
                  'reference': {'trajectory': [{'role': 'assistant', 'content': 'prior answer'}]}}
@@ -611,7 +597,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         result = await rollout(task(), model, runtime, Manager(), 0, self.directory / 'qwen.json', client)
         self.assertEqual(result['termination_reason'], 'assistant_final')
         self.assertEqual(result['final_state']['Test']['value'], 2)
-        self.assertEqual(result['actual_model'] if 'actual_model' in result else result['steps'][0]['actual_model'], '/existing/checkpoint')
+        self.assertEqual(result['steps'][0]['actual_model'], '/existing/checkpoint')
         self.assertIn(b'<tool>', bytes(requests[1]['input_ids']))
         self.assertLess(requests[1]['sampling_params']['max_new_tokens'], requests[0]['sampling_params']['max_new_tokens'])
         self.assertTrue(requests[0]['sampling_params']['no_stop_trim'])
@@ -656,29 +642,6 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
                                    max_retries=0,
                                    http_client=httpx.AsyncClient(transport=httpx.MockTransport(serve)))
         return model, client
-
-    def test_luna_request_settings_preserve_frozen_gen_alignment(self):
-        import os
-        from types import SimpleNamespace
-        from src.gen import Gen
-        from src.gen.query_gen.run import QueryGenConfig
-        # Preserve the measured evaluation settings as generation defaults evolve.
-        teacher = QueryGenConfig(save_folder=self.directory / 'queries',
-                                 reasoning_effort='medium', request_timeout=1800)
-        gen = SimpleNamespace(config=teacher, template=SimpleNamespace(native_tool_calls=True, responses_api=True))
-        with patch.dict(os.environ, {'OPENAI_MODEL': 'openai/fake', 'OPENAI_BASE_URL': 'http://mock/v1'}):
-            config = load(CONFIG_DIR / 'rl_openai.yaml', input_path='fake.jsonl')
-        for model, cap in ((config['solvers'][0], 131072), (config['judge'], 32768)):
-            with self.subTest(role=model.get('name', 'judge')):
-                settings = Gen._load_model_setting(gen, max_tokens=cap)
-                self.assertEqual(model['api_mode'], 'responses')
-                self.assertEqual(model['generation']['reasoning']['effort'], settings.reasoning.effort)
-                self.assertEqual(model['generation']['parallel_tool_calls'], settings.parallel_tool_calls)
-                self.assertEqual(model['generation']['reasoning']['summary'], 'auto')
-                self.assertEqual(model['generation'].get('max_tokens', model.get('max_tokens')), settings.max_tokens)
-                self.assertEqual(model['timeout_seconds'], settings.extra_args['timeout'])
-                self.assertEqual(model['max_request_retries'], teacher.connection_max_retries)
-                self.assertEqual(model['request_retry_delay_seconds'], teacher.connection_retry_delay)
 
     async def test_api_retry_delay_uses_gen_backoff_only_when_configured(self):
         import httpx
@@ -1173,7 +1136,7 @@ def evaluate(trajectory, initial_state, final_state):
             self.assertIn('python -m src.eval.toolagent', (run_dir / 'README.md').read_text())
             self.assertFalse((run_dir / 'manifest.json').exists())
             before = read(records / 'tasks.json')
-            with patch('src.eval.toolagent.ui.terminal.Console') as console:
+            with patch('src.eval.toolagent.ui.terminal.Console'):
                 result = await main(['summarize', '--run-dir', str(run_dir), '--display', 'quiet'])
             self.assertEqual(result, 2)
             self.assertTrue((run_dir / 'summary_primary.md').exists())
@@ -1273,7 +1236,7 @@ def evaluate(trajectory, initial_state, final_state):
         self.assertEqual(observation_evidence(truncated), truncated)
 
     async def test_grade_function_actual_calls_reply_and_exception_status(self):
-        from src.eval.toolagent.evaluation.grade import grade_judge, attempt_trajectory
+        from src.eval.toolagent.evaluation.grade import grade_judge
         code = """CONSTRAINTS = []
 SUBGOALS = [{'id':'add','description':'Add one and report done'}]
 def evaluate(trajectory, initial_state, final_state):

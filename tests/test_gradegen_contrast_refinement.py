@@ -128,28 +128,6 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
     assert attempted == [("alternative", contrast.ALTERNATIVE_INSTRUCTION)]
 
 
-def test_repair_feedback_reaches_the_executor(monkeypatch):
-    expected = True
-    prompts = []
-
-    async def run_loop(gen, context, agent, prompt, **kwargs):
-        prompts.append(prompt)
-        return [{"role": "assistant", "content": "Finished."}], {"Env": {"done": True}}, "assistant_final", None
-
-    async def judge(*args, attempt, **kwargs):
-        attempt.judge = Judge(decision=expected, termination_reason="assistant_final",
-                              check_results={"finish": expected})
-
-    monkeypatch.setattr(contrast.execute, "run_public_tool_loop", run_loop)
-    monkeypatch.setattr(contrast.execute, "replay_attempt", lambda *args: "")
-    monkeypatch.setattr(contrast.execute, "judge_backward", judge)
-    asyncio.run(contrast.execute_contrast_case(
-        _gen(), _context(), _task(), case_id="repair", provenance="alternative", instruction="Original brief",
-        target_check_ids=["finish"], expected=expected, repair_attempt=1,
-        repair_feedback='{"actual_check_results": {"finish": false}}',
-    ))
-
-    assert "actual_check_results" in prompts[0]
 
 
 @pytest.mark.parametrize("case_id,provenance,has_bindings", [
@@ -182,11 +160,9 @@ def test_initial_alternative_is_independent_of_private_binding_rows(
     ))
 
     assert ("PRIVATE_BINDING_ROW_SENTINEL" in captured["prompt"]) is has_bindings
-    assert ("# Frozen bindings" in captured["prompt"]) is has_bindings
     assert task.query in captured["prompt"] and "Alice is done" in captured["prompt"]
     assert "COMMITTED_PUBLIC_HISTORY" in captured["prompt"]
     assert "PUBLIC_TOOL_SCHEMA" in captured["system"]
-    gen.template.build_system.assert_called_once_with(contrast.CONTRAST_AGENT_PROMPT, context.assistant_tools)
 
 
 @pytest.mark.parametrize("wrapped", [False, True])

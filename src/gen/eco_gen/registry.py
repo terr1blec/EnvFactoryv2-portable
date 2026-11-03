@@ -5,11 +5,23 @@ import fcntl
 import os
 import re
 import tempfile
+from collections import Counter
+from copy import deepcopy
 from contextlib import contextmanager
 from pathlib import Path
 
+from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME
+from src.utils.parser import parse_iso_time
+from src.utils.hashing import sha256_json
 
-_ENVIRONMENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+
+def handoff_fingerprint(spec):
+    """The shared scope, facts and wire validated together; cosmetic prose is excluded."""
+    # Earlier receipts do not certify observed producer values against the loaded
+    # receiver's primitive types/nullability, even with unchanged source hashes.
+    return sha256_json({"validation_version": 4,
+                        **{key: spec.get(key) for key in ("facts", "initial_time", "environments", "handoffs")}},
+                       strict=True)
 
 
 @contextmanager
@@ -26,7 +38,7 @@ def ecosystem_lock(path):
 
 
 def validate_ecosystem(raw: dict) -> dict:
-    """The same four-field contract serves agent output and registry entries."""
+    """The same contract serves agent output and registry entries; shared facts/time are optional."""
     if not isinstance(raw, dict):
         raise ValueError("ecosystem must be a JSON object")
     name = raw.get("name")
@@ -41,7 +53,7 @@ def validate_ecosystem(raw: dict) -> dict:
         raise ValueError("ecosystem keywords must be a non-empty array of phrases")
     environments = raw.get("environments")
     if (not isinstance(environments, dict) or not environments
-            or any(not isinstance(k, str) or not _ENVIRONMENT_NAME.fullmatch(k)
+            or any(not isinstance(k, str) or not ENVIRONMENT_NAME.fullmatch(k)
                    or not isinstance(v, str) or not v.strip() for k, v in environments.items())):
         raise ValueError(
             "ecosystem environments must map alphanumeric environment names "
@@ -50,9 +62,64 @@ def validate_ecosystem(raw: dict) -> dict:
     lowered = [name.lower() for name in environments]
     if len(lowered) != len(set(lowered)):
         raise ValueError("ecosystem environment names must be unique ignoring case")
+    if set(lowered) & {name.lower() for name in BUILTIN_ENVS}:
+        raise ValueError("ecosystem members cannot use names reserved for host-provided environments")
+    facts = raw.get("facts")
+    if facts is not None and (not isinstance(facts, str) or not facts.strip()):
+        raise ValueError("ecosystem facts must be non-empty prose when present")
+    initial_time = None
+    if "initial_time" in raw:
+        value = raw["initial_time"]
+        initial_time = parse_iso_time(value, require_timezone=True) if isinstance(value, str) else None
+        if initial_time is None:
+            raise ValueError("ecosystem initial_time must be a timezone-aware ISO 8601 timestamp")
+    handoffs = raw.get("handoffs", [])
+    if not isinstance(handoffs, list):
+        raise ValueError("ecosystem handoffs must be an array")
+    seen = set()
+    for handoff in handoffs:
+        if not isinstance(handoff, dict) or set(handoff) != {
+            "producer", "recipient", "produce_tool", "receive_tool", "payload", "payload_path",
+        }:
+            raise ValueError("each handoff needs producer, recipient, produce_tool, receive_tool, payload and payload_path")
+        producer, recipient = handoff["producer"], handoff["recipient"]
+        if (not isinstance(producer, str) or not isinstance(recipient, str)
+                or producer not in environments or recipient not in environments or producer == recipient):
+            raise ValueError("handoff producer and recipient must be distinct ecosystem members")
+        for key in ("produce_tool", "receive_tool"):
+            value = handoff[key]
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", value):
+                raise ValueError(f"handoff {key} must be a public tool name without an environment prefix")
+        path = handoff["payload_path"]
+        if not isinstance(path, list) or any(not isinstance(segment, str) or not segment for segment in path):
+            raise ValueError("handoff payload_path must be a JSON path array of object keys; [] means the whole response")
+        if not isinstance(handoff["payload"], dict) or not handoff["payload"]:
+            raise ValueError("handoff payload must be a non-empty literal wire object")
+        try:
+            json.dumps(handoff["payload"], allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("handoff payload must contain finite JSON values") from exc
+        identity = (producer, handoff["produce_tool"], recipient, handoff["receive_tool"])
+        if identity in seen:
+            raise ValueError("duplicate handoff operations")
+        seen.add(identity)
+    validation = raw.get("handoff_validation")
+    if validation is not None:
+        if (not isinstance(validation, dict) or set(validation) != {"passed", "contract_hash", "source_hashes"}
+                or type(validation["passed"]) is not bool
+                or not isinstance(validation["contract_hash"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", validation["contract_hash"])
+                or not isinstance(validation["source_hashes"], dict)
+                or any(name not in environments or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+                       for name, value in validation["source_hashes"].items())):
+            raise ValueError("handoff_validation must contain passed, contract_hash and member source_hashes")
     return {
         "name": name, "description": description.strip(),
         "keywords": list(dict.fromkeys(k.strip() for k in keywords)),
+        **({"facts": facts.strip()} if facts else {}),
+        **({"initial_time": initial_time} if initial_time is not None else {}),
+        **({"handoffs": deepcopy(handoffs)} if handoffs else {}),
+        **({"handoff_validation": deepcopy(validation)} if validation is not None else {}),
         "environments": {k: v.strip() for k, v in environments.items()},
     }
 
@@ -113,11 +180,19 @@ def write_ecosystem_json(path: str | Path, payload: dict) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def usable_ecosystems(registry: dict, admitted: list[str], max_envs: int) -> dict:
+def usable_ecosystems(registry: dict, admitted: list[str], max_envs: int, source_hashes=None) -> dict:
     available = set(admitted)
+    def verified(spec):
+        if not spec.get("handoffs"):
+            return True # Legacy settings retain their existing admission policy.
+        receipt = spec.get("handoff_validation", {})
+        return (receipt.get("passed") is True and receipt.get("contract_hash") == handoff_fingerprint(spec)
+                and source_hashes is not None
+                and all(receipt.get("source_hashes", {}).get(name) == source_hashes.get(name)
+                        and source_hashes.get(name) for name in spec["environments"]))
     return {name: spec for name, spec in registry.items()
             if len(spec["environments"]) <= max_envs
-            and set(spec["environments"]) <= available}
+            and set(spec["environments"]) <= available and verified(spec)}
 
 
 def covered_environments(registry: dict) -> set[str]:
@@ -160,11 +235,61 @@ def least_scheduled(names: list[str], counts: dict[str, int], rng) -> str:
     return rng.choice(sorted(name for name in names if counts.get(name, 0) == minimum))
 
 
+def summarize_ecosystems(registry: dict) -> str:
+    """Bound the Design prompt; full-catalog name validation remains with the caller."""
+    if not registry:
+        return "None."
+
+    def compact(value, limit):
+        value = " ".join(str(value).split())
+        return value if len(value) <= limit else value[:limit - 1] + "…"
+
+    lines, keywords, shapes = [], Counter(), Counter()
+    for name, spec in registry.items():
+        place = compact((spec.get("facts") or spec["description"]).split(". ")[0], 160)
+        members = list(spec["environments"])
+        handoffs = spec.get("handoffs", [])
+        edges = {(h["producer"], h["recipient"]) for h in handoffs}
+        direction = ", reciprocal" if any((b, a) in edges for a, b in edges) else ""
+        shape = f"{len(members)} members, {len(handoffs)} declared handoffs{direction}"
+        shapes[shape] += 1
+        keywords.update(sorted(set(compact(k, 40) for k in spec["keywords"])))
+        more = f" (+{len(members) - 6} more)" if len(members) > 6 else ""
+        lines.append(
+            f"- {compact(name, 80)}: {', '.join(compact(k, 40) for k in spec['keywords'][:6])}; "
+            f"{place}; members: {', '.join(compact(m, 40) for m in members[:6])}{more}; shape: {shape}"
+        )
+    if sum(map(len, lines)) + len(lines) - 1 <= 12_000:
+        return "\n".join(lines)
+
+    # Aggregate every setting before keeping example details. This is prompt context,
+    # not the registry used for collision checks or admission.
+    header = (
+        f"Catalog: {len(registry)} ecosystems. Frequent domain cues: "
+        + ", ".join(f"{k} ({count})" for k, count in keywords.most_common(40))
+        + ". Shapes: "
+        + "; ".join(f"{shape} ({count})" for shape, count in shapes.most_common(8))
+        + ".\nSelected setting examples (other details omitted; names remain reserved):"
+    )
+    selected, used = [], len(header)
+    for line in reversed(lines):
+        if used + len(line) + 1 > 12_000:
+            break
+        selected.append(line)
+        used += len(line) + 1
+    return "\n".join([header, *reversed(selected)])
+
+
 def render_ecosystem(spec: dict) -> str:
     if not spec:
         return ""
     return "\n".join([
         f"Ecosystem: {spec['name']}", spec["description"],
+        *([f"Shared facts every member uses: {spec['facts']}"] if spec.get("facts") else []),
+        *([f"Shared initial_time: {spec['initial_time']}. Every member default current_time must represent this exact instant; align opening fixtures with it."]
+          if spec.get("initial_time") else []),
+        *([f"Shared handoff contracts (payload keys are fixed; literal wire examples, with opening presence determined by facts): {json.dumps(spec['handoffs'], ensure_ascii=False)}"]
+          if spec.get("handoffs") else []),
         "Keywords: " + ", ".join(spec["keywords"]),
         "Environment responsibilities:",
         *(f"- {name}: {role}" for name, role in spec["environments"].items()),

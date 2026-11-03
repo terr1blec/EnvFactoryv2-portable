@@ -69,14 +69,7 @@ def test_truncated_samples_stay_in_the_denominator_and_are_marked():
 
 
 def test_unsupported_multiple_samples_per_prompt_fails_before_inference(monkeypatch):
-    base = ModuleType("slime.rollout.base_types")
-    base.RolloutFnEvalOutput = SimpleNamespace
-    generation = ModuleType("slime.rollout.sglang_rollout")
-    generation.generate_and_rm = lambda *args, **kwargs: pytest.fail("Repeated evaluation reached inference")
-    types = ModuleType("slime.utils.types")
-    types.Sample = SimpleNamespace
-    for module in (base, generation, types):
-        monkeypatch.setitem(sys.modules, module.__name__, module)
+    install_runtime(monkeypatch, lambda *args, **kwargs: pytest.fail("Repeated evaluation reached inference"))
     monkeypatch.setattr("src.eval.backend.build_eval_rows", lambda args: ("benchmark", [([], {}, {})]))
     args = SimpleNamespace(group_rm=False, eval_dataset="benchmark", n_samples_per_eval_prompt=2)
     with pytest.raises(ValueError, match="n_samples_per_eval_prompt"):
@@ -109,8 +102,8 @@ def test_eval_inference_is_bounded_and_does_not_mutate_dataset_rows(monkeypatch)
         active += 1
         maximum = max(maximum, active)
         assert evaluation
-        assert (params["temperature"], params["top_p"], params["top_k"]) == (0.6, 0.95, 20)
-        assert sample.metadata["eval_protocol"]["temperature"] == 0.6
+        assert (params["temperature"], params["top_p"], params["top_k"]) == (0.4, 0.8, 10)
+        assert sample.metadata["eval_protocol"]["temperature"] == 0.4
         assert sample.metadata["eval_protocol"]["samples_per_task"] == 1
         assert sample.metadata["eval_protocol"]["response_budget"] == "per_call"
         params["temperature"] = 9.0  # Each request owns its sampling settings.
@@ -125,7 +118,8 @@ def test_eval_inference_is_bounded_and_does_not_mutate_dataset_rows(monkeypatch)
 
     install_runtime(monkeypatch, generate)
     monkeypatch.setattr("src.eval.backend.build_eval_rows", build)
-    args = SimpleNamespace(group_rm=False, eval_dataset="benchmark", eval_max_concurrent=2)
+    args = SimpleNamespace(group_rm=False, eval_dataset="benchmark", eval_max_concurrent=2,
+                           eval_temperature=0.4, eval_top_p=0.8, eval_top_k=10)
     output = asyncio.run(eval_rollout._eval_rollout(args, 0, None, True))
     assert maximum == 2
     assert active == 0

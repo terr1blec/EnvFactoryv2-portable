@@ -35,7 +35,7 @@ Configure model credentials in `.env`, then select models and output paths in
 Generate tasks using an existing ecosystem:
 
 ```bash
-ECOSYSTEM_NAME=SocialPlatformOperationsCompany python scripts/gen/run_gen.py
+python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
 ```
 
 This runs ScenGen, QueryGen, GradeGen, and phase advancement. Environment development
@@ -211,3 +211,19 @@ bash scripts/slime/run_ppo.sh
 bash scripts/sft/setup_swift.sh
 bash scripts/sft/run_swift.sh
 ```
+
+## Tests
+
+Run the complete first-party suite from the repository root:
+
+```bash
+python -m pytest -q tests
+```
+
+Install `pytest` and `pytest-asyncio` in the project environment. Tests cover
+state transitions, frozen task/source boundaries, grading, native tool protocols,
+and error/rollback paths. Optional upstream benchmark and saved-dataset checks
+skip when their local runtime or data is absent; skips are not integration proof.
+Keep prompt wording, incidental defaults, mock forwarding, and one-off experiment
+checks out of the permanent suite. The retired tool-equivalence and tool-framing
+experiment launchers were removed because their implementation no longer exists.

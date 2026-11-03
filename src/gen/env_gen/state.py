@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Optional, Set
 
 STATIC_IDS = ("S1",)
 LIVE_IDS = ("L1", "L2", "L3", "L4", "L5", "L6")
-# Audit clock control, never business evidence
+# Host tool that moves the Judge's world clock; never evidence for an item
 ADVANCE_TIME = "advance_time"
 
 
@@ -54,7 +54,7 @@ def _validate_results(
 
     errors: List[str] = []
     items: Dict[str, Dict[str, Any]] = {}
-    allowed_keys = {"id", "decision", "evidence", "feedback"}
+    allowed_keys = {"id", "decision", "evidence", "feedback", "target"}
 
     for index, raw_item in enumerate(raw):
         if not isinstance(raw_item, dict):
@@ -71,6 +71,7 @@ def _validate_results(
         decision = raw_item.get("decision")
         evidence = raw_item.get("evidence")
         feedback = raw_item.get("feedback")
+        target = raw_item.get("target", "code")
 
         if not isinstance(item_id, str) or not item_id:
             errors.append(f"Result {index} id must be a non-empty string.")
@@ -86,6 +87,8 @@ def _validate_results(
             not isinstance(feedback, str) or not feedback.strip()
         ):
             errors.append(f"Result {index} requires feedback when false.")
+        if "target" in raw_item and (decision is not False or not isinstance(target, str) or target not in {"code", "draft"}):
+            errors.append(f"Result {index} target is only allowed on FAIL and must be code or draft.")
         if decision is True and "feedback" in raw_item:
             # Passing findings often carry an empty placeholder from the
             # model. Normalize that semantically empty field away, while
@@ -102,6 +105,8 @@ def _validate_results(
         }
         if decision is False:
             item["feedback"] = feedback.strip() if isinstance(feedback, str) else ""
+            if target == "draft":
+                item["target"] = "draft"
         items[item_id] = item
 
     missing = [item_id for item_id in expected_ids if item_id not in items]
@@ -122,6 +127,7 @@ def validate_judge_output(
     tool_ledger: Optional[List[Dict[str, Any]]] = None,
     expected_tool_names: Optional[List[str]] = None,
     prior_passed_ids: Optional[Set[str]] = None,
+    prior_successful_tool_names: Optional[Set[str]] = None,
     final: bool = False,
 ) -> tuple[Dict[str, Dict[str, Any]], bool, str]:
     """Validate the audit and return items, overall decision, and feedback."""
@@ -131,7 +137,8 @@ def validate_judge_output(
         raise ValueError("Judge output must include <results></results>.")
 
     items = _validate_results(output["results"], expected_ids, final=final)
-    ledger = [entry for entry in (tool_ledger or []) if isinstance(entry, dict)]
+    ledger = [entry for entry in (tool_ledger or [])
+              if isinstance(entry, dict) and entry.get("tool_name") != ADVANCE_TIME]
     reusable_passes = prior_passed_ids or set()
     evidence_errors: Dict[str, str] = {}
     defects: Set[str] = set()
@@ -142,21 +149,15 @@ def validate_judge_output(
             return value
         return "unknown"
 
-    if any(
-        item["decision"] is True
-        and item_id.startswith(("L", "G"))
-        and item_id not in reusable_passes
-        for item_id, item in items.items()
-    ) and not ledger:
-        evidence_errors["L1"] = (
-            "Live results claim PASS, but this attempt made no tool calls."
-        )
+    if not ledger:
+        for item_id, item in items.items():
+            if item["decision"] is True and item_id.startswith(("L", "G")) and item_id not in reusable_passes:
+                evidence_errors[item_id] = "Live result claims PASS, but this attempt made no tool calls."
 
     l1 = items.get("L1")
     if (
         l1
         and l1["decision"] is True
-        and "L1" not in reusable_passes
         and "L1" not in evidence_errors
         and expected_tool_names is not None
     ):
@@ -165,6 +166,9 @@ def validate_judge_output(
             for entry in ledger
             if outcome(entry) == "success"
         }
+        if "L1" in reusable_passes:
+            # A prior PASS covers only tools actually exercised before the revision.
+            successful_names.update(prior_successful_tool_names or set())
         missing_tools = sorted(set(expected_tool_names) - successful_names)
         if missing_tools:
             evidence_errors["L1"] = (
@@ -243,17 +247,18 @@ def validate_judge_output(
 
 @dataclass
 class Verdict:
-    """One validated Judge pass."""
+    """Validated findings from one complete or partial Judge audit."""
 
     decision: bool = False
     feedback: str = ""
     items: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     trajectory: List[Dict[str, object]] = field(default_factory=list)
     tool_ledger: List[Dict[str, Any]] = field(default_factory=list)
+    successful_tool_names: Set[str] = field(default_factory=set)
     code_hash: str = ""
     default_state_hash: str = ""
     check_findings: List[str] = field(default_factory=list)
-    incomplete: bool = False # The audit ran out of steps without a usable result
+    incomplete: bool = False # Partial audits may retain concrete failures, never unproven PASSes
 
 
 def verdict_artifact(verdict: Optional[Verdict]) -> dict:

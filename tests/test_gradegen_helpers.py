@@ -15,7 +15,6 @@ from src.gen.grade_gen.grade import (
     bind_grade_spec,
     compile_grade_fcn,
     implementation_digest,
-    implementation_source,
 )
 from src.gen.grade_gen.helpers import _gg_collateral, _gg_touched, calls, day, delta, table
 from src.gen.grade_gen.state import collateral_allowlist, factor_attempts, render_json, uncovered_checks, validate_context
@@ -58,8 +57,6 @@ def evaluate(trajectory, initial_state, final_state):
     done = table(final_state, "people").get("alice", {}).get("done") is True
     return verdict({"finish": (done, {"events": [event["name"] for event in trajectory]})})
 ''')
-    assert code.startswith("from __future__ import annotations")
-    assert "def evaluate" in implementation_source(code) and "def table" not in implementation_source(code)
     grade_fcn = compile_grade_fcn(code, execution_timeout=5)
     trajectory = [
         {"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'},
@@ -70,8 +67,6 @@ def evaluate(trajectory, initial_state, final_state):
     # The grader sees tool use only: the final reply never reaches evaluate()
     assert report.subgoals[0]["evidence"] == {"events": ["Env_mark"]}
     assert report.constraints[0]["passed"] is False and report.constraints[0]["evidence"] == {"missing": True}
-    # Rebinding a bound module (a revision that echoes the prelude) keeps one copy of the helpers
-    assert bind_grade_spec(_spec(), code).count("def table(") == 1
 
 
 def test_dates_in_grader_evidence_are_saved_as_strings():

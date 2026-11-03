@@ -211,13 +211,12 @@ def test_wrong_witness_or_unadmitted_candidate_never_publishes(fixture, monkeypa
     assert not (fixture.shared / "evolution" / "Counter.json").exists()
 
 
-def test_publication_keeps_detailed_evidence_in_task_logs_and_sketch_unchanged(fixture, monkeypatch):
+def test_publication_keeps_detailed_evidence_in_task_logs_and_candidate_sketch(fixture, monkeypatch):
     sketch_path = fixture.config.sketch_folder / "Counter.json"
-    original_sketch = sketch_path.read_bytes()
     result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
     assert result.outcome == "published", result
     assert not fixture.receipt.exists()
-    assert sketch_path.read_bytes() == original_sketch
+    assert json.loads(sketch_path.read_bytes()) == fixture.candidate.sketch
     detailed = json.loads((fixture.folder / result.validation["path"]).read_text())
     assert "regression" in detailed and "regression" not in result.validation
     admission = json.loads((fixture.config.judge_folder / "Counter.json").read_text())

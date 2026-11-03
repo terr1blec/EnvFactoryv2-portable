@@ -21,6 +21,8 @@ class EcoGenConfig(GenConfig):
     sketch_folder: str | None = None
     ecosystem_config_path: str | None = None
     env_gen_config_path: str = "configs/gen/env_gen.yaml"
+    # Glob patterns of earlier ecosystem registries that Design must not repeat (read-only)
+    catalog_paths: tuple = ()
 
     def __post_init__(self):
         # Inherit omitted library paths; explicit EcoGen values keep precedence.
@@ -44,5 +46,8 @@ class EcoGenConfig(GenConfig):
             minimum = 0 if key == "max_env_retries" else 1
             if type(getattr(self, key)) is not int or getattr(self, key) < minimum:
                 raise ValueError(f"{key} must be an integer >= {minimum}")
+        if isinstance(self.catalog_paths, str) or any(not isinstance(p, str) for p in self.catalog_paths):
+            raise ValueError("catalog_paths must be a list of glob patterns")
+        self.catalog_paths = tuple(self.catalog_paths)
         for key in ("sketch_folder", "ecosystem_config_path", "env_gen_config_path"):
             setattr(self, key, Path(getattr(self, key)))
