@@ -154,6 +154,7 @@ def test_schema_feedback_preserves_optional_null_and_allowed_extra_arguments():
     "<tool_call><function=lookup>",
     "<tool_call>broken",
     "<tool_call><function=lookup><parameter=id>",
+    "<tool_call><function=><parameter=note><tool_response>example</tool_response>",
 ])
 def test_budget_cut_keeps_completed_bad_calls_without_penalizing_unfinished_calls(unfinished):
     bad = "<function=unknown><parameter=id>x</parameter></function>"

@@ -31,9 +31,8 @@ def _sample_tool_manager(sample: dict, tool_manager=None, *, frozen: bool = Fals
             "Trusted export requires environment_config_path in the sample "
             "or an explicit ToolManager."
         )
-    if frozen:
-        _frozen_bindings(sample)
-    return ToolManager(resolve_data_path(config_path), check_determinism=False, require_snapshot_hashes=frozen)
+    config_path = _frozen_bindings(sample)[0] if frozen else resolve_data_path(config_path)
+    return ToolManager(config_path, check_determinism=False, require_snapshot_hashes=frozen)
 
 
 

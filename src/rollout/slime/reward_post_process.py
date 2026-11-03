@@ -100,12 +100,13 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
     spreads = []
     for group in groups.values():
         values = [sample.get_reward_value(args) for sample in group]
-        spread = max(values) - min(values)
+        low, high = min(values), max(values)
+        spread = high - low
         spreads.append(spread)
         informative = _has_reward_variance(values)
         active += informative
-        uniform_zero += not informative and max(values) == 0
-        uniform_positive += not informative and max(values) > 0
+        uniform_zero += not informative and high == 0
+        uniform_positive += not informative and high > 0
         format_only += not informative and _has_format_feedback(args, group)
         successes = [float((sample.reward or {}).get("success", 0)) for sample in group]
         mixed_success += min(successes) != max(successes)
@@ -133,7 +134,7 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         ordered = sorted(lengths)
         for quantile in (50, 90, 99):
             metrics[f"rollout/generated_tokens_p{quantile}"] = ordered[max(0, math.ceil(len(ordered) * quantile / 100) - 1)]
-    weights, capped = [], 0
+    max_weight, capped = 0, 0
     for sample in samples:
         if not hasattr(sample, "effective_response_length") or not _has_format_feedback(args, [sample]):
             continue
@@ -144,8 +145,8 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         for start, end in spans:
             weight = per_call * sample.effective_response_length / (end - start)
             capped += weight > token_cap
-            weights.append(min(weight, token_cap))
-    metrics["rollout/format_token_weight_max"] = max(weights, default=0)
+            max_weight = max(max_weight, min(weight, token_cap))
+    metrics["rollout/format_token_weight_max"] = max_weight
     metrics["rollout/format_capped_spans"] = capped
     stats = [s for sample in samples
              if isinstance(sample.metadata, dict) and isinstance(s := sample.metadata.get("rollout_stats"), dict)]

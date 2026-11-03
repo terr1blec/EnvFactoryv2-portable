@@ -121,7 +121,8 @@ def locate_malformed_token_spans(
         spans = [(start, end) for start, end in spans if (
             any(left <= start < end <= right for left, right in complete_blocks)
             or isinstance(parser, Qwen35ToolParser) and content.endswith("</function>", start, end)
-            or content.endswith(parser.tool_response_end_token, start, end)
+            or (content.startswith(parser.tool_response_start_token, start, end)
+                and content.endswith(parser.tool_response_end_token, start, end))
         )]
     if not spans:
         return []

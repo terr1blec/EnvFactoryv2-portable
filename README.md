@@ -168,6 +168,7 @@ without weakening stronger negative task advantages. Optional
 execution parsing; OpenAPI `nullable` inputs and nested JSON Schema unions retain
 their advertised null semantics. Completed malformed calls still receive feedback if later
 text exhausts a budget; unfinished fragments at the cut are not format errors.
+An observation closing tag inside unfinished arguments does not complete that call.
 By default truncation earns zero training reward. With
 `reward_preserve_truncated_partial: true`, known response/context/turn/step budget
 stops keep graded partial credit minus length and `reward_truncation_penalty`
