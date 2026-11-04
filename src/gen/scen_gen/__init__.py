@@ -30,7 +30,7 @@ from src.gen.query_gen.query import (
 )
 from src.gen.eco_gen import EcoGen
 from src.gen.eco_gen.registry import (
-    load_ecosystems, read_prior_storylines, read_target_counts, render_ecosystem,
+    load_ecosystems, read_prior_storylines, render_ecosystem,
 )
 from src.gen.scen_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT, PLAN_PHASE_RULE_MULTI, PLAN_PHASE_RULE_SINGLE,
@@ -618,10 +618,9 @@ class ScenGen(Gen):
 
     async def _prepare_ecosystem(self, context: ScenGenContext, registry: dict) -> None:
         """Delegate ecosystem selection to EcoGen, then freeze its scope for the batch."""
-        self._target_counts = read_target_counts(self.batch_folder.parent)
         self.ecosystem, self._first_target = EcoGen.select(
             registry, self._admitted_envs, max_envs=self.config.max_ecosystem_envs,
-            name=self.config.ecosystem_name, counts=self._target_counts, rng=self._rng,
+            name=self.config.ecosystem_name, rng=self._rng,
             source_hashes={name: hashlib.sha256(entry["source_code"]).hexdigest()
                            for name, entry in getattr(self.tool_manager, "_servers", {}).items()
                            if entry.get("source_code") is not None},
@@ -688,9 +687,7 @@ class ScenGen(Gen):
                                     planning_envs=list(self.ecosystem["environments"]))
             self.query_gen.use_task_folder(chain.id, folder)
             self._target_env = self._first_target
-            # Persist scheduling before model work so failed/interrupted batches still
-            # count as attempts; envs alone includes unexecuted future phases.
-            # No await since read_target_counts: concurrent run_gen batches each see earlier targets.
+            # Persist the selected role before model work, including failed/interrupted plans.
             self._write_batch_summary(context, chain)
             # Freeze every ecosystem environment before Plan; later phases are a subset.
             bindings = save_environment_snapshots(folder, self.tool_manager,

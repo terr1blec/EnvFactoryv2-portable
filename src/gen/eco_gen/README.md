@@ -62,7 +62,10 @@ handoffs are then validated together before the ecosystem becomes ready again.
 A failed build retains the expanded brief and admitted members. Resume with
 `--no-enable-envs-extension` to finish its missing builds without another design pass,
 including when the YAML enables extension. Without a saved named ecosystem, generation
-still designs a new ecosystem. Binding and ScenGen selection do not initiate extensions.
+still designs a new ecosystem. `run_gen.py` also invokes this design/build flow for
+a sampled reused ecosystem when extension is enabled; standalone ScenGen selection
+and binding do not initiate extensions. Reuse weights usable ecosystems by their
+current environment counts and chooses the target role uniformly, without attempt counts.
 Concurrent changes to the saved brief cause the stale extension to be rejected.
 If no member is missing and the saved handoff receipt still matches the unchanged
 contract and every current source hash, resume keeps that receipt and does not

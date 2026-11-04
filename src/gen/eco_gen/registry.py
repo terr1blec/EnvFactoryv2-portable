@@ -230,11 +230,6 @@ def read_prior_storylines(task_root: str | Path, target: str, exclude: Path, lim
             for _, persona, event in sorted(plans, reverse=True)[:limit]]
 
 
-def least_scheduled(names: list[str], counts: dict[str, int], rng) -> str:
-    minimum = min(counts.get(name, 0) for name in names)
-    return rng.choice(sorted(name for name in names if counts.get(name, 0) == minimum))
-
-
 def summarize_ecosystems(registry: dict) -> str:
     """Bound the Design prompt; full-catalog name validation remains with the caller."""
     if not registry:

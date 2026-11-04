@@ -27,6 +27,7 @@ from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
 from src.gen.eco_gen import EcoGen, EcoGenConfig
+from src.gen.eco_gen.registry import load_ecosystems
 from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
 from src.utils.query_sample import load_query_sample
 
@@ -70,10 +71,12 @@ def parser():
     result.add_argument("--concurrency", type=_positive_count, default=3, help="Concurrent generation batches (default: 3).")
     selection = result.add_mutually_exclusive_group()
     selection.add_argument("--ecosystem", dest="ecosystem_name", help="Select an existing ecosystem.")
-    selection.add_argument("--ecosystem-probability", type=_probability, default=0,
-                           help="Chance per batch to create a new ecosystem (default: 0).")
+    selection.add_argument("--ecosystem-probability", type=_probability, default=0.15,
+                           help="Chance per batch to create a new ecosystem (default: 0.15).")
     result.add_argument("--env-config", type=Path, default=CONFIG_FOLDER / "env_gen.yaml")
     result.add_argument("--eco-config", type=Path, default=CONFIG_FOLDER / "eco_gen.yaml")
+    result.add_argument("--enable-envs-extension", action=argparse.BooleanOptionalAction, default=None,
+                        help="Let Design optionally extend a reused ecosystem; defaults to EcoGen config (true).")
     result.add_argument("--environment-config", dest="environment_config_path", type=Path)
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path", type=Path)
     result.add_argument("--seed", type=int)
@@ -165,7 +168,8 @@ def _shutdown(gen) -> None:
             logger.exception("Could not close generation tool manager")
 
 
-async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem=None) -> tuple[Path | None, Exception | None]:
+async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem=None,
+                    extend_ecosystem=None) -> tuple[Path | None, Exception | None]:
     """One batch reads the current shared environments and freezes its own copies."""
     try:
         folder = _new_batch_folder(index, args.save_folder)
@@ -198,6 +202,16 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                         scen_config = replace(scen_config, ecosystem_name=spec["name"])
                         record["created_ecosystem"] = spec["name"]
                         record["configs"]["ScenGenConfig"] = asdict(scen_config)
+                    elif extend_ecosystem is not None:
+                        prepared = await extend_ecosystem(scen_config)
+                        if prepared is not None:
+                            spec, added = prepared
+                            scen_config = replace(scen_config, ecosystem_name=spec["name"])
+                            record["reused_ecosystem"] = spec["name"]
+                            record["ecosystem_extension"] = {
+                                "outcome": "extended" if added else "unchanged", "added_environments": added,
+                            }
+                            record["configs"]["ScenGenConfig"] = asdict(scen_config)
                     gen = ScenGen(scen_config, query_gen_config=query_config,
                         grade_gen_config=grade_config, batch_folder=folder)
                     await gen.gen()
@@ -309,7 +323,7 @@ def _check_registry_paths(registry_path) -> None:
 async def run_scengen(args) -> None:
     """Generate batches in a rolling pool; finished lifecycles evolve outside it."""
     batches, pool = args.num_batches, args.concurrency
-    probability = args.ecosystem_probability
+    probability = 0 if args.ecosystem_name else args.ecosystem_probability
     overrides = {field: getattr(args, field) for field in (
         "environment_config_path", "ecosystem_config_path", "evolve",
     ) if getattr(args, field) is not None}
@@ -324,19 +338,44 @@ async def run_scengen(args) -> None:
     slots, env_locks = asyncio.Semaphore(pool), {}
     ecosystem_lock = asyncio.Lock()
 
+    def ecosystem_config(scen_config):
+        overrides = ({"enable_envs_extension": args.enable_envs_extension}
+                     if args.enable_envs_extension is not None else {})
+        config = Gen.load_config(
+            EcoGenConfig, args.eco_config,
+            env_gen_config_path=args.env_config,
+            environment_config_path=scen_config.environment_config_path,
+            ecosystem_config_path=scen_config.ecosystem_config_path,
+            sketch_folder=scen_config.sketch_folder,
+            **overrides,
+        )
+        return replace(config, max_ecosystem_envs=min(
+            config.max_ecosystem_envs, scen_config.max_ecosystem_envs))
+
     async def create_ecosystem(scen_config):
-        # Each creation sees earlier saved briefs and uses the batch's resolved library.
+        # Each design sees earlier saved briefs and uses the batch's resolved library.
         async with ecosystem_lock:
-            config = Gen.load_config(
-                EcoGenConfig, args.eco_config,
-                env_gen_config_path=args.env_config,
-                environment_config_path=scen_config.environment_config_path,
-                ecosystem_config_path=scen_config.ecosystem_config_path,
-                sketch_folder=scen_config.sketch_folder,
+            return await EcoGen(ecosystem_config(scen_config)).gen()
+
+    async def extend_ecosystem(scen_config):
+        config = ecosystem_config(scen_config)
+        if not config.enable_envs_extension:
+            return None
+        async with ecosystem_lock:
+            generator = EcoGen(config)
+            admitted, _ = await asyncio.to_thread(generator._admit)
+            registry = load_ecosystems(config.ecosystem_config_path)
+            hashes = await asyncio.to_thread(generator._library_hashes, admitted)
+            spec, _ = EcoGen.select(
+                registry, admitted, max_envs=config.max_ecosystem_envs,
+                name=scen_config.ecosystem_name,
+                rng=random.Random(f"ecosystem:{scen_config.seed}" if scen_config.seed is not None else None),
+                source_hashes=hashes,
             )
-            config = replace(config, max_ecosystem_envs=min(
-                config.max_ecosystem_envs, scen_config.max_ecosystem_envs))
-            return await EcoGen(config).gen()
+            logger.info("Reusing ecosystem %s (%d environments); Design will assess extension",
+                        spec["name"], len(spec["environments"]))
+            prepared = await generator.gen(name=spec["name"])
+            return prepared, sorted(set(prepared["environments"]) - set(spec["environments"]))
 
     base_seed = args.seed
     selection_rng = random.Random(f"new-ecosystem:{base_seed}" if base_seed is not None else None)
@@ -356,7 +395,8 @@ async def run_scengen(args) -> None:
                 if create_new[index]:
                     folder, generation_error = await _generate(index, evo_config, args, create_ecosystem)
                 else:
-                    folder, generation_error = await _generate(index, evo_config, args)
+                    folder, generation_error = await _generate(index, evo_config, args,
+                                                               extend_ecosystem=extend_ecosystem)
             except _INTERRUPTS:
                 halted.set()
                 raise

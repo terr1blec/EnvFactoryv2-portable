@@ -226,16 +226,39 @@ async def test_design_enforces_requested_name(gen):
         await EcoGen.design.__wrapped__(gen, EcoGenContext("test"), {}, [], "Hospital")
 
 
-def test_selection_respects_schedule_explicit_name_and_isolation():
+def test_selection_respects_explicit_name_and_isolation():
     registry = {"One": spec("One", "EnvA"), "Two": spec("Two", "EnvB")}
     chosen, target = EcoGen.select(registry, ["EnvA", "EnvB"], max_envs=16,
-                                  name=None, counts={"EnvA": 2}, rng=random.Random(30))
-    assert chosen["name"] == "Two" and target == "EnvB"
+                                  name=None, rng=random.Random(30))
+    assert target in chosen["environments"]
     chosen["environments"]["Another"] = "local edit"
     assert "Another" not in registry["Two"]["environments"]
     chosen, _ = EcoGen.select(registry, ["EnvA", "EnvB"], max_envs=16,
-                              name="One", counts={"EnvA": 2}, rng=random.Random(30))
+                              name="One", rng=random.Random(30))
     assert chosen["name"] == "One"
+
+
+def test_selection_weights_ecosystems_by_current_size_even_with_shared_members():
+    registry = {"Large": spec("Large", "EnvA", "EnvB"), "Small": spec("Small", "EnvA")}
+    rng = random.Random(60030)
+
+    def large_share():
+        return sum(EcoGen.select(registry, ["EnvA", "EnvB"], max_envs=16,
+                                 name=None, rng=rng)[0]["name"] == "Large"
+                   for _ in range(6000)) / 6000
+
+    assert 0.64 < large_share() < 0.69  # Two members versus one: probability 2/3.
+    registry["Small"]["environments"]["EnvB"] = "Owns EnvB operations"
+    assert 0.47 < large_share() < 0.53  # Updated membership takes effect on the next sample.
+
+
+def test_fixed_ecosystem_samples_roles_uniformly():
+    registry = {"One": spec("One", "EnvA", "EnvB")}
+    rng = random.Random(60030)
+    share = sum(EcoGen.select(registry, ["EnvA", "EnvB"], max_envs=16,
+                               name="One", rng=rng)[1] == "EnvA"
+                for _ in range(4000)) / 4000
+    assert 0.47 < share < 0.53
 
 
 @pytest.mark.asyncio

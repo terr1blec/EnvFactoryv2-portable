@@ -60,8 +60,8 @@ An oversized latest round stays intact and logs a budget warning.
 ```bash
 .venv/bin/python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
 
-# Create a new ecosystem for approximately 20% of batches.
-.venv/bin/python scripts/gen/run_gen.py --num-batches 20 --concurrency 3 --ecosystem-probability 0.2
+# Create a new ecosystem for approximately 15% of batches (the default).
+.venv/bin/python scripts/gen/run_gen.py --num-batches 20 --concurrency 3 --enable-envs-extension
 
 # Resume a whole task, or branch from a saved phase.
 .venv/bin/python scripts/gen/run_gen.py --resume tasks/<task_name>/phase_1
@@ -69,9 +69,12 @@ An oversized latest round stays intact and logs a budget warning.
 
 `run_gen.py` runs ScenGen → QueryGen → GradeGen
 on maintained environments. When enabled, EnvGen evolves the shared environments
-after each lifecycle; EcoGen creates ecosystems and builds their missing members separately.
-By default, leaving `--ecosystem` unset selects an existing ecosystem using scheduling
-counts. An unavailable or unknown requested ecosystem fails selection.
+after each lifecycle. EcoGen designs new ecosystems and, when extension is enabled,
+assesses reused ecosystems before building missing members and validating handoffs.
+Reuse samples each currently usable ecosystem with probability proportional to its
+member count, then samples a target environment uniformly within that ecosystem.
+Weights are read from the current registry for every selection; previous scheduling
+attempts do not affect sampling. An unavailable or unknown requested ecosystem fails selection.
 
 The maintained library uses `configs/environment_config.json` and
 `configs/ecosystem_config.json`. Keep these as the canonical registries instead of
@@ -88,15 +91,21 @@ change the operational focus and make cross-system contributions explicit, rathe
 adding unused systems. Actual multi-environment use still needs validation from generated traces.
 
 Run controls use CLI flags. Defaults are one batch, three concurrent batch slots and
-`--ecosystem-probability 0` (reuse existing ecosystems). A nonzero probability builds
-a new ecosystem before sampling it and cannot be combined with a fixed `--ecosystem`
-or YAML `ecosystem_name`. A fixed `--seed` reproduces the creation choices; model
-outputs remain stochastic.
+`--ecosystem-probability 0.15`. Set it to `0` to reuse existing ecosystems only.
+A creation batch designs and builds its new ecosystem before generating a lifecycle.
+An explicit `--ecosystem` always reuses that ecosystem and cannot be combined with an
+explicit `--ecosystem-probability`; a YAML `ecosystem_name` requires probability `0`.
+A fixed `--seed` reproduces the creation choices; model outputs remain stochastic.
 
 `--env-config` selects the EnvGen YAML and shared library for all stages.
-`--eco-config` selects EcoGen settings for both probabilistic creation and binding
-after evolution. They default to `configs/gen/env_gen.yaml` and
-`configs/gen/eco_gen.yaml`. `--environment-config` and `--ecosystem-config` override
+`--eco-config` selects EcoGen settings for creation, extension and binding after
+evolution. They default to `configs/gen/env_gen.yaml` and `configs/gen/eco_gen.yaml`.
+`--enable-envs-extension` / `--no-enable-envs-extension` override its
+`enable_envs_extension` setting (default true). On reuse, extension runs the existing
+Design flow, which may add connected environments or leave the ecosystem unchanged.
+Creation and extension share the existing serialized development lock; task generation
+loads and freezes the resulting validated scope afterwards.
+`--environment-config` and `--ecosystem-config` override
 the selected library's registry paths. Stable stage budgets and agent settings stay
 in YAML; explicit CLI values override them.
 

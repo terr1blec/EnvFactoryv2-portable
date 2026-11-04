@@ -21,7 +21,7 @@ from src.gen.eco_gen.prompts import (
     ECOSYSTEM_HANDOFF_PROMPT, HANDOFF_BUILD_RULES,
 )
 from src.gen.eco_gen.registry import (
-    covered_environments, ecosystem_lock, handoff_fingerprint, least_scheduled, load_ecosystems, render_ecosystem,
+    covered_environments, ecosystem_lock, handoff_fingerprint, load_ecosystems, render_ecosystem,
     save_ecosystems, summarize_ecosystems, usable_ecosystems, validate_ecosystem, write_ecosystem_json,
 )
 from src.gen.env_gen import EnvGen, EnvGenConfig
@@ -909,8 +909,8 @@ class EcoGen(Gen):
         return spec
 
     @staticmethod
-    def select(registry, admitted, *, max_envs, name, counts, rng, source_hashes=None):
-        """ScenGen uses this model-free selection; generation remains an explicit development step."""
+    def select(registry, admitted, *, max_envs, name, rng, source_hashes=None):
+        """Sample a usable ecosystem by member count, then a uniform operator role."""
         choices = usable_ecosystems(registry, admitted, max_envs, source_hashes)
         if name is not None:
             if name not in choices:
@@ -919,10 +919,10 @@ class EcoGen(Gen):
                     "Run scripts/gen/run_ecogen.py --ecosystem NAME or repair its members."
                 )
             spec = choices[name]
-            target = least_scheduled(list(spec["environments"]), counts, rng)
         else:
             if not choices:
                 raise ValueError("No usable ecosystem. Run scripts/gen/bind_eco_env.py or run_ecogen.py first.")
-            target = least_scheduled(sorted(covered_environments(choices)), counts, rng)
-            spec = rng.choice([s for s in choices.values() if target in s["environments"]])
+            candidates = [choices[key] for key in sorted(choices)]
+            spec = rng.choices(candidates, weights=[len(s["environments"]) for s in candidates], k=1)[0]
+        target = rng.choice(sorted(spec["environments"]))
         return deepcopy(spec), target

@@ -47,6 +47,7 @@ def runner(tmp_path, monkeypatch):
     options = run_gen.parser().parse_args([
         "--environment-config", str(tmp_path / "registry.json"),
         "--save-folder", str(tmp_path / "task"), "--no-evolve",
+        "--ecosystem-probability", "0", "--no-enable-envs-extension",
     ])
     library = tmp_path / "envs" / "tools"
     library.mkdir(parents=True)
@@ -698,6 +699,107 @@ async def test_ordinary_blocked_chain_remains_yield_or_partial_not_infrastructur
 def test_run_cli_rejects_invalid_options(argv):
     with pytest.raises(SystemExit):
         run_gen.parser().parse_args(argv)
+
+
+def test_run_cli_sampling_defaults():
+    args = run_gen.parser().parse_args([])
+    assert args.ecosystem_probability == 0.15
+    assert args.enable_envs_extension is None
+
+
+@pytest.mark.asyncio
+async def test_fixed_ecosystem_overrides_default_creation_probability(runner, monkeypatch):
+    runner.args.ecosystem_probability = 0.15
+    runner.args.ecosystem_name = "Existing"
+    monkeypatch.setattr(run_gen, "EcoGen", lambda _: pytest.fail("A fixed ecosystem must be reused"))
+    await run_gen.run_scengen(runner.args)
+    assert runner.created[0].config.ecosystem_name == "Existing"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("add_member", [False, True])
+async def test_reused_ecosystem_design_can_decline_or_extend_before_loading_tasks(runner, monkeypatch, add_member):
+    runner.args.enable_envs_extension = True
+    runner.args.ecosystem_config_path = runner.root / "ecosystems.json"
+    original = {"name": "Existing", "description": "An existing workplace.", "keywords": ["work"],
+                "environments": {"Example": "Owns operations."}}
+    runner.args.ecosystem_config_path.write_text(json.dumps({"Existing": original}))
+    configs = []
+    select_method = run_gen.EcoGen.select
+    sampling_rng = []
+
+    def select_reused(*args, **kwargs):
+        sampling_rng.append(kwargs["rng"].getstate())
+        return select_method(*args, **kwargs)
+
+    class FakeEcoGen:
+        select = staticmethod(select_reused)
+
+        def __init__(self, config):
+            configs.append(config)
+
+        def _admit(self):
+            return ["Example"], {}
+
+        def _library_hashes(self, names):
+            assert names == ["Example"]
+            return {}
+
+        async def gen(self, *, name):
+            assert name == "Existing" and not runner.created
+            updated = read(runner.args.ecosystem_config_path)[name]
+            if add_member:
+                updated["environments"]["NewDesk"] = "Owns downstream work."
+                (runner.root / "registry.json").write_text(json.dumps({"Example": {}, "NewDesk": {}}))
+                runner.args.ecosystem_config_path.write_text(json.dumps({name: updated}))
+            return updated
+
+    monkeypatch.setattr(run_gen, "EcoGen", FakeEcoGen)
+    await run_gen.run_scengen(runner.args)
+    assert configs[0].enable_envs_extension is True
+    assert configs[0].environment_config_path == runner.args.environment_config_path
+    assert configs[0].ecosystem_config_path == runner.args.ecosystem_config_path
+    generated = runner.created[0]
+    assert generated.config.ecosystem_name == "Existing"
+    import random
+    assert sampling_rng[0] != random.Random(generated.config.seed).getstate()
+    assert ("NewDesk" in read(runner.root / "registry.json")) is add_member
+    record = read(generated.folder / "run.json")
+    assert record["reused_ecosystem"] == "Existing" and "created_ecosystem" not in record
+    assert record["ecosystem_extension"] == {
+        "outcome": "extended" if add_member else "unchanged",
+        "added_environments": ["NewDesk"] if add_member else [],
+    }
+
+
+@pytest.mark.asyncio
+async def test_extension_failure_does_not_generate_tasks_from_an_unvalidated_scope(runner, monkeypatch):
+    runner.args.enable_envs_extension = True
+    runner.args.ecosystem_config_path = runner.root / "ecosystems.json"
+    runner.args.ecosystem_config_path.write_text('{}')
+    selected = {"name": "Existing", "environments": {"Example": "Owns operations."}}
+    build = AsyncMock(side_effect=RuntimeError("extension handoff failed"))
+
+    class FakeEcoGen:
+        select = staticmethod(lambda *args, **kwargs: (selected, "Example"))
+
+        def __init__(self, config):
+            pass
+
+        def _admit(self):
+            return ["Example"], {}
+
+        def _library_hashes(self, names):
+            return {}
+
+        gen = build
+
+    monkeypatch.setattr(run_gen, "EcoGen", FakeEcoGen)
+    with pytest.raises(RuntimeError, match="1/1"):
+        await run_gen.run_scengen(runner.args)
+    assert not runner.created and build.await_count == 1
+    record = read(next((runner.root / "task").iterdir()) / "run.json")
+    assert record["error_message"] == "extension handoff failed"
 
 
 @pytest.mark.asyncio
