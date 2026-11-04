@@ -62,8 +62,13 @@ it is material.
   additions, deletions and moving a row into or out of a protected relationship fail unchanged.
   If an irreversible effect or timing condition needs events, a final-state unchanged assertion
   alone is insufficient; require an observed event fact as well.
-  Dynamic preservation joins use rows_equal with expected=[] to select actual violations;
-  literal unchanged selectors alone cannot cover newly related records.
+  The host fails any record an attempt adds, changes or deletes that no assertion's observed rows
+  select, so records outside every assertion's scope are already protected; do not demand an
+  assertion only to forbid unrelated extra records. An extra or wrong record INSIDE a selected
+  scope still needs rows_equal over that scope.
+- unbound_fields lists values the reference sets that no assertion compares. Flag one (propose)
+  when the request or a cited public rule determines that value, naming the solver who sets it
+  wrongly and still passes; a free choice (a note, a label, a generated reference) may stay unbound.
 - allowed_variation must preserve every supported route. Reject an unrequested original-record
   or reference-workflow pin, and ambiguous expected facts rather than choosing a convenient one.
   Freeze business subjects and aggregate outcomes, not document/action counts unless the request
@@ -119,10 +124,14 @@ it is material.
   ("pay the out-of-scope bill too", "leave the old notice active"); leave it empty when none exists.
   problem names what no check grades or grades only partly; it blocks only with a violation.
   An action, report, rundown or count the user wants back is ungraded (graders never read the reply).
-- A prohibition is graded only by a check that fails when it is violated. Checks on other records
-  do not grade a broader prohibition: "do not escalate anything" is unchecked when an item outside
-  those checks could still be escalated. Catching a check's nominated mistake does not prove full
-  coverage; never drop a legitimate request clause just to fit the existing checks.
+- A prohibition is graded only by a check that fails when it is violated, or by the host, which
+  fails any change to a record no assertion selects: "do not escalate anything" is graded for items
+  outside every assertion's scope, but an item a check selects without comparing its escalation
+  could still be escalated. Catching a check's nominated mistake does not prove full coverage;
+  never drop a legitimate request clause just to fit the existing checks.
+  For a prohibition fully covered by the host, checks may be []; explain that protection in why,
+  with empty problem and violation. Bookkeeping, append-only logs, open-time drift and intermediate
+  actions undone before the final state are not protected by this rule; bind those when required.
 - A courtesy such as "let me know", the manner of a graded deliverable (plain language, a channel,
   a tone) and context the work depends on are not deliverables.
 - A later workflow's acceptance condition is not another current deliverable. For example,
@@ -188,7 +197,15 @@ BINDING_RULES = """# Reviewed assertion bindings
 Before binding, account for every material request clause: all/each/only/no/unchanged, required
 values, deadlines and permitted choices. Bind the complete obligation, not just its nominated mistake.
 Every evidence entry also needs binding = {"assertions": [...], "allowed_variation": "supported routes,
-generated IDs, bookkeeping/normalization permitted by the outcome"}.
+generated IDs, bookkeeping/normalization permitted by the outcome"}, and optionally
+"unbound_fields": {"Env.collection.field": "why any value of this field is acceptable"}.
+The host fails any record an attempt adds, changes or deletes that no assertion's observed rows
+select (bookkeeping fields and append-only logs aside), so do not bind unrelated records merely to
+protect them: bind the requested work and the protections inside its scope. A record an assertion
+selects is judged only on that assertion's fields. Every value your reference calls set on a record
+(a destination, time, amount, quantity, status, party or link) is either compared in the assertion
+that selects it or listed in unbound_fields; the host rejects a packet that leaves one undisposed.
+Only a value the request and public rules leave open may be unbound.
 Use as few assertions as needed to cover the complete check. Give each assertion a unique simple id
 (e.g. credit and balance, not facts twice). Ids may repeat across different checks.
 Several assertions conjoin within the same reward check.
@@ -246,6 +263,10 @@ superseded history is not an extra live outcome: rows_equal must not require exa
 all historical versions when a supported same-ID correction necessarily leaves earlier versions.
 Select current membership before checking the requested status or values, so wrong active rows
 remain visible. allowed_variation and the actual assertion scope must permit the same recovery.
+When public tools document a correction route (void, cancel, supersede, correct, re-record), a
+solver may make a mistake and repair it: select the operative rows (current, not voided, cancelled
+or superseded) and do not require zero voided rows, a literal version number or a fixed row count
+unless the request forbids corrections. Contrast executes such a correction as a positive case.
 Do not pin free-text fields to one spelling when the public contract accepts equivalent wording.
 Use a structured decision fact over the real input fields, with the required business meaning in
 scope/basis, and join receiving copies to the actual accepted payload. A literal string equality
@@ -579,7 +600,8 @@ Return one <proposal> containing exactly one of these shapes:
      "scope": "complete subject set and joins", "fields": ["subject", "value"],
      "expected": [{"subject": "discovered identity", "value": "publicly derived target"}],
      "sources": [{"kind": "request", "quote": "verbatim phrase from task.request"}]}],
-     "allowed_variation": "supported routes and incidental fields"}}}}
+     "allowed_variation": "supported routes and incidental fields",
+     "unbound_fields": {"Env.collection.field": "why any value is acceptable (optional)"}}}}}
 Give each check task_description, basis, or both; keep assertions and allowed_variation inside binding.
 
 2. Final rejection:
@@ -839,17 +861,6 @@ payment, filing, approval, termination, cancellation, or a status change on anot
 Reads, ordinary bookkeeping, recovered errors and supported alternative routes do not make it false.
 When it is false while every check is true, also return
 <request_gap>{"quote": "the exact request words left unmet", "problem": "what the attempt did or left undone"}</request_gap>.
-"""
-
-BACKWARD_AUDIT_PROMPT = CHECK_RESULTS_PROMPT + """
-# Backward Judge
-Judge the direction executed tool calls -> task. Determine whether the recorded calls and
-resulting state completely establish every Design goal as expressed in the task. Do not assess whether a different
-solver could have discovered the plan; that is the Forward Judge's responsibility.
-If a check fails, also return <owner>design or propose</owner>. Use design only when the designed
-goal or check is inherently unsupported by public tools or contradicts the user-authorized phase.
-Use propose for a wrong task, evidence mapping, chosen record or reference calls. Omit owner on
-acceptance.
 """
 
 FORWARD_JUDGE_AGENT_PROMPT = """# Role

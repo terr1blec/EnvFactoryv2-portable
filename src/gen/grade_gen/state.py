@@ -22,12 +22,12 @@ if TYPE_CHECKING:
 
 
 # Definite code defects are repaired first; non-target label disputes need independent resolution.
-BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch"}
+BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch", "collateral_mismatch"}
 
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 4 # Realized negatives, resolved vectors, and admitted final-source Audit
-BOUND_POLICY_VERSION = 8 # Host collateral allowlist and whole-request Judge gaps; no self-labeled probes
+BOUND_POLICY_VERSION = 9 # Closed-world collateral claimed by observed rows; text compares normalized
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -61,39 +61,9 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
 
 
 def audited(context: "GradeGenContext") -> bool:
-    """An admitted Audit case has tested the current implementation (its allowlist aside)."""
+    """An admitted Audit case has tested the current implementation."""
     digest = implementation_digest(context.grade_fcn)
     return any(trial.get("audit_grade_fcn_sha256") == digest for trial in context.audit_trials)
-
-
-def collateral_allowlist(context: "GradeGenContext") -> dict:
-    """Records the env changes on open plus those every Judge-accepted, request-satisfying case changed."""
-    allowed = deepcopy(context.collateral_seed)
-    for trial in development_trials(context):
-        if trial.get("judge_decision") is not True or trial.get("request_satisfied") is False:
-            continue
-        merge_allowlist(allowed, changed_records(context.initial_state, trial.get("final_state")))
-    return allowed
-
-
-def changed_records(initial: dict, final: dict) -> dict:
-    """Allowlist entries for one state change: touched pre-existing records plus new-record markers."""
-    from src.gen.grade_gen.helpers import _GG_NEW, _gg_added, _gg_touched
-    touched = _gg_touched(initial, final)
-    for env, names in _gg_added(initial, final).items():
-        for name in names:
-            touched.setdefault(env, {}).setdefault(name, {})[_GG_NEW] = ["*"]
-    return touched
-
-
-def merge_allowlist(allowed: dict, touched: dict) -> dict:
-    """Union {env: {collection: {key: [fields]}}} maps in place."""
-    for env, collections in touched.items():
-        for name, records in collections.items():
-            merged = allowed.setdefault(env, {}).setdefault(name, {})
-            for key, fields in records.items():
-                merged[key] = sorted(set(merged.get(key, [])) | set(fields))
-    return allowed
 
 
 def audit_cases_used(context: "GradeGenContext") -> int:
@@ -176,10 +146,13 @@ def parse_json_object(value: object, label: str) -> dict:
     return value
 
 
+MAX_VARIATIONS = 3 # Executed positives per task, one per allowed_variation route
+
+
 def parse_edits(
-    value: object, *, plan: List[dict], check_ids: List[str], tools: Set[str],
+    value: object, *, plan: List[dict], check_ids: List[str], tools: Set[str], variations: bool = True,
 ) -> dict:
-    """Resolve Contrast's near-miss plan edits against the reference plan."""
+    """Resolve Contrast's near-miss and allowed-variation plan edits against the reference plan."""
     payload = parse_json_object(value, "<edits>")
     by_id = {step["id"]: step for step in plan}
     edits = payload.get("near_misses")
@@ -193,7 +166,20 @@ def parse_edits(
         except ValueError as exc:
             # An unusable edit is redone once, then left to Audit
             rejected[check_id] = str(exc)
-    return {"near_misses": near_misses, "rejected": rejected}
+    routes = payload.get("variations", []) if variations else []
+    assert isinstance(routes, list) and len(routes) <= MAX_VARIATIONS, (
+        f"Your <edits>.variations must be a list of at most {MAX_VARIATIONS} edits."
+    )
+    resolved = []
+    for index, route in enumerate(routes):
+        try:
+            if not isinstance(route, dict) or not isinstance(route.get("claim"), str) or not route["claim"].strip():
+                raise ValueError("needs the allowed_variation claim it realizes")
+            resolved.append({**_resolve_edit({key: route.get(key) for key in ("tool_calls", "reply")},
+                                             by_id, plan, tools), "claim": route["claim"].strip()})
+        except ValueError as exc:
+            rejected[f"variation_{index + 1}"] = str(exc) # Variations are not redone
+    return {"near_misses": near_misses, "variations": resolved, "rejected": rejected}
 
 
 def _resolve_edit(edit: object, by_id: dict, plan: List[dict], tools: Set[str]) -> dict:
@@ -345,7 +331,7 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
     for finding in context.validation_findings:
         if (
             finding.get("kind") in {"calibration_mismatch", "check_mismatch", "label_dispute", "noop_dispute",
-                                    "noop_mismatch"}
+                                    "noop_mismatch", "collateral_mismatch"}
             and finding.get("trial_id") in by_key
         ):
             mismatches.setdefault(finding["trial_id"], []).append(finding)
@@ -371,8 +357,6 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
             if item.get("id") in relevant_ids
         }
         problems = "\n".join(dict.fromkeys(item["problem"] for item in findings))
-        if any(item.get("regression") for item in findings):
-            problems += "\nThis revision broke a previously matching result."
         blocks.append(
             f"## {key}\n"
             f"Judge verdict: {'correct' if trial.get('judge_decision') else 'incorrect'}\n"
@@ -418,10 +402,11 @@ def render_outcomes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
 
 def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
     """Score noop and calibration trials, deriving deterministic findings."""
+    trials = development_trials(context)
     context.grade_reports = {
         "noop": grade_fcn.evaluate([], context.initial_state, context.initial_state)
     }
-    for index, trial in enumerate(development_trials(context)):
+    for index, trial in enumerate(trials):
         context.grade_reports[trial_key(trial, index)] = grade_fcn.evaluate(
             trial.get("trajectory", []), context.initial_state, trial.get("final_state", {})
         )
@@ -450,7 +435,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
                         f"grader returned {noop_results.get(check_id)}."
                     ),
                 })
-    for index, trial in enumerate(development_trials(context)):
+    for index, trial in enumerate(trials):
         key = trial_key(trial, index)
         if context.grade_reports[key].error:
             findings.append(
@@ -458,7 +443,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
             )
 
     # Visible label conflicts are routed to bounded repair; they do not establish which side is right.
-    for index, trial in enumerate(development_trials(context)):
+    for index, trial in enumerate(trials):
         report = context.grade_reports[trial_key(trial, index)]
         if report.error:
             continue
@@ -479,6 +464,17 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
         findings.extend(_check_mismatches(
             trial, report, trial_key(trial, index),
         ))
+        # An accepted solution's own changes must be claimed by the rows that observe them
+        if judge and trial.get("request_satisfied") is not False and report.collateral.get("passed") is False:
+            unclaimed = report.collateral.get("evidence", {}).get("unrequested_changes", [])
+            findings.append({
+                "kind": "collateral_mismatch", "trial_id": trial_key(trial, index), "unclaimed": unclaimed,
+                "problem": (
+                    f"{trial_key(trial, index)} is a Judge-accepted solution, but the host fails it because no "
+                    f"observed row claims these changed records: {render_json(unclaimed)}. A check whose scope "
+                    "covers a record must return it with its \"@record\"; a record no check covers is a contract gap."
+                ),
+            })
         # Every check passes, the Judge says the request does not, and no host check catches it
         if (judge and trial.get("request_satisfied") is False and not report.failed_constraint_ids
                 and report.collateral.get("passed", True)):
@@ -527,14 +523,10 @@ def implementation_feedback(findings: List[dict]) -> dict:
                     {
                         key: value
                         for key, value in finding.items()
-                        if key not in {"kind", "problem", "regression"}
+                        if key not in {"kind", "problem"}
                     }
                 ),
-                "suggestion": (
-                    "Your last revision broke this previously correct result: restore it while "
-                    "keeping the fix it made." if finding.get("regression") else
-                    "Repair the named check without changing the outcome contract."
-                ),
+                "suggestion": "Repair the named check without changing the outcome contract.",
             }
             for finding in findings
         ],
@@ -642,8 +634,6 @@ def validate_context(context: "GradeGenContext") -> None:
     ):
         raise ValueError("Contrast qualification requires a checked sha256 input identity.")
 
-    if not any(trial.get("provenance") == "alternative" and trial["judge_decision"] for trial in context.trials):
-        raise ValueError("Contrast qualification requires an alternative case with decision=True.")
     for index, trial in enumerate(admitted_trials):
         if trial.get("provenance") not in CONTRAST_PROVENANCE:
             raise ValueError(f"Invalid contrast provenance for {trial_key(trial, index)}.")

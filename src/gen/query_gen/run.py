@@ -462,7 +462,9 @@ class QueryGen(Gen):
                     "evidence": proposal["evidence"],
                     "reference_reply": proposal["task"]["reference_reply"],
                 })
-                task.reference = execute.execute_plan(self, context, task)
+                # Propose retains its successful disposition execution; failed plans still need diagnostics.
+                if task.reference is None:
+                    task.reference = execute.execute_plan(self, context, task)
                 crash = execute.crashed_call(task)
                 if crash and crash == last_crash:
                     blocked = f"two plans dying on the same tool exception ({crash[:120]})"

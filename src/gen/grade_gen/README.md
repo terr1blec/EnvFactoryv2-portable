@@ -22,22 +22,31 @@ preservation runs in host code, using both snapshots to retain reparented member
 captures and malformed producer containers are evaluator errors; missing business fields fail.
 No derivation interface, rule language, extra agent or additional case allowance is introduced.
 Selectors and derived decision facts remain generated Python and require semantic challenges.
+Every observed row about a stored record carries that record's `"@record"` claim
+(`table()` rows carry it). Text fields compare without regard to case, spacing or punctuation.
+Each binding may declare `unbound_fields` (`"Env.collection.field": reason`): Propose must either
+compare or declare every value its reference calls set on a record (an argument supplied it by
+name or as the same text), checked inside Propose's own output retry. A frozen alias value
+counts as compared only with JSON-aware equality: Boolean values are not numbers. The successful
+execution and replay are retained as the reference rather than repeated by construction.
 
 1. **ContrastAgent** writes one development near-miss per check as an edit of the reference's
    call plan (keep, drop, change or add calls, plus the reply that follows), all in one response,
    executed by the host's plan executor (`execute_calls`). An edit that fails to execute, misses
    its target or is missing is redone once in a second edit response that names each failure; a
-   check still without a near-miss is left to Audit. One correct alternative executes
-   independently as a rollout with one repair. Every case replays and receives complete Boolean
-   check labels from the Backward Judge, which sees only the checks (no goal, levers, evidence
-   plan or `mistake`); an intended negative must fail overall and on its target check.
+   check still without a near-miss is left to Audit. The same response writes up to three
+   variation edits, each realizing a route a check's `allowed_variation` permits; an admitted
+   variation is an executed positive, and one the world refuses or the Judge rejects is kept in
+   `variation_rejections`, never repaired. Every case replays and receives complete Boolean check
+   labels from the Backward Judge, which sees the checks without `mistake`s and the frozen
+   evidence bindings; an intended negative must fail overall and on its target check.
    ContrastAgent runs and is logged on QueryGen; its implementation is in GradeGen.
    QueryGen's `agent_settings.contrast` selects its model and execution settings.
    `contrast_edit` overrides the edit-packet settings; its model defaults to Contrast's.
    Older packets may also hold a paraphrase and a heldout negative; Contrast no longer builds
    them. Every case is visible: older packets' `heldout_*` cases count as visible evidence.
 2. **GradeAgent** writes Python implementing the requested outcomes. It sees the checks, the
-   request quote and public basis per check, the reference, the alternative and the near-misses (tool use and
+   request quote and public basis per check, the reference, the variations and the near-misses (tool use and
    state only). Graders read structured values only: final state and the tool calls. The
    final reply never reaches `evaluate()`, so there are no report checks (a stored packet with
    one is refused) and an edit that only changes the reply cannot be a negative. The host injects
@@ -50,7 +59,7 @@ Selectors and derived decision facts remain generated Python and require semanti
    rows without losing duplicates; scope, source selection, ranges and permitted variation remain
    ordinary task-specific Python. Use inclusion instead when extras are permitted. `delta` retains
    missing/null and Boolean/numeric changes; executed tool errors may also have changed state.
-   `table` indexes list rows by ID; compare original lists when duplicate IDs or multiplicity matter.
+   `table` indexes list rows by ID, or by position when IDs are missing or repeat.
 3. **Deterministic validation** compiles the code, validates the fixed check contract,
    and runs it on the visible evidence and the no-op attempt. A module that fails to
    compile, breaks the contract or crashes on visible evidence is returned to GradeAgent
@@ -59,8 +68,11 @@ Selectors and derived decision facts remain generated Python and require semanti
    case, since every subgoal contributes to reward. Definite defects are repaired first.
    If only negative-case non-target subgoal disagreements (`label_dispute`) remain,
    qualification stops with QueryGen-owned feedback without another Python repair;
-   automatic adjudication is not added. A repair that breaks a previously
-   matching result on the same case is marked as a regression.
+   automatic adjudication is not added. The judged reference must pass the closed-world check:
+   a module whose observed rows leave a reference change unclaimed is an output-contract retry.
+   A Judge-accepted case the closed world rejects is a `collateral_mismatch` for repair.
+   The no-progress guard compares the unclaimed records too: reducing that set is progress,
+   while identical remaining disagreements still stop further repair.
 4. **AuditAgent** checks the contract and proposes executable tests. Once the code agrees
    with all visible evidence, it reads the implementation (without the injected helpers) and
    proposes executable challenges, each with `expect: fail` (a realistic wrong solution the code
@@ -81,9 +93,9 @@ Selectors and derived decision facts remain generated Python and require semanti
 5. **Final qualification** requires full per-check agreement, an executed Judge-labeled negative
    aimed at every check, and an admitted Audit case against the final bound grader hash.
    Refused or unrealized attacks never waive negative coverage. Budget exhaustion without
-   final-source evidence leaves the task unqualified. The supported
-   alternative is visible from the first implementation; a post-repair Audit is fresh to that
-   version, not an independent held-out benchmark or proof of semantic correctness.
+   final-source evidence leaves the task unqualified. Variation cases are visible from the first
+   implementation; a post-repair Audit is fresh to that version, not an independent held-out
+   benchmark or proof of semantic correctness.
 
 The configured implementation repair budget is three. Output-contract retries
 are a separate mechanism: producers keep their session, while auditors and judges
@@ -103,13 +115,14 @@ Error-returning calls retain their environment state in the fixed evidence scope
 must be complete; changed state outside that scope is rejected rather than silently removed.
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
-Bound qualifications use `policy_version: 8`; legacy unbound regeneration uses version 4.
-Version 8 adds two checks outside the frozen checks:
-- **Collateral allowlist.** Each bound grader carries `_gg_allowed`, the pre-existing records that
-  the environments change on open plus those changed by every case the Backward Judge accepted
-  without a whole-request gap. At run time any other changed or removed pre-existing record fails
-  the attempt like a violated constraint (`GradeReport.collateral`); new records are reported only.
-  The Audit digest (`implementation_digest`) excludes the allowlist, which grows as cases are judged.
+Bound qualifications use `policy_version: 9`; legacy unbound regeneration uses version 4.
+Version 9 adds two checks outside the frozen checks:
+- **Closed world.** Any record an attempt adds, changes or removes must be claimed by an observed
+  row of some `rows_*` assertion (its `"@record"`); otherwise it fails the attempt like a violated
+  constraint (`GradeReport.collateral`). Bookkeeping fields, append-only logs and `_gg_drift`, what
+  the environments change merely on opening, are exempt. List collections without unique IDs are
+  keyed by position. Version 8 instead learned an allowlist from accepted cases and let new records
+  through in any collection an accepted case also added to.
 - **Whole-request gaps.** The Backward Judge returns `request_satisfied` beside the check vector. A
   reference with a gap goes back to Propose; an admitted case that passes every check and the
   collateral check while the request is unmet is a `contract_gap`, which stops qualification for
@@ -137,7 +150,7 @@ validity, grader qualification, and demonstrated reward fidelity separate when r
 | File | Responsibility |
 |---|---|
 | [__init__.py](__init__.py) | Config/context, agent setup, implementation, Audit, and qualification loop |
-| [contrast.py](contrast.py) | Near-miss plan edits with one redo, the alternative rollout, admission, and case repair |
+| [contrast.py](contrast.py) | Near-miss and variation plan edits with one near-miss redo, Audit rollouts, and admission |
 | [evidence.py](evidence.py) | QueryGen adapter, executable Audit callback, persistence, and identities |
 | [grade.py](grade.py) | Grader specification, helper injection, compilation, and evaluation |
 | [bindings.py](bindings.py) | Strict compact assertion parameters and opening-path validation |

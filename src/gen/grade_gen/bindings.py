@@ -30,8 +30,14 @@ def _fields(value, label, *, empty=False):
 
 def validate_binding(value, request: str, *, tools: set[str] | None = None) -> dict:
     """Validate authored parameters; Review still owns authority and semantic completeness."""
-    _require(isinstance(value, dict) and set(value) == {"assertions", "allowed_variation"},
-             "binding needs exactly assertions and allowed_variation.")
+    _require(isinstance(value, dict) and {"assertions", "allowed_variation"} <= set(value)
+             <= {"assertions", "allowed_variation", "unbound_fields"},
+             "binding needs exactly assertions and allowed_variation, and optionally unbound_fields.")
+    unbound = value.get("unbound_fields", {})
+    _require(isinstance(unbound, dict) and all(
+        isinstance(key, str) and len(key.split(".")) >= 3 and all(key.split("."))
+        and isinstance(reason, str) and reason.strip() for key, reason in unbound.items()),
+        'binding.unbound_fields maps "Env.collection.field" to why any value of that field is acceptable.')
     variation = value["allowed_variation"]
     _require(isinstance(variation, str) and bool(variation.strip()),
              "binding.allowed_variation must explain supported alternatives.")
@@ -198,3 +204,68 @@ def resolved_binding_sources(evidence: dict, initial: dict) -> dict:
                 "fields": sorted({key for row in rows if isinstance(row, dict) for key in row}),
             })
     return facts
+
+
+_ID_LIKE = ("id", "_id", "_key", "_ref", "_number", "_no")
+
+
+def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
+    """Values the reference chose that no assertion compares and no binding declares unbound.
+
+    A choice is a stable field of a record the reference added or changed whose new value one of
+    its call arguments supplied under the same name, or as the same text. Generated ids, bookkeeping
+    and append-only logs are not choices.
+    """
+    from src.gen.grade_gen.helpers import _gg_added, _gg_records, _gg_same, _gg_stable, _gg_text, _gg_touched
+    pairs, texts = [], set()
+
+    def leaves(value, key=None):
+        if isinstance(value, dict):
+            for name, item in value.items():
+                leaves(item, name)
+        elif isinstance(value, list):
+            for item in value:
+                leaves(item, key)
+        elif value is not None:
+            pairs.append((key, value))
+            if isinstance(value, str) and len(value.strip()) >= 4:
+                texts.add(_gg_text(value))
+
+    for step in trajectory:
+        for call in step.get("tools", []) if step.get("role") == "assistant" else []:
+            leaves(call.get("arguments"))
+    compared, expected, unbound = set(), [], set()
+    for entry in evidence.values():
+        binding = entry.get("binding") or {}
+        unbound |= set(binding.get("unbound_fields") or {})
+        for assertion in binding.get("assertions", []):
+            compared |= set(assertion.get("fields") or ())
+            expected += [_gg_text(item) for row in assertion.get("expected") or () for item in row.values()]
+    written = {}
+    for env, collections in _gg_touched(initial, final).items():
+        for name, records in collections.items():
+            for key, fields in records.items():
+                written.setdefault((env, name, key), set()).update(field for field in fields if field != "*")
+    for env, collections in _gg_added(initial, final).items():
+        for name, keys in collections.items():
+            for key in keys:
+                written.setdefault((env, name, key), set()).update(
+                    _gg_stable(_gg_records(final[env])[name][key]))
+    choices = []
+    for (env, name, key), fields in sorted(written.items()):
+        record = (_gg_records(final.get(env)).get(name) or {}).get(key)
+        if record is None: # A removed record holds no chosen value
+            continue
+        values = _gg_stable(record) if isinstance(record, list) else record
+        for written_field in sorted(fields):
+            value = values.get(written_field)
+            field = written_field.split(".", 1)[1] if isinstance(record, list) else written_field
+            if (field in compared or f"{env}.{name}.{field}" in unbound or field.endswith(_ID_LIKE)
+                    or value is None or isinstance(value, (dict, list))):
+                continue
+            normalized = _gg_text(value)
+            chosen = any(arg == field and _gg_same(value, item) for arg, item in pairs) or (
+                isinstance(value, str) and normalized in texts)
+            if chosen and not any(_gg_same(normalized, item) for item in expected):
+                choices.append({"field": f"{env}.{name}.{field}", "record": key, "value": value})
+    return choices

@@ -394,3 +394,72 @@ def test_candidate_identity_depends_on_frozen_code_not_checkout_location(tmp_pat
     assert candidate_input_identity(manager, **inputs, version=1) != legacy
     two.write_text("changed code")
     assert candidate_input_identity(manager, **inputs) != original
+
+
+def _unbound_binding(unbound):
+    return {"assertions": [{"id": "facts", "op": "rows_equal", "scope": "Alice's order", "fields": ["status"],
+                            "expected": [{"status": "closed"}], "sources": [{"kind": "request", "quote": "Close"}]}],
+            "allowed_variation": "any route", "unbound_fields": unbound}
+
+
+def test_unbound_fields_name_a_stored_field_and_a_reason():
+    assert validate_binding(_unbound_binding({"Env.orders.note": "free text"}), "Close it.")["unbound_fields"]
+    for bad in ({"orders.note": "free text"}, {"Env.orders.note": " "}, ["Env.orders.note"]):
+        with pytest.raises(ModelOutputValidationError, match="unbound_fields"):
+            validate_binding(_unbound_binding(bad), "Close it.")
+
+
+def test_reference_choices_must_be_compared_or_declared_unbound():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    opening = {"Env": {"orders": {"o1": {"id": "o1", "status": "open", "ship_to": "HQ"}}}}
+    final = {"Env": {
+        "orders": {"o1": {"id": "o1", "status": "closed", "ship_to": "HQ"},
+                   "o2": {"id": "o2", "status": "open", "ship_to": "Will-call counter", "qty": 3,
+                          "order_id": "o2", "created_at": "2026-11-04"}},
+        "audit": [{"message": "Will-call counter"}],
+    }}
+    trajectory = [{"role": "assistant", "tools": [
+        {"name": "Env_close", "arguments": {"id": "o1", "status": "closed"}},
+        {"name": "Env_create", "arguments": {"destination": "Will-call counter", "qty": 3}},
+    ]}]
+    evidence = {"close": {"binding": _unbound_binding({})}}
+    # The status is compared; generated ids, unchosen values, timestamps and logs are not choices
+    assert undisposed_choices(evidence, opening, final, trajectory) == [
+        {"field": "Env.orders.qty", "record": "o2", "value": 3},
+        {"field": "Env.orders.ship_to", "record": "o2", "value": "Will-call counter"},
+    ]
+    evidence["close"]["binding"]["unbound_fields"] = {"Env.orders.ship_to": "any pickup point", "Env.orders.qty": "x"}
+    assert undisposed_choices(evidence, opening, final, trajectory) == []
+    # A value an expected row already freezes counts as compared, whatever the observer calls it
+    evidence["close"]["binding"] = _unbound_binding({})
+    evidence["close"]["binding"]["assertions"][0]["expected"].append({"status": "will-call counter"})
+    assert [item["field"] for item in undisposed_choices(evidence, opening, final, trajectory)] == ["Env.orders.qty"]
+
+
+def test_a_removed_record_or_collection_holds_no_choice():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    opening = {"Env": {"drafts": {"d1": {"id": "d1", "note": "Will-call counter"}}, "orders": {}}}
+    trajectory = [{"role": "assistant", "tools": [{"name": "Env_discard", "arguments": {"note": "Will-call counter"}}]}]
+    assert undisposed_choices({"c": {"binding": _unbound_binding({})}}, opening, {"Env": {"orders": {}}}, trajectory) == []
+    assert undisposed_choices({"c": {"binding": _unbound_binding({})}}, opening, {"Env": {"drafts": {}}}, trajectory) == []
+
+
+def test_choices_on_version_lists_name_the_stored_field():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    opening = {"Env": {"orders": {"o1": [{"version": 1, "ship_to": "HQ"}]}}}
+    final = {"Env": {"orders": {"o1": [{"version": 1, "ship_to": "HQ"}, {"version": 2, "ship_to": "Will-call counter"}]}}}
+    trajectory = [{"role": "assistant", "tools": [{"name": "Env_revise", "arguments": {"ship_to": "Will-call counter"}}]}]
+    assert undisposed_choices({"c": {"binding": _unbound_binding({})}}, opening, final, trajectory) == [
+        {"field": "Env.orders.ship_to", "record": "o1", "value": "Will-call counter"}]
+
+
+@pytest.mark.parametrize("chosen,expected,disposed", [(True, 1, False), (False, 0, False), (1, True, False), (0, False, False), (1, 1.0, True)])
+def test_a_frozen_alias_value_does_not_dispose_a_different_json_type(chosen, expected, disposed):
+    from src.gen.grade_gen.bindings import undisposed_choices
+    binding = _unbound_binding({})
+    binding["assertions"][0]["expected"] = [{"status": expected}]
+    evidence = {"finish": {"binding": binding}}
+    trajectory = [{"role": "assistant", "tools": [{"arguments": {"value": chosen}}]}]
+    choices = undisposed_choices(evidence, {"Env": {"orders": {}}},
+                                 {"Env": {"orders": {"o1": {"value": chosen}}}}, trajectory)
+    assert choices == ([] if disposed else [{"field": "Env.orders.value", "record": "o1", "value": chosen}])

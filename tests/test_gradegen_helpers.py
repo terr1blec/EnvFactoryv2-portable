@@ -11,13 +11,13 @@ from src.gen.evidence import normalize_trajectory
 from src.gen.grade_gen.grade import (
     CheckSpec,
     GradeSpec,
-    allowlist_of,
     bind_grade_spec,
     compile_grade_fcn,
-    implementation_digest,
 )
-from src.gen.grade_gen.helpers import _gg_collateral, _gg_touched, calls, day, delta, table
-from src.gen.grade_gen.state import collateral_allowlist, factor_attempts, render_json, uncovered_checks, validate_context
+from src.gen.grade_gen.helpers import (
+    _gg_claims, _gg_touched, _gg_unclaimed, calls, day, delta, same_records, table,
+)
+from src.gen.grade_gen.state import factor_attempts, render_json, uncovered_checks, validate_context
 from src.gen.task_contract import TaskCheck
 
 
@@ -40,7 +40,7 @@ def test_table_delta_and_day_are_total():
     changes = delta(initial, final, "tickets")
     assert changes["changed"] == {"T1": {"status": ("open", "closed")}}
     assert set(changes["added"]) == {"T3"} and set(changes["removed"]) == {"T2"}
-    assert table(final, "missing") == {} and table({"Env": {"rows": [{"id": "a"}]}}, "rows") == {"a": {"id": "a"}}
+    assert table(final, "missing") == {} and table({"Env": {"rows": [{"id": "a"}]}}, "rows") == {"a": {"id": "a", "@record": ["Env", "rows", "a"]}}
     assert day("2026-10-03T09:00:00Z") == date(2026, 10, 3) and day("2026-10-03") == date(2026, 10, 3)
     assert day("soon") is None and day(None) is None and day(date(2026, 1, 2)) == date(2026, 1, 2)
 
@@ -224,34 +224,55 @@ def _final(**statuses):
     return final
 
 
-def test_changes_and_new_records_outside_the_allowlist_fail():
-    allowed = {"Env": {"invoices": {"in_1": ["status"]}}}
-    assert _gg_collateral(allowed, OPENING, _final(in_1="paid"))[0]
-    passed, evidence = _gg_collateral(allowed, OPENING, _final(in_1="paid", in_2="paid"))
-    assert not passed and evidence["unrequested_changes"] == [
+def _claims(*keys):
+    return {("Env", "invoices", key) for key in keys}
+
+
+def test_every_changed_or_added_record_needs_a_claim():
+    assert not _gg_unclaimed(_claims("in_1"), {}, OPENING, _final(in_1="paid"))
+    assert _gg_unclaimed(_claims("in_1"), {}, OPENING, _final(in_1="paid", in_2="paid")) == [
         {"env": "Env", "collection": "invoices", "id": "in_2", "fields": ["status"]}]
-    # An allowed record is writable only in the fields accepted solutions changed
-    retitled = _final(in_1="paid")
-    retitled["Env"]["invoices"]["in_1"]["memo"] = "unrequested"
-    assert _gg_collateral(allowed, OPENING, retitled)[1]["unrequested_changes"] == [
-        {"env": "Env", "collection": "invoices", "id": "in_1", "fields": ["memo"]}]
     added = _final(in_1="paid")
     added["Env"]["invoices"]["in_3"] = {"id": "in_3", "status": "open"}
     added["Env"]["counters"] = {"seq": 2}
     added["Env"]["events"] = [{"id": "ev_1", "kind": "paid"}]
-    # No accepted solution created invoices, so a new one is collateral; counters and logs are not
-    assert _gg_collateral(allowed, OPENING, added)[1]["unrequested_changes"] == [
-        {"env": "Env", "collection": "invoices", "id": "*new"}]
-    assert _gg_collateral({"Env": {"invoices": {"in_1": ["status"], "*new": ["*"]}}}, OPENING, added)[0]
+    # An extra record in a collection the work also writes fails; counters and logs are not records
+    assert _gg_unclaimed(_claims("in_1"), {}, OPENING, added) == [
+        {"env": "Env", "collection": "invoices", "id": "in_3", "added": True}]
+    assert not _gg_unclaimed(_claims("in_1", "in_3"), {}, OPENING, added)
+    # A claim from a payload-level table() names no env and matches any env
+    assert not _gg_unclaimed({(None, "invoices", "in_1"), (None, "invoices", "in_3")}, {}, OPENING, added)
+    # What the env changes merely on opening is exempt
+    assert not _gg_unclaimed(_claims("in_1"), {"Env": {"invoices": {"*new": ["*"]}}}, OPENING, added)
 
 
 def test_removed_records_fail_and_volatile_timestamps_do_not():
     removed = _final()
     del removed["Env"]["invoices"]["in_2"]
-    assert not _gg_collateral({}, OPENING, removed)[0]
+    assert _gg_unclaimed(set(), {}, OPENING, removed)
     touched = _final()
     touched["Env"]["invoices"]["in_2"] = {**touched["Env"]["invoices"]["in_2"], "updated_at": "2026-08-04", "is_read": True}
     assert _gg_touched(OPENING, touched) == {}
+
+
+def test_list_collections_without_unique_ids_are_keyed_by_position():
+    opening = {"Env": {"orders": [{"order_id": "o1", "version": 1, "current": True}]}}
+    final = {"Env": {"orders": [{"order_id": "o1", "version": 1, "current": False},
+                                {"order_id": "o1", "version": 2, "current": True}]}}
+    assert _gg_unclaimed(set(), {}, opening, final) == [
+        {"env": "Env", "collection": "orders", "id": "0", "fields": ["current"]},
+        {"env": "Env", "collection": "orders", "id": "1", "added": True}]
+    rows = table(final, "orders")
+    assert rows["1"]["@record"] == ["Env", "orders", "1"]
+    assert _gg_claims(list(rows.values())) == {("Env", "orders", "0"), ("Env", "orders", "1")}
+    with pytest.raises(ValueError, match="@record"):
+        _gg_claims([{"@record": "orders/1"}])
+
+
+def test_text_compares_without_case_spacing_or_punctuation():
+    assert same_records([{"name": "Dr. Whitfield ", "n": 2}], [{"name": "dr whitfield", "n": 2.0}], ["name", "n"])
+    assert not same_records([{"t": "-5"}], [{"t": "5"}], ["t"])
+    assert not same_records([{"name": "Whitfield"}], [{"name": "Whitford"}], ["name"])
 
 
 def _collateral_spec():
@@ -264,37 +285,23 @@ def _collateral_spec():
 
 OBSERVER = """
 def observe(check_id, assertion_id, trajectory, initial_state, final_state):
-    row = table(final_state, "invoices", env="Env")["in_1"]
-    return [{"id": row["id"], "status": row["status"]}]
+    return [row for row in table(final_state, "invoices", env="Env").values() if row["id"] == "in_1"]
 """
 
 
-def test_a_bound_grader_with_an_allowlist_zeroes_an_unrequested_change():
-    code = bind_grade_spec(_collateral_spec(), OBSERVER, allowed={"Env": {"invoices": {"in_1": ["status"]}}})
-    grader = compile_grade_fcn(code)
+def test_a_bound_grader_zeroes_a_change_no_observed_row_claims():
+    grader = compile_grade_fcn(bind_grade_spec(_collateral_spec(), OBSERVER, drift={}))
     good = grader.evaluate([], OPENING, _final(in_1="paid"))
     assert good.success and good.reward == 1.0 and good.collateral["passed"]
     bad = grader.evaluate([], OPENING, _final(in_1="paid", in_2="paid"))
-    assert not bad.success and bad.reward == 0.0 and not bad.collateral["passed"]
-    assert allowlist_of(code) == {"Env": {"invoices": {"in_1": ["status"]}}}
-    # The audit digest ignores the allowlist, which grows as cases are judged
-    assert implementation_digest(code) == implementation_digest(bind_grade_spec(_collateral_spec(), OBSERVER, allowed={}))
+    assert not bad.success and bad.reward == 0.0 and bad.collateral["evidence"]["unrequested_changes"] == [
+        {"env": "Env", "collection": "invoices", "id": "in_2", "fields": ["status"]}]
+    # A row without its "@record" claims nothing, so even the requested change fails
+    bare = OBSERVER.replace("return [row for", "return [{key: row[key] for key in ('id', 'status')} for")
+    unclaimed = compile_grade_fcn(bind_grade_spec(_collateral_spec(), bare, drift={})).evaluate([], OPENING, _final(in_1="paid"))
+    assert not unclaimed.success and not unclaimed.collateral["passed"]
     legacy = compile_grade_fcn(bind_grade_spec(_collateral_spec(), OBSERVER)).evaluate([], OPENING, _final(in_1="paid", in_2="paid"))
-    assert legacy.success and not legacy.collateral
-
-
-def test_the_allowlist_comes_from_judge_accepted_cases_that_satisfy_the_request():
-    trials = [
-        {"id": "reference", "judge_decision": True, "request_satisfied": True, "final_state": _final(in_1="paid")},
-        {"id": "alt", "judge_decision": True, "request_satisfied": None, "final_state": _final(in_1="void")},
-        {"id": "extra", "judge_decision": True, "request_satisfied": False, "final_state": _final(in_2="paid")},
-        {"id": "miss", "judge_decision": False, "final_state": _final(in_2="void")},
-    ]
-    trials[1]["final_state"]["Env"]["invoices"]["in_9"] = {"id": "in_9", "status": "open"}
-    context = SimpleNamespace(trials=trials, audit_trials=[], initial_state=OPENING,
-                              collateral_seed={"Env": {"counters_like": {"x": ["n"]}}})
-    assert collateral_allowlist(context) == {"Env": {"counters_like": {"x": ["n"]},
-                                                     "invoices": {"in_1": ["status"], "*new": ["*"]}}}
+    assert legacy.success and not legacy.collateral # Without a drift map the host adds no collateral check
 
 
 def test_the_whole_request_verdict_is_lenient_and_keeps_only_quoted_gaps():
@@ -309,3 +316,50 @@ def test_the_whole_request_verdict_is_lenient_and_keeps_only_quoted_gaps():
     assert _parse_request_verdict({"request_satisfied": "false", "request_gap": invented}, request, True)[1]["quote"] == ""
     # A failing check already explains the failure; no gap is recorded
     assert _parse_request_verdict({"request_satisfied": "false", "request_gap": gap}, request, False) == (False, {})
+
+
+def test_variation_edits_resolve_like_near_misses_and_are_capped():
+    from src.gen.grade_gen.state import MAX_VARIATIONS, parse_edits
+    plan = [{"id": "mark", "tool": "Env_mark", "arguments": {"id": "a"}}]
+    split = {"claim": "a split write", "reply": "Done.", "tool_calls": [
+        "mark", {"id": "again", "tool": "Env_mark", "arguments": {"id": "b"}}]}
+    edits = parse_edits({"near_misses": {}, "variations": [split, {**split, "claim": ""}, {**split, "tool_calls": ["mark"]}]},
+                        plan=plan, check_ids=["finish"], tools={"Env_mark"})
+    assert [route["claim"] for route in edits["variations"]] == ["a split write"]
+    assert edits["variations"][0]["tool_calls"][0] == plan[0]
+    assert set(edits["rejected"]) == {"variation_2", "variation_3"}
+    # A redo round asks for near-misses only
+    assert parse_edits({"near_misses": {}, "variations": [split]}, plan=plan, check_ids=["finish"],
+                       tools={"Env_mark"}, variations=False)["variations"] == []
+    with pytest.raises(AssertionError, match="variations"):
+        parse_edits({"near_misses": {}, "variations": [split] * (MAX_VARIATIONS + 1)},
+                    plan=plan, check_ids=["finish"], tools={"Env_mark"})
+
+
+def test_an_accepted_case_the_closed_world_rejects_is_a_blocking_finding():
+    from src.gen.grade_gen.state import BLOCKING_KINDS, evaluate_trials
+    grader = compile_grade_fcn(bind_grade_spec(_collateral_spec(), OBSERVER, drift={}))
+    labels = {"check_results": {"pay": True}, "judge_decision": True, "trajectory": [], "target_check_ids": ["pay"]}
+    context = SimpleNamespace(
+        trials=[{"id": "reference", "provenance": "reference", "final_state": _final(in_1="paid"), **labels},
+                {"id": "variation_1", "provenance": "alternative", "request_satisfied": True,
+                 "final_state": _final(in_1="paid", in_2="paid"), **labels}],
+        audit_trials=[], initial_state=OPENING, noop_check_results={"pay": False},
+        spec=SimpleNamespace(checks=[SimpleNamespace(id="pay", kind="subgoal")]),
+    )
+    evaluate_trials(context, grader)
+    found = [item for item in context.validation_findings if item["kind"] == "collateral_mismatch"]
+    assert "collateral_mismatch" in BLOCKING_KINDS
+    assert [item["trial_id"] for item in found] == ["variation_1"] and found[0]["unclaimed"][0]["id"] == "in_2"
+
+
+def test_records_stored_as_version_lists_are_inside_the_closed_world():
+    opening = {"Env": {"orders": {"o1": [{"version": 1, "status": "OPEN"}]}}}
+    final = {"Env": {"orders": {"o1": [{"version": 1, "status": "SUPERSEDED"}, {"version": 2, "status": "OPEN"}],
+                                "o2": [{"version": 1, "status": "OPEN"}]}}}
+    assert _gg_unclaimed(set(), {}, opening, final) == [
+        {"env": "Env", "collection": "orders", "id": "o1", "fields": ["0.status", "1.status", "1.version"]},
+        {"env": "Env", "collection": "orders", "id": "o2", "added": True}]
+    versions = table(final, "orders")["o1"]
+    assert [row["@record"] for row in versions] == [["Env", "orders", "o1"]] * 2
+    assert not _gg_unclaimed(_gg_claims(versions + table(final, "orders")["o2"]), {}, opening, final)

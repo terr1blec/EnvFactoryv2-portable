@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from src.gen.task_contract import parse_proposal, render_design_brief, unique_json_keys
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import json_error_context, loads_lenient, parse_structured_output
-from src.gen.query_gen.query import Task, render_ladder, render_turns
+from src.gen.query_gen.query import Attempt, Task, render_ladder, render_turns
 from src.gen.query_gen.prompts import PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_START_PLAN, PROPOSE_USER_PROMPT
 
 from .execute import run_public_tool_loop
@@ -96,7 +96,36 @@ async def propose(
         raise ModelOutputValidationError(
             "A proposal needs at least one exploratory public tool call."
         )
+    if "rejection" not in proposal:
+        reference = _require_disposed_choices(gen, context, proposal, sub_id)
+        if reference is not None:
+            task.reference = reference
+            task.construction["execution"] = {"termination_reason": reference.termination_reason, "error": ""}
     return proposal
+
+
+def _require_disposed_choices(gen, context: QueryGenContext, proposal: dict, sub_id: str) -> Attempt | None:
+    """Validate reference choices and retain the successful, already replay-validated execution."""
+    from src.gen.grade_gen.bindings import undisposed_choices
+    from .execute import execute_calls
+    attempt, error = execute_calls(
+        gen, context, proposal["task"]["request"], proposal["tool_calls"],
+        proposal["task"]["reference_reply"], f"{context.id}-{sub_id}:choices",
+    )
+    if error: # The host's own plan execution reports a failing plan
+        return
+    choices = undisposed_choices(proposal["evidence"], context.current_turn.init_state,
+                                 attempt.final_state, attempt.trajectory)
+    if choices:
+        raise ModelOutputValidationError(
+            "Your reference calls set these stored values, but no assertion compares them and no binding "
+            f"declares them unbound: {json.dumps(choices[:20], ensure_ascii=False)}. For each field, either "
+            "compare it in the assertion that selects that record (add it to fields and to expected rows), "
+            'or, when the request and public rules leave its value open, add it to that check\'s binding as '
+            '"unbound_fields": {"Env.collection.field": "why any value is acceptable"}. A value the request '
+            "or a public rule determines (a destination, time, amount, status, party or link) must be compared."
+        )
+    return attempt
 
 
 _FENCED_JSON = re.compile(r"```(?:json)?[^\S\n]*\n(.*?)\n?```", re.DOTALL)

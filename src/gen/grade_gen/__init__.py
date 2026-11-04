@@ -36,7 +36,6 @@ from src.gen.grade_gen.state import (
     MAX_AUDIT_CASES,
     audit_cases_used,
     audited,
-    collateral_allowlist,
     development_trials,
     evaluate_trials,
     implementation_feedback,
@@ -92,7 +91,7 @@ class GradeGenContext:
     audit_trials: List[dict] = field(default_factory=list)
     audit_budget: int = MAX_AUDIT_CASES # grows by the checks Contrast left without a near-miss
     audit_rejections: List[dict] = field(default_factory=list) # executed cases without usable labels
-    collateral_seed: Dict[str, Dict[str, Dict[str, List[str]]]] = field(default_factory=dict) # fields the envs change on open
+    collateral_seed: Dict[str, Dict[str, Dict[str, List[str]]]] = field(default_factory=dict) # records the envs change on open
     # QueryGen supplies the existing disposable public execution / replay / Judge path.
     audit_case_runner: Optional[Callable[[dict, str], Awaitable[dict]]] = None
 
@@ -110,17 +109,10 @@ def _bound(context: GradeGenContext) -> bool:
     return bound_evidence(getattr(context, "evidence", None) or {})
 
 
-def bind_with_allowlist(context: GradeGenContext, implementation: str) -> str:
-    """Bind the frozen spec, with the current collateral allowlist for bound tasks."""
-    if not _bound(context):
-        return bind_grade_spec(context.grade_spec, implementation)
-    return bind_grade_spec(context.grade_spec, implementation, allowed=collateral_allowlist(context))
-
-
-def refresh_allowlist(context: GradeGenContext) -> None:
-    """Rebind a bound grader so its allowlist covers every case judged so far; unbound ones are unchanged."""
-    if _bound(context):
-        context.grade_fcn = bind_with_allowlist(context, implementation_source(context.grade_fcn))
+def bind_implementation(context: GradeGenContext, implementation: str) -> str:
+    """Bind the frozen spec; bound tasks also exempt what their envs change merely on opening."""
+    return bind_grade_spec(context.grade_spec, implementation,
+                           drift=context.collateral_seed if _bound(context) else None)
 
 
 class GradeGen(Gen):
@@ -223,7 +215,7 @@ class GradeGen(Gen):
             )
             raise ValueError(f"Unsupported grade contract: {reason.strip()}")
         try:
-            code = bind_with_allowlist(context, implementation)
+            code = bind_implementation(context, implementation)
             grade_fcn = compile_grade_fcn(code, execution_timeout=10.0)
             validate_grade_implementation(context.grade_spec, grade_fcn)
         except Exception as exc:
@@ -232,13 +224,26 @@ class GradeGen(Gen):
             raise AssertionError(problem) from exc
         # A crash on visible evidence is an output defect: fix it in this session, not with a repair
         attempts = [{"id": "noop", "final_state": context.initial_state}, *development_trials(context)]
-        crashes = {
-            trial["id"]: error for trial in attempts
-            if (error := grade_fcn.evaluate(
-                trial.get("trajectory", []), context.initial_state, trial.get("final_state", {})).error)
+        reports = {
+            trial["id"]: grade_fcn.evaluate(
+                trial.get("trajectory", []), context.initial_state, trial.get("final_state", {}))
+            for trial in attempts
         }
+        crashes = {key: report.error for key, report in reports.items() if report.error}
         if crashes:
             problem = f"Your module raises on visible attempts; fix these runtime errors: {render_json(crashes)}"
+            retain_failed_module(implementation, problem)
+            raise AssertionError(problem)
+        # The judged reference defines the work: every record it changes must be claimed by an observed row
+        reference = next((trial for trial in context.trials if trial.get("provenance") == "reference"), None)
+        collateral = reports[reference["id"]].collateral if reference and _bound(context) else {}
+        if collateral.get("passed") is False:
+            problem = (
+                "The reference changes records that no observed row claims, so the host fails it: "
+                f"{render_json(collateral['evidence']['unrequested_changes'])}. Return each changed record the "
+                "check's scope covers with its \"@record\" (table() rows carry it; a row derived from several "
+                "records lists all of them). If the frozen checks cover no such record, return unsupported_contract."
+            )
             retain_failed_module(implementation, problem)
             raise AssertionError(problem)
         return code
@@ -320,10 +325,6 @@ class GradeGen(Gen):
                 continue
             # An admitted case is scored on its Judge labels; an unmet request surfaces as a contract gap
             context.audit_trials.append(trial)
-        if _bound(context):
-            # The new cases may widen the allowlist; score them with the rebound grader
-            refresh_allowlist(context)
-            grade_fcn = compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
         evaluate_trials(context, grade_fcn)
 
     async def gen(self, context: GradeGenContext) -> str:
@@ -364,14 +365,11 @@ class GradeGen(Gen):
             return [finding for finding in context.validation_findings if finding["kind"] == "contract_gap"]
 
         previous_blocking = None
-        previous_results: dict = {}
-        previous_errors: dict = {}
         while True:
             if (sha256_json(asdict(context.grade_spec)) != frozen_spec
                     or sha256_json(context.evidence) != frozen_evidence):
                 raise ValueError("Reviewed bindings changed during implementation; rebind in QueryGen")
-            # _implement_grade already proved the module compiles; the allowlist follows the judged cases
-            refresh_allowlist(context)
+            # _implement_grade already proved the module compiles
             grade_fcn = compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
             try:
                 evaluate_trials(context, grade_fcn)
@@ -386,8 +384,6 @@ class GradeGen(Gen):
                 self.context_manager.reset_session(context.id, audit_sub_id)
                 self.context_manager.clear_prompt_contract(context.id, audit_sub_id)
                 await self._audit_grade(context, grade_fcn, sub_id=audit_sub_id)
-                if _bound(context):
-                    grade_fcn = compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
 
             if gaps := contract_gaps():
                 # Checks cannot be added here: an unmet request clause goes back to the QueryGen contract
@@ -397,18 +393,6 @@ class GradeGen(Gen):
                     "feedback": [{**gap, "kind": "contract_defect", "owner": "query_gen"} for gap in gaps],
                 }
                 raise ValueError("Grade qualification needs QueryGen contract review: " + gaps[0]["problem"])
-
-            for finding in context.validation_findings:
-                key = (finding.get("trial_id"), finding.get("check_id"))
-                if ("expected" in finding
-                        and key in previous_results
-                        and previous_results[key] == finding.get("expected")
-                        and previous_results[key] != finding.get("actual")):
-                    finding["regression"] = True
-                if (finding["kind"] == "evaluation_error"
-                        and finding.get("trial_id") in previous_errors
-                        and not previous_errors[finding["trial_id"]]):
-                    finding["regression"] = True
 
             findings = pending_findings()
             if not findings:
@@ -431,30 +415,23 @@ class GradeGen(Gen):
                     "feedback": [{**finding, "owner": "query_gen"} for finding in findings],
                 }
                 raise ValueError("Grade qualification needs QueryGen label adjudication for non-target subgoals")
-            repairs = definite
             self.logger.logger.info(
-                "⚠️ Visible findings need repair: %s", sorted({finding["kind"] for finding in repairs}),
+                "⚠️ Visible findings need repair: %s", sorted({finding["kind"] for finding in definite}),
             )
-            context.grade_feedback = implementation_feedback(repairs)
+            context.grade_feedback = implementation_feedback(definite)
             if implementation_repairs >= self.config.max_repairs:
                 raise ValueError("Grade implementation rejected after repair budget")
             # A repair that leaves exactly the same definite disagreements is not converging
-            signature = sorted(json.dumps([finding["kind"], finding.get("trial_id"), finding.get("check_id"),
-                                           finding.get("expected")], default=str)
-                               for finding in definite)
+            signature = sorted(json.dumps([
+                finding["kind"], finding.get("trial_id"), finding.get("check_id"), finding.get("expected"),
+                sorted(json.dumps(record, sort_keys=True) for record in finding.get("unclaimed", [])),
+            ], default=str) for finding in definite)
             if signature and signature == previous_blocking:
                 raise ValueError("Grade implementation rejected: a repair left the same findings")
             previous_blocking = signature
             self.logger.logger.info(
                 "➡️ Repair implementation (%d/%d)", implementation_repairs + 1, self.config.max_repairs,
             )
-            # Include newly executed Audit cases in the baseline before changing the code.
-            previous_results = {
-                (trial_id, item["id"]): item["passed"]
-                for trial_id, report in context.grade_reports.items()
-                for item in [*report.constraints, *report.subgoals]
-            }
-            previous_errors = {trial_id: report.error for trial_id, report in context.grade_reports.items()}
             context.grade_fcn = await self._implement_grade(
                 context,
                 sub_id=self._agent_sub_id(context, self.grade_agent),

@@ -26,15 +26,22 @@ The construction contracts share the same Design check IDs:
 
 - **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-6 checks of kind `state` or `preservation` (the final reply is not graded; stored `report` checks load but are not gradable), at least one state check and at most two preservation checks (an evolved child may keep a parent's noop-relabeled ones), and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
 - **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?, binding: {assertions, allowed_variation}}}}`. Each entry needs a request quote, a public basis, or both, plus a binding. `task_description` quotes `request` (whitespace and case ignored; `...` may join ordered spans); `basis` identifies public authority. Bindings freeze the scope, sources, fields, comparison and supported variation before Review. Stored packets with `tool_calls_proof` still load for regrading. Tool arguments may refer to earlier results with `$from`.
-- **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], unchecked_asks: [{quote, problem}]}`, one entry per check and lever. Leak and ask quotes must be exact request spans. The host derives acceptance and routed feedback. A leaked lever makes a task easier, not wrong: it gets a Propose repair, and once repairs run out a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
-- **Backward Judge:** `<decision>`, `<evidence>`, and `<check_results>` containing one Boolean for every Design check ID. Rejection also supplies `<owner>design or propose</owner>`.
+- **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], clauses: [{sentence, kind, checks, why, problem, violation}]}`, one entry per check, lever and numbered request sentence. Leak quotes must be exact request spans. The host derives acceptance and routed feedback. A leaked lever makes a task easier, not wrong: it gets a Propose repair, and once repairs run out a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
+- **Backward Judge:** `<decision>`, `<evidence>`, `<check_results>` containing one Boolean for every Design check ID, and `<request_satisfied>` (with `<request_gap>` when every check passes but the request does not). A rejected reference goes back to Propose. The Judge prompt includes the frozen evidence bindings.
 - **Forward Judge:** `<decision>` and `<evidence>` for whether material calls and arguments are derivable from public information.
 
 The host requires every Design check to appear in Propose evidence and Backward Judge results, with the Backward decision equal to the conjunction of those results. Review and both Judges must accept before GradeGen begins. The task request remains authoritative: neither Design nor evidence mapping can add a hidden requirement, and a successful final state does not erase an explicit ordering violation.
 
+Propose executes and replays the reference while validating field disposition, retaining a
+successful attempt for construction. Rejected output retries start from the same opening world;
+failed plans still follow the ordinary execution-diagnostic repair path. Review may leave a
+prohibition's check list empty only when its explanation grounds full coverage in the host's
+closed-world protection and it reports no gap or passing violation. Requested outcomes still
+need assertions; host exemptions and undone intermediate actions are not such protection.
+
 An output that breaks its contract is retried by `@retry`. Producers (Design, Propose, Grade) keep their session, so the rejected output and its error stay in their context; a Propose retry is also told its disposable world was reset. A Contrast case whose judged labels miss its target, or that never finishes, is repaired once the same way. Judges and auditors (Review, both Judges, Audit) restart in a fresh session with the error and the full task, so a verdict is formed again rather than anchored on the rejected one.
 
-After acceptance, GradeGen constructs independent positive and negative cases and audits a grader.
+After acceptance, GradeGen constructs executed near-misses and permitted variations, then audits a grader.
 A request-grounded `contract_defect` owned by QueryGen returns to Propose for at most `max_repairs`
 binding repairs. The host keeps the request, reference reply and reference calls exactly fixed.
 Each changed binding must pass Review, both Judges and the no-op gate again before fresh Contrast
@@ -97,8 +104,8 @@ as it stood when that phase committed, exporting only that phase) or a raw sampl
 before task folders. `query_sample_paths()` finds each task once under a root and skips
 folders that hold only a Plan. Resuming a task folder (`QueryGen.gen(ckpt_path=...)`,
 `run_gen.py --resume PATH`) continues it in place under the same id; resuming a phase folder
-starts a new task branched from that phase. Data conversion, reference replay, GradeGen resume
-and ToolAgent Evaluation accept these paths, and the conversion CLIs default to `tasks`. Train/validation
+starts a new task branched from that phase. Data conversion, reference replay and ToolAgent
+Evaluation accept these paths, and the conversion CLIs default to `tasks`. Train/validation
 splitting keeps all phases of one task together.
 
 The later phase keeps the frozen reference dialogue and the opening state after Advance;
@@ -106,7 +113,7 @@ a Solver running a whole lifecycle would instead carry its own messages and worl
 The folder layout is not a process or container sandbox. Private material and logs never
 enter the Solver prompt.
 
-`execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`. Contrast writes one near-miss per Design check as an edit of the reference plan, each counting as negative coverage only for the check it targets, plus an independently executed correct alternative; cases run concurrently.
+`execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`. Contrast writes one near-miss per Design check as an edit of the reference plan, each counting as negative coverage only for the check it targets, plus up to three variation edits realizing routes the bindings' `allowed_variation` permits; cases run concurrently.
 
 [GradeGen](../grade_gen/README.md) keeps the frozen TaskSpec and documents Contrast, executable Audit challenges and qualification.
 

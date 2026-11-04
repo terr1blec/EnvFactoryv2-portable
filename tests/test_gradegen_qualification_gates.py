@@ -11,7 +11,7 @@ from types import MethodType, SimpleNamespace
 import pytest
 
 from src.gen.grade_gen.grade import implementation_digest
-from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
+from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext, bind_implementation
 from src.gen.grade_gen.grade import (
     CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn,
     validate_grade_implementation,
@@ -85,7 +85,7 @@ def _generator(context, *, implementations=(CORRECT,), rounds, cases, max_repair
     seen = SimpleNamespace(implementations=[], feedback=[], stages=[], executions=[])
 
     async def implement(ctx, **_kwargs):
-        code = bind_grade_spec(ctx.grade_spec, next(outputs))
+        code = bind_implementation(ctx, next(outputs))
         validate_grade_implementation(ctx.grade_spec, compile_grade_fcn(code))
         seen.implementations.append(code)
         seen.feedback.append(deepcopy(_kwargs.get("feedback")))
@@ -573,3 +573,63 @@ async def test_a_dispute_without_repair_budget_requires_querygen_adjudication():
     assert not context.trustworthy and len(seen.implementations) == 1
     assert context.grade_feedback["feedback"][0]["owner"] == "query_gen"
     assert {finding["kind"] for finding in context.validation_findings} == {"label_dispute"}
+
+
+def _collateral_context():
+    context = _context()
+    context.evidence["finish"]["binding"] = {
+        "assertions": [{
+            "id": "done", "op": "rows_include", "scope": "eligible completed requests",
+            "fields": ["done"], "expected": [{"done": True}],
+            "extras": "Additional eligible requests may also be completed",
+            "sources": [{"kind": "request", "quote": context.query}],
+        }],
+        "allowed_variation": "Additional eligible requests may also be completed",
+    }
+    context.initial_state = {"Env": {"requests": {"a": {"id": "a", "done": False}}}}
+    for trial in context.trials:
+        trial["final_state"] = {"Env": {"requests": {"a": {"id": "a", "done": trial["judge_decision"]}}}}
+    context.trials[1]["final_state"]["Env"]["requests"].update({
+        key: {"id": key, "done": True} for key in ("b", "c")
+    })
+    return context
+
+
+def _claiming_observer(keys):
+    return (
+        "def observe(check_id, assertion_id, trajectory, initial_state, final_state):\n"
+        f"    return [row for key, row in table(final_state, 'requests', env='Env').items() if key in {keys!r}]\n"
+    )
+
+
+@pytest.mark.parametrize("progress", [True, False])
+@pytest.mark.asyncio
+async def test_collateral_repairs_continue_only_when_unclaimed_records_change(progress):
+    context = _collateral_context()
+    fresh = deepcopy(context.trials[-1])
+    fresh["trajectory"][0]["arguments"] = {"case": "fresh"}
+    generator, seen = _generator(
+        context, max_repairs=2,
+        implementations=(
+            _claiming_observer(("a",)),
+            _claiming_observer(("a", "b") if progress else ("a",)),
+            _claiming_observer(("a", "b", "c")),
+        ),
+        rounds=[[_challenge("fresh")]], cases={"fresh": fresh},
+    )
+    if progress:
+        code = await generator._generate(context)
+        assert context.trustworthy and context.validation_findings == []
+        assert context.grade_reports["alternative"].success
+        assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
+        missing = [
+            json.loads(item["evidence"])["unclaimed"]
+            for feedback in seen.feedback[1:] for item in feedback["feedback"]
+        ]
+        assert [[row["id"] for row in rows] for rows in missing] == [["b", "c"], ["c"]]
+    else:
+        with pytest.raises(ValueError, match="a repair left the same findings"):
+            await generator._generate(context)
+        assert not context.trustworthy and not seen.executions
+        assert len(seen.implementations) == 2
+        assert [row["id"] for row in context.validation_findings[-1]["unclaimed"]] == ["b", "c"]

@@ -88,6 +88,12 @@ Normalize only when allowed_variation and public basis justify it; preserve full
 currency/units and time relationships. Missing business fields fail; malformed output is an error.
 For derived decisions apply frozen scope/basis to observed facts using independent authoritative
 inputs. The host comparison cannot correct a wrong selector or invented decision fact.
+Claims: every observed row that describes a stored record keeps that record's "@record" value
+(table() rows carry it; copy it when you build a new row). A row derived from several records
+gives a list of their "@record" values. The host fails any record an attempt adds, changes or
+deletes that no observed row claims, so a selector that misses an extra or changed record in its
+scope fails the attempt instead of passing it. Claim only the records the assertion actually
+selects; "@record" is never compared and never replaces a frozen field.
 Return the complete module inside <grade>; this interface also applies to every repair.
 """
     prompt = GRADE_AGENT_PROMPT

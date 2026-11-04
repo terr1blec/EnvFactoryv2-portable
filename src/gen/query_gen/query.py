@@ -90,7 +90,7 @@ class Scenario:
 class Judge:
     decision: bool = False
     evidence: str = ""
-    owner: str = "" # design | propose for a rejected construction reference
+    owner: str = "" # Legacy: older construction judges routed a rejected reference; never read
     check_results: Dict[str, bool] = field(default_factory=dict)
     # Whole-request verdict beside the per-check labels; None when not asked
     request_satisfied: Optional[bool] = None

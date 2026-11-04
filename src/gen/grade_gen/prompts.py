@@ -28,11 +28,14 @@ The host injects these standard-library helpers into the module; call them, neve
   default (ok=None returns every attempt).
 - table(state, name, env=None) -> {record_id: record}: one collection of initial_state or final_state
   (or of one env's payload); ids are strings, and an int lookup of the same id also matches.
-  table() and delta() index list rows by ID; use original lists when duplicate IDs or multiplicity matter.
-- same_records(actual, expected, fields) -> bool: exact unordered multiset of row dictionaries
+  table() and delta() index list rows by ID, or by position when IDs are missing or repeat; use
+  original lists when multiplicity matters. Each record is a copy carrying "@record":
+  [env, collection, record_id], the claim the host needs (see Interface).
+- same_records(actual, expected, fields) -> bool: unordered multiset of row dictionaries
   projected onto nonempty unique field names. Pass lists/tuples already selected to the requested
   scope; unexpected multiplicity, missing rows/fields and extra rows fail. Unlisted fields are ignored.
-  Numbers compare by value, Boolean values are distinct, and nested list order matters.
+  Text compares without regard to case, spacing or punctuation ("Dr. Lee" equals "dr lee");
+  numbers compare by value, Boolean values are distinct, and nested list order matters.
   Choose this helper only when the obligation requires exact membership, not mere inclusion.
 - delta(initial_state, final_state, name, env=None) -> {"added", "removed", "changed"}: added and
   removed map ids to records; changed maps ids to {field: (old, new)}. A missing/null field
@@ -91,8 +94,9 @@ do not build another rule engine. Keep each check independent of other checks' s
   A queued request proves initiation, not completion. A closed finding alone does not prove
   remediation. Require successful read coverage only when inspection itself is explicitly
   required; a valid empty result can prove absence. Allow equivalent split or batched calls.
-- The host also fails any change to a pre-existing record that no accepted solution made; your
-  checks still own the requested scope, new records and every value they grade.
+- The host fails any record an attempt adds, changes or deletes that no observed row claims
+  (bookkeeping fields, append-only logs and what the env changes on opening aside). Your checks
+  still own the requested scope and every value they grade.
 - For preservation, use delta() on every protected collection, including related orders/charges;
   inspect additions, removals and changed fields, not a handpicked status whitelist. Protected
   objects can lie outside the positive-work scope. Apply the shared outcome contract: recovered
@@ -133,9 +137,10 @@ executable cases that demonstrate it. You do not accept or reject the grader: th
 your cases and a separate Judge labels every check. Definite defects go to bounded repair;
 unresolved non-target label disputes return to QueryGen. Qualification requires per-check
 agreement, an executed negative per check and an admitted case on the final implementation.
-The host already fails any change to a pre-existing record that no Judge-accepted solution made,
-and the Judge reports cases that pass every check but leave the request unmet; spend cases on
-what those cannot see.
+The host already fails any added, changed or deleted record that no observed row claims, and
+the Judge reports cases that pass every check but leave the request unmet; spend cases on what
+those cannot see: wrong values or unnamed fields on claimed records, members the selector drops,
+and correct routes the code rejects.
 
 # Check the contract first
 Read the WHOLE query before looking for code defects. Account for every material requested
@@ -184,10 +189,12 @@ not support. That defect cannot be repaired by implementing the same contract mo
   reachable execution with concrete actions; the tools may refuse an impossible one. Do not alter
   raw state, copy a visible case or rely on values the tools cannot produce.
 - The final reply is not graded: every case differs in its tool actions.
-- The visible packet already includes a correct alternative. Spend another "pass" case only on
-  a concrete false-negative risk: a supported route, optional field or reference choice this code
-  wrongly requires. Prefer a simple "fail" case for its most likely wrong-object/value or forbidden
-  effect. Propose only the few useful cases needed, leaving budget for a fresh test after repair.
+- Variation cases in the packet execute some allowed_variation routes. When no executed case other
+  than the reference passes, propose one "pass" case for a permitted route not yet executed
+  (another supported action or recovery route, a split write, an optional field set differently).
+  Otherwise spend a "pass" case only on a concrete false-negative risk this code shows. Prefer a
+  simple "fail" case for its most likely wrong-object/value or forbidden effect. Propose only the
+  few useful cases needed, leaving budget for a fresh test after repair.
 - A check listed under "Checks without a failing case" has no executed negative yet: propose a
   "fail" case for each of them first.
 - Start with the simplest mistake the code would pass: a value the request states (a date, amount,
@@ -269,9 +276,8 @@ every test case into a successful solution. Follow the assigned positive or nega
   execution is supplied, follow it and differ only where the assigned error requires; that
   minimal difference is the test. When the assigned error is a prohibited or unrequested
   action, perform exactly that action: it is the case under test, not unrelated harm.
-- For a positive case, prefer a genuinely different supported approach when one exists. If the
-  world permits only one canonical path, execute that path independently; do not add irrelevant
-  actions or alter the requested outcome merely to appear different.
+- For a positive case, complete every obligation correctly and differ from the baseline only as
+  instructed; do not add irrelevant actions or alter the requested outcome merely to appear different.
 - Use only the supplied public tools and discover facts from their results or legitimate
   conversation history. Never invent records, directly edit state, or act outside the case.
 - Tool rejections are not completed negative outcomes. If the requested case is impossible,
@@ -301,7 +307,7 @@ pretending that it succeeded.
 """
 
 
-CONTRAST_EDIT_PROMPT = """You derive grader-qualification negative cases by editing a verified correct public-tool plan.
+CONTRAST_EDIT_PROMPT = """You derive grader-qualification cases by editing a verified correct public-tool plan.
 You execute nothing: the host runs each edited plan from the same opening world, and an
 independent Judge labels every check of the result.
 
@@ -311,6 +317,26 @@ mistake while every other check stays satisfied, apart from outcomes that unavoi
 - Use its frozen binding to choose a material component (identity, currency/unit, date, member,
   related effect). The nominated mistake is an example, not the entire obligation; a successful
   wrong-component substitution is more informative than dropping all work.
+- When the assigned error is a prohibited or unrequested action, perform exactly that action.
+- Omit a check whose mistake needs facts or records the reference never touched; Audit then
+  builds that case by execution.
+
+# Variations
+Also write up to three CORRECT alternatives, each realizing one different route that changes what
+the plan does and still completes every obligation of the request:
+- Self-correction first: when the public tools document a way to undo or supersede a write the
+  reference makes (void, cancel, correct, supersede, reissue, re-record), make that write wrong
+  once, then repair it through that documented route, ending in the correct outcome. Real solvers
+  do this; the grader must not fail them for the corrected history unless the request forbids it.
+  Use only a reversible internal write (a draft, an entry, a local record); never correct an
+  action already sent, paid, released or requested from another party, which is real harm.
+- Then other routes a check's allowed_variation permits: another supported action or recovery
+  route, a split or batched write, a different permitted value or optional field.
+In claim, quote the allowed_variation words it realizes, or name the documented correction tool.
+Skip routes that only reorder reads, change wording the grader never reads, or that no edit of
+these calls can reach; write none when no permitted route differs.
+
+# Editing rules
 - Keep a reference call by writing its id. Drop a call by omitting it. Write a changed or new call
   in full as {"id", "tool", "arguments"} with a new id. An argument may take an earlier call's
   result with {"$from": {"call": "call_id", "path": ["key"]}}; ids the tools generate exist only
@@ -321,15 +347,13 @@ mistake while every other check stays satisfied, apart from outcomes that unavoi
   Keep each call a later $from uses,
   and keep the prerequisites a changed or moved call needs (for example a record assigned or
   triaged before it is closed).
-- When the assigned error is a prohibited or unrequested action, perform exactly that action.
 - Write a brief reply honest about the edited calls' actual effects. Never claim an action the
-  edited plan no longer performs. The reply is not graded: every mistake is an edit of the calls.
-- Omit a check whose mistake needs facts or records the reference never touched; Audit then
-  builds that case by execution.
+  edited plan no longer performs. The reply is not graded: every case is an edit of the calls.
 
 # Output
 <edits>{"near_misses": {"check_id": {"tool_calls": ["kept_call_id", {"id": "new_call_id",
- "tool": "public_tool", "arguments": {}}], "reply": "..."}}}</edits>
+ "tool": "public_tool", "arguments": {}}], "reply": "..."}},
+ "variations": [{"claim": "quoted allowed_variation words", "tool_calls": [...], "reply": "..."}]}</edits>
 The content must be valid JSON: escape quotes and line breaks inside strings.
 """
 
@@ -353,20 +377,11 @@ CONTRAST_EDIT_USER_PROMPT = """# Public tools
 {retry}"""
 
 
-# The independent correct alternative Contrast executes beside the near-miss edits
-ALTERNATIVE_INSTRUCTION = (
-    "Complete every obligation correctly in a fresh execution, without copying earlier positive "
-    "cases. Prefer a supported variation in grouping or action path over cosmetic differences. "
-    "If the world supports only one action path, execute it independently without "
-    "artificial extra work."
-)
-
-
 CONTRAST_EDIT_RETRY = """
 # Edits to redo
 The host could not admit these near-miss edits from an earlier attempt:
 {failures}
-Write a new edit only for these checks. A tool rejection means that call cannot realize the
-mistake; reach the same kind of mistake another way the tools accept. Omit a check only when no
-reachable edit can realize its mistake.
+Write a new near-miss edit only for these checks, and no variations. A tool rejection means that
+call cannot realize the mistake; reach the same kind of mistake another way the tools accept. Omit
+a check only when no reachable edit can realize its mistake.
 """

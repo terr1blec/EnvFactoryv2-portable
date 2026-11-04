@@ -29,7 +29,6 @@ from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
 from src.gen.query_gen.query import Task, Attempt, render_turns
 from src.gen.query_gen.prompts import (
     JUDGE_AGENT_USER_PROMPT,
-    BACKWARD_AUDIT_PROMPT,
     CHECK_RESULTS_PROMPT,
     FORWARD_JUDGE_USER_PROMPT,
 )
@@ -786,12 +785,8 @@ async def run_public_tool_loop(
 @retry("backward_judge_agent", fresh_session=True)
 async def judge_backward(
     gen, context: QueryGenContext, *, sub_id: str, task: Task, attempt: Attempt,
-    route_owner: bool = False,
 ) -> None:
-    """Judge one explicit attempt against the frozen task contract.
-
-    `route_owner` asks a construction judge to name the owner of a rejected reference.
-    """
+    """Judge one explicit attempt against the frozen task contract."""
     # Prepare
     agent = gen.backward_judge_agent
     session = gen.context_manager.get_session(id=context.id, sub_id=sub_id)
@@ -822,7 +817,7 @@ async def judge_backward(
             evidence=json.dumps(task.construction.get("evidence") or {}, ensure_ascii=False, indent=2),
             trajectory=json.dumps(normalized_trajectory, ensure_ascii=False, indent=2),
             final_reply=final_reply or "(missing)",
-            verification_contract=(BACKWARD_AUDIT_PROMPT if route_owner else CHECK_RESULTS_PROMPT)
+            verification_contract=CHECK_RESULTS_PROMPT
             + f"The check_results keys are exactly: {json.dumps([check.id for check in task.spec.checks])}\n",
         )
         prompt += (
@@ -916,13 +911,6 @@ async def judge_backward(
     attempt.judge.request_satisfied, attempt.judge.request_gap = _parse_request_verdict(
         output_json, task.query, decision,
     )
-    if route_owner:
-        owner = str(last_payload(output_json.get("owner", ""))).strip().lower()
-        if not decision and owner not in {"design", "propose"}:
-            raise ModelOutputValidationError(
-                "A rejected reference needs <owner>design or propose</owner>."
-            )
-        attempt.judge.owner = owner if not decision else ""
 
 
 @retry("forward_judge_agent", fresh_session=True)
@@ -1016,7 +1004,6 @@ async def judge_candidate(
         sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
         task=task,
         attempt=task.reference,
-        route_owner=True,
     )
     forward_job = judge_forward(
         gen,
@@ -1047,7 +1034,6 @@ async def judge_candidate(
         "decision": task.reference.judge.decision,
         "evidence": task.reference.judge.evidence,
         "check_results": dict(task.reference.judge.check_results),
-        "owner": task.reference.judge.owner,
         "request_satisfied": task.reference.judge.request_satisfied,
     }
     if isinstance(backward_error, Exception):
@@ -1104,7 +1090,7 @@ async def judge_candidate(
             if not passed
         )
         findings.append({
-            "judge": "backward", "owner": backward["owner"],
+            "judge": "backward", "owner": "propose",
             "check_id": ",".join(failed_checks),
             "evidence": backward["evidence"],
         })

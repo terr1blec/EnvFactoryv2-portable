@@ -55,7 +55,7 @@ def qualification_evidence_digest(task: Task | dict) -> str:
 
 def open_drift(tool_manager: ToolManager, opening: dict, envs: List[str], prefix: str) -> dict:
     """Records an environment changes merely by being opened and dumped; reads may cause them."""
-    from src.gen.grade_gen.state import changed_records
+    from src.gen.grade_gen.helpers import _GG_NEW, _gg_added, _gg_touched
     dumped = {}
     for env in envs:
         if env not in opening:
@@ -66,7 +66,12 @@ def open_drift(tool_manager: ToolManager, opening: dict, envs: List[str], prefix
             dumped[env] = tool_manager.close_client(client_id)
         except Exception:
             continue # An env that cannot be opened here contributes no allowance
-    return changed_records({env: opening[env] for env in dumped}, dumped)
+    opened = {env: opening[env] for env in dumped}
+    drift = _gg_touched(opened, dumped)
+    for env, collections in _gg_added(opened, dumped).items():
+        for name in collections: # Records created on opening get fresh keys each time
+            drift.setdefault(env, {}).setdefault(name, {})[_GG_NEW] = ["*"]
+    return drift
 
 
 def candidate_input_identity(

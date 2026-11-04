@@ -245,6 +245,7 @@ def test_propose_keeps_the_packet_forced_by_the_futility_fuse(monkeypatch, reaso
         {"role": "assistant", "content": f"<proposal>{json.dumps(_bound_proposal())}</proposal>"},
     ]
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, reason, {})))
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *_args: None)
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
         config=SimpleNamespace(max_plan_calls=3),
@@ -288,6 +289,7 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
         return next(runs), {}, "assistant_final", {}
 
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *_args: None)
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
         config=SimpleNamespace(max_plan_calls=3, output_max_retries=1),
@@ -499,6 +501,24 @@ def test_review_must_map_every_request_sentence_in_order():
     clauses[1]["violation"] = ""
     advisory = parse_review(_review(clauses=clauses), _design(), request)
     assert advisory["accepted"] and advisory["advisories"][0]["problem"] == "Bob is not protected"
+
+
+@pytest.mark.parametrize("kind,why,problem,violation,accepted", [
+    ("prohibition", "The host rejects changes to Bob, which no assertion selects", "", "", True),
+    ("prohibition", "", "", "", False),
+    ("prohibition", "The host covers only unselected records", "Bob is selected", "", False),
+    ("prohibition", "The host covers only final changes", "", "change Bob then undo it", False),
+    ("obligation", "An outcome still needs an assertion", "", "", False),
+])
+def test_review_accepts_only_explained_host_covered_checkless_prohibitions(kind, why, problem, violation, accepted):
+    clauses = [
+        {"sentence": 1, "kind": "obligation", "checks": ["finish"], "why": "Alice is done", "problem": "", "violation": ""},
+        {"sentence": 2, "kind": kind, "checks": [], "why": why, "problem": problem, "violation": violation},
+    ]
+    result = parse_review(_review(clauses=clauses), _design(), "Mark Alice done. Leave Bob as is.")
+    assert result["accepted"] is accepted
+    if not accepted:
+        assert [(item["owner"], item["check_id"]) for item in result["feedback"]] == [("propose", "task")]
 
 
 
@@ -1253,10 +1273,9 @@ def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeyp
     calls, rounds = [], []
 
     async def fake_case(gen, context, task, *, case_id, provenance, instruction, target_check_ids,
-                        contrast_against=(), baseline=None, repair_attempt=0, repair_feedback="",
-                        edit=None, expected=True):
-        calls.append((case_id, repair_attempt, edit is not None))
-        assert baseline is None and (edit is not None) == case_id.startswith("near_miss_")
+                        contrast_against=(), baseline=None, edit=None, expected=True):
+        calls.append(case_id)
+        assert baseline is None and edit is not None
         positive = provenance == "alternative"
         if case_id == "near_miss_finish":
             labels = {check.id: False for check in spec.checks} # Collateral failures are Judge evidence
@@ -1275,8 +1294,9 @@ def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeyp
         rounds.append(failures)
         edit = {"tool_calls": [], "reply": "Closed Bob too."}
         if failures is None: # "finish" gets no edit in the first round
-            return {"near_misses": {"keep_bob": edit, "log": edit}, "rejected": {}}
-        return {"near_misses": {check_id: edit for check_id in failures}, "rejected": {}}
+            variation = {"tool_calls": [], "reply": "Done.", "claim": "a split write"}
+            return {"near_misses": {"keep_bob": edit, "log": edit}, "variations": [variation], "rejected": {}}
+        return {"near_misses": {check_id: edit for check_id in failures}, "variations": [], "rejected": {}}
 
     monkeypatch.setattr(contrast_stage, "execute_contrast_case", fake_case)
     monkeypatch.setattr(contrast_stage, "plan_edits", fake_edits)
@@ -1292,18 +1312,18 @@ def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeyp
 
     cases = task.construction["cases"]
     assert [case["id"] for case in cases] == [
-        "near_miss_keep_bob", "near_miss_finish", "near_miss_log", "alternative",
+        "near_miss_keep_bob", "variation_1", "near_miss_finish", "near_miss_log",
     ]
     assert set(rounds[1]) == {"finish", "log"} and len(rounds) == 2
     negatives = [case for case in cases if case["judge_decision"] is False]
     assert {tuple(case["target_check_ids"]) for case in negatives} == {("finish",), ("log",), ("keep_bob",)}
-    # Near-misses are edits only; the alternative is the one rollout
-    assert [call for call in calls if not call[2]] == [("alternative", 0, False)]
+    # Every case is an edit of the reference plan; the variation is the one positive and is not redone
+    assert calls.count("variation_1") == 1 and cases[1]["variation_claim"] == "a split write"
     assert len(task.construction["contrast_repairs"]) == 1
     assert "failed_case" not in task.construction
 
 
-def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeypatch):
+def test_rejected_variation_is_recorded_and_never_admitted(monkeypatch):
     import src.gen.grade_gen.contrast as contrast_stage
     import src.gen.grade_gen.evidence as evidence_stage
 
@@ -1315,32 +1335,22 @@ def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeyp
         judge=Judge(decision=True, check_results={"finish": True}),
     )
 
-    runs = []
-
     async def fake_case(gen, context, task, *, case_id, provenance, target_check_ids, **kwargs):
-        runs.append(case_id)
-        if case_id.startswith("alternative"):
-            await asyncio.sleep(0) # Let the near-miss finish first
-            raise contrast_stage.ContrastCaseError(
-                "ValueError: no final reply", {"id": case_id, "judge_decision": None}, repairable=True,
-            )
+        # The Judge finds the claimed route incomplete, and the near-miss realizes its mistake
         return {
             "id": case_id, "provenance": provenance, "final_state": {}, "state_diff": "",
             "trajectory": [{"call_id": 0, "name": "Env_x", "arguments": {}, "result": case_id}],
-            "judge_decision": False, "judge_evidence": "",
-            "check_results": {"finish": False}, "label_source": "contract_audit",
+            "judge_decision": False, "judge_evidence": "", "check_results": {"finish": False},
             "target_check_ids": list(target_check_ids),
         }
 
-    async def fake_judge(gen, context, *, sub_id, task, attempt):
-        attempt.judge.check_results = {"finish": False}
-
-    async def no_edits(*args, **kwargs):
-        return contrast_stage.NO_EDITS
+    async def edits(*args, failures=None, **kwargs):
+        edit = {"tool_calls": [], "reply": "Done."}
+        return {"near_misses": {"finish": edit}, "variations": [{**edit, "claim": "void and reissue"}],
+                "rejected": {}}
 
     monkeypatch.setattr(contrast_stage, "execute_contrast_case", fake_case)
-    monkeypatch.setattr(contrast_stage, "plan_edits", no_edits)
-    monkeypatch.setattr(contrast_stage.execute, "judge_backward", fake_judge)
+    monkeypatch.setattr(contrast_stage, "plan_edits", edits)
     monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: {"digest": "x"})
     gen = SimpleNamespace(
         backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
@@ -1349,13 +1359,11 @@ def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeyp
     )
     context = SimpleNamespace(turns=[], current_turn=SimpleNamespace(init_state={}))
 
-    with pytest.raises(contrast_stage.ContrastCaseError, match="no final reply"):
-        asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
-    # An unfinished rollout is repaired once; a second failure fails the packet
-    assert task.construction["failed_case"]["id"] == "alternative"
-    assert runs.count("alternative") == 2
-    # Without edits no near-miss rolls out: the check is left to Audit
-    assert task.construction["cases"] == [] and set(runs) == {"alternative"}
+    asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
+    assert [case["id"] for case in task.construction["cases"]] == ["near_miss_finish"]
+    rejected = task.construction["variation_rejections"]
+    assert len(rejected) == 1 and rejected[0]["variation_claim"] == "void and reissue"
+    assert "Contrast qualification requires True" in rejected[0]["error"]
 
 
 def _audit_test_context():
@@ -1748,7 +1756,7 @@ def test_repair_regressions_compare_retained_audit_cases(previously_matching):
     assert gen._run_stage.await_count == 1 and context.audit_case_runner.await_count == 2
     findings = [f for f in context.validation_findings
                 if f.get("trial_id") == "audit_1" and f["kind"] == "check_mismatch"]
-    assert len(findings) == 1 and findings[0].get("regression", False) is previously_matching
+    assert len(findings) == 1 and "regression" not in findings[0]
 
 
 def test_audit_provider_failure_does_not_spend_counterexample_budget():
@@ -1790,7 +1798,7 @@ def evaluate(trajectory, initial_state, final_state):
         asyncio.run(gen._generate(context))
     errors = [f for f in context.validation_findings if f["kind"] == "evaluation_error"]
     assert {f["trial_id"] for f in errors} == {"noop", "reference", "near_miss", "alternative", "audit_1"}
-    assert all(f.get("regression") and "IndexError" in f["problem"] for f in errors)
+    assert all("IndexError" in f["problem"] for f in errors)
 
 
 def test_grader_crash_on_visible_evidence_is_retried_in_session_without_a_repair():
@@ -2133,6 +2141,7 @@ def test_propose_records_the_distinct_exploration_calls(monkeypatch):
         return trace, {}, "assistant_final", {}
 
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *_args: None)
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
         config=SimpleNamespace(max_plan_calls=3, output_max_retries=1), context_manager=GenContextManager(),
@@ -2564,3 +2573,76 @@ def test_ordinary_judge_rejects_global_decision_that_contradicts_check_map():
 def test_ordinary_judge_requires_boolean_summary():
     with pytest.raises(AssertionError, match="decision"):
         _parse_judge_verdict({"evidence": "Recorded facts.", "check_results": {"finish": True, "preserve": False}})
+
+
+def test_reference_changes_no_row_claims_are_retried_in_session_without_a_repair():
+    context = _audit_test_context()
+    opening = {"Env": {"orders": {"o1": {"id": "o1", "done": False}}}}
+    reference = {**context.trials[0], "final_state": {"Env": {"orders": {"o1": {"id": "o1", "done": True}}}}}
+    context.initial_state, context.trials = opening, [reference]
+    context.evidence = {"finish": {"task_description": "Publish Alice with the expected version", "binding": {
+        "assertions": [{"id": "done", "op": "rows_equal", "scope": "order o1", "fields": ["done"],
+                        "expected": [{"done": True}], "sources": [{"kind": "request", "quote": "Publish Alice"}]}],
+        "allowed_variation": "any route"}}}
+    context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+    gen = _test_grade_gen(context)
+    gen.config.output_max_retries = 1
+    unclaimed = '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return [{"done": row["done"]} for row in table(final_state, "orders", env="Env").values()]
+'''
+    claimed = unclaimed.replace('{"done": row["done"]}', 'row')
+    prompts = []
+
+    async def stage(*args, **kwargs):
+        prompts.append(kwargs["build_prompt"]())
+        gen.context_manager.remember_prompt_contract(context.id, kwargs["sub_id"], prompts[-1])
+        return {"grade": unclaimed if len(prompts) == 1 else claimed}
+
+    gen._run_stage.side_effect = stage
+    code = asyncio.run(gen._implement_grade(context, sub_id="grade"))
+    from src.gen.grade_gen.grade import compile_grade_fcn
+
+    assert len(prompts) == 2 and '"@record"' in prompts[1] and '"id":"o1"' in prompts[1]
+    grader = compile_grade_fcn(code)
+    assert grader.evaluate([], opening, reference["final_state"]).success
+    extra = deepcopy(reference["final_state"])
+    extra["Env"]["orders"]["o2"] = {"id": "o2", "done": True}
+    assert not grader.evaluate([], opening, extra).success # rows_equal sees the extra order too
+
+
+def test_a_variation_the_judge_finds_harmful_is_recorded_not_admitted(monkeypatch):
+    import src.gen.grade_gen.contrast as contrast_stage
+    import src.gen.grade_gen.evidence as evidence_stage
+
+    task = Task(query="Mark Alice done.", spec=_design(), construction={"evidence": {
+        "finish": {"task_description": "Mark Alice done"},
+    }})
+    task.reference = Attempt(trajectory=[], termination_reason="assistant_final",
+                             judge=Judge(decision=True, check_results={"finish": True}))
+
+    async def fake_case(gen, context, task, *, case_id, provenance, target_check_ids, **kwargs):
+        return {
+            "id": case_id, "provenance": provenance, "final_state": {}, "state_diff": "",
+            "trajectory": [{"call_id": 0, "name": "Env_x", "arguments": {}, "result": case_id}],
+            "judge_decision": True, "judge_evidence": "", "check_results": {"finish": True},
+            "request_satisfied": False, "request_gap": {"quote": "Mark Alice done", "problem": "cancelled an external request"},
+            "target_check_ids": list(target_check_ids),
+        }
+
+    async def edits(*args, failures=None, **kwargs):
+        return {"near_misses": {}, "variations": [{"tool_calls": [], "reply": "Done.", "claim": "cancel and reissue"}],
+                "rejected": {}}
+
+    monkeypatch.setattr(contrast_stage, "execute_contrast_case", fake_case)
+    monkeypatch.setattr(contrast_stage, "plan_edits", edits)
+    monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: {"digest": "x"})
+    gen = SimpleNamespace(
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        contrast_agent=SimpleNamespace(name="ContrastAgent"),
+        logger=SimpleNamespace(logger=logging.getLogger("contrast-test")),
+    )
+    context = SimpleNamespace(turns=[], current_turn=SimpleNamespace(init_state={}))
+    asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
+    assert task.construction["cases"] == []
+    assert "leaves the request unmet" in task.construction["variation_rejections"][0]["error"]

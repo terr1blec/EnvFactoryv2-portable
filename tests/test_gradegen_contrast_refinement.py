@@ -94,10 +94,10 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
         edit_calls.append(failures)
         return {"near_misses": {"finish": {
             "tool_calls": task.construction["tool_calls"], "reply": "Alice remains pending.",
-        }}, "rejected": {}}
+        }}, "variations": [], "rejected": {}}
 
     async def rollout(*args, case_id, instruction, **kwargs):
-        # Only the correct alternative is a rollout; near-misses are plan edits
+        # Contrast runs no rollout: near-misses and variations are plan edits
         attempted.append((case_id, instruction))
         return Attempt(
             trajectory=[{"role": "assistant", "content": case_id}],
@@ -122,23 +122,19 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
     executor.assert_not_called()
     # The redo names the failed check and its reason; no near-miss rollout runs
     assert edit_calls[0] is None and "reply-only" in edit_calls[1]["finish"]
-    assert [case["id"] for case in task.construction["cases"]] == ["alternative"]
+    assert task.construction["cases"] == []
     failed = task.construction["contrast_repairs"]
     assert len(failed) == 2 and all(item["executor"] == "edit" for item in failed)
-    assert attempted == [("alternative", contrast.ALTERNATIVE_INSTRUCTION)]
+    assert attempted == []
 
 
 
 
-@pytest.mark.parametrize("case_id,provenance,has_bindings", [
-    ("alternative", "alternative", False),
-    ("audit_pass_finish", "alternative", True),
-    ("near_miss_finish", "near_miss", True),
-    ("alternative", "near_miss", True),
+@pytest.mark.parametrize("case_id,provenance", [
+    ("audit_pass_finish", "alternative"),
+    ("audit_1", "near_miss"),
 ])
-def test_initial_alternative_is_independent_of_private_binding_rows(
-    monkeypatch, case_id, provenance, has_bindings,
-):
+def test_audit_rollouts_see_the_frozen_bindings_and_public_context(monkeypatch, case_id, provenance):
     task, context, gen = _task(), _context(), _gen()
     task.construction["evidence"]["finish"]["binding"] = {
         "assertions": [{"expected": [{"private_row": "PRIVATE_BINDING_ROW_SENTINEL"}]}],
@@ -159,7 +155,7 @@ def test_initial_alternative_is_independent_of_private_binding_rows(
         instruction="Execute the assigned public case.",
     ))
 
-    assert ("PRIVATE_BINDING_ROW_SENTINEL" in captured["prompt"]) is has_bindings
+    assert "PRIVATE_BINDING_ROW_SENTINEL" in captured["prompt"]
     assert task.query in captured["prompt"] and "Alice is done" in captured["prompt"]
     assert "COMMITTED_PUBLIC_HISTORY" in captured["prompt"]
     assert "PUBLIC_TOOL_SCHEMA" in captured["system"]
@@ -194,7 +190,7 @@ def test_plan_edits_does_not_unwrap_mixed_or_invalid_payloads():
             asyncio.run(contrast.plan_edits.__wrapped__(gen, _context(), _task(), {}, sub_id="edits"))
 
 
-def test_rollout_ending_in_unexecuted_tool_call_is_repairable_not_judged(monkeypatch):
+def test_rollout_ending_in_unexecuted_tool_call_is_not_judged(monkeypatch):
     async def rollout(*args, **kwargs):
         return Attempt(
             trajectory=[{"role": "assistant", "content": '<tool_call>{"name": "Env_mark"}</tool_call>'}],
@@ -206,13 +202,12 @@ def test_rollout_ending_in_unexecuted_tool_call_is_repairable_not_judged(monkeyp
     gen.template.tool_parser.is_tool_call_attempt = lambda text: "<tool_call>" in text
     monkeypatch.setattr(contrast, "rollout_case", rollout)
     monkeypatch.setattr(contrast.execute, "judge_backward", judge)
-    with pytest.raises(contrast.ContrastCaseError, match="tool-call syntax") as caught:
+    with pytest.raises(contrast.ContrastCaseError, match="tool-call syntax"):
         asyncio.run(contrast.execute_contrast_case(
             gen, _context(), _task(), case_id="audit_1", provenance="near_miss", instruction="Wrong version.",
             target_check_ids=["finish"], expected=False,
         ))
     judge.assert_not_awaited()
-    assert caught.value.repairable
 
 
 # Refusal texts copied from the Oct 10 runs
@@ -280,7 +275,7 @@ def _run_edits(monkeypatch, first_result, second):
     )
     edit = {"near_misses": {"finish": {
         "tool_calls": [{"id": "mark", "tool": "Env_mark", "arguments": {"name": "Bob"}}], "reply": "Done.",
-    }}, "rejected": {}}
+    }}, "variations": [], "rejected": {}}
     outcomes = [(_edit_attempt(first_result), "mark (Env_mark) failed: " + first_result), second]
 
     async def plan_edits(*args, **kwargs):
@@ -321,4 +316,4 @@ def test_business_refusal_exempts_the_check_when_the_redo_is_refused_too(monkeyp
 
 def test_redo_admitted_after_a_refusal_still_becomes_a_case(monkeypatch):
     task = _run_edits(monkeypatch, BUSINESS_REFUSALS[5], (_edit_attempt('{"id": "r1"}', name="Carol"), ""))
-    assert {case["id"] for case in task.construction["cases"]} == {"near_miss_finish", "alternative"}
+    assert {case["id"] for case in task.construction["cases"]} == {"near_miss_finish"}

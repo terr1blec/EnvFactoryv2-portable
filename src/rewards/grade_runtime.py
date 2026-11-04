@@ -63,7 +63,7 @@ class GradeReport:
     success: bool = False
     error: str = ""
     timed_out: bool = False
-    # Host collateral check: {"passed", "evidence"}; empty for graders without an allowlist
+    # Host collateral check: {"passed", "evidence"}; empty when the grader has no collateral policy
     collateral: dict = field(default_factory=dict)
 
     @property
@@ -230,7 +230,7 @@ class GradeFCN:
             collateral = raw.get("collateral") or {}
             if collateral and not isinstance(collateral.get("passed"), bool):
                 raise ValueError("evaluate result collateral.passed must be boolean")
-            # An unrequested change to a pre-existing record fails like a violated constraint
+            # An unclaimed added, changed or removed record fails like a violated constraint
             constraints_ok = all(item["passed"] for item in constraints) and collateral.get("passed", True)
 
             passed = sum(item["passed"] for item in subgoals)

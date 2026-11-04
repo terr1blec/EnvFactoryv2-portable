@@ -44,12 +44,14 @@ def test_rebinding_host_names_is_rejected(body, problem):
 
 def test_table_accepts_one_env_payload_and_int_ids():
     state = {"Env": {"rows": [{"id": 7, "v": 1}], "map": {"8": {"v": 2}}}}
-    assert table(state["Env"], "rows") == table(state, "rows") == {"7": {"id": 7, "v": 1}}
+    # Records carry their claim; a payload-level lookup cannot name the env
+    assert table(state, "rows") == {"7": {"id": 7, "v": 1, "@record": ["Env", "rows", "7"]}}
+    assert table(state["Env"], "rows") == {"7": {"id": 7, "v": 1, "@record": [None, "rows", "7"]}}
     rows = table(state, "map")
-    assert rows[8] == rows["8"] == rows.get(8) == {"v": 2} and 8 in rows and 9 not in rows
+    assert rows[8] == rows["8"] == rows.get(8) == {"v": 2, "@record": ["Env", "map", "8"]} and 8 in rows and 9 not in rows
     with pytest.raises(KeyError):
         rows[9]
-    assert json.loads(json.dumps(rows)) == {"8": {"v": 2}}
+    assert json.loads(json.dumps(rows)) == {"8": {"v": 2, "@record": ["Env", "map", "8"]}}
 
 
 def test_an_error_names_the_grader_line_that_raised():

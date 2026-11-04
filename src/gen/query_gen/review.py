@@ -147,7 +147,10 @@ def parse_review(value: object, spec, request: str) -> dict:
     advisories = []
     for item in clauses:
         sentence = sentences[item["sentence"] - 1]
-        ungraded = item["kind"] != "context" and not item["checks"]
+        # Review may ground a checkless prohibition in host protection, not another assertion.
+        host_covered = (item["kind"] == "prohibition" and bool(item["why"].strip())
+                        and not item["problem"].strip() and not item["violation"].strip())
+        ungraded = item["kind"] != "context" and not item["checks"] and not host_covered
         if not ungraded and item["problem"].strip() and not item["violation"].strip():
             # A precision note without a concrete passing violation is recorded, not blocking
             advisories.append({"sentence": sentence, "problem": item["problem"].strip()})

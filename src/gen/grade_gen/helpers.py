@@ -55,24 +55,47 @@ class _GGTable(dict):
         return self[key] if key in self else default
 
 
+def _gg_keyed(rows):
+    """{record_key: row} of one collection: dict keys, else list rows by id (by position when ids are missing or repeat)."""
+    if isinstance(rows, dict):
+        return {str(key): row for key, row in rows.items() if isinstance(row, dict)}
+    if not isinstance(rows, list):
+        return {}
+    ids = [str(row["id"]) for row in rows if isinstance(row, dict) and "id" in row]
+    by_id = len(ids) == len(rows) and len(set(ids)) == len(ids)
+    return {(str(row["id"]) if by_id else str(index)): row for index, row in enumerate(rows) if isinstance(row, dict)}
+
+
+def _gg_claimable(row, ref):
+    """A record copy carrying its claim; each stored version of a {id: [versions]} record carries the id's claim."""
+    if isinstance(row, dict):
+        return {**row, "@record": ref}
+    if isinstance(row, list) and row and all(isinstance(item, dict) for item in row):
+        return [{**item, "@record": ref} for item in row]
+    return row
+
+
 def table(state, name, env=None):
-    """{record_id: record} for the named collection of a whole state or of one env's payload."""
+    """{record_id: record} for the named collection of a whole state or of one env's payload.
+
+    Each record is a copy carrying "@record": [env, collection, record_id]; keep it on observed rows.
+    A record stored as a list of versions is that list, each version carrying the record's claim.
+    """
     state = state or {}
     # A state maps envs to payloads; a payload maps collections to records
-    payloads = [state.get(env)] if env is not None else [state, *state.values()]
-    if env is None and name not in state:
-        owners = [key for key, payload in state.items() if isinstance(payload, dict) and name in payload]
-        if len(owners) > 1:
-            raise ValueError(f"table({name!r}) exists in several environments {owners}; pass env=")
-    for payload in payloads:
+    if env is not None:
+        payloads = [(env, state.get(env))]
+    else:
+        payloads = [(None, state), *((key, payload) for key, payload in state.items())]
+        if name not in state:
+            owners = [key for key, payload in state.items() if isinstance(payload, dict) and name in payload]
+            if len(owners) > 1:
+                raise ValueError(f"table({name!r}) exists in several environments {owners}; pass env=")
+    for owner, payload in payloads:
         rows = payload.get(name) if isinstance(payload, dict) else None
-        if isinstance(rows, dict):
-            return _GGTable((str(key), row) for key, row in rows.items())
-        if isinstance(rows, list):
-            return _GGTable(
-                (str(row.get("id", index)), row)
-                for index, row in enumerate(rows) if isinstance(row, dict)
-            )
+        if isinstance(rows, (dict, list)):
+            keyed = {str(key): row for key, row in rows.items()} if isinstance(rows, dict) else _gg_keyed(rows)
+            return _GGTable((key, _gg_claimable(row, [owner, name, key])) for key, row in keyed.items())
     return _GGTable()
 
 
@@ -89,11 +112,26 @@ def _gg_same(left, right):
     return (left is None or type(left) in (bool, str)) and left == right
 
 
+def _gg_text(value):
+    """Comparison form of text: case, spacing and punctuation fold away; a sign or point before a digit stays."""
+    if isinstance(value, dict):
+        return {key: _gg_text(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_gg_text(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    text = value.casefold()
+    kept = [char if char.isalnum() or char in "+-." and text[index + 1:index + 2].isdigit() else " "
+            for index, char in enumerate(text)]
+    return " ".join("".join(kept).split())
+
+
 def same_records(actual, expected, fields):
-    """Exact unordered multiset of record dictionaries projected onto explicit fields.
+    """Unordered multiset of record dictionaries projected onto explicit fields.
 
     Pass lists/tuples of rows, already selected to the requested scope. Extra, missing and
     duplicate rows count; unlisted fields and row order do not. Every selected field must exist.
+    Text compares without regard to case, spacing or punctuation; other values compare exactly.
     Business-specific filtering, normalization and range checks belong in the caller.
     """
     if (not isinstance(fields, (list, tuple)) or not fields
@@ -108,7 +146,7 @@ def same_records(actual, expected, fields):
     for rows in (actual, expected):
         if any(not isinstance(row, dict) or any(field not in row for field in fields) for row in rows):
             return False
-        projected.append([{field: row[field] for field in fields} for row in rows])
+        projected.append([{field: _gg_text(row[field]) for field in fields} for row in rows])
     remaining = projected[1]
     for row in projected[0]:
         match = next((index for index, candidate in enumerate(remaining) if _gg_same(row, candidate)), None)
@@ -210,8 +248,8 @@ def _gg_compare_rows(assertion, actual):
     }
 
 
-def _gg_evaluate(bindings, observer, trajectory, initial, final, allowed=None):
-    results = {}
+def _gg_evaluate(bindings, observer, trajectory, initial, final, drift=None):
+    results, observed = {}, []
     for check_id, binding in bindings.items():
         facts, passed = {}, True
         for assertion in binding["assertions"]:
@@ -222,13 +260,14 @@ def _gg_evaluate(bindings, observer, trajectory, initial, final, allowed=None):
                 actual = observer(check_id, assertion["id"], _gg_copy.deepcopy(trajectory),
                                   _gg_copy.deepcopy(initial), _gg_copy.deepcopy(final))
                 good, evidence = _gg_compare_rows(assertion, actual)
+                observed.extend(actual)
             facts[assertion["id"]] = {"passed": good, **evidence}
             passed = passed and good
         results[check_id] = (passed, facts)
     out = verdict(results)
-    if allowed is not None:
-        good, evidence = _gg_collateral(allowed, initial, final)
-        out["collateral"] = {"passed": good, "evidence": evidence}
+    if drift is not None:
+        unclaimed = _gg_unclaimed(_gg_claims(observed), drift, initial, final)
+        out["collateral"] = {"passed": not unclaimed, "evidence": {"unrequested_changes": unclaimed[:20]}}
     return out
 
 
@@ -238,21 +277,25 @@ _GG_READ_FLAGS = {"read", "is_read", "unread", "seen", "is_seen"} # reading a me
 # Append-only logs any public call may extend; new rows there are never collateral
 _GG_LOGS = ("log", "logs", "events", "history", "audit", "audit_entries", "audit_trail", "journal",
             "activity", "notifications", "messages", "trail")
-_GG_NEW = "*new" # Allowlist marker: accepted solutions added records to this collection
+_GG_NEW = "*new" # Open-drift marker: the env adds records to this collection merely by opening
 
 
 def _gg_records(payload):
-    """{collection: {record_key: record}} for the id-keyed record collections of one env payload."""
+    """{collection: {record_key: record}} for the record collections of one env payload, keyed like table()."""
     out = {}
     for name, rows in (payload or {}).items() if isinstance(payload, dict) else ():
-        if isinstance(rows, dict) and rows and all(isinstance(row, dict) for row in rows.values()):
-            out[name] = {str(key): row for key, row in rows.items()}
-        elif isinstance(rows, list) and rows and all(isinstance(row, dict) and "id" in row for row in rows):
-            out[name] = {str(row["id"]): row for row in rows}
+        items = rows.values() if isinstance(rows, dict) else rows if isinstance(rows, list) else None
+        if items and all(isinstance(row, dict) for row in items):
+            out[name] = _gg_keyed(rows)
+        elif items and isinstance(rows, dict) and all(
+                isinstance(row, list) and row and all(isinstance(item, dict) for item in row) for row in items):
+            out[name] = {str(key): row for key, row in rows.items()} # {id: [versions]}: one record per id
     return out
 
 
 def _gg_stable(row):
+    if isinstance(row, list): # Versions of one record: "<index>.<field>", so an appended version is a change
+        return {f"{index}.{key}": value for index, version in enumerate(row) for key, value in _gg_stable(version).items()}
     return {key: value for key, value in row.items()
             if not str(key).endswith(_GG_VOLATILE) and key not in _GG_READ_FLAGS}
 
@@ -277,39 +320,59 @@ def _gg_touched(initial, final):
 
 
 def _gg_added(initial, final):
-    """{env: [collections]} where a final state holds new records, outside append-only logs."""
+    """{env: {collection: [keys]}} of records a final state added, outside append-only logs."""
     added = {}
     for env, payload in (final or {}).items():
         before = _gg_records((initial or {}).get(env))
         for name, rows in _gg_records(payload).items():
             if any(part in _GG_LOGS for part in str(name).lower().split("_")) or str(name).lower() in _GG_LOGS:
                 continue
-            if set(rows) - set(before.get(name, {})):
-                added.setdefault(env, []).append(name)
+            if keys := sorted(set(rows) - set(before.get(name, {}))):
+                added.setdefault(env, {})[name] = keys
     return added
 
 
-def _gg_collateral(allowed, initial, final):
-    """Unrequested changes fail the attempt: a field of a pre-existing record that no Judge-accepted
-    solution changed (allowlist {env: {collection: {key: [fields]}}}; "*" permits removal), or new
-    records in a collection no Judge-accepted solution added to (key "*new").
+def _gg_claims(rows):
+    """{(env, collection, key)} named by observed rows' "@record" (one reference or a list of them)."""
+    claims = set()
+    for row in rows:
+        value = row.get("@record") if isinstance(row, dict) else None
+        if value is None or value == []: # A row derived from no stored record claims nothing
+            continue
+        refs = value if isinstance(value, (list, tuple)) and value and all(
+            isinstance(item, (list, tuple)) for item in value) else [value]
+        for ref in refs:
+            if not (isinstance(ref, (list, tuple)) and len(ref) == 3 and (ref[0] is None or isinstance(ref[0], str))
+                    and isinstance(ref[1], str) and isinstance(ref[2], (str, int))):
+                raise ValueError(f"@record must be [env, collection, record_id] from table(), or a list of them: {ref!r}")
+            claims.add((ref[0], ref[1], str(ref[2])))
+    return claims
 
-    Extra new records in a collection accepted solutions also add to are left to the checks,
-    because supported routes may split or reissue them.
+
+def _gg_unclaimed(claims, drift, initial, final):
+    """Closed world: every record the attempt added, changed or removed must be claimed by an observed row.
+
+    Volatile bookkeeping fields, append-only logs and what the env changes merely on opening
+    (drift {env: {collection: {key: [fields]}}}; "*new" for added records) are exempt.
     """
-    unrequested = []
+    def claimed(env, name, key):
+        return (env, name, key) in claims or (None, name, key) in claims
+
+    unclaimed = []
     for env, collections in _gg_touched(initial, final).items():
         for name, records in collections.items():
-            permitted = (allowed.get(env) or {}).get(name) or {}
+            opened = (drift.get(env) or {}).get(name) or {}
             for key, fields in records.items():
-                # Accepted solutions changed only these fields of this record; "*" permits removal
-                extra = sorted(set(fields) - set(permitted.get(key) or ()))
-                if extra and "*" not in (permitted.get(key) or ()):
-                    unrequested.append({"env": env, "collection": name, "id": key, "fields": extra})
-    for env, names in _gg_added(initial, final).items():
-        unrequested.extend({"env": env, "collection": name, "id": _GG_NEW} for name in names
-                           if _GG_NEW not in ((allowed.get(env) or {}).get(name) or {}))
-    return not unrequested, {"unrequested_changes": unrequested[:20]}
+                extra = sorted(set(fields) - set(opened.get(key) or ()))
+                if extra and "*" not in (opened.get(key) or ()) and not claimed(env, name, key):
+                    unclaimed.append({"env": env, "collection": name, "id": key, "fields": extra})
+    for env, collections in _gg_added(initial, final).items():
+        for name, keys in collections.items():
+            if _GG_NEW in ((drift.get(env) or {}).get(name) or {}):
+                continue
+            unclaimed.extend({"env": env, "collection": name, "id": key, "added": True}
+                             for key in keys if not claimed(env, name, key))
+    return unclaimed
 
 
 def delta(initial, final, name, env=None):
