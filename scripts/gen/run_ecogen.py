@@ -1,4 +1,4 @@
-"""Design an ecosystem and build its missing environments; resume or optionally extend with --ecosystem NAME."""
+"""Design/build an ecosystem, or grade/repair an existing --ecosystem NAME."""
 
 import argparse
 import asyncio
@@ -37,6 +37,12 @@ def parser(*, binding=False):
         result.add_argument("--environments", nargs="+", help="Limit binding to these environment names.")
     else:
         result.add_argument("--ecosystem", help="Create this exact name, or resume/optionally extend its saved ecosystem.")
+        mode = result.add_mutually_exclusive_group()
+        mode.add_argument("--grade", action="store_true",
+                            help="Reassess an existing ecosystem without designing or building members.")
+        mode.add_argument("--repair", action="store_true", help="Stage and validate repairs of one existing ecosystem.")
+        result.add_argument("--dry-run", action="store_true", help="With --repair, validate without changing library files or receipts.")
+        result.add_argument("--allow-contract-update", action="store_true", help="Allow reviewed, scoped facts/handoff corrections during repair.")
         result.add_argument("--enable-envs-extension", action=argparse.BooleanOptionalAction, default=None,
                             help="Let Design optionally add members to the saved --ecosystem; defaults to config (true).")
         result.add_argument("--environment-guidance")
@@ -49,16 +55,36 @@ def parser(*, binding=False):
 
 def load_settings(args):
     overrides = {key: value for key, value in vars(args).items()
-                 if key not in {"config", "ecosystem", "environments", "count"}
+                 if key not in {"config", "ecosystem", "environments", "count", "grade", "repair", "dry_run", "allow_contract_update"}
                  and value is not None}
     return Gen.load_config(EcoGenConfig, args.config, **overrides)
 
 
 async def main(args):
-    config = load_settings(args)
+    if (args.grade or args.repair) and not args.ecosystem:
+        raise SystemExit("--grade/--repair requires --ecosystem NAME")
+    if (args.dry_run or args.allow_contract_update) and not args.repair:
+        raise SystemExit("--dry-run and --allow-contract-update require --repair")
     if args.ecosystem and args.count != 1:
         raise SystemExit("--ecosystem names one ecosystem; it cannot be combined with --count")
-    with recorded("ecogen", config, ecosystem=args.ecosystem, count=args.count) as record:
+    config = load_settings(args)
+    with recorded("ecogen", config, ecosystem=args.ecosystem, count=args.count,
+                  mode="grade" if args.grade else "repair" if args.repair else "gen") as record:
+        if args.repair:
+            report = await EcoGen(config).repair(name=args.ecosystem, dry_run=args.dry_run,
+                                                allow_contract_update=args.allow_contract_update)
+            record.update(repair=report["artifact"], outcome=report["outcome"])
+            print(f"Ecosystem repair: {report['ecosystem']} — {report['outcome']} ({report['artifact']})")
+            if report["status"] != "passed":
+                raise SystemExit(2 if report["status"] == "incomplete" else 1)
+            return
+        if args.grade:
+            report = await EcoGen(config).grade(name=args.ecosystem)
+            record.update(grade=report["artifact"], outcome=report["status"])
+            print(f"Ecosystem grade: {report['ecosystem']} — {report['status']} ({report['artifact']})")
+            if report["status"] != "passed":
+                raise SystemExit(2 if report["status"] == "incomplete" else 1)
+            return
         built, failed = [], []
         record.update(ecosystems=built, failures=failed)
         generator = EcoGen(config)

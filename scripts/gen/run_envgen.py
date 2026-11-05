@@ -84,7 +84,7 @@ async def run_evolve(folders: list[str], mode: str, config=None) -> int:
     outcomes = Counter()
     for task in folders:
         folder = Path(task).resolve()
-        logs = folder / "logs" / "EnvEvo"
+        logs = folder / "logs" / "environments"
         # A publication from an earlier folder makes later folders' snapshots of that env stale, so they skip it.
         # Read-only audits log beside the batch's own evolution record, never over it
         result = await EnvGen.for_evolution(replace(config, log_folder=logs if mode == "publish" else logs / mode)).evolve(folder)

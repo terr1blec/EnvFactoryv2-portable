@@ -99,6 +99,10 @@ def fixture(tmp_path):
 LIBRARY = {"tools", "sketches", "judges", "research", "evolution"}
 
 
+def _reports(fixture):
+    return max((fixture.folder / "reports/environments").iterdir(), key=lambda p: p.stat().st_mtime_ns)
+
+
 def _bare(config):
     """An offline EnvGen for evolution: no models, no runtime; stages are stubbed by the caller."""
     gen = EnvGen.__new__(EnvGen)
@@ -178,7 +182,7 @@ def test_publication_updates_latest_source_and_preserves_frozen_tasks(fixture, m
     registry = json.loads(fixture.registry.read_text())
     assert registry["Counter"]["code_sha256"] == hashlib.sha256(FIXED.encode()).hexdigest()
     assert registry["Unrelated"] == {"path": "unrelated.py", "preserve": True}
-    assert {path.name for path in fixture.shared.iterdir()} == LIBRARY
+    assert {path.name for path in fixture.shared.iterdir()} == LIBRARY | {"reports"}
     saved = json.loads((fixture.folder / "run.json").read_text())
     assert saved["valid_tasks"] == 1 and saved["evolution"]["outcome"] == "published"
     history = json.loads((fixture.shared / "evolution" / "Counter.json").read_text())
@@ -211,7 +215,9 @@ def test_wrong_witness_or_unadmitted_candidate_never_publishes(fixture, monkeypa
     assert not (fixture.shared / "evolution" / "Counter.json").exists()
 
 
-def test_publication_keeps_detailed_evidence_in_task_logs_and_candidate_sketch(fixture, monkeypatch):
+@pytest.mark.parametrize("retries", [0, 1])
+def test_publication_keeps_detailed_evidence_in_task_logs_and_candidate_sketch(fixture, monkeypatch, retries):
+    fixture.config = replace(fixture.config, max_evolve_repairs=retries)
     sketch_path = fixture.config.sketch_folder / "Counter.json"
     result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
     assert result.outcome == "published", result
@@ -222,6 +228,14 @@ def test_publication_keeps_detailed_evidence_in_task_logs_and_candidate_sketch(f
     admission = json.loads((fixture.config.judge_folder / "Counter.json").read_text())
     assert admission["validation"] == result.validation
     assert "revisions" not in admission
+    report, = fixture.config.report_folder.glob("environments/Counter/*/evolve.json")
+    index = json.loads(report.read_text())
+    assert index["edit_id"] == result.edit_id
+    detail = fixture.folder / index["artifact_path"]
+    if retries:
+        assert detail.name == "000" and detail.parent.name == "attempts"
+    assert (detail / "candidate.py").read_text() == fixture.source_path.read_text()
+    assert json.loads((detail / "result.json").read_text())["edit_id"] == result.edit_id
 
 
 def test_publication_appends_twice_and_migrates_existing_judge_history(fixture, monkeypatch):
@@ -300,7 +314,7 @@ def test_trace_failure_does_not_hide_successful_publication(fixture, monkeypatch
         real_write = evo_module.atomic_bytes
 
         def fail_result(path, value):
-            if path == fixture.folder / "logs" / "EnvEvo" / "result.json":
+            if path == _reports(fixture) / "result.json":
                 raise OSError("result log disk error")
             real_write(path, value)
 
@@ -495,15 +509,29 @@ def _library_bytes(fixture):
         fixture.registry: fixture.registry.read_bytes()}
 
 
-def test_dry_run_validates_but_changes_nothing_outside_its_logs(fixture, monkeypatch):
-    fixture.config = replace(fixture.config, evolve_mode="dry_run")
+@pytest.mark.parametrize("retries", [0, 1])
+def test_dry_run_validates_but_changes_nothing_outside_its_logs(fixture, monkeypatch, retries):
+    fixture.config = replace(fixture.config, evolve_mode="dry_run", max_evolve_repairs=retries)
     before, run_json = _library_bytes(fixture), (fixture.folder / "run.json").read_bytes()
-    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    gen = _generator(fixture, monkeypatch)
+    result = asyncio.run(gen.evolve(fixture.folder))
     assert result.outcome == "would_publish" and result.changed_environments == ["Counter"], result
     assert _library_bytes(fixture) == before
     assert (fixture.folder / "run.json").read_bytes() == run_json
-    logs = fixture.folder / "logs" / "EnvEvo"
-    assert {"decision.json", "validation.json", "revision.diff", "result.json"} <= {p.name for p in logs.iterdir()}
+    logs = _reports(fixture)
+    saved = {p: p.read_bytes() for p in logs.rglob("*") if p.is_file()}
+    second = asyncio.run(gen.evolve(fixture.folder))
+    assert second.outcome == "would_publish" and second.artifact_path != result.artifact_path
+    assert all(p.read_bytes() == value for p, value in saved.items())
+    assert _library_bytes(fixture) == before and (fixture.folder / "run.json").read_bytes() == run_json
+    attempt = logs / "attempts/000" if retries else logs
+    assert {"decision.json", "validation.json", "revision.diff", "result.json",
+            "candidate_sketch.json", "admission.json"} <= {p.name for p in attempt.iterdir()}
+    assert (attempt / "baseline.py").read_text() == SOURCE
+    assert (attempt / "candidate.py").read_text() == FIXED
+    assert result.validation["path"] == str((attempt / "validation.json").relative_to(fixture.folder))
+    if retries:
+        assert not (logs / "validation.json").exists() and not (logs / "revision.diff").exists()
 
 
 def test_critique_only_stops_at_the_decision(fixture, monkeypatch):
@@ -512,7 +540,7 @@ def test_critique_only_stops_at_the_decision(fixture, monkeypatch):
     gen.revise = lambda **_: pytest.fail("critique-only run started a revision")
     result = asyncio.run(gen.evolve(fixture.folder))
     assert result.outcome == "proposed" and result.action == "repair" and result.reason.startswith("Counter:")
-    assert {p.name for p in (fixture.folder / "logs" / "EnvEvo").iterdir()} == {"decision.json", "result.json"}
+    assert {p.name for p in (_reports(fixture)).iterdir()} == {"operation.json", "decision.json", "result.json"}
 
 
 def test_folder_without_run_json_is_critiqued(fixture, monkeypatch):
@@ -592,7 +620,7 @@ def test_standalone_runner_processes_folders_in_order_with_one_mode(fixture, mon
     assert asyncio.run(run_envgen.run_evolve([str(fixture.folder), str(second)], "critique_only", fixture.config)) == 1
     assert [item[:3] for item in seen] == [("batch_0000", "critique_only", True), ("batch_0001", "critique_only", True)]
     # A read-only audit logs beside the batch's own evolution record; the registry is the one run_gen evolved
-    assert seen[1][3] == second.resolve() / "logs" / "EnvEvo" / "critique_only"
+    assert seen[1][3] == second.resolve() / "logs" / "environments" / "critique_only"
     assert seen[1][4] == fixture.registry
 
 
@@ -634,7 +662,7 @@ def test_only_findings_the_baseline_lacks_block_a_repair(fixture, monkeypatch, c
     assert result.outcome == outcome, result
     assert revised["accepted_findings"] == ["old finding"]
     assert outcome == "published" or "new defect" in result.reason
-    detail = json.loads((fixture.folder / "logs" / "EnvEvo" / "validation.json").read_text())
+    detail = json.loads((_reports(fixture) / "validation.json").read_text())
     assert detail["baseline_findings"] == ["old finding"]
 
 
@@ -810,14 +838,17 @@ def test_request_does_not_reuse_a_missing_registered_source(fixture, monkeypatch
     assert "no matching source" in result.reason
 
 
-def test_an_offline_audit_writes_only_its_own_log_folder(fixture, monkeypatch):
+def test_an_offline_audit_preserves_batch_inputs_and_writes_separate_reports(fixture, monkeypatch):
     audit = fixture.tmp / "audit" / "EnvEvo"
     fixture.config = replace(fixture.config, evolve_mode="critique_only", log_folder=audit)
-    before = sorted(path.relative_to(fixture.folder) for path in fixture.folder.rglob("*"))
+    before = {path: path.read_bytes() for path in fixture.folder.rglob("*") if path.is_file()}
     result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
     assert result.outcome == "proposed"
-    assert sorted(path.relative_to(fixture.folder) for path in fixture.folder.rglob("*")) == before
-    assert {p.name for p in audit.iterdir()} == {"decision.json", "result.json"}
+    assert all(path.read_bytes() == value for path, value in before.items())
+    reports = _reports(fixture)
+    assert {p.name for p in reports.iterdir()} == {"operation.json", "decision.json", "result.json"}
+    manifest = json.loads((reports / "operation.json").read_text())
+    assert Path(manifest["log_folder"]).parent == audit
 
 
 def test_a_single_string_behavior_is_a_one_item_list(fixture, monkeypatch):
@@ -990,7 +1021,7 @@ def test_rejection_feedback_ignores_incomplete_or_malformed_history(fixture):
 def test_validation_summary_keeps_failure_stage_without_execution_evidence():
     summary = evo_module._validation_summary({"passed": False, "checks": {"references": "skipped"},
         "reference_replays": 1, "failure_stage": "references", "reason": "candidate differs",
-        "results": ["large execution evidence"]})
+        "results": ["large execution evidence"]}, "reports/environments/operation/validation.json")
     assert summary["reference_replays"] == 1 and summary["failure_stage"] == "references"
     assert "results" not in summary
 
@@ -1144,7 +1175,7 @@ def test_invalid_witness_exhaustion_never_reaches_code_or_publication(fixture):
     assert result.outcome == "rejected" and "no valid decision" in result.reason
     assert "must fail" in result.reason and len(calls) == 2
     assert _library_bytes(fixture) == before
-    assert not (fixture.folder / "logs/EnvEvo/decision.json").exists()
+    assert not (_reports(fixture) / "decision.json").exists()
 
 
 @pytest.mark.parametrize("restore_all", [True, False])
@@ -1195,7 +1226,7 @@ def test_scope_bounce_carries_complete_frozen_source_and_never_loads_protected_e
     if restore_all:
         assert result.outcome == "would_publish", result
         assert loaded == [fixed]
-        report = json.loads((fixture.folder / "logs/EnvEvo/validation.json").read_text())
+        report = json.loads((_reports(fixture) / "validation.json").read_text())
         assert report["changed_definitions"] == report["repair_scope"] == ["Counter.add"]
     else:
         assert result.outcome == "rejected" and "scope changes after a bounce" in result.reason
@@ -1382,7 +1413,7 @@ def test_final_validation_feedback_corrects_code_with_the_same_witness(fixture):
     assert "validation_feedback" in prompts[1] and "Previous validation failed" in feedbacks[1]
     assert prompts[1]["max_actions"] == 1
     assert prompts[1]["validation_feedback"]["validation"]["failure_stage"] == "regression"
-    artifact = fixture.folder / "logs/EnvEvo/attempts"
+    artifact = _reports(fixture) / "attempts"
     assert not json.loads((artifact / "000/validation.json").read_text())["passed"]
     assert json.loads((artifact / "001/validation.json").read_text())["passed"]
     assert fixture.source_path.read_text() == FIXED
@@ -1776,13 +1807,13 @@ def test_a_review_rejection_goes_back_for_correction_and_an_approval_publishes(f
                                        [reworded, fixture.candidate])
     result = asyncio.run(gen.evolve(fixture.folder))
     assert result.outcome == "published" and fixture.source_path.read_text() == FIXED, result
-    first = json.loads((fixture.folder / "logs/EnvEvo/attempts/000/validation.json").read_text())
+    first = json.loads((_reports(fixture) / "attempts/000/validation.json").read_text())
     assert not first["passed"] and first["failure_stage"] == "review" and first["review"]["owner"] == "code"
     # The correcting critique sees the findings; the reviewer saw the diff and the decision it judges
     assert prompts["critique"][1]["validation_feedback"]["validation"]["review"]["findings"] == REJECT["findings"]
     assert "amount must be nonnegative" in prompts["review"][0]["diff"]
     assert prompts["review"][0]["decision"]["reason"] == fixture.decision.reason
-    assert json.loads((fixture.folder / "logs/EnvEvo/attempts/001/validation.json").read_text())["review"]["verdict"] == "approve"
+    assert json.loads((_reports(fixture) / "attempts/001/validation.json").read_text())["review"]["verdict"] == "approve"
     # A non-blocking note publishes with the revision, and later critiques see it with the publication
     [revision] = json.loads((fixture.shared / "evolution/Counter.json").read_text())["revisions"]
     assert revision["review_notes"] == ["get could name its unit"]
@@ -1818,7 +1849,7 @@ def test_review_failure_keeps_candidate_evidence_and_blocks_publication(fixture,
     gen.config = replace(gen.config, evolve_review=True)
 
     async def review(*_args, **_kwargs):
-        logs = fixture.folder / "logs/EnvEvo"
+        logs = _reports(fixture)
         # Evidence exists even while the reviewer is still running.
         assert (logs / "revision.diff").is_file()
         pending = json.loads((logs / "validation.json").read_text())
@@ -1828,7 +1859,7 @@ def test_review_failure_keeps_candidate_evidence_and_blocks_publication(fixture,
     gen._review = review
     result = asyncio.run(gen.evolve(fixture.folder))
     assert result.outcome == "failed" and fixture.source_path.read_text() == SOURCE
-    logs = fixture.folder / "logs/EnvEvo"
+    logs = _reports(fixture)
     report = json.loads((logs / "validation.json").read_text())
     assert report["passed"] is False and report["failure_stage"] == "review"
     assert str(error) in report["reason"]
@@ -1902,7 +1933,7 @@ def test_a_failed_batch_critique_sees_the_refusal_digest_and_unchanged_keeps_onl
     assert prompts[0]["mode"] == "defects"
     shown = prompts[0]["evidence"]["logs/QueryGen/tool.json"]
     assert shown.startswith("counter_add returned 3") and "counter_get -> error x7: Unknown table 'x'." in shown
-    assert json.loads((fixture.folder / "logs/EnvEvo/decision.json").read_text())["evidence"] == []
+    assert json.loads((_reports(fixture) / "decision.json").read_text())["evidence"] == []
 
 
 def test_witness_arguments_are_still_probed_on_other_saved_worlds(fixture):

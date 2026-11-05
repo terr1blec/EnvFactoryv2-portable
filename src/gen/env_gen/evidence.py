@@ -6,6 +6,7 @@ import logging
 import re
 from pathlib import Path
 
+from src.gen.artifacts import evolution_artifact
 from src.utils.parser import truncate
 from src.utils.tool_result import is_tool_crash, is_tool_error
 
@@ -176,7 +177,7 @@ def _collect(folder: Path):
     paths += sorted(folder.glob("logs/*/in_progress/*.json"))
     for path in paths:
         relative = str(path.relative_to(folder))
-        if not path.is_file() or "EnvEvo" in path.relative_to(folder).parts:
+        if not path.is_file() or evolution_artifact(path.relative_to(folder)):
             continue
         if path.suffix == ".md":
             with path.open(encoding="utf-8") as stream:

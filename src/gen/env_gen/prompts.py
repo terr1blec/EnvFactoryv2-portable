@@ -452,7 +452,7 @@ When ecosystem guidance declares a handoff, implement its native receiving tool 
 
 ## 1. Database schema — Pydantic v2 models
 - Pydantic v2 API only (`.model_dump()`, never `.dict()`). Class names PascalCase; field names never start with `_`.
-- Declare each field with `Field()` carrying a description, a default, and any constraints (`ge=0`, `pattern=...`).
+- Use `Field()` for descriptions and constraints (`ge=0`, `pattern=...`). Required record fields have no default; defaults belong to optional fields and the main model's complete opening world. Nullable is independent: `Optional[T]` without a default remains required and accepts null.
 - NEVER declare a field with `Field(exclude=True)`. The `MainModel(**config).model_dump() = config` should be consistent.
 - Type every field SPECIFICALLY: parameterize containers (`Dict[str, Account]`, `List[Transaction]` — never bare `dict`/`list`), never `typing.Any`, and prefer a nested model over a free-form dict for structured sub-objects.
 - NEVER use the builtin `object` in an annotation (e.g. `Dict[str, object]`): a field named `object` (ubiquitous in real APIs) shadows the builtin during Pydantic's schema resolution and generation fails with a misleading error pointing at an unrelated field — use a nested model or a concrete parameterized type instead.
@@ -500,7 +500,7 @@ When ecosystem guidance declares a handoff, implement its native receiving tool 
 ## 3. Agent tools
 - `from src.utils.decorator import tool`; decorate every agent-facing method with `@tool`, leave helpers undecorated. Tools read and mutate `self.config`.
 - Give each tool a plain snake_case verb name (`add_item`, `record_sale`) without an environment prefix.
-- Give each tool a Google-style docstring (one-line summary, Args, Returns) and type EVERY parameter, drawn ONLY from `str`/`int`/`float`/`bool`/`list`/`dict` (their `List[...]`/`Dict[...]` forms and `Optional[...]`/`Union[...]` of them are fine) — never untyped, never `typing.Any`, and NEVER a class type (no Pydantic model, enum, or custom class, unlike schema fields). Pass a nested object as a `dict` and build the model inside the tool.
+- Give each tool a Google-style docstring (summary, Args, Returns) and type every parameter with JSON primitives or their typed containers, `Optional`, `Union`, `Literal`, and `Annotated` forms. Never use `Any` or custom model/enum parameters; receive nested objects as typed dictionaries and validate them inside the tool.
 - Type a parameter that takes a closed set of values as `Literal["a", "b", ...]` so the schema lists them, and still refuse other values at runtime. A parameter the call cannot work without has no default; only genuinely optional parameters default to `None`.
 - Write the public docstring as API reference documentation, not implementation
   commentary. Its summary states the operation and consequential preconditions,

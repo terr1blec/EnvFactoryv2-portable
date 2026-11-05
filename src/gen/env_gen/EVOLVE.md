@@ -26,20 +26,27 @@ EnvGen.for_evolution(config).evolve(batch_folder)
 
 ## Storage
 
-Generation writes two places only:
-- `envs/`: the latest shared environments (`tools/`, `sketches/`, `research/`, `judges/`) and
-  per-environment publication histories (`evolution/<env>.json`). During
-  a commit it also holds `envs/.pending_publication.json`, removed when the commit finishes or rolls back.
-- `tasks/<batch_id>/`: one folder per batch. Evolution's critique, diff, validation and traces go
-  to `tasks/<batch_id>/logs/EnvEvo/`; the outcome goes to `run.json` under `evolution`. An offline
-  `--dry-run` or `--critique-only` audit writes `logs/EnvEvo/<mode>/` instead, so it never replaces
-  the in-run record.
+The shared library keeps current source, sketches, research and admission metadata.
+Published revisions also have a compact index under
+`<library>/reports/environments/<env>/<edit_id>/evolve.json`.
 
-With `max_evolve_actions` above 1, each action has its own folder under `logs/EnvEvo/actions/`,
-including its decision, validation, diff, result and correction attempts. Publication histories
-carry the batch-relative `artifact_path`, so the viewer opens the evidence for that exact edit.
-The aggregate `evolution.actions` retains each action's outcome, including failures after an
-earlier successful publication. Single-action results keep the existing top-level fields.
+Each invocation writes task-specific evidence to
+`<batch>/reports/environments/<operation_id>/`, with action and attempt subdirectories.
+Raw agent traces use `<batch>/logs/environments/<operation_id>/` in the CLI. Detailed
+validation and diffs exist only at the actual attempt level; summaries reference them.
+Attempts preserve complete baseline/candidate source, candidate sketch and admission.
+Single-action/no-retry configurations omit the corresponding subdirectory levels.
+Re-running a batch creates a new operation ID instead of replacing its older reports.
+All modes save diagnostics; only publish mode merges the outcome into `run.json`.
+Read-only modes preserve current library files, and the published library index shares
+the source rollback transaction.
+
+Publication histories carry batch-relative references to the exact attempt, and the
+viewer supports both these reports and legacy `logs/EnvEvo` paths. See the
+[shared artifact layout](../README.md#environment-library-artifacts).
+
+The aggregate `evolution.actions` retains each action's outcome, including failures after
+an earlier successful publication. Single-action results keep their top-level fields.
 
 In defects mode the critique also receives the batch's blocks: Propose world blocks, failed chains
 (such as Seed) and failed advances, read untruncated from `construction.json`, `run.json` and
@@ -252,7 +259,8 @@ reference's replay. So were new business rules: they change outcomes of old traj
   hashes, edit/run IDs, validation summary and any non-blocking `review_notes`. Existing judge revisions move to the history on the
   first successful publication. Source, history, judge, registry and batch outcome share the rollback
   receipt; dry runs and rejected changes add no published history. This is a change record, not an
-  archive of source versions: historical tasks retain their frozen `tasks/<batch>/envs/` code.
+  complete source archive by itself: versioned attempt folders preserve baseline/candidate
+  bytes, and historical tasks retain their frozen `tasks/<batch>/envs/` code.
   Recovery of an interrupted later publication preserves previously committed actions and records
   the rolled-back edit separately as `recovered_edit_id`.
   Rejections stay in their batch (`run.json` `evolution.actions` and each action's logs);

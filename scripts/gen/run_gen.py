@@ -285,7 +285,7 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig, args) -> E
         merge_run_metadata(folder, evolution={"outcome": "disabled", "changed_environments": []})
         return None
     try:
-        result = await EnvGen.for_evolution(replace(evo_config, log_folder=folder / "logs" / "EnvEvo")).evolve(folder)
+        result = await EnvGen.for_evolution(replace(evo_config, log_folder=folder / "logs" / "environments")).evolve(folder)
     except Exception as exc:
         # Publish mode may already have saved finished actions transactionally; keep them.
         merge_run_metadata(folder, evolution={**(read_run_metadata(folder).get("evolution") or {}), "outcome": "failed",
@@ -304,7 +304,7 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig, args) -> E
                 environment_config_path=evo_config.environment_config_path,
                 sketch_folder=evo_config.sketch_folder,
                 ecosystem_config_path=evo_config.ecosystem_config_path,
-                log_folder=folder / "logs" / "EnvEvo" / "EcosystemMatch"))
+                log_folder=folder / "logs" / "ecosystem"))
             for env in item.get("changed_environments", []):
                 bindings = await matcher.bind([env])
                 validation.update(ecosystems=bindings["bindings"][env], ecosystem_bound=True)

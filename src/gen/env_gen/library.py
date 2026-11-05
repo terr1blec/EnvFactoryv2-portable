@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
@@ -80,14 +80,25 @@ def library_lock(tool_folder):
         os.close(descriptor)
 
 
+def _ecosystem_path(path, registry_path, tool_folder):
+    if path is None:
+        return None
+    target = Path(path).resolve()
+    if target.suffix != ".json" or not (target.parent == Path(registry_path).resolve().parent
+                                        or target.is_relative_to(Path(tool_folder).resolve().parent)):
+        raise ValueError("Ecosystem registry must share the environment registry directory or library root")
+    return target
+
+
 def _restore(receipt: dict, registry_path: Path, tool_folder: Path) -> None:
     prepared = []
     batch_run = ((Path(receipt["batch_folder"]) / "run.json").resolve()
                  if receipt.get("batch_folder") else None)
+    ecosystem = _ecosystem_path(receipt.get("ecosystem_registry"), registry_path, tool_folder)
     # Validate every restore target and every backup before writing anything.
     for entry in receipt["files"]:
         path = Path(entry["path"]).resolve()
-        if (path not in (registry_path.resolve(), batch_run)
+        if (path not in (registry_path.resolve(), batch_run, ecosystem)
                 and not path.is_relative_to(tool_folder.resolve().parent)):
             raise ValueError(f"Invalid recovery destination: {path}")
         value = None if entry["before"] is None else base64.b64decode(entry["before"], validate=True)
@@ -111,7 +122,13 @@ def _recover(environment_config_path, tool_folder) -> bool:
     receipt = json.loads(pending.read_text(encoding="utf-8"))
     if receipt.get("version") != 2:
         raise ValueError("Unknown library recovery receipt")
-    _restore(receipt, Path(environment_config_path), Path(tool_folder))
+    ecosystem = _ecosystem_path(receipt.get("ecosystem_registry"), environment_config_path, tool_folder)
+    if ecosystem:
+        from src.gen.eco_gen.registry import ecosystem_lock
+    lock = (ecosystem_lock(ecosystem) if ecosystem and Path(ecosystem).resolve().parent
+            != Path(tool_folder).resolve().parent else nullcontext())
+    with lock:
+        _restore(receipt, Path(environment_config_path), Path(tool_folder))
     if receipt.get("batch_folder") and Path(receipt["batch_folder"]).is_dir():
         batch = Path(receipt["batch_folder"])
         # _restore recovered the last complete action's record along with its files.
@@ -139,7 +156,7 @@ def recover_pending_publication(environment_config_path, tool_folder="envs/tools
 def commit(
     tool_folder, registry_path, files: dict[Path, bytes], update_registry: Callable[[dict], dict], *,
     guard: Optional[Callable[[dict], str]] = None, batch_folder: Optional[Path] = None,
-    edit_id: Optional[str] = None,
+    edit_id: Optional[str] = None, ecosystem_config_path: Optional[Path] = None,
 ) -> str:
     """Write ``files`` and the updated registry together under the library lock; return "" or the guard's refusal.
 
@@ -150,36 +167,50 @@ def commit(
     with library_lock(tool_folder):
         # Under the lock a leftover receipt is a dead committer's, so every entry point heals it.
         _recover(registry_path, tool_folder)
-        registry_bytes = registry_path.read_bytes() if registry_path.is_file() else b"{}"
-        try:
-            registry = json.loads(registry_bytes)
-        except ValueError as exc: # Writing back only this entry would erase the library
-            raise ValueError(f"Environment registry {registry_path} is not valid JSON; repair it before committing") from exc
-        if not isinstance(registry, dict):
-            raise ValueError(f"Environment registry {registry_path} must be a JSON object")
-        if guard and (refusal := guard(registry)):
-            return refusal
-        replacements = {**{Path(path).resolve(): value for path, value in files.items()},
-                        registry_path: json_bytes(update_registry(registry))}
-        previous = {path: (path.read_bytes() if path.is_file() else None) for path in replacements}
-        previous[registry_path] = registry_bytes if registry_path.is_file() else None
-        pending = pending_receipt(tool_folder)
-        if pending.exists():
-            raise RuntimeError("A pending publication requires recovery before another commit")
-        receipt = {"version": 2, "edit_id": edit_id or uuid4().hex,
-                   "batch_folder": str(batch_folder) if batch_folder else None,
-                   "files": [{"path": str(path), "before": None if old is None else base64.b64encode(old).decode(),
-                              "before_sha256": None if old is None else sha256_bytes(old)}
-                             for path, old in previous.items()]}
-        atomic_bytes(pending, json_bytes(receipt))
-        try:
-            for path, value in replacements.items():
-                atomic_bytes(path, value)
-            pending.unlink()
-            _sync_directory(pending.parent)
-        except BaseException:
-            _restore(receipt, registry_path, tool_folder)
-            pending.unlink(missing_ok=True)
-            _sync_directory(pending.parent)
-            raise
+        ecosystem_config_path = _ecosystem_path(ecosystem_config_path, registry_path, tool_folder)
+        if ecosystem_config_path is not None:
+            from src.gen.eco_gen.registry import ecosystem_lock
+        lock = (ecosystem_lock(ecosystem_config_path) if ecosystem_config_path is not None
+                and Path(ecosystem_config_path).resolve().parent != tool_folder.resolve().parent else nullcontext())
+        with lock:
+            return _commit_locked(tool_folder, registry_path, files, update_registry,
+                                  guard=guard, batch_folder=batch_folder, edit_id=edit_id,
+                                  ecosystem_config_path=ecosystem_config_path)
+
+
+def _commit_locked(tool_folder, registry_path, files, update_registry, *, guard, batch_folder, edit_id,
+                   ecosystem_config_path):
+    registry_bytes = registry_path.read_bytes() if registry_path.is_file() else b"{}"
+    try:
+        registry = json.loads(registry_bytes)
+    except ValueError as exc: # Writing back only this entry would erase the library
+        raise ValueError(f"Environment registry {registry_path} is not valid JSON; repair it before committing") from exc
+    if not isinstance(registry, dict):
+        raise ValueError(f"Environment registry {registry_path} must be a JSON object")
+    if guard and (refusal := guard(registry)):
+        return refusal
+    replacements = {**{Path(path).resolve(): value for path, value in files.items()},
+                    registry_path: json_bytes(update_registry(registry))}
+    previous = {path: (path.read_bytes() if path.is_file() else None) for path in replacements}
+    previous[registry_path] = registry_bytes if registry_path.is_file() else None
+    pending = pending_receipt(tool_folder)
+    if pending.exists():
+        raise RuntimeError("A pending publication requires recovery before another commit")
+    receipt = {"version": 2, "edit_id": edit_id or uuid4().hex,
+               "batch_folder": str(batch_folder) if batch_folder else None,
+               "ecosystem_registry": str(Path(ecosystem_config_path).resolve()) if ecosystem_config_path else None,
+               "files": [{"path": str(path), "before": None if old is None else base64.b64encode(old).decode(),
+                          "before_sha256": None if old is None else sha256_bytes(old)}
+                         for path, old in previous.items()]}
+    atomic_bytes(pending, json_bytes(receipt))
+    try:
+        for path, value in replacements.items():
+            atomic_bytes(path, value)
+        pending.unlink()
+        _sync_directory(pending.parent)
+    except BaseException:
+        _restore(receipt, registry_path, tool_folder)
+        pending.unlink(missing_ok=True)
+        _sync_directory(pending.parent)
+        raise
     return ""

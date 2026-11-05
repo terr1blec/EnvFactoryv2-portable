@@ -1,5 +1,8 @@
 # EnvGen
 
+See the [shared artifact layout](../README.md#environment-library-artifacts) for
+storage paths, per-operation reports and legacy compatibility.
+
 EnvGen researches, drafts, implements, checks and judges one environment, then admits
 it to the shared library. Settings live in
 [env_gen.yaml](../../../configs/gen/env_gen.yaml).

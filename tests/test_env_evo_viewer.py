@@ -111,6 +111,26 @@ def test_local_attachments_and_missing_history(client, tmp_path):
     assert missing["diff"] is None and missing["warnings"]
 
 
+def test_versioned_reports_are_read_with_the_same_artifact_boundaries(client, tmp_path):
+    relative = "reports/environments/operation-1/actions/000/attempts/000"
+    write(tmp_path / "envs/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(artifact_path=relative),
+    ]})
+    folder = tmp_path / "tasks/batch-1" / relative
+    write(folder / "decision.json", {"environment": "Desk", "action": "repair"})
+    write(folder / "validation.json", {"passed": True})
+    write(folder / "result.json", {"edit_id": "edit-1"})
+    (folder / "revision.diff").write_text("+fixed\n")
+    result = client.get(artifact_url(client)).json
+    assert result["validation"]["passed"] and result["diff"] == "+fixed\n"
+    assert not result["warnings"]
+    outside = tmp_path / "outside.json"
+    write(outside, {"environment": "Desk"})
+    (folder / "decision.json").unlink()
+    (folder / "decision.json").symlink_to(outside)
+    assert client.get(artifact_url(client)).json["decision"] is None
+
+
 def test_unknown_revision_and_stale_reference_are_rejected(client):
     assert client.get("/env-evo/api/environments/Unknown/revisions/1/artifacts").status_code == 404
     assert client.get("/env-evo/api/environments/Desk/revisions/0/artifacts").status_code == 404

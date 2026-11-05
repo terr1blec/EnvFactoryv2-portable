@@ -1,5 +1,5 @@
 """Shared Gen defaults and child overrides preserve actual agent settings."""
-
+from pathlib import Path
 
 import pytest
 
@@ -168,3 +168,25 @@ def test_ecosystem_agents_apply_their_own_effort_and_token_overrides():
 def test_expected_initial_time_config_rejects_naive_or_invalid_values(value):
     with pytest.raises(ValueError, match="expected_initial_time.*timezone-aware"):
         EnvGenConfig(expected_initial_time=value)
+
+
+@pytest.mark.parametrize("config_cls,filename,domain", [
+    (EnvGenConfig, "env_gen.yaml", "environments"),
+    (EcoGenConfig, "eco_gen.yaml", "ecosystem"),
+])
+@pytest.mark.parametrize("named_library", [False, True])
+def test_base_configs_derive_artifact_paths_from_the_selected_library(
+        tmp_path, monkeypatch, config_cls, filename, domain, named_library):
+    config_path = Path(__file__).resolve().parents[1] / "configs/gen" / filename
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / ("named_library" if named_library else "envs")
+    overrides = {"environment_config_path": tmp_path / "registry.json",
+                 "ecosystem_config_path": tmp_path / "ecosystems.json"}
+    if named_library:
+        overrides["sketch_folder"] = root / "sketches"
+        if config_cls is EnvGenConfig:
+            overrides.update({f"{name}_folder": root / folder for name, folder in (
+                ("tool", "tools"), ("research", "research"), ("judge", "judges"), ("temp", "temp"))})
+    config = Gen.load_config(config_cls, config_path, **overrides)
+    assert config.log_folder.resolve() == root / "logs" / domain
+    assert config.report_folder.resolve() == root / "reports"

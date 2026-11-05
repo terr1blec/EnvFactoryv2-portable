@@ -14,12 +14,14 @@ from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME
 from src.utils.parser import parse_iso_time
 from src.utils.hashing import sha256_json
 
+HANDOFF_VALIDATION_VERSION = 4
+
 
 def handoff_fingerprint(spec):
     """The shared scope, facts and wire validated together; cosmetic prose is excluded."""
     # Earlier receipts do not certify observed producer values against the loaded
     # receiver's primitive types/nullability, even with unchanged source hashes.
-    return sha256_json({"validation_version": 4,
+    return sha256_json({"validation_version": HANDOFF_VALIDATION_VERSION,
                         **{key: spec.get(key) for key in ("facts", "initial_time", "environments", "handoffs")}},
                        strict=True)
 

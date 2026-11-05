@@ -216,6 +216,42 @@ A phase folder selects its scenario and turn (`--scenario` / `--turn` select wit
 `--task` indexes the turn's candidates, rejected drafts included; the selected one is `best_task.candidate_index`.
 
 
+## Environment library artifacts
+
+Paths derive from the selected library; a named library uses the same layout as
+`envs`. `log_folder` overrides raw logs; `report_folder` defaults to
+`<library>/reports` and environment reports must stay inside the library for rollback.
+
+| Artifact | Library-relative location |
+|---|---|
+| Current source, capabilities, research and admission | `tools/<Env>.py`, `sketches/<Env>.json`, `research/<Env>.md`, `judges/<Env>.json` |
+| Published revision history | `evolution/<Env>.json` |
+| Raw agent traces | `logs/environments/`, `logs/ecosystem/` |
+| Archived generation version and result | `reports/environments/<Env>/<operation_id>/{source.py,sketch.json,research.md,judge.json}` |
+| Published evolution index linking to batch evidence | `reports/environments/<Env>/<edit_id>/evolve.json` |
+| Ecosystem brief, build, handoff and grade evidence | `reports/ecosystem/<Name>/<operation_id>/{spec.json,build.json,handoff.json,grade.json}` |
+| Repair plan, reviews, sources and assessments | Same ecosystem operation folder: `repair.json`, `plan.json`, `baseline/`, `members/<Env>/candidate.py`, `candidate/`, `assessments/` |
+| Published recovery requirements | Repair operation's `regression_suite.json` |
+| Membership binding report | `reports/ecosystem/_bindings/<operation_id>/bindings.json` |
+| Rejected generation artifacts | Uniquely named files in `rejected/` |
+
+Only relevant files exist. Operation IDs are distinct from the process `run_id`;
+multiple operations may share a run. Generation preserves the admitted version
+before later edits, including unnamed research when Draft fails. Grade/build
+summaries reference the joint ledger rather than copying it. Repair retains unchanged
+sources in `baseline/` and changed sources in `members/`; its report and recovery
+requirements publish in the same transaction as source and registries.
+
+[Evolution](env_gen/EVOLVE.md#storage) keeps each invocation's diagnostics under the
+triggering batch. Raw logs and diagnostic reports cannot serve as independent evidence
+for another evolution. Legacy files remain readable in place: grade still discovers
+blockers in `logs/EcoGen`, and the viewer accepts historical `logs/EnvEvo` references
+with the same path and symlink boundaries. The handoff receipt format is unchanged.
+
+`<library>/.pending_publication.json` is temporary rollback state, removed after
+commit or recovery. `temp/` and agent `in_progress` files are scratch/checkpoints,
+not evidence archives, and are cleaned on normal completion.
+
 ## Read results
 
 Default production paths come from the stage YAML files:

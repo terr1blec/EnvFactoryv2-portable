@@ -5,10 +5,12 @@ from types import SimpleNamespace
 import errno
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
 from src.gen import GenContextManager
+from src.gen.artifacts import operation_folder
 from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenContext, EnvGenState, library
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
 from src.utils.sketch import load_sketches_from_config
@@ -67,6 +69,12 @@ async def test_an_admitted_env_publishes_with_provenance(tmp_path):
     assert entry["code_sha256"] == sha and entry["run_id"] == "run1"
     assert entry["admitted_at"] == per_run["finished_at"]
     assert not cfg.rejected_folder.exists()
+    artifact = Path(generator.last_report)
+    report = json.loads(artifact.read_text())
+    assert artifact == operation_folder(cfg, "environments", "Portal", context.id) / "judge.json"
+    assert Path(report["artifacts"]["sketch"]).is_file()
+    (cfg.tool_folder / "Portal.py").write_text("# later evolution\n")
+    assert Path(report["artifacts"]["source"]).read_text() == CODE
 
 
 @pytest.mark.asyncio
@@ -109,6 +117,16 @@ async def test_a_rejected_run_records_why_beside_its_artifacts(tmp_path):
     assert not any(any(folder.iterdir()) for folder in (
         cfg.tool_folder, cfg.sketch_folder, cfg.research_folder, cfg.judge_folder,
     ))
+
+
+@pytest.mark.asyncio
+async def test_unnamed_research_survives_a_failure_before_draft(tmp_path):
+    generator = _generator(tmp_path)
+    context = _context(generator, env_name="", sketch={}, code="", research_report="Research before Draft failed")
+    await generator.terminate(context, success=False, reason="Draft unavailable")
+    report = json.loads(Path(generator.last_report).read_text())
+    assert Path(report["artifacts"]["research"]).read_text() == context.research_report
+    assert report["registered"] is False
 
 
 @pytest.mark.asyncio

@@ -9,6 +9,7 @@ import logging
 
 import pytest
 
+from src.gen.artifacts import report_root
 from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
 from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems
 from src.gen.env_gen import EnvGenConfig
@@ -89,7 +90,7 @@ async def test_handoff_failure_blocks_ecosystem_ready_after_member_admission(gen
                            "receive_tool": "import_record", "payload_path": [], "payload": {"id": "R1"}}]
     observed = []
 
-    async def check(method, spec, config):
+    async def check(method, spec, config, **kwargs):
         assert method == gen.audit_handoffs
         observed.append(spec["handoffs"])
         return {"checks": [{"passed": False, "error": "Actual producer emitted an undeclared field"}],
@@ -100,7 +101,7 @@ async def test_handoff_failure_blocks_ecosystem_ready_after_member_admission(gen
         await gen.build_environments(shared)
     assert observed == [shared["handoffs"]]
     assert json.loads(gen._env_config().environment_config_path.read_text()).get("New")
-    report = json.loads(next(gen.config.log_folder.glob("build_*.json")).read_text())
+    report = json.loads(next(report_root(gen.config).rglob("build.json")).read_text())
     assert report["environments"][0]["admitted"] and not report["handoff_checks"][0]["passed"]
     assert report["error"]
 
@@ -131,7 +132,7 @@ async def test_retry_budget_is_additional_attempts_and_failure_is_reported(gen, 
     with pytest.raises(RuntimeError, match="after retries"):
         await gen.build_environments(spec())
     assert len(calls) == retries + 1
-    report = json.loads(next(gen.config.log_folder.glob("build_*.json")).read_text())
+    report = json.loads(next(report_root(gen.config).rglob("build.json")).read_text())
     assert report["environments"][0]["admitted"] is False
 
 
@@ -153,7 +154,7 @@ async def test_shared_contract_conflict_stops_local_retries(gen, monkeypatch):
     with pytest.raises(RuntimeError, match="failed"):
         await gen.build_environments(spec())
     assert calls == [""]
-    report = json.loads(next(gen.config.log_folder.glob("build_*.json")).read_text())
+    report = json.loads(next(report_root(gen.config).rglob("build.json")).read_text())
     row = report["environments"][0]
     assert len(row["attempts"]) == 1 and "required sample" in row["contract_conflict"]
     assert json.loads(gen._env_config().environment_config_path.read_text()) == {"Existing": {"path": "old.py"}}
@@ -184,7 +185,7 @@ async def test_cancellation_is_not_retried(gen, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await gen.build_environments(spec())
     assert len(calls) == 1
-    report = json.loads(next(gen.config.log_folder.glob("build_*.json")).read_text())
+    report = json.loads(next(report_root(gen.config).rglob("build.json")).read_text())
     assert "CancelledError" in report["error"]
 
 
@@ -391,7 +392,7 @@ async def test_logging_failure_does_not_admit_a_member_without_a_sketch(gen, mon
     # An unusable registered member fails its own build; it no longer escapes and cancels sibling builds
     with pytest.raises(RuntimeError, match="New"):
         await gen.build_environments(spec())
-    report = json.loads(next(gen.config.log_folder.glob("build_*.json")).read_text())
+    report = json.loads(next(report_root(gen.config).rglob("build.json")).read_text())
     assert report["environments"][0]["admitted"] is False
     assert "registered member is unusable" in report["environments"][0]["attempts"][-1]["error"]
 
@@ -665,7 +666,7 @@ def test_failed_member_preserves_complete_brief_and_resume_only_builds_missing_m
     monkeypatch.setattr(module, "recover_pending_publication", lambda *_a: None)
     with pytest.raises(RuntimeError, match="Parking"):
         asyncio.run(gen.build_environments(spec))
-    report = json.loads(next(tmp_path.glob("build_*.json")).read_text())
+    report = json.loads(next(tmp_path.rglob("build.json")).read_text())
     assert "Parking" in report["error"]
     assert "gateway refused research" in report["environments"][2]["attempts"][0]["error"]
     assert load_ecosystems(gen.config.ecosystem_config_path)["Harbor"] == spec
@@ -819,7 +820,10 @@ def _joint_generator(tmp_path, monkeypatch, batches, *, steps=40, final="Complet
             args = deepcopy(arguments(results) if callable(arguments) else arguments)
             call_id = f"call-{step}-{index}"
             result = await tools[name].on_invoke_tool(SimpleNamespace(tool_call_id=call_id), json.dumps(args))
-            results[name] = json.loads(result)
+            try:
+                results[name] = json.loads(result)
+            except ValueError:
+                results[name] = result
             items.extend([{"type": "function_call", "name": name, "arguments": json.dumps(args), "call_id": call_id},
                           {"type": "function_call_output", "call_id": call_id, "output": result}])
         if mutate and step == len(batches) - 1:
@@ -847,7 +851,7 @@ async def test_joint_audit_consumes_real_source_results_and_persists_the_native_
     assert report["ledger"][3]["duplicate_probe"]
     assert not manager._clients and closed and not report["error"]
     assert report["source_hashes"] == {name: entry["code_sha256"] for name, entry in registry.items()}
-    artifact = json.loads(next(gen.config.log_folder.glob("handoff_audit_*.json")).read_text())
+    artifact = json.loads(next(report_root(gen.config).rglob("handoff.json")).read_text())
     assert artifact["ledger"] == report["ledger"] and artifact["source_hashes"] == report["source_hashes"]
 
 
@@ -917,7 +921,7 @@ async def test_joint_audit_failure_closes_native_worlds_and_records_unassessed_c
         report = await gen._operation(gen.audit_handoffs, shared, base)
         assert report["error"] and any(not row["passed"] for row in report["checks"])
     assert not manager._clients and closed
-    artifact = json.loads(next(gen.config.log_folder.glob("handoff_audit_*.json")).read_text())
+    artifact = json.loads(next(report_root(gen.config).rglob("handoff.json")).read_text())
     assert artifact["error"] and any(not row["passed"] for row in artifact["checks"])
 
 
@@ -982,8 +986,8 @@ async def test_joint_clock_rejects_an_invalid_target_without_writing_member_worl
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["hook", "wrong_target"])
-async def test_a_failed_native_clock_hook_restores_already_advanced_peer_worlds(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("failure", ["hook", "wrong_target", "invalid_argument"])
+async def test_green_handoffs_cannot_hide_a_failed_native_clock(tmp_path, monkeypatch, failure):
     from tests.test_ecosystem_handoffs import NATIVE_SOURCE
     source = NATIVE_SOURCE + '''\n\ndef advance(state, new_time):
     state["current_time"] = new_time
@@ -992,15 +996,17 @@ async def test_a_failed_native_clock_hook_restores_already_advanced_peer_worlds(
     return state
 '''.replace("FAILURE", 'raise ValueError("native clock hook rejected")' if failure == "hook"
             else 'state["current_time"] = "2026-07-20T17:00:00Z"')
-    batches = [[(module.ECOSYSTEM_TIME_TOOL, {"new_time": "2026-07-20T15:00:00Z"})]]
-    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches, source=source,
-        final="<blocked>Native clock cannot settle.</blocked>")
+    target = "2026-07-20T14:00:00Z" if failure == "invalid_argument" else "2026-07-20T15:00:00Z"
+    batches = _joint_batches() + [[(module.ECOSYSTEM_TIME_TOOL, {"new_time": target})]]
+    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches, source=source)
     report = await gen._operation(gen.audit_handoffs, shared, base)
-    clock = report["clock_controls"][0]
-    assert clock["before_state_hashes"] == clock["after_state_hashes"]
-    assert set(clock["member_results"]) == {"Producer", "Recipient"}
-    assert json.loads(clock["member_results"]["Producer"])["success"] is True
-    assert report["error"] and not report["checks"][0]["passed"]
+    assert report["clock_controls"][0]["before_state_hashes"] == report["clock_controls"][0]["after_state_hashes"]
+    assert report["status"] == ("passed" if failure == "invalid_argument" else "defect"), report
+    if failure != "invalid_argument":
+        clock = report["clock_controls"][0]
+        assert set(clock["member_results"]) == {"Producer", "Recipient"}
+        assert json.loads(clock["member_results"]["Producer"])["success"] is True
+        assert "could not advance" in report["error"]
 
 
 def test_extension_context_preserves_source_bound_native_text_results(tmp_path):
@@ -1052,7 +1058,7 @@ async def test_recovered_publication_cannot_bypass_initial_time_contract(gen, mo
     shared = {**spec(), "environments": {"Existing": "Owns enrollment."}, "initial_time": "2026-07-20T09:00:00-05:00"}
     with pytest.raises(RuntimeError, match="failed.*after retries"):
         await gen.build_environments(shared)
-    report = json.loads(next(gen.config.log_folder.glob("build_*.json")).read_text())
+    report = json.loads(next(report_root(gen.config).rglob("build.json")).read_text())
     assert not report["environments"][0]["admitted"]
     assert "initial_time" in report["environments"][0]["attempts"][0]["error"]
 

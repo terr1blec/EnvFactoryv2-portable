@@ -1,5 +1,8 @@
 # EcoGen
 
+See the [shared artifact layout](../README.md#environment-library-artifacts) for
+storage paths and legacy compatibility.
+
 EcoGen owns ecosystem design, member construction, binding, and selection. It uses
 EnvGen to implement missing environments. ScenGen calls `EcoGen.select()` to select
 an available ecosystem before Plan → Seed → QueryGen.
@@ -22,6 +25,9 @@ python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --enable-envs-e
 
 # Design several ecosystems sequentially; a failed one does not stop the rest.
 python scripts/gen/run_ecogen.py --count 20
+
+# Reassess an existing ecosystem without extending or building it.
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --grade
 
 # Bind all currently unbound environments; create settings for those that do not fit.
 python scripts/gen/bind_eco_env.py
@@ -210,7 +216,7 @@ on the last tool round gets one bounded assessment outside that tool budget. Thi
 bounded joint smoke, not certification of every business rule
 or arrival order. Per-member Judge supplies its own producing and receiving evidence.
 
-Failure remains in `build_*.json` and prevents `Ecosystem ready`; admitted members stay
+Failure remains in the operation's `build.json` and prevents `Ecosystem ready`; admitted members stay
 saved. A controller-owned `handoff_validation` receipt binds protocol version 4, shared
 scope/facts/wire and the actually loaded member source hashes. It remains necessary for
 model-free selection across runs; no receipt counts or duplicate derived closure state
@@ -246,10 +252,49 @@ stale proposal is discarded instead of merged into the changed setting.
 
 The ecosystem brief is saved before construction. If builds fail, rerun with the name
 printed in the logs or listed in the registry. Already registered members are reused.
-Build reports record each member's attempts under `log_v5/EcoGen/build_*.json`.
+Build reports record each member's attempts under
+`<library>/reports/ecosystem/<name>/<operation_id>/build.json`.
 If publication succeeded before a logging error, EcoGen verifies and reuses the
 registered member. Cancellation stops sibling builds and waits for started registry
 transactions to settle before returning.
+
+## Independent grading
+
+`--grade` requires an existing `--ecosystem NAME` and `--count 1`. It ignores
+`enable_envs_extension`: no Design, member build, or member code changes occur.
+`await gen.grade(name="HarborCloud")` returns the same structured report as the CLI.
+An explicit grade always reassesses the current snapshot, even with a passing receipt.
+Normal generation retains its existing receipt cache.
+
+Grading freezes the shared brief, member registry entries, source bytes, sketches and
+admission metadata. It checks loadability, authoring, opening clocks and current
+admission, then checks observed producer wires against receiver schemas and runs the
+existing bounded joint audit in private worlds. An evolved member with current admission
+but no matching historical Judge ledger can collect fresh public outputs; old-source
+ledgers cannot certify it. A proven type incompatibility stops before model calls.
+Descriptive memberships without handoffs use member preflight alone.
+
+Reports are written as `<library>/reports/ecosystem/<name>/<operation_id>/grade.json`. They
+include hashes, protocol/scope, findings with owners and repair routes, joint evidence references
+and reported model usage (null if unavailable). Results are `passed`, `failed` for
+confirmed defects, or `incomplete` for missing members/admission, exhausted budgets,
+provider failures, unresolved historical blockers or concurrent edits. CLI exit codes
+are 0, 1 and 2 respectively. Each fresh receive still requires public readback and an
+immediate atomic duplicate refusal. This is a bounded workflow assessment, not exhaustive
+business-rule coverage; the existing handoff receipt protocol remains version 4.
+
+A same-source business blocker in prior joint-audit logs is retained as a pending
+regression requirement even when a simpler new run has green edges. The configured
+log folder, legacy EcoGen log folders and versioned `handoff.json` reports are searched. Legacy reports are
+treated conservatively as evidence to revisit, not as confirmed implementation defects.
+Repair can discharge a blocker with a reviewed executable recovery case; future grades rerun the published case.
+
+After checking that the captured brief, registry and metadata are still current under
+library/ecosystem locks, grade publishes the compact source-bound receipt. Failed or
+incomplete assessments publish `passed: false`; a stale snapshot publishes no receipt.
+Environment source, sketches and admission metadata are never rewritten. Interrupted
+library publications must be recovered through the existing library entry points before
+grading. See the repair interface below for staged recovery and group publication.
 
 ## Binding
 
@@ -318,9 +363,73 @@ ecosystem = await gen.gen(name=ecosystem["name"])  # Resume missing builds
 config.enable_envs_extension = True
 ecosystem = await gen.gen(name=ecosystem["name"])  # Optionally extend, then build/validate
 report = await gen.bind()                      # Bind unbound admitted environments
+report = await gen.grade(name=ecosystem["name"]) # Fresh assessment, no design/build
 ```
 
 The registry contract is `description`, `keywords`, optional `facts` and `initial_time`, and an
 `environments` mapping of names to responsibilities. Membership may overlap and does not imply
 shared state, automatic API integration, or authorization to use every member.
 ScenGen selection makes no model requests and never implicitly builds environments.
+
+## Repair an existing ecosystem
+
+```bash
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair --dry-run
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair
+# Only when shared facts/wires themselves need a scoped correction:
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair --allow-contract-update
+```
+
+API: `await gen.repair(name="UniversityCommunity", dry_run=True, allow_contract_update=False)`.
+Grade and repair are mutually exclusive, require one existing name and never run
+Design/extension. `--dry-run` and `--allow-contract-update` are repair-only flags.
+Use the existing configuration; no additional launch YAML is needed.
+
+Repair first captures a private source/metadata snapshot. An eligible source-bound
+old joint trajectory is actually reexecuted with immediate duplicate probes; drift
+falls back to a fresh audit. Historical business blockers still require explicit
+public recovery regressions. Evidence-only repairs preserve source bytes. Provider,
+metadata and budget failures do not authorize speculative Code changes.
+
+For implementation defects, a planner proposes exact AST bindings and baseline-bound
+JSON schema exceptions. An independent review approves the scope and public witnesses
+before Code runs. Intended assertions must fail on baseline; normal preservation
+assertions must already pass. Requiredness/defaults stay fixed for nullable repairs.
+Existing opening facts stay fixed except explicitly reviewed authoritative reference
+ID alignment; an approved contract addition may introduce empty state, never fabricated
+operational events. Code candidates receive deterministic, authoring, schema and
+opening checks, then full joint grade, fixed regressions and an independent final review.
+The plan and witnesses are not rewritten in response to a failing candidate.
+
+Missing members use normal EnvGen admission entirely in the private library, reusing
+saved research when available. Prior `contract_conflict` attempts receive focused
+triage; local handoff endpoints are not a local-tool allowlist. A genuine shared
+contract change produces `contract_update_required` with `plan.json` unless
+`--allow-contract-update` was supplied. Such changes are limited to facts/handoffs,
+retain members, responsibilities, clocks, existing edges and wire fields, and require
+preservation review and whole-group verification. Missing members and changed existing
+members are published together, never one at a time to the live library.
+
+Publication checks all captured bytes/registry entries under library→ecosystem locks.
+Source, sketches, current admissions, revision history, ecosystem contract/receipt,
+regression suite and publication report share the crash-recoverable library commit.
+Other ecosystems sharing modified members lose their old receipt; its historical
+value is retained in the repair report. The ecosystem registry must be inside the
+library or share the environment registry directory so rollback can validate targets.
+An interrupted group publication is restored with both locks in the same order.
+
+The operation report is `reports/ecosystem/<name>/<operation_id>/repair.json`.
+`status` is `passed`, `failed` or `incomplete`; `outcome` distinguishes `published`,
+`dry_run`, `contract_update_required`, `candidate_rejected`, `evidence_incomplete`,
+`stale_snapshot`, `refused`, `error` and `cancelled`. It links baseline/candidate grades,
+review results, retained source diffs and raw agent logs. Unknown aggregate model usage
+is null rather than an understated count. A dry run adds diagnostics/candidates but
+changes no current library source, metadata or receipt. Successful recovery cases are
+published once as `regression_suite.json` and rerun by subsequent grade/repair operations,
+even after a source revision; green edges alone cannot supersede them.
+
+This is bounded repair, not a guarantee that every historical ecosystem will become
+usable in one run. Unreproduced defects, invalid witnesses, rejected review and failed
+candidate grades remain unpublished. Internal Code corrections use existing EnvGen
+limits; a missing member uses `max_env_retries`. Live-library rollout and model costs
+are separate from offline implementation verification.

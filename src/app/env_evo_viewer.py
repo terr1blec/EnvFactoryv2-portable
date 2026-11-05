@@ -173,7 +173,7 @@ def local_catalog():
 
 
 def _artifact_folder(raw):
-    """Only a known revision's artifact folder under its local batch's EnvEvo logs."""
+    """Only a known revision's local batch reports, including legacy EnvEvo logs."""
     root, _, _ = _paths()
     batch = raw.get("trigger_batch")
     if not _name(batch) or batch in (".", ".."):
@@ -182,7 +182,9 @@ def _artifact_folder(raw):
     if not isinstance(artifact, str) or not artifact or any(c in artifact for c in ("\\", "\0")):
         return None
     relative = Path(artifact)
-    if relative.is_absolute() or ".." in relative.parts or relative.parts[:2] != ("logs", "EnvEvo"):
+    prefix = relative.parts[:2]
+    if (relative.is_absolute() or ".." in relative.parts
+            or prefix not in (("logs", "EnvEvo"), ("reports", "environments"))):
         return None
     tasks = root / "tasks"
     recorded = raw.get("trigger_batch_path")
@@ -199,7 +201,7 @@ def _artifact_folder(raw):
     tasks = tasks.resolve()
     candidate = tasks / batch
     batch_folder = candidate.resolve()
-    base = (candidate / "logs/EnvEvo").resolve()
+    base = (candidate / Path(*prefix)).resolve()
     folder = (candidate / relative).resolve()
     if (batch_folder.is_relative_to(tasks) and base.is_relative_to(batch_folder)
             and folder.is_relative_to(base) and folder.is_dir()):
@@ -246,7 +248,7 @@ def artifacts(name, step):
     folder = _artifact_folder(revision["raw"])
     result = {"decision": None, "validation": None, "diff": None, "result": None, "warnings": []}
     if not folder:
-        result["warnings"].append("No local EnvEvo artifacts for this batch. The history summary is still available.")
+        result["warnings"].append("No local evolution artifacts for this batch. The history summary is still available.")
         return jsonify(result)
     for key, filename in (
         ("decision", "decision.json"), ("validation", "validation.json"),

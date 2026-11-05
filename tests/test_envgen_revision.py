@@ -142,6 +142,8 @@ def test_scope_bounce_keeps_original_witness_and_restoration_source_before_loadi
     fixed = b"value = 'new'\nKEEP = 'untouched'\n"
     instruction = 'Correct value; witness: example_read returns {"value": "new"}.'
     report = "The documented example_read response uses the corrected value and preserves KEEP."
+    sketch = {"name": "Example", "tools": [], "entities": [
+        {"name": "Record", "lifecycle": "Retire the old contribution before replacement."}]}
     prompts, loaded, checked = [], [], []
     set_prompt = GenContextManager.set_prompt
 
@@ -161,11 +163,12 @@ def test_scope_bounce_keeps_original_witness_and_restoration_source_before_loadi
     monkeypatch.setattr(module, "validate_env_file", load)
     monkeypatch.setattr(module, "run_checks", lambda *_: checked.append(True) or [])
     generator._run_stage = stage
-    result = revise(generator, tmp_path, source=baseline, feedback=instruction, research_report=report,
+    result = revise(generator, tmp_path, source=baseline, feedback=instruction, research_report=report, sketch=sketch,
                     scope={"value"}, scope_exact=True)
 
     assert result.admission["admitted"] and result.source == fixed
     assert len(prompts) == 2 and all(instruction in prompt for prompt in prompts)
+    assert all(sketch["entities"][0]["lifecycle"] in prompt for prompt in prompts)
     assert all(report in prompt and "supporting API and domain evidence" in prompt for prompt in prompts)
     assert all("change or add these exact bindings: value" in prompt for prompt in prompts)
     assert all("example_read" in prompt and "state schema stay fixed" in prompt for prompt in prompts)
@@ -495,3 +498,22 @@ def test_evolution_commits_or_rolls_back_the_reconciled_catalog_with_source(tmp_
         assert source_path.read_bytes() == CATALOG_REVISED.encode()
         assert json.loads(sketch_path.read_bytes()) == published
         assert (folder / "envs" / "Counter.py").read_text() == CATALOG_SOURCE
+
+
+def test_revision_enforces_exact_schema_delta_and_shows_exception_in_code_prompt(generator, monkeypatch, tmp_path):
+    baseline = {"tools": {"example_receive": {"properties": {"value": {"type": "integer"}}, "required": ["value"]}}, "state": []}
+    current = deepcopy(baseline)
+    current["tools"]["example_receive"]["properties"]["value"]["type"] = ["integer", "null"]
+    contracts = iter([baseline])
+    monkeypatch.setattr(module, "public_contract", lambda *_: next(contracts, current))
+    exception = {"path": ["tools", "example_receive", "properties", "value", "type"],
+                 "before_present": True, "before": "integer", "after_present": True, "after": ["integer", "null"]}
+    prompts = []
+    async def stage(_agent, *, context, build_prompt, **_kwargs):
+        prompts.append(build_prompt())
+        context.code_path.write_text("value = 'nullable'\n")
+    generator._run_stage = stage
+    result = revise(generator, tmp_path, schema_delta=[exception])
+    assert result.admission["admitted"], result.admission
+    assert "except for these exact JSON deltas" in prompts[0]
+    assert '"example_receive"' in prompts[0]

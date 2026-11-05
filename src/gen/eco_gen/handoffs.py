@@ -9,7 +9,7 @@ from src.gen.evidence import (
     handoff_payload as _payload, handoff_receiving_arguments, scan_handoff_receipts,
     wire_type_conflict, wire_values_equal,
 )
-from src.utils.tool_result import is_tool_error
+from src.utils.tool_result import is_tool_crash, is_tool_error
 
 
 def _native_refusal(result):
@@ -19,17 +19,29 @@ def _native_refusal(result):
         return False
 
 
+class MissingSourceEvidence(ValueError):
+    """The current implementation needs fresh execution, not a code repair."""
+
+
 def _admitted_ledger(registry, config, name):
     source = registry[name]
     source_hash, source_path = source.get("code_sha256"), source.get("path")
     if not source_hash or not source_path or hashlib.sha256(Path(source_path).read_bytes()).hexdigest() != source_hash:
         raise ValueError(f"The published {name} source does not match its registry hash.")
-    audit = json.loads((config.judge_folder / f"{name}.json").read_text())
-    scenarios = [s for s in audit.get("scenarios", [])
-                 if s.get("decision") is True and s.get("code_hash") == source_hash]
+    try:
+        audit = json.loads((config.judge_folder / f"{name}.json").read_text())
+        if not isinstance(audit, dict) or not isinstance(audit.get("scenarios", []), list):
+            raise ValueError("Invalid audit structure")
+    except (OSError, ValueError) as exc:
+        raise MissingSourceEvidence(f"No readable admitted {name} audit: {exc}") from exc
+    scenarios = [s for s in audit.get("scenarios", []) if isinstance(s, dict)
+                 and s.get("decision") is True and s.get("code_hash") == source_hash]
     if not scenarios:
-        raise ValueError(f"No admitted {name} audit matches the published source.")
-    return scenarios[-1].get("tool_ledger", []), source_hash
+        raise MissingSourceEvidence(f"No admitted {name} audit matches the published source.")
+    ledger = scenarios[-1].get("tool_ledger", [])
+    if not isinstance(ledger, list) or any(not isinstance(entry, dict) for entry in ledger):
+        raise MissingSourceEvidence(f"Invalid admitted {name} tool ledger.")
+    return ledger, source_hash
 
 
 def check_handoff_sources(contracts, config, receiver_schemas=None):
@@ -43,15 +55,30 @@ def check_handoff_sources(contracts, config, receiver_schemas=None):
         produce = f"{producer.lower()}_{contract['produce_tool']}"
         row = {"producer": producer, "recipient": recipient, "produce_tool": produce,
                "receive_tool": f"{recipient.lower()}_{contract['receive_tool']}",
-               "passed": False, "source_hashes": {}, "observed_outputs": 0}
+               "passed": False, "status": "needs_evidence", "source_hashes": {}, "observed_outputs": 0}
         rows.append(row)
         try:
+            row["status"] = "invalid_source"
+            for name in (producer, recipient):
+                source = registry[name]
+                if (not source.get("code_sha256") or hashlib.sha256(Path(source["path"]).read_bytes()).hexdigest()
+                        != source["code_sha256"]):
+                    row["status"] = "invalid_source"
+                    raise ValueError(f"The published {name} source does not match its registry hash.")
+                row["source_hashes"][name] = source["code_sha256"]
+            row["status"] = "needs_evidence"
+            missing = []
             for name in (producer, recipient):
                 if name not in bound:
-                    bound[name] = _admitted_ledger(registry, config, name)
-                row["source_hashes"][name] = bound[name][1]
-            for entry in bound[producer][0]:
+                    try:
+                        bound[name] = _admitted_ledger(registry, config, name)
+                    except MissingSourceEvidence as problem:
+                        bound[name] = (None, str(problem))
+                if bound[name][0] is None:
+                    missing.append(bound[name][1])
+            for entry in bound[producer][0] or []:
                 if entry.get("tool_name") == produce and entry.get("outcome") == "success":
+                    row["status"] = "incompatible"
                     if is_tool_error(entry["result"]):
                         raise ValueError("The producer audit labels a rejected producing call as successful.")
                     payload = _payload(contract, entry["result"])
@@ -61,12 +88,15 @@ def check_handoff_sources(contracts, config, receiver_schemas=None):
                     if incompatible:
                         raise ValueError(f"Observed producer wire has incompatible receiver types/nullability: {incompatible}")
                     row["observed_outputs"] += 1
-            if not row["observed_outputs"]:
-                raise ValueError("The current producer audit did not exercise its declared producing tool.")
+            row["status"] = "needs_evidence"
+            if missing or not row["observed_outputs"]:
+                raise MissingSourceEvidence("; ".join(missing) or
+                                            "The current producer audit did not exercise its declared producing tool.")
         except (OSError, KeyError, TypeError, ValueError) as problem:
             row["error"] = str(problem)
         else:
             row["passed"] = True
+            row["status"] = "compatible"
     return rows
 
 
@@ -175,3 +205,13 @@ class HandoffAudit:
                          "pending_receipts": sorted(set(fresh) - {w["receive_event"] for w in witnesses}),
                          "witnesses": witnesses, "errors": errors})
         return rows
+
+    def errors(self):
+        """Native failures in any exercised tool, including helpers outside an edge."""
+        errors = [error for check in self.results() for error in check["errors"]]
+        for event in self.ledger:
+            if is_tool_crash(event["result"]):
+                errors.append(f"Call {event['sequence']} {event['tool_name']} crashed: {event['result']}")
+            elif event["outcome"] == "rejected" and event["before_state_hash"] != event["after_state_hash"]:
+                errors.append(f"Rejected call {event['sequence']} changed state")
+        return errors

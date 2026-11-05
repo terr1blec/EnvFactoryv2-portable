@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.gen.artifacts import report_root
 from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
 from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems, validate_ecosystem
 from src.gen.env_gen.library import settle_commit
@@ -121,7 +122,7 @@ async def test_failed_matching_is_reported_and_retried_on_the_next_binding_run(g
     gen.match.side_effect = RuntimeError("provider down")
     with pytest.raises(RuntimeError, match="provider down"):
         await gen.bind(["NewDesk"])
-    report = json.loads(next(gen.config.log_folder.glob("bindings_*.json")).read_text())
+    report = json.loads(next(report_root(gen.config).rglob("bindings.json")).read_text())
     assert "provider down" in report["error"]
     gen.match.side_effect = None
     report = await gen.bind(["NewDesk"])

@@ -18,9 +18,10 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from src.data.task_bundle import active_attempt
+from src.gen.artifacts import evolution_artifact, operation_folder
 from src.gen.evidence import last_payload
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
-from src.utils.provenance import run_id, utc_now
+from src.utils.provenance import run_id, run_record, utc_now
 from src.utils.query_sample import load_query_sample
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
 from .checks import declared_effects
@@ -95,6 +96,7 @@ class EvolutionResult:
     edit_id: str | None = None
     actions: list[dict] = field(default_factory=list)
     blocks: dict = field(default_factory=dict) # The critique's verdict on each batch block
+    artifact_path: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -254,7 +256,7 @@ def _baseline(folder: Path, environments: dict, env: str) -> bytes:
     return environments.get(env, {}).get("baseline") or (folder / "envs" / f"{env}.py").read_bytes()
 
 
-def _validation_summary(report: dict, path: str = "logs/EnvEvo/validation.json") -> dict:
+def _validation_summary(report: dict, path: str) -> dict:
     """Keep execution evidence in the task log, rather than copy it into metadata."""
     return {**{key: report[key] for key in ("passed", "checks", "reference_replays", "failure_stage", "reason")
                if key in report},
@@ -375,7 +377,7 @@ def _batch_artifact(folder: Path, relative: str) -> bool:
         path = (folder / relative).resolve()
     except (OSError, ValueError):
         return False
-    return path.is_relative_to(folder) and path.is_file() and "EnvEvo" not in path.relative_to(folder).parts
+    return path.is_relative_to(folder) and path.is_file() and not evolution_artifact(path.relative_to(folder))
 
 
 def parse_decision(raw, folder: Path, environments, actions: tuple[str, ...], *,
@@ -651,11 +653,16 @@ class EnvEvolution:
                     "published_at": utc_now(), "trigger_batch": folder.name, "trigger_batch_path": str(folder),
                     "before_sha256": sha256_bytes(before), "after_sha256": sha256_bytes(candidate.source),
                     "edit_id": edit_id, "run_id": run_id(), "validation": summary, "artifact_path": artifact}
+        report_path = operation_folder(config, "environments", env, edit_id) / "evolve.json"
+        revision["report"] = str(report_path)
         if notes := [item["claim"] for item in (report.get("review") or {}).get("findings", [])]:
             revision["review_notes"] = notes # Gaps the reviewer left open, shown to later critiques
         history = {**history, "env_name": env, "revisions": [*history.get("revisions", []), revision]}
         judge = {**{key: value for key, value in prior.items() if key != "revisions"},
-                 "registered": True, "code_sha256": sha256_bytes(candidate.source), "validation": summary}
+                 "registered": True, "code_sha256": sha256_bytes(candidate.source), "validation": summary,
+                 "evolution_report": str(report_path)}
+        publication_report = {**result.to_dict(), "operation_id": edit_id, "run_id": run_id(),
+                              "batch": str(folder), "artifact_path": artifact, "attempts": list(attempts)}
         run_path = folder / "run.json"
         current = {**_action_record(result, decision, artifact), "attempts": list(attempts)}
         metadata = read_run_metadata(folder)
@@ -676,6 +683,7 @@ class EnvEvolution:
             config.tool_folder, config.environment_config_path,
             {source_path: candidate.source, sketch_path: json_bytes(candidate.sketch),
              judge_path: json_bytes(judge), history_path: json_bytes(history),
+             report_path: json_bytes(publication_report),
              run_path: json_bytes(run_record)},
             lambda registry: {**registry, env: {**entry, "code_sha256": sha256_bytes(candidate.source),
                                                 "run_id": run_id(), "admitted_at": utc_now()}},
@@ -744,7 +752,7 @@ class EnvEvolution:
             guidance += "\nTriggering lifecycle context:\n" + plan.read_text()[:16000]
         config = replace(self.config, evolve=False, expected_name=env,
                          environment_guidance="\n\n".join(filter(None, (self.config.environment_guidance, guidance))),
-                         log_folder=logs / "EnvGen")
+                         log_folder=self.logger.log_folder / "requests" / env)
         builder = EnvGen(config)
         try:
             admitted = await builder.gen()
@@ -766,7 +774,7 @@ class EnvEvolution:
         env = decision.environment
         before = _baseline(folder, environments, env)
         action_logs = action_logs or logs
-        artifact = _artifact_path(folder, action_logs)
+        artifact = _artifact_path(folder, logs)
         sketch = environments[env]["sketch"]
         baseline_files = baseline_metadata[env]
         judge_path = (self.config.judge_folder / f"{env}.json").resolve()
@@ -801,6 +809,10 @@ class EnvEvolution:
                                           guidelines=guidelines, accepted_findings=accepted,
                                           additive=decision.action in ("extend", "decompose"),
                                           scope=revision_scope(env, before, decision), scope_exact=decision.action == "repair")
+            for filename, value in (("baseline.py", before), ("candidate.py", candidate.source),
+                                    ("candidate_sketch.json", json_bytes(candidate.sketch)),
+                                    ("admission.json", json_bytes(candidate.admission))):
+                atomic_bytes(logs / filename, value)
             validation = await asyncio.to_thread(validate_candidate, folder, env, before, candidate, decision,
                                                  staging, accepted)
         diff = "".join(difflib.unified_diff(before.decode().splitlines(True), candidate.source.decode().splitlines(True),
@@ -809,9 +821,8 @@ class EnvEvolution:
         if review_required:
             validation.update(passed=False, failure_stage="review", reason="Review did not finish")
         # Persist the candidate evidence before a model/provider failure can discard the private runtime.
-        for path in dict.fromkeys((logs, action_logs)):
-            atomic_bytes(path / "validation.json", json_bytes(validation))
-            (path / "revision.diff").write_text(diff, encoding="utf-8")
+        atomic_bytes(logs / "validation.json", json_bytes(validation))
+        atomic_bytes(logs / "revision.diff", diff.encode("utf-8"))
         if review_required:
             # The checks prove the edit meets its own witness; the reviewer judges whether the witness and edit are right
             try:
@@ -830,8 +841,7 @@ class EnvEvolution:
                 validation["reason"] = f"Review failed: {type(exc).__name__}: {exc}"
                 raise
             finally:
-                for path in dict.fromkeys((logs, action_logs)):
-                    atomic_bytes(path / "validation.json", json_bytes(validation))
+                atomic_bytes(logs / "validation.json", json_bytes(validation))
         source_hashes = {env: {"before": sha256_bytes(before), "after": sha256_bytes(candidate.source)}}
         if not validation["passed"]:
             return EvolutionResult("rejected", validation.get("reason", "Candidate validation failed"),
@@ -842,7 +852,7 @@ class EnvEvolution:
                                    _validation_summary(validation, f"{artifact}/validation.json"), source_hashes)
         current_attempt = {"artifact_path": _artifact_path(folder, logs), "outcome": "published", "reason": decision.reason}
         return self._publish_revision(folder, env, before, entries[env], baseline_files, candidate, validation, decision,
-                                      logs=action_logs, previous=previous, attempts=[*attempts, current_attempt])
+                                      logs=logs, previous=previous, attempts=[*attempts, current_attempt])
 
     async def _run_actions(self, folder: Path, logs: Path, packet: dict, environments: dict, entries: dict,
                            baseline_metadata: dict, actions: tuple[str, ...], mode: str,
@@ -928,7 +938,7 @@ class EnvEvolution:
             prior = asdict(decision)
             if prior.get("regression"):
                 prior["regression"].pop("initial_state", None) # Inherited by parse_decision; too large to resend
-            report, diff = action_logs / "validation.json", action_logs / "revision.diff"
+            report, diff = attempt_logs / "validation.json", attempt_logs / "revision.diff"
             validation = json.loads(report.read_text()) if report.is_file() else {}
             feedback = {"previous_decision": prior, "reason": current.reason,
                         "validation": {key: validation[key] for key in ("checks", "failure_stage", "reason", "review")
@@ -951,9 +961,17 @@ class EnvEvolution:
         folder = Path(batch_folder).resolve()
         if not folder.is_dir():
             raise ValueError("Evolution requires an existing batch folder")
-        # run_gen passes <batch>/logs/EnvEvo; a read-only audit passes a subfolder, so the in-run record stays
-        logs = Path(self.config.log_folder)
+        operation_id = uuid4().hex
+        logs = folder / "reports" / "environments" / operation_id
         logs.mkdir(parents=True, exist_ok=True)
+        agent_logs = Path(self.config.log_folder) / operation_id
+        self.logger.log_folder = agent_logs
+        self.logger.task_logs[folder.name], self.logger.stage = agent_logs.parent, agent_logs.name
+        atomic_bytes(logs / "operation.json", json_bytes({
+            **run_record(), "operation_id": operation_id, "run_id": run_id(), "mode": self.config.evolve_mode,
+            "batch": str(folder), "log_folder": str(agent_logs), "started_at": utc_now(),
+            "config": asdict(self.config),
+        }))
         publish = self.config.evolve_mode == "publish"
         result = EvolutionResult("failed", "Environment evolution did not finish.")
         context = EvolveContext(folder.name)
@@ -1002,7 +1020,6 @@ class EnvEvolution:
                 # The digest shares its log's key; the excerpt rows it replaces stay in the original file
                 packet.update((path, (packet[path] + "\n\n" if path in packet else "") + text[:reserve // len(listed)])
                               for path, text in listed.items())
-                self.logger.task_logs[folder.name], self.logger.stage = logs.parent, logs.name # Agent logs go to logs
                 if publish: # Replace an earlier pass's record, so recovery never inherits its actions
                     merge_run_metadata(folder, evolution=result.to_dict())
                 result = await self._run_actions(folder, logs, packet, environments, entries, baseline_metadata,
@@ -1014,7 +1031,8 @@ class EnvEvolution:
             result = _failure(f"{type(exc).__name__}: {exc}", records)
         finally:
             result.blocks = context.block_verdicts
-            # A published result was saved transactionally; read-only modes write only their log folder.
+            result.artifact_path = _artifact_path(folder, logs)
+            # Publication is transactional; read-only modes only add reports and raw logs.
             if publish:
                 try:
                     merge_run_metadata(folder, evolution=result.to_dict())

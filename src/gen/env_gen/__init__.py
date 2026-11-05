@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 from agents import Agent, set_tracing_disabled
 
 from src.gen import Gen, GenConfig, GenContextManager
+from src.gen.artifacts import operation_folder
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
 from src.utils.hashing import sha256_json, sha256_text
@@ -41,7 +42,7 @@ from src.gen.env_gen.checks import (
     advance_clock,
 )
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
-from src.gen.env_gen.library import commit, recover_pending_publication, settle_commit
+from src.gen.env_gen.library import atomic_bytes, commit, json_bytes, recover_pending_publication, settle_commit
 from src.gen.env_gen.validation import out_of_scope, reusable_tool_names
 from src.gen.env_gen.state import (
     ADVANCE_TIME, JudgeEvidenceError, Verdict,
@@ -260,6 +261,8 @@ class EnvGenConfig(GenConfig):
     max_interaction_steps: int = 80
 
     # File Management
+    log_folder: str | None = None
+    report_folder: str | None = None
     ecosystem_config_path: str = "configs/ecosystem_config.json"
     temp_folder: str = "envs/temp"
     research_folder: str = "envs/research"
@@ -286,6 +289,9 @@ class EnvGenConfig(GenConfig):
     evolve_review: bool = True # A reviewer judges each validated edit before it publishes
 
     def __post_init__(self):
+        if self.log_folder is None:
+            self.log_folder = Path(self.tool_folder).parent / "logs" / "environments"
+        self.report_folder = Path(self.report_folder) if self.report_folder is not None else Path(self.tool_folder).parent / "reports"
         super().__post_init__()
         for key in ("environment_guidance", "research_guidance"):
             if getattr(self, key) is not None and not isinstance(getattr(self, key), str):
@@ -332,7 +338,7 @@ class EnvGenConfig(GenConfig):
         self.rejected_folder = Path(self.rejected_folder)
         # A library commit restores only files inside the library, so a folder outside it could never roll back
         library = self.tool_folder.resolve().parent
-        for key in ("research_folder", "sketch_folder", "judge_folder"):
+        for key in ("research_folder", "sketch_folder", "judge_folder", "report_folder"):
             if not getattr(self, key).resolve().is_relative_to(library):
                 raise ValueError(f"{key} must be inside the shared environment library {library}")
 
@@ -351,7 +357,7 @@ class EnvGenConfig(GenConfig):
 
 @dataclass
 class CandidateRevision:
-    """An audited in-memory revision; only evolve() may publish it to the library."""
+    """A private checked revision; its caller validates witnesses and publishes."""
 
     env_name: str
     source: bytes
@@ -383,9 +389,9 @@ class EnvGenContext:
     check_bounces: int = 0 # Pre-Judge check routes since the last verdict, free up to FREE_CHECK_BOUNCES
     code_restarts: int = 0 # Code-stage restarts on a fresh session after exhausted output retries
     iterations: int = 0
-    strict_checks: bool = False # Revisions cannot be admitted when a required checker fails
     accepted_findings: List[str] = field(default_factory=list) # A revision's baseline findings do not block it
     frozen_contract: Optional[dict] = None # A revision's public interface, which every candidate keeps
+    schema_delta: tuple = () # Exact baseline-bound exceptions supplied by ecosystem repair
     additive: bool = False # A revision may add tools to its frozen interface
     scope: Optional[set] = None # Existing definitions a revision may change; None allows any
     scope_exact: bool = False # Repairs name exact changed/added bindings, including class qualification
@@ -412,7 +418,7 @@ class EnvGenContext:
 
 
 class EnvGen(EnvEvolution, Gen):
-    revision_only = False # Instances from for_evolution() revise existing sources and publish only through evolve()
+    revision_only = False # Instances from for_evolution() support private revisions for both evolution and repair.
     def __init__(self, config: EnvGenConfig, *, revision_only: bool = False):
         self.revision_only = revision_only
         self.tool_manager = None if revision_only else ToolManager(check_determinism=False)
@@ -1247,17 +1253,16 @@ class EnvGen(EnvEvolution, Gen):
         effects = declared_effects(context.sketch)
         findings = await self._checks(
             run_checks, self.tool_manager, env_name, effects,
-            strict=context.strict_checks,
         )
         if ledger := getattr(getattr(context, "verdict", None), "tool_ledger", None):
             findings += await self._checks(
                 probe_judge_calls, self.tool_manager, env_name,
                 self.tool_manager.default_world(env_name), ledger, effects,
-                strict=context.strict_checks,
             )
         findings = [finding for finding in findings if finding not in context.accepted_findings]
         drift = [] if context.frozen_contract is None else contract_drift(
-            context.frozen_contract, public_contract(self.tool_manager, env_name), additive=context.additive)
+            context.frozen_contract, public_contract(self.tool_manager, env_name), additive=context.additive,
+            schema_delta=context.schema_delta)
         findings += drift
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
@@ -1274,13 +1279,11 @@ class EnvGen(EnvEvolution, Gen):
             self.logger.logger.warning("⚠️  %s repeats its check findings; judging anyway", env_name)
         return EnvGenState.Judging
 
-    async def _checks(self, check, *args, strict: bool = False) -> List[str]:
+    async def _checks(self, check, *args) -> List[str]:
         """Run a deterministic check off the event loop; a failure of the check itself is not the code's."""
         try:
             return await asyncio.to_thread(check, *args)
         except Exception as exc:
-            if strict:
-                raise
             raise RuntimeError(
                 f"Deterministic check {check.__name__} could not be completed; "
                 f"the candidate is unassessed and cannot be admitted: {type(exc).__name__}: {exc}"
@@ -1306,14 +1309,14 @@ class EnvGen(EnvEvolution, Gen):
         prompt = CODE_REVISE_PROMPT.format(
             code=context.code, design_guidelines=context.draft_guidelines, feedback=feedback,
         )
-        if not instruction:
-            prompt = ("# Original Draft Contract\n"
-                      "Keep these business rules, parameter semantics and output expectations through every repair. "
-                      "Candidate schemas, docstrings and mechanical feedback do not redefine this contract. "
-                      "Report a contradiction instead of inventing an extra restriction.\n"
-                      + json.dumps(context.sketch, ensure_ascii=False) + "\n\n" + prompt)
+        prompt = ("# Original Draft Contract\n"
+                  "Preserve these business rules, parameter semantics and output expectations except for the "
+                  "original revision instruction and explicit schema exceptions below. Candidate code, docstrings "
+                  "and check feedback do not redefine them; report unresolved contradictions.\n"
+                  + json.dumps(context.sketch, ensure_ascii=False) + "\n\n" + prompt)
         if instruction:
-            tools = "New public tools are allowed." if context.additive else "Do not add public tools."
+            tools = ("Only the public tool additions explicitly listed below are allowed." if context.schema_delta else
+                     "New public tools are allowed." if context.additive else "Do not add public tools.")
             contract = (
                 "# Original Revision Contract\n"
                 "Keep this goal and its witness throughout every correction. Preservation of the frozen environment "
@@ -1321,18 +1324,20 @@ class EnvGen(EnvEvolution, Gen):
                 f"{instruction}\n\n"
                 "# Host-Enforced Scope\n"
                 f"You may only {self._allowed_revision_scope(context)}. "
-                f"Existing tool parameters and the state schema stay fixed. {tools}\n"
-                "For a scope bounce, restore every protected definition in full from the Frozen Repair Source (or the "
+                + ("Existing tool parameters and the state schema stay fixed except for these exact JSON deltas: "
+                 + json.dumps(context.schema_delta, ensure_ascii=False) + ". " + tools + "\n"
+                 if context.schema_delta else f"Existing tool parameters and the state schema stay fixed. {tools}\n")
+                + "For a scope bounce, restore every protected definition in full from the Frozen Repair Source (or the "
                 "original '-' lines in the baseline diff), including fixtures, not just the value named in the feedback. The Current "
                 "Implementation may be a rejected candidate; it is not the frozen baseline. Keep the original witness "
                 "and scope: missing witness records require critique correction, never new seed fixtures, changed "
-                "defaults, or broader repair scope.\n"
+                "defaults outside the explicit exceptions above, or broader repair scope.\n"
             )
             if context.research_report:
                 contract += (
                     "\n# Existing Environment Research\n"
                     "Use this saved report as supporting API and domain evidence. The original revision instruction, "
-                    "host scope, frozen tool parameters and state schema remain binding.\n"
+                    "host scope and interface constraints above remain binding.\n"
                     f"{context.research_report}\n"
                 )
             diff = unified_text_diff(context.baseline_code, context.code, "frozen baseline", "current candidate")
@@ -1407,7 +1412,6 @@ class EnvGen(EnvEvolution, Gen):
         replay_findings = await self._checks(
             probe_judge_calls, self.tool_manager, env_name, default_state, verdict.tool_ledger,
             declared_effects(context.sketch),
-            strict=context.strict_checks,
         )
         # A Judge that avoids the corrupting input cannot clear a schema failure on this same candidate.
         required = [finding for finding in getattr(context, "check_findings", [])
@@ -1459,7 +1463,7 @@ class EnvGen(EnvEvolution, Gen):
         self, *, env_name: str, source: bytes, sketch: dict, feedback: str,
         staging_folder: Path, research_report: str = "",
         guidelines: Optional[List[str]] = None, accepted_findings: Optional[List[str]] = None,
-        additive: bool = False, scope: Optional[set] = None, scope_exact: bool = False,
+        additive: bool = False, scope: Optional[set] = None, scope_exact: bool = False, schema_delta=(),
     ) -> CandidateRevision:
         """Revise existing source with the CodeAgent and deterministic checks, publishing nothing.
 
@@ -1491,6 +1495,7 @@ class EnvGen(EnvEvolution, Gen):
             temp_folder=staging / "temp", research_folder=staging / "research",
             sketch_folder=staging / "sketches", tool_folder=staging / "tools",
             judge_folder=staging / "judges", rejected_folder=staging / "rejected",
+            report_folder=staging / "reports",
             environment_config_path=staging / "environment_config.json",
             expected_name=env_name,
         )
@@ -1500,18 +1505,23 @@ class EnvGen(EnvEvolution, Gen):
             config=worker.config, id=revision_id, env_name=env_name,
             research_report=research_report, sketch=deepcopy(sketch),
             guidelines=guidelines, code=original_code, code_prev=original_code,
-            strict_checks=True, accepted_findings=list(accepted_findings or []), additive=additive,
+            accepted_findings=list(accepted_findings or []), additive=additive,
+            schema_delta=tuple(deepcopy(schema_delta)),
             scope=None if scope is None else set(scope), scope_exact=scope_exact, baseline_code=original_code,
             revision_instruction=feedback,
             state=EnvGenState.Coding,
         )
         error = None
         revision_sketch = context.sketch
+        revision_log = None
         try:
             context.code_path.write_bytes(source)
             if not worker.tool_manager.register_server(env_name, str(context.code_path)):
                 raise RuntimeError(f"Could not load the source being revised: {env_name}")
             context.frozen_contract = public_contract(worker.tool_manager, env_name)
+            if context.schema_delta:
+                from src.gen.patch import apply_delta
+                apply_delta(context.frozen_contract, context.schema_delta) # Validate before spending a request
             worker.tool_manager.unregister_server(env_name)
             worker._route_code_revision(context, feedback, judged=False)
             await worker._drive(context)
@@ -1528,7 +1538,7 @@ class EnvGen(EnvEvolution, Gen):
             finally:
                 try:
                     context.code_path.unlink(missing_ok=True)
-                    await worker.dump_log(context.id, env_name, "revision")
+                    revision_log = await worker.dump_log(context.id, env_name, "revision")
                 finally:
                     worker.context_manager.close_session(context.id)
 
@@ -1544,10 +1554,13 @@ class EnvGen(EnvEvolution, Gen):
         )
         admission = {
             "env_name": env_name, "admitted": admitted, "registered": False,
+            "operation_id": revision_id,
             "outcome": outcome, "reason": reason[:REASON_CHARS], "iterations": context.iterations,
             "code_sha256": sha256_text(context.code), "finished_at": utc_now(),
             "check_findings": context.check_findings,
         }
+        if revision_log:
+            admission["agent_log"] = str(worker.logger.folder(context.id) / revision_log)
         return CandidateRevision(env_name, context.code.encode("utf-8"), revision_sketch, admission)
 
     async def terminate(
@@ -1559,6 +1572,8 @@ class EnvGen(EnvEvolution, Gen):
         stem = f"{env_name}.{run}.{context.id[:8]}" # One process builds several envs; the id also names its log
         outcome = outcome or ("admitted" if success else "aborted")
         finished_at = utc_now()
+        report_folder = operation_folder(self.config, "environments", env_name, context.id)
+        operation_path = report_folder / "judge.json"
 
         # 1. Collect artifacts. Only an admitted env publishes; a rejected run keeps its evidence apart
         if success:
@@ -1578,11 +1593,7 @@ class EnvGen(EnvEvolution, Gen):
         if context.research_report and context.env_name:
             files[report_path] = context.research_report.encode("utf-8")
         elif context.research_report:
-            # Pipeline died before Draft named the env; a report keyed by context.id can never be matched back
-            self.logger.logger.warning(
-                "⏭️  Dropping research report for run %s: pipeline ended before an env name was assigned",
-                context.id,
-            )
+            self.logger.logger.info("Preserving unnamed research in operation %s", context.id)
         if context.sketch:
             sketch = (_published_sketch(context.sketch, self.tool_manager.filter_tools([env_name]))
                       if success else context.sketch)
@@ -1608,6 +1619,8 @@ class EnvGen(EnvEvolution, Gen):
                 "incomplete": context.judge_incomplete,
                 "code_sha256": code_sha256,
                 "finished_at": finished_at,
+                "operation_id": context.id,
+                "artifact": str(operation_path),
                 "guidelines": context.guidelines,
                 # Keep the oracle even when Code added a recovery tool or removed an endpoint.
                 "draft_sketch": context.sketch,
@@ -1623,6 +1636,27 @@ class EnvGen(EnvEvolution, Gen):
             }
             files[judge_path] = json.dumps(payload, ensure_ascii=False, indent=2, default=str).encode("utf-8")
 
+        # Keep the generation version after a later evolution replaces current files.
+        # Rejected files already have unique names, so the report can reference them.
+        artifacts = {}
+        for label, current, filename in (("source", tool_path, "source.py"), ("sketch", sketch_path, "sketch.json"),
+                                         ("research", report_path, "research.md")):
+            if current in files:
+                destination = report_folder / filename if success else current
+                artifacts[label] = str(destination)
+                if success:
+                    files[destination] = files[current]
+        if context.research_report and not context.env_name:
+            destination = report_folder / "research.md"
+            files[destination] = context.research_report.encode("utf-8")
+            artifacts["research"] = str(destination)
+        operation = {**(payload if context.env_name else {}), "operation_id": context.id, "run_id": run,
+                     "env_name": context.env_name or None, "requested_name": self.config.expected_name,
+                     "outcome": outcome, "registered": success, "reason": reason,
+                     "artifacts": artifacts, "artifact": str(operation_path), "log_folder": str(self.config.log_folder)}
+        files[operation_path] = json.dumps(operation, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+
+        artifacts_written = False
         try:
             # 2. An admission commits its files and registry entry together, under the same lock as evolution
             if success:
@@ -1641,16 +1675,24 @@ class EnvGen(EnvEvolution, Gen):
                 self.logger.logger.info("📒 Registered %s in %s", env_name, self.config.environment_config_path)
             elif files:
                 for path, value in files.items():
+                    path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(value)
                 self.logger.logger.info("🗂️  Rejected artifacts saved under %s", self.config.rejected_folder)
+            artifacts_written = True
+            self.last_report = str(operation_path)
             # 3. Clean up temp files; a failed commit keeps the scratch code as its only copy
             context.code_path.unlink(missing_ok=True)
         finally:
             self.tool_manager.unregister_server(env_name)
             # 4. Dump log
-            await self.dump_log(context.id, env_name)
-            # 5. Close sessions
-            self.context_manager.close_session(context.id)
+            try:
+                log_name = await self.dump_log(context.id, env_name)
+                if log_name and artifacts_written:
+                    operation["agent_log"] = str(self.config.log_folder / log_name)
+                    atomic_bytes(operation_path, json_bytes(operation))
+            finally:
+                # 5. Close sessions even if the filesystem rejects the log write.
+                self.context_manager.close_session(context.id)
 
     async def _enter(self, stage, context: EnvGenContext, sub_id: str) -> EnvGenState:
         """Run a stage; a provider failure restarts it once on a fresh session from the saved context.

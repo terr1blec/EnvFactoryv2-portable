@@ -726,8 +726,11 @@ def public_contract(manager, env: str) -> dict:
             "state": [strip(model.model_json_schema()) for model in manager._servers[env]["database_schema"]]}
 
 
-def contract_drift(frozen: dict, current: dict, *, additive: bool = False) -> List[str]:
+def contract_drift(frozen: dict, current: dict, *, additive: bool = False, schema_delta=()) -> List[str]:
     """A repair's changes to the public interface, as one finding; ``additive`` allows new tools."""
+    if schema_delta:
+        from src.gen.patch import apply_delta
+        frozen = apply_delta(frozen, schema_delta)
     old, new = frozen["tools"], current["tools"]
     changes = [] if additive else [f"added {name}" for name in sorted(set(new) - set(old))]
     changes += [f"removed {name}" for name in sorted(set(old) - set(new))]

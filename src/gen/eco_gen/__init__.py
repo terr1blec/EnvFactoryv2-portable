@@ -14,6 +14,7 @@ from agents import Agent
 from agents.exceptions import MaxTurnsExceeded
 
 from src.gen import Gen, _final_blocked_reason
+from src.gen.artifacts import audit_reference, operation_folder
 from src.gen.eco_gen.config import EcoGenConfig
 from src.gen.eco_gen.handoffs import HandoffAudit, _admitted_ledger, check_handoff_sources
 from src.gen.eco_gen.prompts import (
@@ -518,14 +519,44 @@ class EcoGen(Gen):
                     save_ecosystems(self.config.ecosystem_config_path, latest)
         await settle_commit(persist)
 
-    async def audit_handoffs(self, context, spec, base):
+    async def plan_repair(self, context, packet):
+        from src.gen.eco_gen.repair_prompts import REPAIR_PLAN_PROMPT
+        agent = Agent(name="EcosystemRepairPlanAgent", model=self.model,
+                      model_settings=self.agent_model_settings("ecosystem"), instructions=REPAIR_PLAN_PROMPT)
+        output = await self._run_stage(agent, id=context.id, sub_id=agent.name, context=context,
+            tags=("repair",), build_prompt=lambda: json.dumps(packet, ensure_ascii=False))
+        return last_payload(output["repair"])
+
+    async def review_repair(self, context, packet):
+        from src.gen.eco_gen.repair_prompts import REPAIR_REVIEW_PROMPT
+        agent = Agent(name="EcosystemRepairReviewAgent", model=self.model,
+                      model_settings=self.agent_model_settings("ecosystem"), instructions=REPAIR_REVIEW_PROMPT)
+        output = await self._run_stage(agent, id=context.id, sub_id=agent.name, context=context,
+            tags=("review",), build_prompt=lambda: json.dumps(packet, ensure_ascii=False))
+        return last_payload(output["review"])
+
+    async def repair(self, *, name, dry_run=False, allow_contract_update=False):
+        """Stage, validate and atomically publish a bounded ecosystem repair."""
+        from src.gen.eco_gen.repair import repair
+        return await repair(self, name, dry_run=dry_run, allow_contract_update=allow_contract_update)
+
+    async def grade(self, *, name):
+        """Reassess an existing ecosystem; never design, extend, or build members."""
+        from src.gen.eco_gen.grade import grade
+        return await grade(self, name)
+
+    async def audit_handoffs(self, context, spec, base, *, allow_missing_evidence=False, catalog=None, report_path=None,
+                             replay_events=None, regression_cases=None):
         """Exercise linked native workflows in separate private worlds, with controller-owned evidence."""
         contracts = spec.get("handoffs", [])
         audit = HandoffAudit(contracts)
-        report = {"ecosystem": spec["name"], "checks": [], "source_hashes": {}, "rounds": 0,
+        report = {"ecosystem": spec["name"], "contract_hash": handoff_fingerprint(spec),
+                  "context_id": context.id, "log_folder": str(self.config.log_folder),
+                  "checks": [], "source_hashes": {}, "rounds": 0,
                   "ledger": audit.ledger, "blocked_attempts": [], "clock_controls": [], "error": None,
                   "status": "incomplete"}
-        artifact = self.config.log_folder / f"handoff_audit_{spec['name']}_{context.id}.json"
+        artifact = (Path(report_path) if report_path is not None else
+                    operation_folder(self.config, "ecosystem", spec["name"], context.id) / "handoff.json")
         report["artifact"] = str(artifact)
         manager, started = None, False
         sub_id = self.handoff_agent.name
@@ -542,6 +573,8 @@ class EcoGen(Gen):
                 registry = json.loads(base.environment_config_path.read_text())
                 hashes = {}
                 for name in spec["environments"]:
+                    if name not in registry and regression_cases is not None:
+                        continue # A fixed missing-feature witness can fail before a member exists.
                     entry = registry[name]
                     source = Path(entry["path"]).read_bytes()
                     if (hashlib.sha256(source).hexdigest() != entry.get("code_sha256")
@@ -553,7 +586,7 @@ class EcoGen(Gen):
             # A cancelled import must finish before shutdown; otherwise its thread
             # could register another module after the private manager was closed.
             report["source_hashes"] = await settle_commit(prepare)
-            clients = {name: f"{name}-joint-audit-{context.id}" for name in spec["environments"]}
+            clients = {name: f"{name}-joint-audit-{context.id}" for name in report["source_hashes"]}
             for name, client in clients.items():
                 world = manager.default_world(name)
                 if spec.get("initial_time") and self._initial_time_problem(manager, name, spec["initial_time"]):
@@ -569,8 +602,10 @@ class EcoGen(Gen):
             report["ledger"] = audit.ledger
             # Loaded public receiver schemas can disprove compatibility before a
             # model spends rounds rediscovering an already observed wire defect.
-            typed_checks = await asyncio.to_thread(check_handoff_sources, contracts, base, audit.receiver_schemas)
-            if any(not check["passed"] for check in typed_checks):
+            typed_checks = await settle_commit(check_handoff_sources, contracts, base, audit.receiver_schemas)
+            report["source_checks"] = typed_checks
+            if regression_cases is None and any(not check["passed"] and not (allow_missing_evidence and check["status"] == "needs_evidence")
+                   for check in typed_checks):
                 report.update(checks=typed_checks, status="invalid_sources",
                               error="Observed admitted producer wires do not fit the current receiver schemas.")
                 return report
@@ -606,7 +641,7 @@ class EcoGen(Gen):
                 failed = next((name for name, result in results.items() if is_tool_error(result)), None)
                 after = {name: manager.get_config(client) for name, client in clients.items()}
                 result = (refusal("new_time must be a timezone-aware instant later than every member's clock.") if invalid else
-                          refusal(f"{failed} could not advance; all member worlds were restored: {results[failed]}") if failed else
+                          f"Error calling {ECOSYSTEM_TIME_TOOL}: {failed} could not advance; all member worlds were restored: {results[failed]}" if failed else
                           json.dumps({"success": True, "current_time": parsed}))
                 control = {"after_public_call": public_call_count(), "arguments": args,
                     "result": result, "member_results": results,
@@ -658,9 +693,81 @@ class EcoGen(Gen):
                     audit.ledger[-1]["duplicate_probe"] = True
                 return result
 
+            if regression_cases is not None:
+                from src.gen.eco_gen.repair_evidence import execute_case
+                from src.gen.env_gen.checks import _state_round_trip_problem
+                report["regressions"] = []
+                for case in regression_cases:
+                    for name, client in clients.items():
+                        manager.close_client(client)
+                        manager.get_or_create_client(client, manager.default_world(name))
+                    audit = HandoffAudit(contracts, audit.receiver_schemas)
+                    report["ledger"] = audit.ledger
+                    def execute():
+                        blocked_before = len(report["blocked_attempts"])
+                        row = execute_case(case,
+                            lambda tool, arguments: call_tool(ToolCall(name=tool, arguments=json.dumps(arguments))),
+                            lambda: {name: manager.get_config(client) for name, client in clients.items()})
+                        row["ledger"] = deepcopy(audit.ledger)
+                        row["native_errors"] = audit.errors()
+                        row["blocked_attempts"] = report["blocked_attempts"][blocked_before:]
+                        row["state_errors"] = {name: problem for name, client in clients.items()
+                            if (problem := _state_round_trip_problem(manager, name, manager.get_config(client)))}
+                        row["passed"] = (row["passed"] and not row["native_errors"] and not row["state_errors"]
+                                         and not row["blocked_attempts"])
+                        return row
+                    report["regressions"].append(await settle_commit(execute))
+                report.update(status="passed" if all(row["passed"] for row in report["regressions"]) else "defect",
+                              checks=audit.results())
+                return report
+
+            if replay_events is not None:
+                from src.gen.patch import same_json
+                def replay():
+                    last_clock = None
+                    for event in replay_events:
+                        if not isinstance(event, dict):
+                            raise ValueError("Replay events must be objects")
+                        if event.get("duplicate_probe"):
+                            continue # The live controller inserts its own held-state probe.
+                        tool, arguments = event["tool_name"], deepcopy(event["arguments"])
+                        if tool == ECOSYSTEM_TIME_TOOL:
+                            if arguments == last_clock:
+                                continue # One shared control is recorded once for every member.
+                            last_clock = arguments
+                            result = call_tool(ToolCall(name=tool, arguments=json.dumps(arguments)))
+                            if is_tool_error(result):
+                                raise ValueError("Replay shared-clock transition failed")
+                            continue
+                        name = member_tools.get(tool)
+                        if (name != event["environment"] or sha256_json(manager.get_config(clients[name]), strict=True)
+                                != event["before_state_hash"]):
+                            raise ValueError("Replay diverged before " + tool)
+                        first = len(audit.ledger)
+                        result = call_tool(ToolCall(name=tool, arguments=json.dumps(arguments)))
+                        if (len(audit.ledger) == first or audit.ledger[first]["after_state_hash"] != event["after_state_hash"]
+                                or not same_json(json_object(result), json_object(event["result"]))):
+                            raise ValueError("Replay diverged at " + tool)
+                try:
+                    await settle_commit(replay)
+                except (KeyError, TypeError, ValueError) as exc:
+                    fail(str(exc), "replay_drift")
+                    return report
+                report["checks"] = audit.results()
+                if errors := audit.errors():
+                    fail("Replay reproduced a native violation: " + "; ".join(errors), "defect")
+                elif report["checks"] and all(check["passed"] for check in report["checks"]):
+                    report["status"] = "passed"
+                    report["evidence_replayed"] = True
+                    report["usage"] = {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0}
+                else:
+                    fail("Replayed trajectory still needs native receipts/readback", "replay_incomplete")
+                return report
+
             agent = self.handoff_agent.clone(instructions=self.template.build_system(ECOSYSTEM_HANDOFF_PROMPT, schemas))
             session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-            prompt = render_ecosystem(spec) + "\n\n# Member capabilities\n" + self._catalog(list(clients))
+            prompt = render_ecosystem(spec) + "\n\n# Member capabilities\n" + (
+                catalog if catalog is not None else self._catalog(list(clients)))
             trajectory = [{"role": "user", "content": prompt}]
             shown = lambda result: shown_tool_result(result, 4000)
             native = getattr(self.template, "native_tool_calls", False)
@@ -686,8 +793,8 @@ class EcoGen(Gen):
                     fail("Auditor reported a blocked workflow: " + blocked, "blocked")
                     break
                 report["checks"] = audit.results()
-                if any(check["errors"] for check in report["checks"]):
-                    fail("Observed native handoff violation; see controller check errors.", "defect")
+                if errors := audit.errors():
+                    fail("Observed native workflow violation: " + "; ".join(errors), "defect")
                     break
                 complete = bool(report["checks"]) and all(check["passed"] for check in report["checks"])
                 used_tools = bool(tool_calls) or calls_before != (
@@ -724,7 +831,10 @@ class EcoGen(Gen):
                 else:
                     fail(f"Joint handoff audit exhausted its {limit} tool rounds without complete evidence.")
             if not report["error"]:
-                if report["source_hashes"] != await asyncio.to_thread(self._library_hashes, spec["environments"]):
+                if report["source_hashes"] != await settle_commit(
+                        lambda: {name: hashlib.sha256(Path(entry["path"]).read_bytes()).hexdigest()
+                                 for name, entry in json.loads(base.environment_config_path.read_text()).items()
+                                 if name in spec["environments"]}):
                     fail("Member source changed during the audit; its evidence cannot certify the new source.")
                 else:
                     report["status"] = "passed"
@@ -741,6 +851,8 @@ class EcoGen(Gen):
                     manager.shutdown()
             finally:
                 if started:
+                    entries = getattr(self.logger, "logs", {}).get(context.id, {}).get(sub_id, [])
+                    report["usage"] = deepcopy(entries[-1].get("usage")) if entries else None
                     self.logger.flush_run(context.id, sub_id)
                 write_ecosystem_json(artifact, report)
 
@@ -751,7 +863,8 @@ class EcoGen(Gen):
             raise ValueError(f"Cannot bind unavailable environment(s): {sorted(unknown)}; errors: {errors}")
         selected = admitted if env_names is None else list(dict.fromkeys(env_names))
         report = {"id": uuid4().hex, "admission_errors": errors, "actions": [], "error": None}
-        path = self.config.log_folder / f"bindings_{report['id']}.json"
+        path = operation_folder(self.config, "ecosystem", "_bindings", report["id"]) / "bindings.json"
+        report["artifact"] = str(path)
         try:
             unbound = {}
             for env in selected:
@@ -795,6 +908,67 @@ class EcoGen(Gen):
             overrides["environment_guidance"] = self.config.environment_guidance
         return Gen.load_config(EnvGenConfig, self.config.env_gen_config_path, **overrides)
 
+    async def _build_member(self, spec, row, *, research_report=""):
+        """One member's normal admission/retry path, in the caller's library."""
+        base, name = self._env_config(), row["name"]
+        guidance = "\n\n".join(filter(None, (
+            base.environment_guidance, self._guidance(), render_ecosystem(spec),
+            f"Build ONLY the environment named {name}. Its exact responsibility is: "
+            f"{spec['environments'][name]}. Do not implement or rename any other system.",
+            HANDOFF_BUILD_RULES if spec.get("handoffs") else "",
+        )))
+        research, offline_research = research_report, False
+        for attempt in range(self.config.max_env_retries + 1):
+            generator = None
+            try:
+                generator = EnvGen(replace(base, expected_name=name, environment_guidance=guidance,
+                    research_guidance="\n\n".join(filter(None, (
+                        getattr(base, "research_guidance", None), spec.get("research_guidance", {}).get(name)))) or None,
+                    expected_initial_time=spec.get("initial_time"),
+                    handoff_contracts=tuple(h for h in spec.get("handoffs", [])
+                                            if name in (h["producer"], h["recipient"]))))
+                generator._request_gate = self._request_gate
+                result = await generator.gen(research_report=research,
+                    **({"offline_research": True} if research and offline_research else {}))
+                if result != name:
+                    raise RuntimeError(f"Requested {name}, EnvGen returned {result!r}: "
+                                       f"{getattr(generator, 'failure_reason', '') or 'no reason recorded'}")
+            except asyncio.CancelledError:
+                row["attempts"].append({"attempt": attempt + 1, "error": "CancelledError"})
+                raise
+            except Exception as exc:
+                row["attempts"].append({"attempt": attempt + 1, "error": f"{type(exc).__name__}: {exc}"})
+                self.logger.logger.warning("Environment %s attempt %d failed: %s", name, attempt + 1, exc)
+                # Admission may have committed before logging/cleanup failed.
+                recover_pending_publication(base.environment_config_path, base.tool_folder)
+                latest = json.loads(base.environment_config_path.read_text()) if base.environment_config_path.exists() else {}
+                if name in latest:
+                    check = ToolManager(str(base.environment_config_path))
+                    try:
+                        self._check_member(check, name)
+                        if spec.get("initial_time") and (problem := self._initial_time_problem(check, name, spec["initial_time"])):
+                            raise ValueError(problem)
+                    except Exception as invalid:
+                        row["attempts"][-1]["error"] += f"; the registered member is unusable: {invalid}"
+                        return row
+                    finally:
+                        check.shutdown()
+                    row.update(admitted=True, recovered_publication=True)
+                    return row
+                if getattr(generator, "contract_conflict", False):
+                    row["contract_conflict"] = getattr(generator, "failure_reason", str(exc))
+                    return row
+            else:
+                row["attempts"].append({"attempt": attempt + 1, "error": None})
+                row["admitted"] = True
+                return row
+            finally:
+                if row["attempts"] and getattr(generator, "last_report", None):
+                    row["attempts"][-1]["artifact"] = generator.last_report
+                research = getattr(generator, "research_report", research)
+                offline_research = getattr(generator, "offline_research", offline_research) if research else False
+        return row
+
     async def build_environments(self, spec):
         """Build missing members with fresh EnvGen attempts; preserve the full ecosystem brief."""
         spec = self._spec(spec)
@@ -823,7 +997,11 @@ class EcoGen(Gen):
         rows = {name: {"name": name, "admitted": False, "attempts": []} for name in missing}
         report = {"ecosystem": spec["name"], "existing": sorted(existing),
                   "environments": list(rows.values()), "error": None}
-        report_path = self.config.log_folder / f"build_{spec['name']}_{uuid4().hex}.json"
+        operation_id = uuid4().hex
+        report_path = operation_folder(self.config, "ecosystem", spec["name"], operation_id) / "build.json"
+        report.update(artifact=str(report_path), operation_id=operation_id,
+                      contract_hash=handoff_fingerprint(spec))
+        write_ecosystem_json(report_path.parent / "spec.json", spec)
         if spec.get("handoffs"):
             if not missing:
                 saved = load_ecosystems(self.config.ecosystem_config_path).get(spec["name"])
@@ -836,76 +1014,10 @@ class EcoGen(Gen):
 
         async def build(name):
             async with semaphore:
-                guidance = "\n\n".join(filter(None, (
-                    base.environment_guidance,
-                    self._guidance(), render_ecosystem(spec),
-                    f"Build ONLY the environment named {name}. Its exact responsibility is: "
-                    f"{spec['environments'][name]}. Do not implement or rename any other system.",
-                    HANDOFF_BUILD_RULES if spec.get("handoffs") else "",
-                )))
-                row = rows[name]
-                attempts = row["attempts"]
-                research = "" # A retry drafts again from the report an earlier attempt researched
-                offline_research = False
-                for attempt in range(self.config.max_env_retries + 1):
-                    generator = None
-                    try:
-                        generator = EnvGen(replace(base, expected_name=name, environment_guidance=guidance,
-                                                   research_guidance="\n\n".join(filter(None, (
-                                                       getattr(base, "research_guidance", None),
-                                                       spec.get("research_guidance", {}).get(name),
-                                                   ))) or None,
-                                                   expected_initial_time=spec.get("initial_time"),
-                                                   handoff_contracts=tuple(
-                                                       handoff for handoff in spec.get("handoffs", [])
-                                                       if name in (handoff["producer"], handoff["recipient"]))))
-                        # Like QueryGen/GradeGen, the entire batch shares its parent's
-                        # request gate, including retries and overlapping ecosystems.
-                        generator._request_gate = self._request_gate
-                        result = await generator.gen(
-                            research_report=research,
-                            **({"offline_research": True} if research and offline_research else {}),
-                        )
-                        if result != name:
-                            raise RuntimeError(f"Requested {name}, EnvGen returned {result!r}: "
-                                               f"{getattr(generator, 'failure_reason', '') or 'no reason recorded'}")
-                    except asyncio.CancelledError:
-                        attempts.append({"attempt": attempt + 1, "error": "CancelledError"})
-                        raise
-                    except Exception as exc:
-                        attempts.append({"attempt": attempt + 1, "error": f"{type(exc).__name__}: {exc}"})
-                        self.logger.logger.warning("Environment %s attempt %d failed: %s", name, attempt + 1, exc)
-                        # Publication may have succeeded before a log/cleanup error.
-                        # Reuse that admitted member instead of generating it again.
-                        recover_pending_publication(base.environment_config_path, base.tool_folder)
-                        latest = json.loads(base.environment_config_path.read_text()) if base.environment_config_path.exists() else {}
-                        if name in latest:
-                            check = ToolManager(str(base.environment_config_path))
-                            try:
-                                self._check_member(check, name)
-                                if spec.get("initial_time"):
-                                    problem = self._initial_time_problem(check, name, spec["initial_time"])
-                                    if problem:
-                                        raise ValueError(problem)
-                            except Exception as invalid: # Registered but unusable: a retry would only hit the name guard
-                                attempts[-1]["error"] += f"; the registered member is unusable: {invalid}"
-                                return row
-                            finally:
-                                check.shutdown()
-                            row.update(admitted=True, recovered_publication=True)
-                            return row
-                        if getattr(generator, "contract_conflict", False):
-                            row["contract_conflict"] = getattr(generator, "failure_reason", str(exc))
-                            return row # The unchanged shared brief cannot be fixed by another local attempt.
-                    else:
-                        attempts.append({"attempt": attempt + 1, "error": None})
-                        row["admitted"] = True
-                        return row
-                    finally:
-                        research = getattr(generator, "research_report", research)
-                        offline_research = getattr(generator, "offline_research", offline_research) if research else False
-                        write_ecosystem_json(report_path, report)
-                return row
+                try:
+                    return await self._build_member(spec, rows[name])
+                finally:
+                    write_ecosystem_json(report_path, report)
 
         tasks = [asyncio.create_task(build(name)) for name in missing]
         try:
@@ -915,10 +1027,11 @@ class EcoGen(Gen):
                 raise RuntimeError(f"Ecosystem system(s) failed or returned an unexpected name after retries: {failures}")
             report["handoff_checks"] = []
             if spec.get("handoffs"):
-                audited = await self._operation(self.audit_handoffs, spec, base)
-                report["handoff_audit"] = {key: audited.get(key) for key in (
-                    "artifact", "rounds", "round_limit", "status", "source_hashes", "error")}
-                report["handoff_checks"] = audited["checks"]
+                audited = await self._operation(self.audit_handoffs, spec, base,
+                                                report_path=report_path.parent / "handoff.json")
+                report["handoff_audit"] = audit_reference(audited)
+                report["handoff_checks"] = [{key: value for key, value in check.items() if key != "witnesses"}
+                                            for check in audited["checks"]]
                 await self._record_handoff_validation(spec, bool(report["handoff_checks"]) and
                                                        all(check["passed"] for check in report["handoff_checks"]),
                                                        audited["source_hashes"])

@@ -10,6 +10,8 @@ from src.gen.env_gen import EnvGenConfig
 @dataclass
 class EcoGenConfig(GenConfig):
     agent_names = ("ecosystem",)
+    log_folder: str | None = None
+    report_folder: str | None = None
 
     ecosystem_guidance: str | None = None
     environment_guidance: str | None = None
@@ -36,6 +38,11 @@ class EcoGenConfig(GenConfig):
                 self.sketch_folder = base.sketch_folder if base else "envs/sketches"
             if self.ecosystem_config_path is None:
                 self.ecosystem_config_path = base.ecosystem_config_path if base else "configs/ecosystem_config.json"
+        if self.report_folder is None:
+            self.report_folder = Path(self.sketch_folder).parent / "reports"
+        self.report_folder = Path(self.report_folder)
+        if self.log_folder is None:
+            self.log_folder = Path(self.sketch_folder).parent / "logs" / "ecosystem"
         super().__post_init__()
         if type(self.enable_envs_extension) is not bool:
             raise ValueError("enable_envs_extension must be a boolean")
