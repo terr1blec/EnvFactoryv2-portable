@@ -62,6 +62,22 @@ grader. Read those outcomes separately. A qualified grader advances the lifecycl
 solver runs during generation. Graders read tool use and
 final state only, never the final reply.
 
+## Environment visualization
+
+Generate a local PCA atlas from environment names, existing summaries and public
+tool descriptions, using an open embedding model without LLM calls:
+
+```bash
+pip install -r src/analysis/requirements.txt
+python scripts/analysis/visualize_envs.py
+# Watch the environment library and refresh the browser as inputs change:
+python scripts/analysis/visualize_envs.py --watch
+```
+
+Set `EMBEDDING_MODEL` in `.env` to a local model directory or a Hugging Face model
+ID. See the [analysis guide](src/analysis/README.md) for model settings, the pinned
+benchmark reference, caching and offline HTML exports.
+
 ## Independent evaluation
 
 Run independent solver attempts, judge their executed evidence, and aggregate planned-sample
