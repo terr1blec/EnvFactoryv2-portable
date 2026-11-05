@@ -25,6 +25,48 @@ from src.utils.tool_result import is_tool_error
 MAX_RESOLVED = 200 # Distinct resolver calls per decomposed call; never silently truncate required recovery
 
 
+def reusable_tool_names(env: str, baseline: str, candidate: str) -> set[str]:
+    """Conservative L1 reuse candidates; the Judge still reviews indirect business effects.
+
+    Changes outside ordinary tool-class methods (models, defaults, module helpers,
+    imports or class attributes) invalidate all coverage. Method/helper changes
+    invalidate every public tool that reaches them. Dynamic dispatch fails closed.
+    """
+    try:
+        versions = []
+        for source in (baseline, candidate):
+            tree, tools, methods = tool_methods(env, source)
+            owner = next(node for node in tree.body if isinstance(node, ast.ClassDef)
+                         and any(method in node.body for method in methods.values()))
+            definitions = [node for node in owner.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            if len(definitions) != len(methods):
+                return set() # A property setter or repeated definition can hide an earlier body.
+            if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                   and node.func.id in {"getattr", "setattr", "delattr", "vars", "eval", "exec"}
+                   for node in ast.walk(tree)):
+                return set()
+            if any(isinstance(node, ast.Attribute) and (
+                    node.attr in {"__dict__", "__getattribute__", "__getattr__"}
+                    or node.attr in methods and (not isinstance(node.value, ast.Name)
+                                                or node.value.id != "self" or not isinstance(node.ctx, ast.Load)))
+                   for node in ast.walk(tree)):
+                return set() # Only ordinary self references have an established method/helper graph.
+            bodies = {name: ast.dump(node, include_attributes=False) for name, node in methods.items()}
+            dependencies = {name: set(reach(tree, methods, [method])) for name, method in tools.items()}
+            # Keep construction, magic methods, class attributes and all other module code.
+            owner.body = [node for node in owner.body if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                          or node.name.startswith("__")]
+            versions.append((ast.dump(tree, include_attributes=False), tools, bodies, dependencies))
+        before, after = versions
+        if before[0] != after[0]:
+            return set()
+        return {name for name in before[1].keys() & after[1].keys()
+                if before[3][name] == after[3][name]
+                and all(before[2].get(method) == after[2].get(method) for method in before[3][name])}
+    except (SyntaxError, StopIteration, ValueError, KeyError):
+        return set()
+
+
 def _behavior_tree(source: bytes) -> str:
     """Executable structure, including imports and annotations, without docstrings."""
     tree = ast.parse(source.decode("utf-8"))

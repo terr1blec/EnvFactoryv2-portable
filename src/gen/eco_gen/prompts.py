@@ -8,7 +8,14 @@ automatic integration, identical internal IDs, or access to every system by one 
 Do not reinterpret staff consoles as consumer APIs. Omit fixture inventories and task
 solutions. Honor ecosystem guidance when supplied. Never generate code here.
 
-For new names, use compact identifiers describing the place, institution or function.
+For new names, first choose a natural name people would actually use for the setting
+or member institution/system, then write it in PascalCase. Prefer one or two meaningful
+words; a familiar longer phrase is fine. For example, CedarFair, FairOffice and
+AuctionHouse read naturally. Do not mechanically stack place, industry, workflow and
+generic suffixes into names like CedarCountyLivestockShowcase or RegionalLivestockAuctionOperations.
+Members need not repeat the ecosystem's place or brand prefix. Add a meaningful qualifier
+only when needed to distinguish a name; do not invent awkward compounds or opaque
+abbreviations to make it short. Put detailed scope in the description and responsibilities.
 Keep supplied and existing names exactly. Give a concise description of the setting,
 operators and connecting activity; put each member's specific responsibility in
 environments rather than repeating the member list or generic simulation rules."""
@@ -103,7 +110,11 @@ source prerequisites or unfinished drafts may exist; other future operational re
 arise through normal public creation. Future schedules and expiry dates may exist
 without their events having occurred.
 State in facts what both sides must read identically, because members are built separately:
-- Units, enum scope and null meaning of each wire field; date windows such as a season
+- Units, enum scope and null meaning of each wire field across all supported statuses,
+  not just the literal example (e.g. an arrival observation may be null before delivery);
+  date-time fields denote timezone-aware instants, allowing equivalent offset spelling
+  on readback when declared as `format: date-time`; IDs and ordinary strings remain exact.
+  Date windows such as a season
   or deadline are evaluated in the facts' time zone.
 - Correction: choose the business's actual amendment, replacement or withdrawal model;
   do not impose revision/supersedes on every workflow. For a versioned wire, define what
@@ -140,7 +151,26 @@ with the activity dates and time zone in facts. Reused members must already have
 a compatible opening instant; do not relocate an existing environment by description.
 New environment names start with a letter and contain letters/digits only. Do not
 rename an existing environment or claim it has capabilities absent from its sketch.
-Use read_sketch when needed. In NEW DESIGN mode, choose a new ecosystem name unless a
+You may optionally add `research_guidance`, an object mapping member names to concise
+research instructions. Use it when a member needs a particular source, repository or
+reference environment explored: suggest relevant URLs/paths and questions about
+state, tools, business rules, corrections and readback. Omit members needing no extra
+direction. Guidance is a research target, not verified evidence or an API contract;
+Research independently searches, compares sources and checks feasibility within the
+fixed member responsibility and shared facts. Reference benchmarks such as AutomationBench
+are starting points for design and research; choose useful workflows and boundaries
+for this setting rather than copying their application roster or task structure.
+Research may inspect relevant models, implementations and tests, and pursue better
+primary sources or different supported designs. A particular reproduction target is
+binding only when explicitly required by the user. Keep source suggestions concise
+and specific to the member, outside facts and responsibilities.
+In OPTIONAL EXTENSION mode, preserve saved member research guidance; additions may
+carry their own guidance. Do not put other members' research into a member's entry.
+Use read_sketch to inspect existing capabilities. When web search and extraction tools
+are available, explore promising workflows and primary sources independently before
+committing to member boundaries. Resolve consequential design questions selectively;
+detailed implementation research belongs to each member's Research agent.
+In NEW DESIGN mode, choose a new ecosystem name unless a
 requested name is provided, in which case use it exactly. In OPTIONAL EXTENSION mode,
 keep the supplied ecosystem name. Respect the member cap; do not pad to a minimum.
 Return exactly one strict JSON block:
@@ -151,6 +181,7 @@ Return exactly one strict JSON block:
 "handoffs": [{"producer": "ProducerName", "recipient": "RecipientName",
 "produce_tool": "export_record", "receive_tool": "import_record", "payload_path": [],
 "payload": {"record_id": "REC-0142", "subject_id": "SUB-0014", "quantity": 41.5, "unit": "gal"}}],
+"research_guidance": {"EnvironmentName": "Optional: inspect SOURCE_URL state models, tools and tests for the assigned workflow; establish update/readback and correction semantics."},
 "keywords": ["..."], "environments": {"EnvironmentName": "Its operator and responsibility"}}
 </ecosystem>
 """
@@ -185,6 +216,9 @@ structured handoffs; routing hints and local audit detail stay outside the wire.
 Both sides follow the facts' chosen object, ID, version and predecessor policy. A recipient
 accepts legal later producer records and corrections in the declared wire format,
 preserves each received wire ID and value, and uses that policy for currentness.
+Declare date-time inputs with `format: date-time` in the public schema; only these
+temporal readbacks may normalize offset spelling while preserving the instant.
+Nullability covers every supported producer status, not only the example's status.
 An exact duplicate import returns a native error
 without any write; a successful no-op receipt or acknowledgment is not refusal.
 Provide public readback retaining all wire values through documented lookup arguments;
@@ -214,12 +248,15 @@ For EVERY declared handoff, demonstrate a fresh successful transfer:
    alias keys, wrap the payload, or substitute the brief's literal example.
 3. Read the retained record back through a normal public getter or list operation. A
    generic lookup with its documented arguments is valid; the response must retain every
-   wire value. The read must not change state.
-4. Repeat the same full receiving arguments in the same held state and show native duplicate refusal
-   without writes. A successful no-op acknowledgment or a malformed-call exception is
-   not refusal. Readback and duplicate may occur in either order, before another write.
-Every fresh mutating receipt you perform needs its own readback and duplicate proof
-before another write in that recipient world.
+   wire value (schema-declared date-time instants may use an equivalent offset spelling).
+   The read must not change state.
+4. The controller immediately repeats every fresh successful receiving call with its
+   exact arguments, before another write, to check native duplicate refusal without
+   writes. A successful no-op acknowledgment or an exception is not refusal. This
+   actual native probe is recorded in the ledger; you need not spend a round repeating it.
+Every fresh mutating receipt still needs its own full public readback. Reads may follow
+other writes in a continuous recipient execution chain. Pending receipt event numbers
+in controller feedback identify the records you still need to read.
 
 Use the producer's actual creation or correction paths; reimporting an already held
 opening fixture is not fresh proof. Where correction or withdrawal is promised, exercise
@@ -236,7 +273,7 @@ deadlines and expiry dates may be in the future. Never invent clock skew or weak
 business rule to consume an example early. Clock passage alone is not a physical event.
 
 Batch independent discovery and preparation calls. Preserve order where a later call
-needs an earlier result. This audit has at most 40 tool rounds; leave room to finish the
+needs an earlier result. The controller supplies this audit's bounded round budget; leave room to finish the
 transfers rather than exhaustively retesting every member. If a genuine blocker prevents
 the workflow, return <blocked>the affected handoff, actual call/result, missing prerequisite
 or conflicting rule, and smallest needed fix</blocked>. Otherwise finish with a concise

@@ -26,7 +26,7 @@ from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
-from src.gen.eco_gen import EcoGen, EcoGenConfig
+from src.gen.eco_gen import EcoGen, EcoGenConfig, HandoffValidationError
 from src.gen.eco_gen.registry import load_ecosystems
 from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
 from src.utils.query_sample import load_query_sample
@@ -198,10 +198,19 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 async with asyncio.timeout(args.batch_timeout or None) as limit:
                     if create_ecosystem is not None:
                         logger.info("Creating a new ecosystem for batch %d", index)
-                        spec = await create_ecosystem(scen_config)
-                        scen_config = replace(scen_config, ecosystem_name=spec["name"])
-                        record["created_ecosystem"] = spec["name"]
-                        record["configs"]["ScenGenConfig"] = asdict(scen_config)
+                        try:
+                            spec = await create_ecosystem(scen_config)
+                        except HandoffValidationError as exc:
+                            if scen_config.ecosystem_name is not None:
+                                raise # Explicit scope must never silently change.
+                            record["ecosystem_fallback"] = {"failed_ecosystem": exc.ecosystem,
+                                "handoff_audit": exc.audit, "reason": str(exc)}
+                            logger.warning("New ecosystem %s remains unvalidated; selecting an existing validated ecosystem",
+                                           exc.ecosystem)
+                        else:
+                            scen_config = replace(scen_config, ecosystem_name=spec["name"])
+                            record["created_ecosystem"] = spec["name"]
+                            record["configs"]["ScenGenConfig"] = asdict(scen_config)
                     elif extend_ecosystem is not None:
                         prepared = await extend_ecosystem(scen_config)
                         if prepared is not None:
@@ -215,6 +224,8 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                     gen = ScenGen(scen_config, query_gen_config=query_config,
                         grade_gen_config=grade_config, batch_folder=folder)
                     await gen.gen()
+                    if "ecosystem_fallback" in record:
+                        record["ecosystem_fallback"]["selected_ecosystem"] = gen.ecosystem["name"]
             except TimeoutError:
                 if not limit.expired():
                     raise # Not the batch limit: an ordinary generation failure

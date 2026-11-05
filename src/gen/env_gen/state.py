@@ -128,6 +128,7 @@ def validate_judge_output(
     expected_tool_names: Optional[List[str]] = None,
     prior_passed_ids: Optional[Set[str]] = None,
     prior_successful_tool_names: Optional[Set[str]] = None,
+    mixed_l1_tool_names: Optional[Set[str]] = None,
     final: bool = False,
 ) -> tuple[Dict[str, Dict[str, Any]], bool, str]:
     """Validate the audit and return items, overall decision, and feedback."""
@@ -169,6 +170,11 @@ def validate_judge_output(
         if "L1" in reusable_passes:
             # A prior PASS covers only tools actually exercised before the revision.
             successful_names.update(prior_successful_tool_names or set())
+        elif l1["evidence"].startswith("Fresh+Reused:"):
+            # Mixed reuse never exempts L3/L5 or supplies a fresh call by itself.
+            if not successful_names.intersection(expected_tool_names):
+                evidence_errors["L1"] = "Fresh+Reused: L1 requires a fresh successful public tool call."
+            successful_names.update(mixed_l1_tool_names or set())
         missing_tools = sorted(set(expected_tool_names) - successful_names)
         if missing_tools:
             evidence_errors["L1"] = (

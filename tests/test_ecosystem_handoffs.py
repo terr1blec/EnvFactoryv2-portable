@@ -253,6 +253,34 @@ def test_static_source_check_is_hash_bound_and_does_not_construct_recipient_worl
     assert row["source_hashes"] == {name: entry["code_sha256"] for name, entry in registry.items()}
 
 
+def test_static_source_check_catches_nullable_status_outputs_before_joint_model_calls(tmp_path):
+    c, config, _ = source_fixture(tmp_path, [{**contract()["payload"], "lot": None}])
+    schemas = {"plant_import_result": {"properties": {"lot": {"type": "string"}}}}
+    row = check_handoff_sources([c], config, schemas)[0]
+    assert not row["passed"] and "types/nullability" in row["error"]
+    schemas["plant_import_result"]["properties"]["lot"]["nullable"] = True
+    assert check_handoff_sources([c], config, schemas)[0]["passed"]
+
+
+@pytest.mark.parametrize("annotation", [
+    'Annotated[str, Field(json_schema_extra={"format": "date-time"})]',
+    'Annotated[str | None, Field(json_schema_extra={"format": "date-time"})]',
+    'Annotated[str, Field(json_schema_extra={"format": "date-time"})] | None',
+])
+def test_documented_datetime_annotation_reaches_public_tool_schema(tmp_path, annotation):
+    from src.tools.tool_manager import ToolManager
+    source = NATIVE_SOURCE.replace("from copy import deepcopy", "from copy import deepcopy\nfrom typing import Annotated")
+    source = source.replace("value: int)", f'value: {annotation})')
+    base, _ = native_library(tmp_path, source=source)
+    manager = ToolManager(str(base.environment_config_path), builtin_config_path="")
+    try:
+        schema = next(s["function"]["parameters"] for s in manager.filter_tools(["Recipient"])
+                      if s["function"]["name"] == "recipient_receive")
+        assert schema["properties"]["value"]["format"] == "date-time"
+    finally:
+        manager.shutdown()
+
+
 @pytest.mark.parametrize("member", ["Lab", "Plant"])
 @pytest.mark.parametrize("change", ["source", "audit"])
 def test_changed_source_or_stale_admitted_audit_cannot_supply_static_evidence(tmp_path, member, change):

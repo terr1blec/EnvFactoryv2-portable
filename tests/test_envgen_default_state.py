@@ -622,7 +622,8 @@ def test_a_control_call_is_never_evidence_for_an_item():
         validate_judge_output({"results": results}, ["L5"], tool_ledger=ledger)
 
 
-def _rejudge_evidence(outputs, calls, *, contracts=(), failed=(), duplicate_noop=False, duplicate_result=None):
+def _rejudge_evidence(outputs, calls, *, contracts=(), failed=(), duplicate_noop=False, duplicate_result=None,
+                      baseline=None, candidate=None, same_world=True):
     """Rejudge a repaired source using explicit old evidence and scripted live calls."""
     class Manager:
         def __init__(self):
@@ -687,9 +688,11 @@ def _rejudge_evidence(outputs, calls, *, contracts=(), failed=(), duplicate_noop
              for i in ("S1", "L1", "L2", "L3", "L4", "L5", "L6")}
     for item_id in failed:
         prior[item_id].update(decision=False, feedback="Repair the earlier defect")
-    context = SimpleNamespace(id="rejudge", env_name="Example", code="repaired source", code_prev="old source",
+    context = SimpleNamespace(id="rejudge", env_name="Example", code=candidate or "repaired source", code_prev=baseline or "old source",
         sketch={}, guidelines=[], draft_guidelines="None", judge_attempts=[],
-        verdict=Verdict(decision=not failed, items=prior, successful_tool_names={"example_read", "example_export"}))
+        verdict=Verdict(decision=not failed, items=prior, successful_tool_names={"example_read", "example_export"},
+                        code_hash=envgen_module.sha256_text(baseline or "old source"),
+                        default_state_hash=envgen_module.sha256_json({"count": 0}, strict=True) if same_world else "old-world"))
     verdict = asyncio.run(env._judge_one(context, state={"count": 0}, sub_id="JudgeAgent:r2",
                                         expected_tools=["example_read", "example_export"]))
     return verdict, seen, context
@@ -764,7 +767,9 @@ def test_rejudge_requires_fresh_receipt_and_public_readback_before_pass():
          [("example_read", '{"id":"fresh"}'), ("example_import", '{"id":"fresh"}')]],
         contracts=(contract,))
     assert verdict.decision and len(seen) == 2
-    assert "fresh successful receipt" in seen[1] and "public lookup" in seen[1]
+    assert "receipt tool_ledger[0]" in seen[1] and "public lookup" in seen[1]
+    assert "THIS audit remains valid" in seen[1]
+    assert "duplicate refusal" not in seen[1] # The controller already supplied it.
     assert verdict.tool_ledger[-1]["tool_name"] == "example_import"
     assert verdict.tool_ledger[-1]["outcome"] == "rejected"
 
@@ -801,7 +806,7 @@ def test_successful_noop_duplicate_is_an_observed_code_defect_without_evidence_r
           ("example_import", '{"id":"fresh"}')]], contracts=(contract,), duplicate_noop=True)
     assert verdict.incomplete is missing_invalid_input_probe and not verdict.decision and len(seen) == 1
     assert verdict.items["S1"].get("target") is None
-    assert "tool_ledger[0]" in verdict.feedback and "tool_ledger[2]" in verdict.feedback
+    assert "tool_ledger[0]" in verdict.feedback and "tool_ledger[1]" in verdict.feedback
     assert '{"duplicate":true}' in verdict.feedback and "native duplicate refusal" in verdict.feedback
 
 
@@ -832,12 +837,12 @@ def test_many_large_duplicate_results_keep_feedback_bounded_and_the_full_ledger(
         contracts=(contract,), duplicate_result=large)
     assert not verdict.incomplete and not verdict.decision and len(seen) == 1
     assert verdict.items["S1"].get("target") is None
-    assert "30 exact-repeat violation(s)" in verdict.feedback
+    assert "31 exact-repeat violation(s)" in verdict.feedback
     assert len(verdict.feedback) < envgen_module.REASON_CHARS + 700
     assert len(verdict.items["S1"]["evidence"]) < envgen_module.REASON_CHARS + 700
-    assert len(verdict.tool_ledger) == 32 and verdict.tool_ledger[-1]["result"] == large
+    assert len(verdict.tool_ledger) == 33 and verdict.tool_ledger[-1]["result"] == large
     _, violations = envgen_module.scan_handoff_receipts(verdict.tool_ledger, "example_import", {"id"}, {})
-    assert len(violations) == 30 and all(row["result"] == large for row in violations)
+    assert len(violations) == 31 and all(row["result"] == large for row in violations)
 
 
 def test_ordinary_idempotent_calls_without_a_receiver_contract_are_unaffected():
@@ -847,12 +852,69 @@ def test_ordinary_idempotent_calls_without_a_receiver_contract_are_unaffected():
     assert verdict.decision and not verdict.incomplete and len(seen) == 1
 
 
-def test_readback_without_a_duplicate_refusal_is_incomplete_before_admission():
+def test_controller_supplies_duplicate_evidence_without_an_extra_model_call():
     contract = {"producer": "Peer", "recipient": "Example", "produce_tool": "export",
                 "receive_tool": "import", "payload": {"id": "fresh"}}
     verdict, _, _ = _rejudge_evidence([_reused_results()],
         [[("example_import", '{"id":"fresh"}'), ("example_read", '{"id":"fresh"}')]], contracts=(contract,))
-    assert verdict.incomplete and not verdict.items
+    assert verdict.decision and not verdict.incomplete
+    assert [row["outcome"] for row in verdict.tool_ledger] == ["success", "rejected", "success"]
+    assert verdict.tool_ledger[1]["duplicate_probe"] is True
+    assert verdict.tool_ledger[0]["arguments"] == verdict.tool_ledger[1]["arguments"]
+
+
+def test_batched_receipts_each_get_a_duplicate_probe_before_the_next_write():
+    contract = {"producer": "Peer", "recipient": "Example", "produce_tool": "export",
+                "receive_tool": "import", "payload": {"id": "fresh"}}
+    verdict, seen, _ = _rejudge_evidence([_reused_results()], [[
+        ("example_import", '{"id":"A"}'), ("example_import", '{"id":"B"}'),
+        ("example_read", '{"id":"A"}'), ("example_read", '{"id":"B"}'),
+    ]], contracts=(contract, contract))
+    assert verdict.decision and len(seen) == 1
+    witnesses, violations = envgen_module.scan_handoff_receipts(verdict.tool_ledger, "example_import", {"id"}, {})
+    assert not violations and [(w["receipt"], w["duplicate"]) for w in witnesses] == [(0, 1), (2, 3)]
+    assert sum(bool(row.get("duplicate_probe")) for row in verdict.tool_ledger) == 2
+
+
+_MIXED_SOURCE = '''class Example:
+    def __init__(self, config):
+        self.config = config
+    @tool
+    def read(self):
+        return {"id": "read"}
+    @tool
+    def export(self):
+        return {"id": "before"}
+'''
+
+
+def test_mixed_l1_reuses_unchanged_tools_but_freshly_exercises_the_changed_tool():
+    results = _reused_results()
+    results[1]["evidence"] = "Fresh+Reused: export succeeded now; unchanged read coverage reviewed from the prior audit."
+    verdict, seen, _ = _rejudge_evidence([results], [["example_export"]], baseline=_MIXED_SOURCE,
+                                        candidate=_MIXED_SOURCE.replace('"before"', '"after"'))
+    assert verdict.decision and not verdict.incomplete and len(seen) == 1
+    assert "example_read" in seen[0] and "L1 Mixed Reuse" in seen[0]
+    assert [row["tool_name"] for row in verdict.tool_ledger] == ["example_export"]
+
+
+@pytest.mark.parametrize("calls,same_world,failed", [([], True, ()), (["example_read"], True, ()),
+                                                    (["example_export"], False, ()), (["example_export"], True, ("L1",))])
+def test_mixed_l1_cannot_reuse_a_changed_tool_world_or_failed_baseline(calls, same_world, failed):
+    results = _reused_results()
+    results[1]["evidence"] = "Fresh+Reused: changed export checked; old read reviewed."
+    verdict, _, _ = _rejudge_evidence([results], [calls], baseline=_MIXED_SOURCE,
+                                    candidate=_MIXED_SOURCE.replace('"before"', '"after"'),
+                                    same_world=same_world, failed=failed)
+    assert verdict.incomplete and not verdict.decision
+
+
+@pytest.mark.parametrize("item", ["L3", "L5"])
+def test_mixed_other_items_still_need_their_current_audit_probe(item):
+    results = _reused_results()
+    next(row for row in results if row["id"] == item)["evidence"] = f"Fresh+Reused: claimed {item}"
+    verdict, _, _ = _rejudge_evidence([results], [["example_read"]])
+    assert verdict.incomplete and not verdict.decision
 
 
 def _producer_batch_judge(result, *, native, contracts):
@@ -1238,7 +1300,7 @@ def test_runtime_duplicate_violation_repairs_code_without_redrafting_a_sound_con
     assert route == EnvGenState.Coding and not context.draft_feedback
     assert context.verdict.items["S1"].get("target") is None
     assert "native duplicate refusal" in prompt
-    assert [row["outcome"] for row in context.verdict.tool_ledger] == ["success"] * 3
+    assert [row["outcome"] for row in context.verdict.tool_ledger] == ["success"] * 4
 
 
 def test_runtime_partial_failure_does_not_charge_missing_calls_to_code_or_reuse_unproven_passes(tmp_path):

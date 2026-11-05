@@ -33,6 +33,15 @@ name = await EnvGen(config).gen()  # Admitted name, or None if construction fail
 
 ## Research and Draft handoff
 
+`research_guidance` (or `run_envgen.py --research-guidance`) optionally supplies source
+URLs, reference environments and questions to Research only. EcoGen can supply a
+different target for each member through its saved brief's `research_guidance` map.
+Omitting it preserves ordinary discovery. Benchmark simulations can be reproduction
+targets, with their observed behavior distinguished from vendor guarantees and needed
+local adaptations. Research checks the selected environment's models, implementations
+and tests within its existing retrieval budget; its findings reach later stages in the
+normal research report, without repeating raw research directions in each stage.
+
 Research supplies source facts and candidate workflows; Draft selects the public surface
 and settles the simulator's behavior. The seven report sections stay compatible in both
 modes. Shared fields, rules, reference values and response shapes are defined once, with
@@ -244,12 +253,21 @@ These executed cases strengthen coverage;
 they do not certify every business rule or replace independent regression fixtures.
 Once a tool crashes inside its own code, the controller leaves the audit 3 more tool
 rounds to report the blocker rather than spending its budget around it. A re-verification
-must include every checklist item. Only an explicit `Reused:` PASS that reviews the
-unchanged source/diff may reuse a previous PASS; omitted items never inherit evidence.
+must include every checklist item. An explicit `Reused:` PASS reviews the unchanged
+source/diff; omitted items never inherit evidence. `Fresh+Reused:` L1 may combine fresh
+tool calls with previously successful coverage of unchanged methods and their helpers,
+only after an L1 PASS and with the same default-world hash. Changes to models, module
+code, construction or dynamic dispatch conservatively invalidate mixed reuse. The Judge
+still reviews indirect business effects; aliases, indirect method references and repeated
+method definitions also fall back to fresh coverage. Mixed L1 never exempts fresh L3/L5 probes.
 Ecosystem builds pass their relevant shared handoffs internally as `handoff_contracts`.
 Every admitted audit, including a rejudge, needs fresh producer calls or a recipient's
-fresh receipt, exact public readback and native atomic duplicate refusal in one held
-state. Readback and duplicate may occur in either order, without intervening writes.
+fresh receipt, full public readback and native atomic duplicate refusal in the original
+accepting state. Readback may follow other writes through a continuous hash chain;
+later expiry/prerequisite refusals never establish duplicate safety. Only explicitly
+schema-declared date-time fields may normalize offset spelling while preserving the
+instant and its full fractional-second precision. Source forwarding, other wire fields
+and exact repeat arguments stay exact.
 Repeated PASS claims missing this evidence get at most two correction prompts, then
 finalization; unresolved omissions leave an incomplete audit rather than blaming Code.
 A partial audit with a concrete failure routes that failure immediately, retaining only
@@ -261,6 +279,13 @@ Draft revision. Missing or inconsistent state hashes remain evidence gaps. Other
 failures and the full ledger are preserved, with bounded representative feedback.
 Declared optional receiver hints may accompany the wire. They remain part of the exact
 repeat arguments; producer provenance and public readback compare the complete wire.
+The controller immediately repeats each fresh receiving call before any other mutation,
+records the real native result as `duplicate_probe`, and tells the Judge its outcome.
+The Judge supplies public readback without repeating that probe for coverage. Missing
+evidence feedback identifies incomplete receipts and components; valid current-audit
+evidence survives a correction prompt. Dict and list tool results both serialize as JSON.
+PASS evidence stays concise and shared sequences are cited once; FAIL reproduction,
+expected behavior and repair details remain complete.
 
 The Judge reads tool documentation from the tool schemas, so its copy of the source
 omits tool docstrings, and it sees at most 4,000 characters of a tool result (its

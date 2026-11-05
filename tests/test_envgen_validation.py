@@ -9,6 +9,7 @@ from src.gen.env_gen import EnvGen, EnvGenMode, EnvGenState, REPORT_SECTIONS, _m
 
 from src.data.process_judge_sft import convert_envgen_judge_file
 from src.gen.env_gen.state import validate_judge_output
+from src.gen.env_gen.validation import reusable_tool_names
 from src.tools.tool_validation import ToolValidationError, validate_env_file
 
 
@@ -205,6 +206,69 @@ def test_rejudge_can_reuse_previous_live_passes_without_new_calls():
 
     assert decision
     assert feedback == ""
+
+
+_REUSE_SOURCE = '''VALUE = 1
+class State:
+    count = 0
+class Example:
+    def __init__(self, config):
+        self.config = config
+    def _shared(self):
+        return VALUE
+    @tool
+    def read(self):
+        return self._shared()
+    @tool
+    def export(self):
+        return self._shared() + 1
+    @tool
+    def unrelated(self):
+        return 7
+'''
+
+
+@pytest.mark.parametrize("old,new,expected", [
+    ("+ 1", "+ 2", {"example_read", "example_unrelated"}),
+    ("return VALUE", "return VALUE + 1", {"example_unrelated"}),
+    ("VALUE = 1", "VALUE = 2", set()),
+    ("count = 0", "count = 1", set()),
+    ("self.config = config", "self.config = dict(config)", set()),
+    ("return 7", 'return getattr(self, "_shared")()', set()),
+])
+def test_l1_reuse_invalidates_changed_tools_shared_helpers_and_world_definitions(old, new, expected):
+    assert reusable_tool_names("Example", _REUSE_SOURCE, _REUSE_SOURCE.replace(old, new)) == expected
+
+
+def test_l1_reuse_fails_closed_for_unparseable_sources():
+    assert reusable_tool_names("Example", "unparseable source", _REUSE_SOURCE) == set()
+
+
+@pytest.mark.parametrize("reference", [
+    "alias = self\n        return alias._shared()",
+    "method = Example._shared\n        return method(self)",
+    "return type(self)._shared(self)",
+    'return vars(type(self))["_shared"](self)',
+])
+def test_l1_reuse_does_not_hide_helper_changes_behind_indirect_dispatch(reference):
+    baseline = _REUSE_SOURCE.replace("return self._shared()", reference)
+    candidate = baseline.replace("return VALUE", "return VALUE + 1")
+    assert reusable_tool_names("Example", baseline, candidate) == set()
+
+
+def test_l1_reuse_does_not_discard_an_overwritten_property_getter():
+    baseline = '''class Example:
+    @property
+    def value(self):
+        return 1
+    @value.setter
+    def value(self, value):
+        self._value = value
+    @tool
+    def read(self):
+        return self.value
+'''
+    assert reusable_tool_names("Example", baseline, baseline.replace("return 1", "return 2")) == set()
 
 
 def test_l3_requires_unchanged_state_probe():

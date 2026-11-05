@@ -23,6 +23,35 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_only_automatic_new_ecosystem_failure_falls_back(runner, monkeypatch, explicit):
+    from src.gen.eco_gen import HandoffValidationError
+    runner.args.ecosystem_name = "Requested" if explicit else None
+    monkeypatch.setattr(runner.fake_scengen, "ecosystem", {"name": "ExampleSystems"}, raising=False)
+    audit = {"status": "incomplete", "artifact": "audit.json", "error": "round budget"}
+    create = AsyncMock(side_effect=HandoffValidationError("PendingNew", audit))
+    folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args, create_ecosystem=create)
+    record = read(folder / "run.json")
+    if explicit:
+        assert isinstance(failure, HandoffValidationError) and not runner.created
+        assert "ecosystem_fallback" not in record
+    else:
+        assert failure is None and record["valid_tasks"] == 2
+        assert record["ecosystem_fallback"]["failed_ecosystem"] == "PendingNew"
+        assert record["ecosystem_fallback"]["selected_ecosystem"] == "ExampleSystems"
+        assert record["ecosystem_fallback"]["handoff_audit"] == audit
+        assert "created_ecosystem" not in record
+
+
+@pytest.mark.asyncio
+async def test_arbitrary_ecosystem_failure_does_not_trigger_fallback(runner):
+    create = AsyncMock(side_effect=ValueError("invalid configuration"))
+    folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args, create_ecosystem=create)
+    assert isinstance(failure, ValueError) and not runner.created
+    assert "ecosystem_fallback" not in read(folder / "run.json")
+
+
 @pytest.mark.parametrize("identifier,model,expected", [
     ("gen455", "DeepSeek-V4.1-Flash-1013", "20261020_DeepSeek-V4.1-Flash-1013_gen455"),
     ("20261020_235500_a1b2c3d4", "DeepSeek-V4.1-Flash-1013",

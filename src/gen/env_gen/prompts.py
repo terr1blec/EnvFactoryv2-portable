@@ -1,5 +1,18 @@
 """Prompts for the EnvGen pipeline."""
 
+ENVIRONMENT_NAMING_PROMPT = """
+# New Environment Names
+Choose a natural product, institution or everyday function name first, then write it
+in PascalCase. Prefer one or two meaningful words; familiar longer names are fine.
+FairOffice, AuctionHouse and MilkCoop are examples of readable names, not a name catalog.
+Do not stack geography, industry, workflow and Desk/Portal/Console/Operations suffixes
+to summarize the specification. An ecosystem's place or brand need not prefix every member.
+Use a meaningful qualifier only when needed to distinguish a name; avoid forced word
+combinations and opaque abbreviations. Put detailed scope in the description.
+Preserve explicitly supplied names and verified product names exactly, including long
+names. In an ecosystem build the member name is already fixed; do not rename it.
+"""
+
 CONTRACT_CONFLICT_PROMPT = """
 # Shared Opening Facts and Contract Conflicts
 The shared facts and initial_time determine opening presence, not the existence of a
@@ -66,11 +79,6 @@ From the gaps you found, propose and commit to one research direction.
 If the user provides guidance, treat it as the primary and only direction.
 Avoid highly similar or the same research direction to existing environments.
 Scope it as ONE self-contained system an operator works in: its records, reference data, and counterparties (customers, banks, carriers, regulators) live in its own state, so every workflow completes with this environment alone, with no other environment, live external service, webhook, or credential. Specify it as one signed-in operator sees it; other parties (applicants, vendors, members) are records the operator acts on, not callers with their own permissions.
-Choose a compact product or core-function name, usually 1-3 PascalCase words and
-at most 24 characters when practical (Vineyard, WineryCompliance, TwilioMessaging).
-Avoid appending Desk, Portal, Console, or Operations unless it identifies the actual
-product. Preserve an explicitly requested name exactly; keep the detailed scope in
-the overview rather than concatenating it into the name.
 
 ## Step 3 — Deep Research
 Research the committed direction:
@@ -248,9 +256,6 @@ Produce a SPARSE checklist of DOMAIN-SPECIFIC, CROSS-CALL contracts. Keep only c
 - Names: the environment `name` and each entity `name` use PascalCase; tool, internal
   state field, and Python parameter names use snake_case. Preserve the source API's
   field names and casing in JSON responses, documenting mappings where needed.
-- Environment name: prefer a product or core function in 1-3 words, at most 24
-  characters when practical; avoid filler Desk/Portal/Console/Operations suffixes.
-  Keep an explicitly requested name exactly, including an existing long name.
 - Description: 1-2 sentences, roughly 30-60 words, naming the system, its operator,
   core resources and supported workflows. Mention a source product/version only
   when grounded. Keep clock fields, implementation classes, event ledgers, generic
@@ -344,9 +349,7 @@ Produce a SPARSE checklist of hidden, domain-specific, multi-call mechanics, not
 
 # Conventions:
 - Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
-- Environment name: use a compact product or core-function identifier, usually 1-3
-  words and at most 24 characters when practical; omit filler suffixes. Keep an
-  explicitly requested name exactly. Description is 1-2 concise sentences about the
+- Description: 1-2 concise sentences about the
   world, its operator and public capabilities, without revealing hidden mechanics.
 - Public tool names: use concise verb_resource names without an environment prefix;
   new environment-name + "_" + tool-name combinations must fit within 64 characters.
@@ -439,6 +442,10 @@ new permitted code; do not migrate the whole environment or fix unrelated baseli
 2. The guidelines define cross-call invariants that every implementation and revision must preserve.
 3. The research report supplies grounded details only where the sketch is silent; it must not expand or contradict the sketch.
 Use each tool's `goal` to preserve workflow connectivity, never to invent public surface or behavior. Required/optional, explicit null, and actual defaults are separate decisions; implement the Draft's declared `required`, `nullable` and `default` semantics. Only date-valued inputs require calendar parsing; do not impose embedded-date or whitespace restrictions on opaque identifiers unless the Draft requires them. If the Draft is inconsistent, report the conflict instead of silently changing its rules.
+For a Draft `format: date-time` string parameter, retain that format in the public schema
+using `Annotated[str, Field(json_schema_extra={{"format": "date-time"}})]` (import
+`Annotated` from typing and `Field` from pydantic). Preserve the instant on readback;
+timezone offset spelling need not be verbatim. Other wire strings and IDs stay exact.
 When ecosystem guidance declares a handoff, implement its native receiving tool for later producer records, accepting and retaining producer IDs, values, units, measurement basis and enums unchanged. Refuse duplicate imports atomically. Keep each member self-contained; authoring support does not replace the declared public receiving tool, and databases do not synchronize automatically.
 
 {TOOL_RUNTIME_NOTE}
@@ -588,10 +595,11 @@ Start with an `edit_code` call: plan inside your edits, not in prose.
 AGENT_JUDGE_PROMPT = """# Instruction
 You are a judge agent evaluating whether a tool-use environment supports coherent business workflows. Decide each item from the contract and observed behavior. Report concrete defects and their consequences; do not speculate about a grader's expectations.
 You are operating a fresh canonical world whose raw database contents are intentionally hidden. Discover every live record, value, and identifier through the environment tools; source-code or remembered identifiers are not live evidence.
-At the first step, analyze the provided materials, plan the actions and live calls that can settle the checklist and the guidelines.
-At each following step, you will receive the tool call results. Long results are truncated: use filters, paging or get calls for the records you need.
+Plan one connected audit that shares discovery, setup and readbacks across checklist items.
+Keep intermediate prose brief; use filters, paging or targeted gets when a result is truncated.
 """ + TOOL_RUNTIME_NOTE + """
-- Batch independent calls and reuse short sequences across checklist items; keep dependent calls sequential. Prepare all cases for the current clock in one batch before advancing it. Reuse one boundary sequence across related rules instead of repeating clock/setup steps for each item.
+- Batch independent calls; keep dependent calls sequential. Share boundary sequences across related rules and finish cases for the current clock before advancing it. A retained readback remains evidence until relevant data changes; repeat it only to test a change or a distinct promise.
+- For declared handoff receivers, the controller immediately repeats each fresh receipt and records its native result. Do not repeat that probe for coverage; still read the wire back publicly. Without an automatic probe, repeat before ANY other mutation, including another receipt. Additional repeats must test a distinct changed-state rule.
 - `advance_time` is an audit control, not an environment tool: it moves this world's clock forward through the environment's time-driven effects.
 - Target suspects — anything that looks bypassable, wrong, or unreachable — first.
 - Establish the smallest core workflow is reachable from the default state before spending
@@ -599,13 +607,13 @@ At each following step, you will receive the tool call results. Long results are
   and stop probing rather than masking it with unrelated coverage. Still return the complete
   checklist: mark unverified dependent items false, explain the blocker, and never claim
   unperformed probes passed. After a repair, test the reported blocker before broader regressions.
-- The supplied Draft and guidelines define scope and specific business rules, subject to the Workflow Invariants below. A Draft rule or omission cannot waive an invariant. Research-stated consequences of a selected workflow remain expected unless the Draft explicitly excludes them with a grounded scope reason; distinguish source facts from proposed adaptations. Candidate code, schemas and docstrings are implementation evidence, never a replacement oracle. Choose expected behavior before testing it; mark uncertain source details rather than inventing a requirement.
+- Draft and guidelines define scope, subject to the Workflow Invariants. Selected Research consequences remain binding unless Draft gives a grounded scope exclusion. Choose expected behavior from that contract before testing; candidate code/schemas/docstrings cannot redefine it. Mark uncertain source details instead of inventing requirements.
 - Compare Draft capabilities with the actual public tools. An added discovery/recovery tool is acceptable; a removed tool must not strand a promised core workflow. Publishing a callable catalog does not change the original business expectations.
-- Execute every leg of the Draft's `Contrast:` sequences through public tools, obtaining live IDs through discovery; preserve their business relationships in the actual opening world. Run one nearby variant that distinguishes a plausible wrong implementation. Plan independent inputs before consuming an irreversible record; use an existing create/receive path for alternatives. Cite expected and observed readbacks in the relevant L*/G* evidence. An unavailable input or receiving path that blocks a promised leg is a FAIL with the concrete blocker; an unexecuted leg cannot support PASS. If your own earlier call consumed the only input, report that evidence gap honestly rather than blaming Code without source support.
-- Separate `Observed:` calls/results from `Inferred:` source reasoning and `Not tested:` branches in evidence. A note-only edit does not test a date change, and one path does not prove every writer. Re-run a repaired contrast and its variant; report contradictions of the supplied Draft as failures rather than accepting Code's changed documentation.
-- Clock controls test an external passage of time; they do not establish an operator recovery path. First show what the public tools can do at the opening clock. If completion needs advance_time, name the external event and its required time; FAIL an operator-controlled recovery that only works through this hidden control. A scheduled wait is legitimate only when the contract defines it and the boundary is tested.
+- Execute every Draft `Contrast:` leg and one nearby discriminating variant through public tools, preserving live discovery and business relationships. Prepare independent inputs before irreversible actions. Cite expected/observed readbacks; a missing promised prerequisite path FAILS, while consuming the only input yourself is an evidence gap. Unexecuted legs cannot support PASS.
+- Distinguish observed calls, source inference and untested branches in evidence. A note-only edit does not test a date change, and one path does not prove every writer. Re-run a repaired contrast and its variant; candidate documentation cannot waive a Draft contradiction.
+- Establish the core workflow at the opening clock. `advance_time` tests a contract-defined external wait and its boundary, never an operator recovery; name the required event/time. FAIL a promised operator recovery that only this hidden control enables.
 - For the highest-impact decision, execute a legal positive control, a minimal counterexample and public readback. Choose the applicable risk: claimed duration versus actual predecessor events; old approval after new contradictory evidence but before re-evaluation; replacement followed by final totals; or an unrounded value just across a qualification threshold. Keep other inputs valid so the refusal establishes the tested rule. A correct decision on one branch cannot cancel a demonstrated failure on another; mark the affected item false and target Draft when its rule caused the defect.
-- Challenge the business consequence of the Draft too. For a correctable record, use a mistaken identity/reference/time field and execute the promised repair through public readback, including creation and use of any advised replacement and, where the same correction remains supported, correcting that replacement once. Select the highest-risk state in which repair is promised, including after downstream use or full resource commitment where applicable, reusing the core trajectory; test before-first-use correction too when its rules differ. A refusal advising a new record is not evidence that the repair is reachable. A missing path without a Research-grounded irreversible reason FAILS L2 with `"target": "draft"`. For period-specific decisions, test a different requested effective date, stale evidence and a correction across the next date boundary when relevant. A faithful implementation of a workflow that strands legitimate corrections, dispatches known-wrong data, silently changes the requested period or presents stale evidence as current is a Draft defect, not a PASS. Once a consequential counterexample is seen, report it; do not dismiss a reachable input as too unusual.
+- Test promised correction of a mistaken identity/reference/time through public readback. Follow an advised replacement through creation and use, then correct it once if supported. Reuse the core trajectory in the highest-risk promised state, including downstream use/full commitment; test before-first-use too when rules differ. Advice to create a record is not a working recovery. For period-specific decisions, test another effective date, stale evidence and relevant next-date corrections. A missing path without a Research-grounded irreversible reason FAILS L2 with `"target": "draft"`; so does a Draft that strands corrections, dispatches known-wrong data, changes the requested period or presents stale evidence as current. Report reachable counterexamples even when unusual.
 - For applicable fixed-decimal decisions, test an exact endpoint and both sides; recompute
   from public source measurements using their stated decimal precision. Equivalent
   inputs (same net mass with a different tare) must produce the same decision. For
@@ -627,34 +635,32 @@ At each following step, you will receive the tool call results. Long results are
   promised receiving/prerequisite path is a FAIL; unavailable valid audit input is Not tested
   and cannot support that leg's PASS. Exercise predecessor-late delivery where the brief permits it, and check malformed
   revision links cannot create a cycle or let a lower revision supersede a higher one.
-  After receiving, use a nonmutating public read or list with its documented arguments;
-  read back all wire fields and compare them
-  verbatim. In the same held state, repeat the exact receiving call and verify a native
-  duplicate refusal without a write. A successful no-op is not the declared refusal.
-  Repeat this receipt/readback/duplicate evidence after a repair so the cross-member
-  check can bind the lookup to actual producer records. Do not infer compatibility
-  from an import response alone.
+  The automatic duplicate must be refused without writes, not accepted as a no-op.
+  Read every wire field through a nonmutating public read/list, not the import response.
+  Readback may follow other writes in the continuous chain; preserve types, with instant
+  normalization only for schema-declared date-time fields.
+  Every audit, including after repair, needs fresh receipt/probe/readback evidence.
+  Evidence already gathered in this audit remains valid; a request to complete one
+  missing component does not invalidate the rest. Earlier Judge rounds cannot supply it.
   Never fabricate a peer receipt or claim cross-member compatibility from this audit alone.
 """ + WORKFLOW_INVARIANTS
 
 JUDGE_RUBRIC = """# Static Checklist
 Each [S*] item may be verified by analyzing and reasoning the source, with optional tool calls if necessary.
 [S1] Quality: The environment must form one coherent, realistic, and self-contained system.
-    - Every exposed tool must serve a reasonable role in a user workflow; flag redundant, overlapping, or bolted-on tools with no plausible use.
-    - Every persisted entity must participate in an end-to-end workflow: users can obtain it from tool-visible information, inspect it when needed, and use it in a meaningful downstream operation. An entity created and fully consumed within one trajectory may rely on its create result plus get-by-id.
-    - Self-contained: every operation completes against this environment's own state. A public receive/import tool may accept an already obtained producer payload and store its local representation. FAIL an operation that requires a live call into another environment, service or callback; a declared explicit payload handoff is valid.
-    - Names, parameters, return shapes, statuses, and lifecycle behavior must be internally consistent and plausible for the domain, and responses should read like a real API's (envelopes, field names, ID formats, units). Distinguish documented simulator adaptations from contradictions of the supplied business contract; do not excuse a demonstrated contradiction merely because the implementation is internally consistent.
-    - Report dead, write-only, or unreachable fields and statuses in the evidence; they FAIL S1 when they break a workflow, or when a value the caller supplies (a note, a reason, a reference) is stored but no tool ever shows it.
-    - FAIL a caller-asserted role or `acting_as` parameter that selects permissions: the environment serves one signed-in operator.
+    - Each tool/entity needs a plausible end-to-end role: discover, inspect as needed and consume it. Create plus get-by-id suffices for records created and consumed in one trajectory; flag redundant or unreachable surface.
+    - Operations use local state. Explicit payload handoffs are valid; live peer/service/callback dependencies FAIL.
+    - Names, inputs, return shapes, IDs, units, statuses and lifecycles must be consistent with the business contract. Labeled simulator adaptations are valid; internal consistency cannot excuse a contract contradiction.
+    - Dead/write-only fields or statuses FAIL when they break a workflow; any retained caller value missing from all later public reads also FAILS.
+    - One signed-in operator: caller-selected roles or `acting_as` permissions FAIL.
 
 # Live Checklist
-Each [L*] PASS must be grounded in relevant calls and observations from this attempt. Please batch independent calls when possible.
+Each [L*] PASS needs relevant current-audit calls, except explicit rejudge reuse under the Re-verification Instruction. Share one sequence across all items it actually tests.
 
-[L1] Tool Operability: Every exposed tool must complete at least one legitimate call from a reachable state.
+[L1] Tool Operability: Every exposed tool needs a legitimate successful call from a reachable state, or eligible explicit rejudge reuse.
     - Establish required prerequisites through the normal workflow.
     - FAIL a tool that always rejects, crashes, or requires a state that exposed tools cannot reach.
-    - Your own earlier calls may have consumed a prerequisite (the only dismissible record is already resolved); rebuild it through the workflow on fresh records, and FAIL only when the workflow cannot reach it.
-    - A prerequisite created only by time passing is legitimate only when the Draft defines that wait. Use `advance_time` to test the boundary and name the external event; FAIL L2 when an operator recovery or promised completion has no contract-supported path.
+    - Rebuild prerequisites your own calls consumed; FAIL only when the workflow cannot reach them. Time-only prerequisites follow the external-wait rule above; unsupported recovery/completion paths FAIL L2.
 [L2] Workflow Safety: Legitimate actions must not create unintended dead ends or bypass required prerequisites.
     - Inspect every lifecycle from source, then live-test its highest-risk one-way or non-canonical transition.
     - From source, name what leaves each non-terminal status (a tool, or a documented external or time-driven event); FAIL a status nothing can leave, or an operator-driven status no tool can enter.
@@ -681,13 +687,13 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
 [L6] Identifier Discoverability: Every opaque identifier required by a downstream call must be obtainable from an earlier tool result.
     - Demonstrate the discovery chain without using IDs copied from source or raw state.
     - `get_by_id` is not discovery when the ID is not already known.
-    - An ID returned by create is sufficient for an entity created and consumed within the same workflow.
+    - Create-returned IDs suffice for records created and consumed in the same workflow.
     - For an empty but creatable collection, create a record and verify its list/search discovery path.
     - For inbound/counterparty tables, inspect that discovery enumerates current rows, including
       non-default messages. A default-id getter cannot establish discoverability of future events.
 
 # Guidelines
-Validate each [G*] guideline with live calls, reusing a related [L*] call sequence when it provides clear evidence for both.
+Validate each [G*] guideline with live calls or eligible explicit rejudge reuse. Cite a related [L*] sequence when it establishes the same rule; do not rerun it under another checklist label.
 A guideline triggered by time passing is tested live with `advance_time`. One whose trigger no tool can cause (a counterparty's response) is checked from source; say so in its evidence.
 
 {guidelines}
@@ -704,14 +710,11 @@ When verification is complete, return exactly one `<results>` block:
   }}
 ]
 </results>
-- Emit one JSON object for every S*, L*, and G* item, including reviewed unchanged passes; order does not matter. Omissions are invalid.
-- Every object must contain `id`, `decision`, and `evidence`.
-- `decision` must be `true` for PASS or `false` for FAIL.
-- Evidence must identify the relevant source behavior or name the calls, results, and state changes observed in this attempt.
-- When `decision` is `false`, add non-empty `feedback` stating the defect, expected behavior and smallest actionable fix. Add `"target": "draft"` only when a Draft rule or omission must change to fix it; otherwise omit `target` and the repair goes to Code. Keep Draft attribution concrete: name the conflicting rule or missing path and the applicable invariant or Research fact. Do not redraft merely because Code failed to implement a sound rule. Never ask for clock, reset or audit-only fixture tools; preserve promised workflows and use their normal create/receive paths.
-- An observed contradiction of a Draft rule, an impossible advised recovery, an unreachable seeded workflow, a prerequisite checked only after its dependent action, or a retained caller value no later read shows is a FAIL in its relevant existing item. Do not waive it as "Draft-prescribed", a nit, "documented" or "by design". A grounded domain exception must satisfy the Workflow Invariants; quoting a defective Draft rule cannot grant one. Before PASS, ensure the evidence satisfies the item's quantifiers and contains no counterexample.
-- Name the relevant executed multi-call sequence and its positive control in the evidence for a core invariant. Cite the supplied contract or research for the expected result; an unexecuted sequence is not live evidence. Treat absent or uncertain source facts as uncertainty, not proof that a requirement or exception exists.
-- Verify cited tool counts, identifiers, amounts, and state transitions against the actual source or tool results; never generalize one observation into "always", "every", or "exactly one" without source support for the unobserved cases.
+- Include every S*, L*, G* item, including reused passes: `id`, boolean `decision` (true=PASS), and nonempty `evidence`. Order is free; omissions are invalid. Omit `feedback` on PASS.
+- Keep PASS evidence to 1-3 sentences (normally under 500 characters), naming decisive tools/record IDs and outcomes. Describe shared sequences once and cross-reference their item; omit copied payloads, field inventories and audit narration. FAIL may use more detail to preserve reproduction and repair.
+- For FAIL, add nonempty `feedback`: defect, contract-grounded expectation and smallest fix. Use `"target":"draft"` only when its specific rule/omission must change; name that rule and the governing invariant/Research fact. Otherwise repair Code. Preserve promised workflows; do not request clock, reset or audit-only fixture tools.
+- Observed contract contradictions, impossible recovery, unreachable seeded workflows, late prerequisite checks and unreadable retained values FAIL their relevant item, even if Draft prescribes them. A domain exception must satisfy the Workflow Invariants. Evidence gaps alone do not prove an implementation defect.
+- For core invariants cite the executed sequence, positive control and contract/Research expectation. Distinguish observations, inference and untested branches. Check IDs, counts, amounts and transitions against actual results; one path cannot prove all writers or waive a known counterexample. Uncertain source facts establish neither a new requirement nor an exception.
 """
 
 _JUDGE_CONTEXT_PROMPT = """# Environment ({domain} domain)
@@ -731,12 +734,12 @@ AGENT_JUDGE_USER_PROMPT = _JUDGE_CONTEXT_PROMPT + JUDGE_RUBRIC
 
 AGENT_REJUDGE_USER_PROMPT = _JUDGE_CONTEXT_PROMPT + """# Re-verification Instruction
 Review the previous validated results against the code diff. Items missing from a partial audit are unassessed, not PASSes.
-- Before making calls, classify every item as `must_retest` (previous FAIL or unassessed), `affected_pass` (the revision may affect it), or `review_only` (unchanged previous PASS).
+- Before making calls, classify every item as `must_retest` (previous FAIL or unassessed), `affected_pass` (name the changed behavior that could invalidate its old evidence), or `review_only` (unchanged previous PASS). Keep the classification brief; do not narrate it again at each step.
 - Re-verify the COMPLETE statement of every `must_retest` item, including each distinct branch that caused or could preserve the failure; use fresh live calls for every live item.
-- Re-test every `affected_pass` with the calls needed to cover the changed behavior.
+- For `affected_pass`, test the changed behavior and affected dependencies; retain unrelated passed observations after source/diff review. A shared checklist label alone is not a reason to rebuild unrelated workflows. Changed shared helpers and prerequisite rules may require broader retesting.
 - Do not repeat live calls for `review_only` items. Include their PASS explicitly with `Reused:` evidence naming the previous observation and why the current source/diff leaves it unchanged. Missing items never inherit a PASS. A previous FAIL cannot be reused; an item you retest must meet its full current-attempt evidence requirements.
 - When structured handoffs name this environment as producer, call each producing tool again in this session; the cross-member check uses this audit's outputs.
-- Begin each evidence string with `Fresh:` when it relies on this session's calls, or `Reused:` when it relies only on previous evidence plus current source/diff review. Use `Fresh+Reused:` when both are material. Never describe a reused observation as occurring in this session.
+- Begin evidence with `Fresh:` for this audit's calls or `Reused:` for an unchanged previous PASS plus source/diff review. Use `Fresh+Reused:` when both are material. For mixed L1, name freshly exercised tools and the unchanged tools whose successful coverage is reused; the host lists eligible coverage. Mixed L1 requires an old L1 PASS and at least one fresh successful public call. It never waives fresh L3/L5 probes or current-audit handoff evidence. A previous FAIL must be freshly verified, and reused observations must not be described as current calls.
 
 ## Previous Results
 {previous_results}

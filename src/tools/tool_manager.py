@@ -649,7 +649,7 @@ class ToolManager:
             with _tool_deadline(TOOL_CALL_TIMEOUT):
                 result = fn(**args)
 
-            if isinstance(result, dict):
+            if isinstance(result, (dict, list)):
                 return json.dumps(result, ensure_ascii=False)
             return str(result)
 

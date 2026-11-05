@@ -95,6 +95,20 @@ def test_public_lists_and_generic_getters_prove_readback_without_argument_mappin
     assert witnesses[0]["payload"] == wire
 
 
+@pytest.mark.parametrize("missing", ["read", "duplicate", "both"])
+def test_pending_receipt_diagnostics_identify_only_the_missing_components(missing):
+    ledger = receipt_ledger(payload())
+    if missing in {"read", "both"}:
+        ledger.pop(2)
+    if missing in {"duplicate", "both"}:
+        ledger.pop(1)
+    pending = []
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(payload()), {}, pending=pending) == ([], [])
+    assert len(pending) == 1 and pending[0]["receipt"] == 0
+    assert (pending[0]["read"] is None) == (missing in {"read", "both"})
+    assert (pending[0]["duplicate"] is None) == (missing in {"duplicate", "both"})
+
+
 @pytest.mark.parametrize("broken", [
     "missing_duplicate", "duplicate_before_receipt", "success_noop", "success_error_body", "rejected_success_body",
     "raw_exception", "duplicate_writes", "duplicate_missing_hash", "duplicate_empty_hash", "duplicate_different_state",
@@ -261,3 +275,78 @@ def test_nonfinite_producer_wire_is_rejected():
     raw = json.dumps({"wire": {**payload(), "revision": {"values": [float("inf")]}}, "local": "audit"})
     with pytest.raises(ValueError):
         handoff_payload(contract, raw)
+
+
+def test_interleaved_receipts_keep_immediate_duplicate_proof_and_allow_later_reads():
+    wire = payload()
+    first = receipt_ledger(wire)
+    other = receipt_ledger({**wire, "id": "C2"})
+    other[0].update(before_state_hash="1" * 64, after_state_hash="2" * 64)
+    for event in [first[2], *other[1:]]:
+        event.update(before_state_hash="2" * 64, after_state_hash="2" * 64)
+    ledger = [first[0], first[1], other[0], other[1], first[2], other[2]]
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), {})
+    assert {w["receipt"] for w in witnesses} == {0, 2}
+    assert not violations
+
+
+def test_later_expiry_refusal_is_not_proof_of_duplicate_safety():
+    wire = payload()
+    receipt, duplicate, read = receipt_ledger(wire)
+    clock = {"tool_name": "advance_time", "arguments": "{}", "result": '{"success":true}',
+             "outcome": "success", "before_state_hash": "1" * 64, "after_state_hash": "2" * 64}
+    read.update(before_state_hash="2" * 64, after_state_hash="2" * 64)
+    duplicate.update(before_state_hash="2" * 64, after_state_hash="2" * 64,
+                     result='{"error":{"code":"EXPIRED"}}')
+    assert scan_handoff_receipts([receipt, clock, read, duplicate], "plant_import_result", set(wire), {}) == ([], [])
+
+
+@pytest.mark.parametrize("result,outcome,writes", [
+    ('{"duplicate":true}', "success", False),
+    ('{"duplicate":true}', "success", True),
+    ('Error calling plant_import_result: crashed', "error", False),
+    ('{"error":{"code":"DUPLICATE"}}', "rejected", True),
+])
+def test_read_after_an_unrelated_write_still_exposes_bad_duplicate(result, outcome, writes):
+    wire = payload()
+    receipt, duplicate, read = receipt_ledger(wire)
+    write = {"tool_name": "plant_update_other", "arguments": "{}", "result": '{"updated":true}',
+             "outcome": "success", "before_state_hash": "1" * 64, "after_state_hash": "2" * 64}
+    read.update(before_state_hash="2" * 64, after_state_hash="2" * 64)
+    duplicate.update(before_state_hash="2" * 64, after_state_hash=("3" if writes else "2") * 64,
+                     result=result, outcome=outcome)
+    witnesses, violations = scan_handoff_receipts([receipt, write, read, duplicate], "plant_import_result", set(wire), {})
+    assert not witnesses and len(violations) == 1
+
+
+@pytest.mark.parametrize("read_time,declared,equal", [
+    ("2026-08-03T13:00:00Z", True, True),
+    ("2026-08-03T15:00:00+02:00", True, True),
+    ("2026-08-03T13:00:01Z", True, False),
+    ("2026-08-03T13:00:00", True, False),
+    ("2026-08-03T13:00:00Z", False, False),
+])
+def test_only_declared_datetime_readbacks_compare_instants(read_time, declared, equal):
+    wire = {**payload(), "observed_at": "2026-08-03T13:00:00+00:00"}
+    schema = {"properties": {"observed_at": {"type": "string", **({"format": "date-time"} if declared else {})}}}
+    ledger = receipt_ledger(wire)
+    ledger[2]["result"] = json.dumps({"wire": {**wire, "observed_at": read_time}})
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema)
+    assert bool(witnesses) is equal and not violations
+    # A semantic read does not permit changing the original receiving arguments.
+    ledger[1]["arguments"] = json.dumps({**wire, "observed_at": "2026-08-03T13:00:00Z"})
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema) == ([], [])
+
+
+@pytest.mark.parametrize("sent,read,equal", [
+    ("2026-08-03T13:00:00.0000001Z", "2026-08-03T13:00:00.0000002Z", False),
+    ("2026-08-03T13:00:00.1234567Z", "2026-08-03T15:00:00.12345670+02:00", True),
+    ("2026-08-03T13:00:00.9999999Z", "2026-08-03T13:00:01Z", False),
+])
+def test_datetime_readback_preserves_submicrosecond_precision(sent, read, equal):
+    wire = {**payload(), "observed_at": sent}
+    schema = {"properties": {"observed_at": {"type": "string", "format": "date-time"}}}
+    ledger = receipt_ledger(wire)
+    ledger[2]["result"] = json.dumps({"wire": {**wire, "observed_at": read}})
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema)
+    assert bool(witnesses) is equal and not violations

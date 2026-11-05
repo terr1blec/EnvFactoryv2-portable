@@ -843,7 +843,8 @@ async def test_joint_audit_consumes_real_source_results_and_persists_the_native_
     row = report["checks"][0]
     assert row["passed"] and row["fresh_receipts"] == row["completed_receipts"] == 1
     assert row["witnesses"][0]["payload"] == {"record_id": "R1", "value": 6}
-    assert len(report["ledger"]) == 5 and len(seen) == 4
+    assert len(report["ledger"]) == 6 and len(seen) == 4
+    assert report["ledger"][3]["duplicate_probe"]
     assert not manager._clients and closed and not report["error"]
     assert report["source_hashes"] == {name: entry["code_sha256"] for name, entry in registry.items()}
     artifact = json.loads(next(gen.config.log_folder.glob("handoff_audit_*.json")).read_text())
@@ -858,7 +859,7 @@ async def test_joint_audit_blocks_fabricated_receipts_without_native_duplicate_c
     gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches)
     report = await gen._operation(gen.audit_handoffs, shared, base)
     assert report["checks"][0]["passed"] and len(report["blocked_attempts"]) == 2
-    assert len(report["ledger"]) == 5
+    assert len(report["ledger"]) == 6
     assert all(event["arguments"].get("value") is not True for event in report["ledger"])
 
 
@@ -922,17 +923,52 @@ async def test_joint_audit_failure_closes_native_worlds_and_records_unassessed_c
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("after_receipt", [False, True])
-async def test_joint_clock_keeps_real_world_continuity_without_witnessing_an_old_held_state(tmp_path, monkeypatch, after_receipt):
+async def test_joint_clock_preserves_immediate_duplicate_proof_and_later_readback(tmp_path, monkeypatch, after_receipt):
     batches = _joint_batches()
     batches.insert(2 if after_receipt else 1, [(module.ECOSYSTEM_TIME_TOOL, {"new_time": "2026-07-20T15:00:00Z"})])
     gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches, steps=6)
     report = await gen._operation(gen.audit_handoffs, shared, base)
     row = report["checks"][0]
-    assert row["passed"] is (not after_receipt)
-    assert row["fresh_receipts"] == 1 and row["completed_receipts"] == (0 if after_receipt else 1)
+    assert row["passed"]
+    assert row["fresh_receipts"] == row["completed_receipts"] == 1
     clock = report["clock_controls"][0]
     assert all(clock["before_state_hashes"][name] != clock["after_state_hashes"][name] for name in shared["environments"])
     assert len([event for event in report["ledger"] if event["tool_name"] == module.ECOSYSTEM_TIME_TOOL]) == 2
+
+
+@pytest.mark.asyncio
+async def test_interleaved_native_receipts_get_immediate_probes_without_model_duplicate_calls(tmp_path, monkeypatch):
+    batches = [
+        [("producer_emit", {"quantity": 3}),
+         ("recipient_prepare", lambda r: {"record_id": r["producer_emit"]["record_id"]})],
+        [("recipient_receive", lambda r: r["producer_emit"]),
+         ("producer_emit", {"quantity": 4}),
+         ("recipient_prepare", lambda r: {"record_id": r["producer_emit"]["record_id"]})],
+        [("recipient_receive", lambda r: r["producer_emit"]),
+         ("recipient_lookup", {"business_id": "R1"}), ("recipient_lookup", {"business_id": "R2"})],
+    ]
+    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches)
+    report = await gen._operation(gen.audit_handoffs, shared, base)
+    row = report["checks"][0]
+    assert row["passed"] and row["fresh_receipts"] == row["completed_receipts"] == 2
+    probes = [e for e in report["ledger"] if e.get("duplicate_probe")]
+    assert len(probes) == 2 and all(e["outcome"] == "rejected" for e in probes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final,passes", [("Completed the audit.", True),
+    ("<blocked>Correction path is impossible after payment.</blocked>", False)])
+async def test_last_tool_round_gets_a_bounded_final_assessment(tmp_path, monkeypatch, final, passes):
+    batches = _joint_batches()
+    gen, shared, base, _, seen, *_ = _joint_generator(tmp_path, monkeypatch, batches,
+        steps=len(batches), final=final)
+    report = await gen._operation(gen.audit_handoffs, shared, base)
+    assert report["rounds"] == len(batches) and len(seen) == len(batches) + 1
+    assert report["finalized_after_budget"]
+    assert (report["status"] == "passed") is passes
+    assert not seen[-1].get("tool_schemas")
+    if not passes:
+        assert report["status"] == "blocked" and report["error"]
 
 
 @pytest.mark.asyncio

@@ -139,6 +139,7 @@ def parser():
     parser.add_argument("--environment-config", dest="environment_config_path")
     parser.add_argument("--mode", choices=["real", "complex"], help="Environment mode; defaults to config.")
     parser.add_argument("--environment-guidance", help="Describe the desired environment; defaults to config.")
+    parser.add_argument("--research-guidance", help="Source targets and questions for Research only; defaults to config.")
     parser.add_argument("--num-envs", type=int, default=NUM_ENVS, help=f"How many envs to generate (default: {NUM_ENVS}).")
     parser.add_argument("--concurrency", type=int, default=CONCURRENCY, help=f"Maximum parallel runs (default: {CONCURRENCY}).")
     operations = parser.add_mutually_exclusive_group()
@@ -163,7 +164,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, terminate)
     config = build_config(args.mode, args.environment_guidance, args.config,
                           **({"environment_config_path": args.environment_config_path}
-                             if args.environment_config_path is not None else {}))
+                             if args.environment_config_path is not None else {}),
+                          **({"research_guidance": args.research_guidance}
+                             if args.research_guidance is not None else {}))
 
     if args.evolve:
         mode = "critique_only" if args.critique_only else "dry_run" if args.dry_run else "publish"

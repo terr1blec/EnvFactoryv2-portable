@@ -42,7 +42,7 @@ from src.gen.env_gen.checks import (
 )
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
 from src.gen.env_gen.library import commit, recover_pending_publication, settle_commit
-from src.gen.env_gen.validation import out_of_scope
+from src.gen.env_gen.validation import out_of_scope, reusable_tool_names
 from src.gen.env_gen.state import (
     ADVANCE_TIME, JudgeEvidenceError, Verdict,
     expected_checklist_ids, render_guidelines,
@@ -50,6 +50,7 @@ from src.gen.env_gen.state import (
 )
 from src.gen.query_gen.execute import BUDGET_HINT_ROUNDS, shown_tool_result
 from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
+from src.tools.tool_parser import ToolCall
 from src.tools.tool_validation import ToolValidationError, release_module, validate_env_file
 from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
@@ -269,6 +270,7 @@ class EnvGenConfig(GenConfig):
 
     # Extra Info
     environment_guidance: Optional[str] = None
+    research_guidance: Optional[str] = None # Source targets and questions for Research only
     expected_name: Optional[str] = None # Ecosystem builds must not publish a different system
     expected_initial_time: Optional[str] = None # Ecosystem members start at one shared instant
     handoff_contracts: tuple = () # Shared contracts needing current-audit producer/recipient evidence
@@ -285,8 +287,9 @@ class EnvGenConfig(GenConfig):
 
     def __post_init__(self):
         super().__post_init__()
-        if self.environment_guidance is not None and not isinstance(self.environment_guidance, str):
-            raise ValueError("environment_guidance must be a string or None")
+        for key in ("environment_guidance", "research_guidance"):
+            if getattr(self, key) is not None and not isinstance(getattr(self, key), str):
+                raise ValueError(f"{key} must be a string or None")
         if self.expected_initial_time is not None:
             parsed = parse_iso_time(self.expected_initial_time, require_timezone=True) if isinstance(self.expected_initial_time, str) else None
             if parsed is None:
@@ -499,6 +502,11 @@ class EnvGen(EnvEvolution, Gen):
         code_hash = sha256_text(context.code)
         default_state_hash = sha256_json(state, strict=True)
         current_state_hash: Optional[str] = None
+        contracts = getattr(self.config, "handoff_contracts", ())
+        receiver_tools = {f"{context.env_name.lower()}_{contract['receive_tool']}"
+                          for contract in contracts if contract["recipient"] == context.env_name}
+        receiver_schemas = {tool["function"]["name"]: tool["function"].get("parameters", {})
+                            for tool in self.tool_manager.filter_tools([context.env_name])} if receiver_tools else {}
 
         def record_attempt(accepted: bool, error: str) -> None:
             attempt = {
@@ -513,7 +521,7 @@ class EnvGen(EnvEvolution, Gen):
                 attempt["tool_ledger"] = tool_ledger
             attempts.append(attempt)
 
-        def call_tool(tc) -> str:
+        def call_tool(tc, *, duplicate_probe: bool = True) -> str:
             nonlocal current_state_hash
             # The world is built lazily from the canonical state on the first call.
             self.tool_manager.get_or_create_client(client_id, state)
@@ -522,6 +530,7 @@ class EnvGen(EnvEvolution, Gen):
                     self.tool_manager.get_config(client_id), strict=True,
                 )
             before_hash = current_state_hash
+            arguments = deepcopy(tc.arguments)
             if tc.name == ADVANCE_TIME:
                 result = advance_clock(self.tool_manager, client_id, context.env_name, json_object(tc.arguments))
             else:
@@ -531,13 +540,19 @@ class EnvGen(EnvEvolution, Gen):
             current_state_hash = after_hash
             tool_ledger.append({
                 "tool_name": tc.name,
-                "arguments": tc.arguments,
+                "arguments": arguments,
                 "result": result,
                 "outcome": _tool_outcome(result),
                 "before_state_hash": before_hash,
                 "after_state_hash": after_hash,
                 "current_time": after.get("current_time"),
             })
+            if (duplicate_probe and tc.name in receiver_tools and not is_tool_error(result)
+                    and before_hash != after_hash):
+                # Finish the exact repeat before the next receipt/write can change its accepting state.
+                wire = arguments if isinstance(arguments, str) else json.dumps(arguments)
+                call_tool(ToolCall(name=tc.name, arguments=wire), duplicate_probe=False)
+                tool_ledger[-1]["duplicate_probe"] = True
             return result
 
         evidence_retries = 0
@@ -548,6 +563,12 @@ class EnvGen(EnvEvolution, Gen):
                 entry.get("tool_name") for entry in context.verdict.tool_ledger
                 if entry.get("outcome") == "success" and entry.get("tool_name") != ADVANCE_TIME
             )
+        mixed_l1_tools = set()
+        if (context.verdict and context.verdict.items.get("L1", {}).get("decision") is True
+                and context.verdict.default_state_hash == default_state_hash
+                and context.verdict.code_hash == sha256_text(context.code_prev)):
+            mixed_l1_tools = prior_successful_tools & reusable_tool_names(
+                context.env_name, context.code_prev, context.code)
 
         def validate_output(output: Dict[str, Any], *, can_retry: bool = True) -> Verdict:
             nonlocal evidence_retries
@@ -563,6 +584,13 @@ class EnvGen(EnvEvolution, Gen):
             if reused_ids - prior_passed:
                 raise ValueError("Only a previous PASS may use Reused: evidence; freshly verify "
                                  + ", ".join(sorted(reused_ids - prior_passed)) + ".")
+            mixed_l1 = any(isinstance(item, dict) and item.get("id") == "L1"
+                           and item.get("decision") is True
+                           and isinstance(item.get("evidence"), str)
+                           and item["evidence"].lstrip().startswith("Fresh+Reused:")
+                           for item in (output.get("results") if isinstance(output.get("results"), list) else []))
+            if mixed_l1 and "L1" not in prior_passed:
+                raise ValueError("Only a previous PASS may supply the Reused part of Fresh+Reused: L1.")
             missing_evidence = None
             try:
                 items, decision, feedback = validate_judge_output(
@@ -572,6 +600,7 @@ class EnvGen(EnvEvolution, Gen):
                     expected_tool_names=expected_tools,
                     prior_passed_ids=reused_ids,
                     prior_successful_tool_names=prior_successful_tools,
+                    mixed_l1_tool_names=mixed_l1_tools,
                     final=not can_retry,
                 )
             except JudgeEvidenceError as exc:
@@ -595,17 +624,21 @@ class EnvGen(EnvEvolution, Gen):
                 )
             produced = {entry["tool_name"] for entry in tool_ledger if entry.get("outcome") == "success"}
             missing, violations = [], []
-            for contract in getattr(self.config, "handoff_contracts", ()):
+            checked_receivers = set()
+            for contract in contracts:
                 if contract["producer"] == context.env_name:
                     produce = f"{context.env_name.lower()}_{contract['produce_tool']}"
                     if produce not in produced:
                         missing.append(f"a fresh successful producing call to {produce}")
                 if contract["recipient"] == context.env_name:
                     receive = f"{context.env_name.lower()}_{contract['receive_tool']}"
-                    schema = next((tool["function"]["parameters"]
-                                   for tool in self.tool_manager.filter_tools([context.env_name])
-                                   if tool["function"]["name"] == receive), {})
-                    witnesses, defects = scan_handoff_receipts(tool_ledger, receive, set(contract["payload"]), schema)
+                    identity = (receive, tuple(sorted(contract["payload"])))
+                    if identity in checked_receivers:
+                        continue
+                    checked_receivers.add(identity)
+                    pending = []
+                    witnesses, defects = scan_handoff_receipts(
+                        tool_ledger, receive, set(contract["payload"]), receiver_schemas.get(receive, {}), pending=pending)
                     if defects:
                         defect = defects[0]
                         violations.append(
@@ -616,9 +649,19 @@ class EnvGen(EnvEvolution, Gen):
                             "the shared handoff requires a native duplicate refusal without writes."
                         )
                     if not witnesses:
-                        missing.append(f"a fresh successful receipt via {receive}, a nonmutating public lookup "
-                                       "or list that reads all received wire values verbatim, "
-                                       "and the exact duplicate refused natively without writes in that same state")
+                        if not pending:
+                            missing.append(f"a fresh successful receipt via {receive}; then use a nonmutating public lookup "
+                                           "to read all wire values (the import response is not readback)")
+                        else:
+                            # Only the newest few candidates are useful; do not resend the whole ledger.
+                            for witness in pending[-3:]:
+                                absent = []
+                                if witness["read"] is None:
+                                    absent.append("a nonmutating public lookup with all received wire values unchanged")
+                                if witness["duplicate"] is None:
+                                    absent.append("native duplicate refusal in the original accepting state; "
+                                                  "no intervening write or clock change is allowed")
+                                missing.append(f"{receive} receipt tool_ledger[{witness['receipt']}] still needs " + "; ".join(absent))
             if violations:
                 # The executed implementation violates the wire contract. Preserve an explicit
                 # Judge attribution, but do not invent a Draft defect from this observation.
@@ -643,8 +686,9 @@ class EnvGen(EnvEvolution, Gen):
                 if can_retry:
                     evidence_retries += 1
                 raise ValueError("Before PASS, this audit still needs: " + "; ".join(missing)
-                                 + ". Previous calls cannot supply the handoff check. If the workflow cannot "
-                                 "provide this evidence, report the concrete defect as FAIL instead of claiming PASS.")
+                                 + ". Valid evidence already gathered in THIS audit remains valid; complete only missing components. "
+                                 "Calls from earlier Judge rounds cannot count. Report an observed workflow defect as FAIL; "
+                                 "an omitted probe alone is an evidence gap, not an implementation defect.")
             return Verdict(
                 decision=decision,
                 feedback=feedback,
@@ -676,14 +720,22 @@ class EnvGen(EnvEvolution, Gen):
             else:
                 prompt = AGENT_REJUDGE_USER_PROMPT.format(**fields, **self._rejudge_fields(context))
             prompt = self._with_guidance(prompt)
+            if context.verdict is not None:
+                prompt += ("\n\n# L1 Mixed Reuse\nFor Fresh+Reused: L1, only these previously exercised tools "
+                           "have unchanged method/helper code and the same opening world: "
+                           + (", ".join(sorted(mixed_l1_tools)) or "None")
+                           + ". Review their indirect business dependencies before reuse. Every other tool needs a "
+                           "fresh successful call; mixed L1 also needs at least one fresh successful public call.")
         if contracts := getattr(self.config, "handoff_contracts", ()):
             requirements = []
             for contract in contracts:
                 if contract["producer"] == context.env_name:
                     requirements.append(f"produce via {contract['produce_tool']}")
                 if contract["recipient"] == context.env_name:
-                    requirements.append(f"receive via {contract['receive_tool']}, read every wire value back publicly, "
-                                        "and repeat that exact receipt to verify native refusal without writes")
+                    requirement = (f"receive via {contract['receive_tool']} and read every wire value back publicly; "
+                                   "the controller immediately probes the exact duplicate and records its native result")
+                    if requirement not in requirements:
+                        requirements.append(requirement)
             prompt += ("\n\n# Required Current-Audit Handoff Evidence\nBefore PASS, exercise these operations "
                        "successfully in this audit, including after a repair: " + "; ".join(requirements) + ".")
         trajectory.append({"role": "user", "content": prompt})
@@ -719,6 +771,7 @@ class EnvGen(EnvEvolution, Gen):
                     # Keep the original results and partial audit, but do not spend another model
                     # request on a deterministic wire defect already witnessed by the controller.
                     findings = []
+                    batch_start = checked_outputs
                     for index, entry in enumerate(tool_ledger[checked_outputs:], checked_outputs):
                         if entry["outcome"] != "success":
                             continue
@@ -745,14 +798,19 @@ class EnvGen(EnvEvolution, Gen):
                             check_findings=findings, incomplete=True,
                         )
                     left = limit - step
-                    hint = None
+                    hints = [f"Controller duplicate probe tool_ledger[{index}] {entry['tool_name']}: "
+                             f"{entry['outcome']}, unchanged={entry['before_state_hash'] == entry['after_state_hash']}. "
+                             "Do not repeat it just for coverage; public readback is still required."
+                             for index, entry in enumerate(tool_ledger[:checked_outputs])
+                             if index >= batch_start and entry.get("duplicate_probe")]
                     if not crashed and any(is_tool_crash(entry["result"]) for entry in tool_ledger):
                         crashed, limit = True, min(limit, step + CRASH_GRACE_ROUNDS)
                         left = limit - step
-                        hint = CRASH_NOTE.format(left=left)
+                        hints.append(CRASH_NOTE.format(left=left))
                     elif left <= BUDGET_HINT_ROUNDS:
-                        hint = f"[{left} tool rounds remain. Settle the open items now; then return the <results> block.]"
-                    if prompt is not None and hint:
+                        hints.append(f"[{left} tool rounds remain. Settle the open items now; then return the <results> block.]")
+                    if prompt is not None and hints:
+                        hint = "\n".join(hints)
                         prompt = f"{prompt}\n\n{hint}" if isinstance(prompt, str) else prompt + [{"role": "user", "content": hint}]
                     if prompt is not None:
                         continue
@@ -826,11 +884,15 @@ class EnvGen(EnvEvolution, Gen):
         def build_prompt() -> str:
             current_sketches = load_sketches_from_config(self.config.environment_config_path, self.config.sketch_folder)
             available_domains = ", ".join(AVAILABLE_DOMAINS)
-            return RESEARCH_AGENT_USER_PROMPT.format(
+            prompt = RESEARCH_AGENT_USER_PROMPT.format(
                 current_sketches=current_sketches,
                 available_domains=available_domains,
                 environment_guidance=context.config.environment_guidance or "None",
             )
+            guidance = getattr(context.config, "research_guidance", None)
+            if guidance:
+                prompt += "\n\nResearch guidance (source targets and questions):\n" + guidance
+            return prompt
 
         output_json = await self._run_stage(
             agent, id=context.id, sub_id=agent.name, context=context,

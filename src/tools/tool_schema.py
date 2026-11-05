@@ -54,9 +54,29 @@ class OpenAIFunctionToolSchema(BaseModel):
 def _bare_list(annotation) -> bool:
     if annotation is list:
         return True
+    if typing.get_origin(annotation) is typing.Annotated:
+        return _bare_list(typing.get_args(annotation)[0])
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
         return any(_bare_list(arg) for arg in typing.get_args(annotation) if arg is not type(None))
     return False
+
+
+def _temporal_format(annotation):
+    """transformers drops Annotated metadata; keep explicit temporal string formats."""
+    args = typing.get_args(annotation)
+    if typing.get_origin(annotation) is typing.Annotated:
+        base = args[0]
+        if (base is str or typing.get_origin(base) in (typing.Union, types.UnionType)
+                and set(typing.get_args(base)) <= {str, type(None)}):
+            for metadata in args[1:]:
+                extra = getattr(metadata, "json_schema_extra", None)
+                if isinstance(extra, dict) and extra.get("format") in {"date", "date-time"}:
+                    return extra["format"]
+    elif typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        formats = [_temporal_format(arg) for arg in args if arg is not type(None)]
+        if formats and all(value == formats[0] for value in formats):
+            return formats[0]
+    return None
 
 
 def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenAIFunctionToolSchema:
@@ -88,12 +108,14 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
     raw = get_json_schema(fn)
     # transformers renders a bare `list` as an object; the model must see an array
     try:
-        hints = typing.get_type_hints(fn)
+        hints = typing.get_type_hints(fn, include_extras=True)
     except Exception:
         hints = {}
     for name, prop in raw["function"]["parameters"].get("properties", {}).items():
         if prop.get("type") == "object" and _bare_list(hints.get(name)):
             prop["type"] = "array"
+        if temporal_format := _temporal_format(hints.get(name)):
+            prop["format"] = temporal_format
     # OpenAI function tools describe inputs only. Carry the public result contract
     # in description so both native tools and text templates expose Returns docs.
     result_description = raw["function"].pop("return", {}).get("description")

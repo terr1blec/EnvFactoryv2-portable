@@ -64,6 +64,12 @@ def validate_ecosystem(raw: dict) -> dict:
         raise ValueError("ecosystem environment names must be unique ignoring case")
     if set(lowered) & {name.lower() for name in BUILTIN_ENVS}:
         raise ValueError("ecosystem members cannot use names reserved for host-provided environments")
+    research_guidance = raw.get("research_guidance", {})
+    if (not isinstance(research_guidance, dict)
+            or any(not isinstance(member, str) or member not in environments
+                   or not isinstance(text, str) or not text.strip()
+                   for member, text in research_guidance.items())):
+        raise ValueError("research_guidance must map ecosystem member names to non-empty research instructions")
     facts = raw.get("facts")
     if facts is not None and (not isinstance(facts, str) or not facts.strip()):
         raise ValueError("ecosystem facts must be non-empty prose when present")
@@ -120,6 +126,8 @@ def validate_ecosystem(raw: dict) -> dict:
         **({"initial_time": initial_time} if initial_time is not None else {}),
         **({"handoffs": deepcopy(handoffs)} if handoffs else {}),
         **({"handoff_validation": deepcopy(validation)} if validation is not None else {}),
+        **({"research_guidance": {member: text.strip() for member, text in research_guidance.items()}}
+           if research_guidance else {}),
         "environments": {k: v.strip() for k, v in environments.items()},
     }
 

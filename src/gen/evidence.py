@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+from datetime import datetime
 
 from src.utils.diff import diff_dict
 from src.utils.tool_result import is_tool_crash, is_tool_error
@@ -41,16 +43,32 @@ def handoff_payload(contract, result):
     return value
 
 
-def wire_values_equal(actual, expected):
-    """JSON numbers may differ in representation; booleans are a distinct type."""
+def _wire_instant(value):
+    """Compare RFC 3339 instants without datetime's microsecond truncation."""
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2})(?:\.(\d+))?([Zz]|[+-]\d{2}:\d{2})", value)
+    if match is None:
+        raise ValueError("A date-time wire needs a timezone-aware RFC 3339 instant.")
+    whole = datetime.fromisoformat(match[1] + match[3].upper().replace("Z", "+00:00"))
+    return whole, (match[2] or "").rstrip("0")
+
+
+def wire_values_equal(actual, expected, schema=None):
+    """Keep JSON identity exact; declared date-time readbacks may normalize an instant."""
+    schema = schema or {}
     if isinstance(expected, dict):
         return (isinstance(actual, dict) and actual.keys() == expected.keys()
-                and all(wire_values_equal(actual[key], value) for key, value in expected.items()))
+                and all(wire_values_equal(actual[key], value, schema.get("properties", {}).get(key))
+                        for key, value in expected.items()))
     if isinstance(expected, list):
         return (isinstance(actual, list) and len(actual) == len(expected)
-                and all(wire_values_equal(a, b) for a, b in zip(actual, expected)))
+                and all(wire_values_equal(a, b, schema.get("items")) for a, b in zip(actual, expected)))
     if type(expected) in (int, float):
         return type(actual) in (int, float) and actual == expected
+    if schema.get("format") == "date-time" and isinstance(actual, str) and isinstance(expected, str):
+        try:
+            return _wire_instant(actual) == _wire_instant(expected)
+        except ValueError:
+            return False
     return type(actual) is type(expected) and actual == expected
 
 
@@ -80,14 +98,14 @@ def wire_type_conflict(value, schema):
             and all(wire_type_conflict(value, branch) for branch in alternatives))
 
 
-def contains_wire_payload(value, payload):
+def contains_wire_payload(value, payload, schema=None):
     """Find retained wire values under any public response envelope or world table."""
     if isinstance(value, dict):
-        if payload.keys() <= value.keys() and all(wire_values_equal(value[key], expected) for key, expected in payload.items()):
+        if payload.keys() <= value.keys() and wire_values_equal({key: value[key] for key in payload}, payload, schema):
             return True
-        return any(contains_wire_payload(child, payload) for child in value.values())
+        return any(contains_wire_payload(child, payload, schema) for child in value.values())
     if isinstance(value, list):
-        return any(contains_wire_payload(child, payload) for child in value)
+        return any(contains_wire_payload(child, payload, schema) for child in value)
     return False
 
 
@@ -102,12 +120,14 @@ def handoff_receiving_arguments(args, keys, schema):
             for key, value in args.items()}
 
 
-def scan_handoff_receipts(ledger, receive, keys, schema):
+def scan_handoff_receipts(ledger, receive, keys, schema, *, pending=None):
     """Return complete receipt witnesses and executed exact-duplicate violations.
 
     Read arguments and response envelopes are ordinary public API details; they do
     not need to repeat the wire's field names. Missing or inconsistent ledger data
     is an evidence gap, never an implementation defect.
+    Optional ``pending`` collects receipt indices and missing read/duplicate witnesses
+    for targeted feedback without changing the acceptance criteria.
     """
     received, violations = [], []
     previous_after, anchor_floor = None, 0
@@ -147,14 +167,17 @@ def scan_handoff_receipts(ledger, receive, keys, schema):
             if arguments is None:
                 continue
             witness = next((w for w in reversed(received)
-                            if w["receipt"] >= anchor_floor and w["state"] == before
+                            if w["receipt"] >= anchor_floor
                             and wire_values_equal(arguments, w["arguments"])), None)
-            if witness is not None:
-                if outcome == "rejected" and before == after and native_error:
+            held = witness is not None and before in (witness["state"], witness.get("read_state"))
+            if held and outcome == "rejected" and before == after and native_error:
+                # Only the original accepting state establishes duplicate safety:
+                # a later expiry/prerequisite refusal is not a duplicate witness.
+                if witness["state"] == before:
                     witness["duplicate"] = index
-                else:
-                    violations.append({"receipt": witness["receipt"], "duplicate": index,
-                                       "result": raw, "outcome": outcome, "changed_state": before != after})
+            elif held:
+                violations.append({"receipt": witness["receipt"], "duplicate": index,
+                                   "result": raw, "outcome": outcome, "changed_state": before != after})
             elif outcome == "success" and before != after:
                 payload = {key: arguments[key] for key in keys}
                 try:
@@ -165,10 +188,14 @@ def scan_handoff_receipts(ledger, receive, keys, schema):
                                  "receipt": index, "read": None, "duplicate": None})
         elif outcome == "success" and before == after:
             for witness in received:
-                if (witness["receipt"] >= anchor_floor and witness["state"] == before
-                        and contains_wire_payload(result, witness["payload"])):
-                    witness["read"] = index
-    return ([w for w in received if w["read"] is not None and w["duplicate"] is not None], violations)
+                if (witness["receipt"] >= anchor_floor
+                        and contains_wire_payload(result, witness["payload"], schema)):
+                    witness.update(read=index, read_state=before)
+    complete = [w for w in received if w["read"] is not None and w["duplicate"] is not None]
+    if pending is not None:
+        pending.extend({"receipt": w["receipt"], "read": w["read"], "duplicate": w["duplicate"]}
+                       for w in received if w["read"] is None or w["duplicate"] is None)
+    return complete, violations
 
 
 def handoff_receipt_witnesses(ledger, receive, keys, schema):

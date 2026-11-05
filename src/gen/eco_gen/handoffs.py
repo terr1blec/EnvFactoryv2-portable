@@ -32,7 +32,7 @@ def _admitted_ledger(registry, config, name):
     return scenarios[-1].get("tool_ledger", []), source_hash
 
 
-def check_handoff_sources(contracts, config):
+def check_handoff_sources(contracts, config, receiver_schemas=None):
     """Check every observed producer wire shape, without reconstructing recipient worlds."""
     if not contracts:
         return []
@@ -54,7 +54,12 @@ def check_handoff_sources(contracts, config):
                 if entry.get("tool_name") == produce and entry.get("outcome") == "success":
                     if is_tool_error(entry["result"]):
                         raise ValueError("The producer audit labels a rejected producing call as successful.")
-                    _payload(contract, entry["result"])
+                    payload = _payload(contract, entry["result"])
+                    properties = (receiver_schemas or {}).get(row["receive_tool"], {}).get("properties", {})
+                    incompatible = [key for key, value in payload.items()
+                                    if wire_type_conflict(value, properties.get(key, {}))]
+                    if incompatible:
+                        raise ValueError(f"Observed producer wire has incompatible receiver types/nullability: {incompatible}")
                     row["observed_outputs"] += 1
             if not row["observed_outputs"]:
                 raise ValueError("The current producer audit did not exercise its declared producing tool.")
@@ -166,5 +171,7 @@ class HandoffAudit:
                          "passed": bool(witnesses)
                                    and set(fresh) == {w["receive_event"] for w in witnesses} and not errors,
                          "required_receipts": 1, "fresh_receipts": len(fresh),
-                         "completed_receipts": len(witnesses), "witnesses": witnesses, "errors": errors})
+                         "completed_receipts": len(witnesses),
+                         "pending_receipts": sorted(set(fresh) - {w["receive_event"] for w in witnesses}),
+                         "witnesses": witnesses, "errors": errors})
         return rows

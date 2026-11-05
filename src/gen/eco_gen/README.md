@@ -96,6 +96,42 @@ New multi-member designs must be connected by declared handoffs, ignoring direct
 Shared theme or reference data alone is insufficient. Design feedback asks to remove
 peripheral members before inventing extra transfers. This check does not apply to
 historical registry entries or binding, and adds no member-count limit.
+
+Design may also return an optional `research_guidance` map. Keys are exact member
+names; values are non-empty source targets and research questions. For example:
+
+```json
+{"research_guidance": {"SalesWorkspace": "Inspect AutomationBench's Salesforce state models, tool implementations and tests for lead conversion, opportunity updates and readback; identify simulator-local adaptations."}}
+```
+
+The map is validated and saved with the brief, so resume and member retries retain
+the same targets. Each missing member receives only its own entry, appended to any
+`research_guidance` in the EnvGen YAML. Existing member implementations are not rebuilt.
+Extensions preserve saved targets and may add targets for added members. Binding keeps
+existing targets. This is research metadata, excluded from business handoff fingerprints
+and runtime ecosystem rendering; changing a source suggestion alone does not invalidate
+a handoff receipt. It is not a verified API specification or permission to alter fixed
+shared contracts. Research distinguishes simulator behavior from vendor guarantees and
+passes its findings to Draft in the ordinary report; raw source-search instructions
+are not added to Draft/Code/Judge prompts.
+
+Pass a name and direction through the existing command; no direction-specific YAML is needed:
+
+```bash
+python scripts/gen/run_ecogen.py --config configs/gen/eco_gen_new.yaml \
+  --ecosystem CedarSales \
+  --ecosystem-guidance "Explore a concrete B2B sales and customer-operations setting. AutomationBench (https://github.com/zapier/AutomationBench) is one optional reference. Choose the institutions, members, workflows and sources that best fit; Research may independently search and compare other primary sources."
+```
+
+Suggested complementary directions are sales/customer operations, customer support and
+engineering, digital marketing, recruiting/employee lifecycle, company finance, and
+internal project/vendor operations. Start from their business needs and existing-library
+gaps. Design chooses the concrete setting, members and useful workflows; any per-member
+research guidance suggests sources and questions while preserving Research's freedom
+to search and choose better evidence. Design also has search/extract when web tools
+are configured, alongside read_sketch for existing capabilities. AutomationBench is a reference, with copying or
+reproducing a specific application required only by an explicit user instruction.
+
 New multi-member designs also provide `handoffs`: producer, recipient, producing and
 receiving tool names, one complete literal `payload`, and `payload_path` (an object-key
 array; `[]` means the producer's whole response). This defines the wire separately
@@ -136,7 +172,7 @@ outcome. A reservation does not establish physical completion.
 After member admission, EcoGen retains the static check of actual producer wire shapes
 from the latest passing, source-matched member audits. It then runs one joint native
 workflow smoke using the configured ecosystem model and the shared request gate,
-bounded to at most 40 tool rounds. Members have separate worlds; the auditor prepares
+bounded to `min(max_interaction_steps, max(40, 6 * handoffs))` tool rounds. Members have separate worlds; the auditor prepares
 legitimate local prerequisites through public APIs, including the receiver's own prior
 request/order. An explicit shared-clock control permits real external time passage.
 Its committed or rolled-back transitions also enter each member's execution ledger,
@@ -149,7 +185,12 @@ There are no hidden world edits, fabricated peer payloads, field aliases or argu
 Each declared edge needs at least one fresh successful transfer. The controller links
 an actual earlier producer output through the declared `payload_path` verbatim to a
 fresh receiver state change, a nonmutating public read retaining every typed wire
-value, and native duplicate refusal without writes in that held state. Ordinary public
+value, and native duplicate refusal without writes in the original accepting state.
+The controller makes that exact repeat immediately after a fresh receipt, records the
+native result, and never recursively probes it again. Public readback may follow other
+writes through a continuous hash chain; an expiry refusal later cannot prove duplicate
+safety. Only schema-declared date-time readbacks may normalize the same instant's offset
+spelling. Source forwarding and exact-repeat arguments stay exact. Ordinary public
 getter/list arguments are valid; they need not repeat wire field names. An already-held
 opening duplicate is not fresh proof. Every additional observed mutating receipt also
 needs a complete witness. Counts report both fresh and completed receipts.
@@ -164,8 +205,9 @@ calls never establish native duplicate safety.
 Where correction or withdrawal is promised, the auditor exercises that real path and
 checks that the old contribution is no longer actionable. Unresolved business blockers
 prevent success even when mechanical receipt evidence is complete. The auditor must
-read the last tool results and give a later tool-free final assessment within the same
-round budget. This is a bounded joint smoke, not certification of every business rule
+read the last tool results and give a later tool-free final assessment. Complete evidence
+on the last tool round gets one bounded assessment outside that tool budget. This is a
+bounded joint smoke, not certification of every business rule
 or arrival order. Per-member Judge supplies its own producing and receiving evidence.
 
 Failure remains in `build_*.json` and prevents `Ecosystem ready`; admitted members stay

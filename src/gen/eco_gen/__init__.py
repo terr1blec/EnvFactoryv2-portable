@@ -30,8 +30,9 @@ from src.gen.env_gen.library import recover_pending_publication, settle_commit
 from src.gen.evidence import handoff_payload, last_payload
 from src.gen.query_gen.execute import shown_tool_result
 from src.tools.tool_manager import ToolManager
+from src.tools.tool_parser import ToolCall
 from src.tools.world_author import validate_authoring_compatibility
-from src.utils.agent_tools import read_sketch
+from src.utils.agent_tools import extract, read_sketch, search, web_tools
 from src.utils.decorator import ContextOverflowError, ModelOutputValidationError, retry
 from src.utils.hashing import sha256_json
 from src.utils.parser import json_object, parse_iso_time
@@ -53,6 +54,15 @@ class EcoGenContext:
     config: EcoGenConfig | None = None
 
 
+class HandoffValidationError(RuntimeError):
+    """Members remain admitted; the source-bound joint audit did not establish readiness."""
+
+    def __init__(self, ecosystem, audit):
+        self.ecosystem = ecosystem
+        self.audit = audit
+        super().__init__("Ecosystem members were admitted, but actual producer-to-recipient handoff checks failed.")
+
+
 class EcoGen(Gen):
     def load_models(self):
         self.model = self._load_model(self.config.model_alias("ecosystem"), replay_reasoning=False)
@@ -65,7 +75,7 @@ class EcoGen(Gen):
         )
         self.design_agent = Agent(
             name="EcosystemDesignAgent", model=self.model, model_settings=settings,
-            instructions=ECOSYSTEM_DESIGN_PROMPT, tools=[read_sketch],
+            instructions=ECOSYSTEM_DESIGN_PROMPT, tools=[read_sketch, *web_tools(search, extract)],
         )
         self.bind_agent = Agent(
             name="EcosystemBindAgent", model=self.model, model_settings=settings,
@@ -127,7 +137,7 @@ class EcoGen(Gen):
             assert set(spec["environments"]) == set(old) | {env}, "Keep old members; add only the incoming env"
             assert all(spec["environments"][n] == role for n, role in old.items()), "Keep old member responsibilities"
             # Binding adds capabilities; it must not relocate or reschedule the shared setting.
-            for key in ("facts", "initial_time", "handoffs", "handoff_validation"):
+            for key in ("facts", "initial_time", "handoffs", "handoff_validation", "research_guidance"):
                 spec.pop(key, None)
                 if key in registry[spec["name"]]:
                     spec[key] = registry[spec["name"]][key]
@@ -208,6 +218,13 @@ class EcoGen(Gen):
     def _extension_spec(existing, proposed):
         """An extension can add members and contracts, never rewrite the saved core."""
         assert proposed["name"] == existing["name"], "Keep the saved ecosystem name"
+        old_research = existing.get("research_guidance", {})
+        research = proposed.get("research_guidance", {})
+        assert all(research.get(name, text) == text for name, text in old_research.items()), (
+            "Keep saved member research_guidance unchanged"
+        )
+        if old_research:
+            proposed["research_guidance"] = {**old_research, **research}
         assert all(proposed["environments"].get(n) == role for n, role in existing["environments"].items()), (
             "Keep every existing member and responsibility unchanged"
         )
@@ -506,23 +523,19 @@ class EcoGen(Gen):
         contracts = spec.get("handoffs", [])
         audit = HandoffAudit(contracts)
         report = {"ecosystem": spec["name"], "checks": [], "source_hashes": {}, "rounds": 0,
-                  "ledger": audit.ledger, "blocked_attempts": [], "clock_controls": [], "error": None}
+                  "ledger": audit.ledger, "blocked_attempts": [], "clock_controls": [], "error": None,
+                  "status": "incomplete"}
         artifact = self.config.log_folder / f"handoff_audit_{spec['name']}_{context.id}.json"
         report["artifact"] = str(artifact)
         manager, started = None, False
         sub_id = self.handoff_agent.name
 
-        def fail(reason):
+        def fail(reason, status="incomplete"):
             report["error"] = reason
+            report["status"] = status
             report["checks"] = audit.results() + [{"passed": False, "error": reason, "phase": "joint_audit"}]
 
         try:
-            source_checks = await asyncio.to_thread(check_handoff_sources, contracts, base)
-            report["checks"] = source_checks
-            if any(not check["passed"] for check in source_checks):
-                report["error"] = "Current admitted producer/recipient source checks failed."
-                return report
-            expected = {name: digest for row in source_checks for name, digest in row["source_hashes"].items()}
             manager = ToolManager(builtin_config_path="")
 
             def prepare():
@@ -535,8 +548,6 @@ class EcoGen(Gen):
                             or not manager.register_server(name, entry["path"], source_code=source)):
                         raise ValueError(f"Cannot load the registered source for {name}.")
                     hashes[name] = hashlib.sha256(manager._servers[name]["source_code"]).hexdigest()
-                    if name in expected and hashes[name] != expected[name]:
-                        raise ValueError(f"{name} source changed after the source-bound wire check.")
                 return hashes
 
             # A cancelled import must finish before shutdown; otherwise its thread
@@ -556,6 +567,16 @@ class EcoGen(Gen):
             audit = HandoffAudit(contracts, {schema["function"]["name"]: schema["function"]["parameters"]
                                              for schema in schemas})
             report["ledger"] = audit.ledger
+            # Loaded public receiver schemas can disprove compatibility before a
+            # model spends rounds rediscovering an already observed wire defect.
+            typed_checks = await asyncio.to_thread(check_handoff_sources, contracts, base, audit.receiver_schemas)
+            if any(not check["passed"] for check in typed_checks):
+                report.update(checks=typed_checks, status="invalid_sources",
+                              error="Observed admitted producer wires do not fit the current receiver schemas.")
+                return report
+            expected = {name: digest for row in typed_checks for name, digest in row["source_hashes"].items()}
+            if any(report["source_hashes"].get(name) != digest for name, digest in expected.items()):
+                raise ValueError("Member source changed between loading and the source-bound wire check.")
 
             def refusal(message):
                 return json.dumps({"error": {"code": "AUDIT_CALL_REFUSED", "message": message}})
@@ -600,7 +621,7 @@ class EcoGen(Gen):
                                  world.get("current_time"))
                 return result
 
-            def call_tool(call):
+            def call_tool(call, *, duplicate_probe=True):
                 args = json_object(call.arguments)
                 name = member_tools.get(call.name)
                 error = None
@@ -628,6 +649,13 @@ class EcoGen(Gen):
                     audit.record(name, call.name, original_args, result, before_hash, "", before.get("current_time"))
                     raise ValueError(f"{call.name} left an unreadable or non-JSON member world: {exc}") from exc
                 audit.record(name, call.name, original_args, result, before_hash, after_hash, after.get("current_time"))
+                if (duplicate_probe and not is_tool_error(result) and before_hash != after_hash
+                        and any(name == contract["recipient"] and call.name == audit._tools(contract)[1]
+                                for contract in contracts)):
+                    # Probe before a second receipt/local write/clock change can
+                    # remove the original accepting state. Never recurse twice.
+                    call_tool(ToolCall(name=call.name, arguments=json.dumps(original_args)), duplicate_probe=False)
+                    audit.ledger[-1]["duplicate_probe"] = True
                 return result
 
             agent = self.handoff_agent.clone(instructions=self.template.build_system(ECOSYSTEM_HANDOFF_PROMPT, schemas))
@@ -636,7 +664,8 @@ class EcoGen(Gen):
             trajectory = [{"role": "user", "content": prompt}]
             shown = lambda result: shown_tool_result(result, 4000)
             native = getattr(self.template, "native_tool_calls", False)
-            limit = min(40, base.max_interaction_steps)
+            limit = min(base.max_interaction_steps, max(40, 6 * len(contracts)))
+            report["round_limit"] = limit
             self.logger.reset_run(context.id, sub_id, agent)
             started = True
             for step in range(limit):
@@ -654,20 +683,21 @@ class EcoGen(Gen):
                 report["rounds"] = step + 1
                 report["summary"] = str(output.final_output or "")
                 if blocked := _final_blocked_reason(output.final_output, parsed):
-                    fail("Auditor reported a blocked workflow: " + blocked)
+                    fail("Auditor reported a blocked workflow: " + blocked, "blocked")
                     break
                 report["checks"] = audit.results()
+                if any(check["errors"] for check in report["checks"]):
+                    fail("Observed native handoff violation; see controller check errors.", "defect")
+                    break
                 complete = bool(report["checks"]) and all(check["passed"] for check in report["checks"])
                 used_tools = bool(tool_calls) or calls_before != (
                     len(audit.ledger), len(report["blocked_attempts"]), len(report["clock_controls"]))
                 if (coverage_before_turn and complete and not used_tools and stop_reason == "assistant_final"
                         and str(output.final_output or "").strip()):
-                    if report["source_hashes"] != await asyncio.to_thread(self._library_hashes, spec["environments"]):
-                        fail("Member source changed during the audit; its evidence cannot certify the new source.")
                     break
                 status = [{key: check.get(key) for key in (
                     "producer", "recipient", "passed", "fresh_receipts",
-                    "completed_receipts", "required_receipts", "errors")}
+                    "completed_receipts", "required_receipts", "pending_receipts", "errors")}
                     for check in report["checks"]]
                 progress = (f"Controller evidence, {limit - step - 1} rounds remain: "
                             + json.dumps(status, ensure_ascii=False)
@@ -679,7 +709,25 @@ class EcoGen(Gen):
                 else:
                     prompt = f"{prompt}\n\n{progress}" if prompt else progress
             else:
-                fail(f"Joint handoff audit exhausted its {limit} tool rounds without complete evidence.")
+                if report["checks"] and all(check["passed"] for check in report["checks"]):
+                    # The final tool round can complete the evidence. Its assessment
+                    # gets one bounded, tool-free turn, just like the member Judge.
+                    parsed = await self._finalize(trajectory, agent, prompt, session=session,
+                        context=context, sub_id=sub_id, max_turns=self.config.max_sdk_turns, aggregate=True)
+                    report["finalized_after_budget"] = True
+                    report["summary"] = str(trajectory[-1].get("content") or "")
+                    if blocked := _final_blocked_reason(report["summary"], parsed):
+                        fail("Auditor reported a blocked workflow: " + blocked, "blocked")
+                    elif (not report["summary"].strip()
+                          or self.template.tool_parser.extract_tool_calls(report["summary"])):
+                        fail(f"Joint handoff audit exhausted its {limit} tool rounds without a final assessment.")
+                else:
+                    fail(f"Joint handoff audit exhausted its {limit} tool rounds without complete evidence.")
+            if not report["error"]:
+                if report["source_hashes"] != await asyncio.to_thread(self._library_hashes, spec["environments"]):
+                    fail("Member source changed during the audit; its evidence cannot certify the new source.")
+                else:
+                    report["status"] = "passed"
             return report
         except (ContextOverflowError, MaxTurnsExceeded) as exc:
             fail(f"Joint audit exhausted its context or SDK turn budget: {type(exc).__name__}: {exc}")
@@ -803,6 +851,10 @@ class EcoGen(Gen):
                     generator = None
                     try:
                         generator = EnvGen(replace(base, expected_name=name, environment_guidance=guidance,
+                                                   research_guidance="\n\n".join(filter(None, (
+                                                       getattr(base, "research_guidance", None),
+                                                       spec.get("research_guidance", {}).get(name),
+                                                   ))) or None,
                                                    expected_initial_time=spec.get("initial_time"),
                                                    handoff_contracts=tuple(
                                                        handoff for handoff in spec.get("handoffs", [])
@@ -864,14 +916,15 @@ class EcoGen(Gen):
             report["handoff_checks"] = []
             if spec.get("handoffs"):
                 audited = await self._operation(self.audit_handoffs, spec, base)
-                report["handoff_audit"] = {key: audited.get(key) for key in ("artifact", "rounds", "source_hashes", "error")}
+                report["handoff_audit"] = {key: audited.get(key) for key in (
+                    "artifact", "rounds", "round_limit", "status", "source_hashes", "error")}
                 report["handoff_checks"] = audited["checks"]
                 await self._record_handoff_validation(spec, bool(report["handoff_checks"]) and
                                                        all(check["passed"] for check in report["handoff_checks"]),
                                                        audited["source_hashes"])
             if spec.get("handoffs") and (not report["handoff_checks"] or
                                          any(not check["passed"] for check in report["handoff_checks"])):
-                raise RuntimeError("Ecosystem members were admitted, but actual producer-to-recipient handoff checks failed.")
+                raise HandoffValidationError(spec["name"], report["handoff_audit"])
         except BaseException as exc:
             report["error"] = f"{type(exc).__name__}: {exc}"
             for task in tasks:
