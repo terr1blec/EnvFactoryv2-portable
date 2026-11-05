@@ -205,3 +205,74 @@ def test_registry_only_and_independent_history_directory(tmp_path):
     assert client.get("/env-evo/api/catalog").json["environments"][0]["revisions"] == []
     write(history / "Other.json", {"env_name": "Other", "revisions": [revision()]})
     assert client.get("/env-evo/api/catalog").json["stats"]["environments"] == 2
+
+
+def test_project_sources_keep_registry_history_and_artifacts_together(client, tmp_path):
+    write(tmp_path / "configs/environment_config_new.json", {"Desk": {"code_sha256": "new-after"}})
+    write(tmp_path / "envs_new/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(after_sha256="new-after", edit_id="new-edit", reason="New data",
+                 trigger_batch_path="/old/checkout/tasks_new/batch-1"),
+    ]})
+    folder = tmp_path / "tasks_new/batch-1/logs/EnvEvo"
+    write(folder / "decision.json", {"environment": "Desk", "action": "repair"})
+    write(folder / "result.json", {"edit_id": "new-edit"})
+    (folder / "revision.diff").write_text("+new source", encoding="utf-8")
+    original = client.get("/env-evo/api/catalog").json
+    new = client.get("/env-evo/api/catalog?source=envs_new").json
+    assert [s["id"] for s in new["sources"]] == ["envs", "envs_new"]
+    assert original["source"]["id"] == "envs"
+    assert new["source"]["id"] == "envs_new"
+    assert new["stats"]["revisions"] == 1
+    desk = new["environments"][0]
+    assert desk["registry"]["code_sha256"] == "new-after"
+    assert desk["current_matches_latest"] is True
+    url = desk["revisions"][0]["artifact_url"]
+    assert "source=envs_new" in url
+    assert client.get(url).json["diff"] == "+new source"
+    assert client.get(url.replace("source=envs_new", "source=envs")).status_code == 409
+    assert client.get("/env-evo/api/catalog?source=../../outside").status_code == 400
+    assert client.get("/env-evo/api/catalog").json["stats"]["revisions"] == 2
+
+
+def test_explicit_paths_remain_the_default_project_source(tmp_path):
+    write(tmp_path / "configs/environment_config.json", {"Old": {}})
+    registry = tmp_path / "configs/environment_config_new.json"
+    history = tmp_path / "envs_new/evolution"
+    write(registry, {"New": {}})
+    history.mkdir(parents=True)
+    client = create_app(root=tmp_path, registry=registry, evolution_dir=history).test_client()
+    assert client.get("/env-evo/api/catalog").json["source"]["id"] == "envs_new"
+    assert client.get("/env-evo/api/catalog?source=envs").json["environments"][0]["name"] == "Old"
+
+
+def test_custom_paths_and_empty_history_are_selectable(tmp_path):
+    write(tmp_path / "configs/environment_config.json", {"Old": {}})
+    registry = tmp_path / "custom.json"
+    write(registry, {"Custom": {}})
+    client = create_app(root=tmp_path, registry=registry, evolution_dir=tmp_path / "missing").test_client()
+    result = client.get("/env-evo/api/catalog").json
+    assert result["source"]["id"] == "custom"
+    assert result["stats"]["evolved"] == 0
+    assert result["warnings"]
+    assert client.get("/env-evo/api/catalog?source=envs").json["source"]["id"] == "envs"
+
+
+def test_recorded_batch_outside_task_collections_is_not_read(client, tmp_path):
+    write(tmp_path / "outside/batch-1/logs/EnvEvo/decision.json", {"environment": "Desk"})
+    write(tmp_path / "envs/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(trigger_batch_path=str(tmp_path / "outside/batch-1")),
+    ]})
+    assert client.get(artifact_url(client)).json["decision"] is None
+
+
+@pytest.mark.parametrize("recorded", ["/old/checkout/tasks_new/batch-1", "/old/outside/batch-1"])
+def test_recorded_collection_never_falls_back_to_another_collection(client, tmp_path, recorded):
+    write(tmp_path / "envs/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(trigger_batch_path=recorded),
+    ]})
+    # A different collection can contain the same batch name and incomplete
+    # artifacts, without an edit ID that would expose the wrong attribution.
+    write(tmp_path / "tasks/batch-1/logs/EnvEvo/decision.json", {"environment": "Desk"})
+    (tmp_path / "tasks/batch-1/logs/EnvEvo/revision.diff").write_text("+wrong collection")
+    result = client.get(artifact_url(client)).json
+    assert result["decision"] is None and result["diff"] is None

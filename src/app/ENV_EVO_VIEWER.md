@@ -24,6 +24,15 @@ python src/app/env_evo_viewer.py \
   --evolution-dir /path/to/evolution
 ```
 
+右上角的 **Project Data** 将 registry 与 history 配对切换。自动识别项目内的
+`configs/environment_config.json` + `envs/evolution`，以及
+`configs/environment_config_new.json` + `envs_new/evolution` 等同名后缀组合。
+启动参数指定的组合为默认项；其他自定义路径显示为 Custom。
+展开 **Registry & History** 可查看所选路径。URL 的 `source` 参数保留数据源，
+例如 `?source=envs_new&env=PelicanBiohazardTransport&step=1`。
+Refresh Project Data 重新读取当前组合；Import JSON 仅保存在当前页面，
+浏览器前进/后退可恢复导入的步骤，刷新整页不会保留导入数据。
+
 页面支持搜索环境名或 reason、按 action 筛选、只看有演进的环境、
 点击版本节点、上一步/下一步及播放。选中的环境和 step 保存在 URL 中，
 例如 `?env=ConsumerCreditCardServicingDesk&step=2`。
@@ -44,7 +53,9 @@ python src/app/env_evo_viewer.py \
 - 详情按需读取本项目 `tasks/<trigger_batch>/logs/EnvEvo/` 中的
   `decision.json`、`revision.diff`、`validation.json`、`result.json`，
   展示行为目标、保持约束、改动定义、回归见证的 before/after 实际值及 diff。
-  路径绑定已知修订，文件只能来自该项目的 tasks 目录。
+  路径绑定所选数据源的已知修订，也支持记录的 `tasks_new`、`tasks_gg_50`
+  等 `tasks_*` 集合；跨机器绝对路径映射到本项目的同名集合。
+  记录的集合缺失时显示附件不可用，不回退到其他集合的同名批次。
 - 历史文件不是源码归档。旧批次未同步到本机时，显示摘要和附件不可用提示。
   不通过当前源码猜测历史 diff，不执行环境代码。
 

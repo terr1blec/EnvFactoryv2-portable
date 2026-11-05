@@ -8,7 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from flask import Blueprint, Flask, current_app, jsonify, render_template, request, url_for
+from flask import Blueprint, Flask, abort, current_app, jsonify, render_template, request, url_for
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_FILE_BYTES = 4 * 1024 * 1024
@@ -123,8 +123,31 @@ def _paths():
     )
 
 
+def _project_sources():
+    """Offer known registry/history pairs, never filesystem paths from the browser."""
+    root, registry, history_dir = _paths()
+    sources = []
+    for path in sorted((root / "configs").glob("environment_config*.json")):
+        suffix = path.stem.removeprefix("environment_config")
+        name = "envs" + suffix
+        sources.append({"id": name, "label": name, "registry": str(path.resolve()),
+                        "history_dir": str((root / name / "evolution").resolve())})
+    default = next((s for s in sources if Path(s["registry"]) == registry.resolve()
+                    and Path(s["history_dir"]) == history_dir.resolve()), None)
+    if default is None:
+        default = {"id": "custom", "label": "Custom", "registry": str(registry.resolve()),
+                   "history_dir": str(history_dir.resolve())}
+        sources.insert(0, default)
+    return sources, default
+
+
 def local_catalog():
-    _, registry, history_dir = _paths()
+    sources, default = _project_sources()
+    source_id = request.args.get("source", default["id"])
+    source = next((s for s in sources if s["id"] == source_id), None)
+    if source is None:
+        abort(400, description="Unknown project data source")
+    registry, history_dir = Path(source["registry"]), Path(source["history_dir"])
     documents, warnings = [], []
     paths = ([registry] if registry.is_file() else []) + sorted(history_dir.glob("*.json"))
     if not registry.is_file():
@@ -138,11 +161,13 @@ def local_catalog():
             warnings.append(f"{path.name}: {exc}")
     catalog = normalize_documents(documents)
     catalog["warnings"] = warnings + catalog["warnings"]
-    catalog["source"] = {"registry": str(registry), "history_dir": str(history_dir)}
+    catalog["source"] = source
+    catalog["sources"] = sources
     for env in catalog["environments"]:
         for revision in env["revisions"]:
             revision["artifact_url"] = url_for(
                 "env_evo.artifacts", name=env["name"], step=revision["step"], ref=revision["ref"],
+                source=source_id,
             )
     return catalog
 
@@ -150,7 +175,6 @@ def local_catalog():
 def _artifact_folder(raw):
     """Only a known revision's artifact folder under its local batch's EnvEvo logs."""
     root, _, _ = _paths()
-    tasks = (root / "tasks").resolve()
     batch = raw.get("trigger_batch")
     if not _name(batch) or batch in (".", ".."):
         return None
@@ -160,19 +184,26 @@ def _artifact_folder(raw):
     relative = Path(artifact)
     if relative.is_absolute() or ".." in relative.parts or relative.parts[:2] != ("logs", "EnvEvo"):
         return None
-    candidates = [tasks / batch]
+    tasks = root / "tasks"
     recorded = raw.get("trigger_batch_path")
-    if isinstance(recorded, str):
+    if recorded is not None:
+        if not isinstance(recorded, str):
+            return None
         candidate = Path(recorded)
-        if candidate.is_absolute() and candidate.name == batch:
-            candidates.append(candidate)
-    for candidate in candidates:
-        batch_folder = candidate.resolve()
-        base = (candidate / "logs/EnvEvo").resolve()
-        folder = (candidate / relative).resolve()
-        if (batch_folder.is_relative_to(tasks) and base.is_relative_to(batch_folder)
-                and folder.is_relative_to(base) and folder.is_dir()):
-            return folder
+        task_root = candidate.parent.name
+        if (not candidate.is_absolute() or candidate.name != batch
+                or not (task_root == "tasks" or task_root.startswith("tasks_"))):
+            return None
+        # Remap the recorded collection; never borrow another collection's batch.
+        tasks = root / task_root
+    tasks = tasks.resolve()
+    candidate = tasks / batch
+    batch_folder = candidate.resolve()
+    base = (candidate / "logs/EnvEvo").resolve()
+    folder = (candidate / relative).resolve()
+    if (batch_folder.is_relative_to(tasks) and base.is_relative_to(batch_folder)
+            and folder.is_relative_to(base) and folder.is_dir()):
+        return folder
     return None
 
 

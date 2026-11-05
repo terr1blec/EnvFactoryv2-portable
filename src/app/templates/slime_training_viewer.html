@@ -31,7 +31,11 @@
         .run-state { text-align:right; max-width:270px; }
         .run-state p { margin:7px 0 0; font-size:10px; line-height:1.5; }
         .source-badge[data-state="failed"] { background:#fff0ee; border-color:#edcbc5; color:#a44237; }
-        .source-badge:before { content:''; width:5px; height:5px; border-radius:50%; background:#579388; }
+        .source-badge[data-state="interrupted"] { background:#fff4e5; border-color:#ead6b5; color:#8b5719; }
+        .source-badge[data-state="unknown"],.source-badge[data-state="pending"] { background:#eef1f5; border-color:#dce2ea; color:#5b6b7f; }
+        .source-badge:before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
+        #run-identity { font-size:11px; color:var(--muted); overflow-wrap:anywhere; margin:10px 2px; }
+        #run-phase { font-size:11px; color:var(--muted); margin:7px 0 0; }
         button,select,input { font:inherit; color:var(--ink); }
         button,select,input[type=search] { padding:9px 12px; border:1px solid #dce3eb; border-radius:6px; background:white; }
         select { cursor:pointer; }
@@ -164,12 +168,13 @@
     <div class="rail-foot"><strong>Experiment Workspace</strong>Recorded logs · scalar metrics</div>
 </aside>
 <main id="overview">
-    <header class="page-head"><div><div class="eyebrow">Experiment / Training</div><h1>Training Overview</h1></div><div class="run-state"><div class="eyebrow" style="margin-bottom:7px">Status</div><span class="source-badge" id="run-state" hidden></span><p id="run-state-note">Status from recorded logs</p></div></header>
+    <header class="page-head"><div><div class="eyebrow">Experiment / Training</div><h1>Training Overview</h1></div><div class="run-state" role="status"><div class="eyebrow" style="margin-bottom:7px">Status</div><span class="source-badge" id="run-state" hidden></span><p id="run-phase"></p><p id="run-state-note">Checking experiment status…</p></div></header>
     <div class="toolbar">
         <label for="runs">EXPERIMENT</label><select id="runs"></select>
         <button id="refresh" class="refresh-button" type="button"><span aria-hidden="true">↻</span>Refresh</button>
         <label class="auto-label"><input id="auto" type="checkbox"> Auto-refresh · 30s</label>
     </div>
+    <p id="run-identity"></p>
     <div id="status" role="status">Looking for training logs…</div>
     <div id="error" role="alert" hidden></div><div id="warnings" role="alert" hidden></div>
     <div id="content" hidden>
@@ -195,7 +200,7 @@
             <div class="panel"><div class="table-head"><h3 id="table-title">Training Dynamics</h3><p class="muted" id="table-note"></p></div><div class="scroll" id="table"></div></div>
         </section>
     </div>
-    <footer class="footer">Log directories: {% for root in roots %}{{ root }}{% if not loop.last %} · {% endif %}{% endfor %}<br>Scalar metrics only. Log freshness does not establish job status. Trajectory details remain in the rollout viewer.</footer>
+    <footer class="footer">Log directories: {% for root in roots %}{{ root }}{% if not loop.last %} · {% endif %}{% endfor %}<br>One entry per experiment. Status uses Ray job checks and recorded terminal outcomes; log age alone never proves a job is running. Trajectory details remain in the rollout viewer.</footer>
 </main>
 <script>
     const $ = id => document.getElementById(id);
@@ -265,12 +270,14 @@
     }
     function renderStatus() {
         const status=data.status;
-        const state=status.terminal ? (status.state==='complete' ? 'complete' : 'failed') : 'running';
-        $('run-state').hidden=status.state==='unknown';
-        $('run-state').textContent={running:'Running',complete:'Complete',failed:'Failed'}[state];
-        $('run-state').dataset.state=state;
+        $('run-state').hidden=false;
+        $('run-state').textContent={running:'Running',complete:'Complete',interrupted:'Interrupted',failed:'Failed',pending:'Pending',unknown:'Unknown'}[status.state] || 'Unknown';
+        $('run-state').dataset.state=status.state;
         $('run-state').title=status.evidence+(status.time ? ' · '+status.time : '');
-        $('run-state-note').textContent=status.state==='unknown' ? 'No Status Recorded' : status.terminal ? 'Terminal Outcome Recorded By Ray' : 'Log-Derived · Live Status Unverified';
+        $('run-state-note').textContent=status.evidence;
+        const phase={running:'Between stages',preparing:'Preparing',training:'Training',syncing:'Syncing weights',saving:'Saving checkpoint',evaluating:'Evaluation',rollout:'Rollout generation'}[data.phase?.state];
+        $('run-phase').textContent=phase ? `${status.state==='running' ? 'Stage' : 'Last recorded stage'}: ${phase}` : '';
+        $('run-identity').textContent=data.run.label;
     }
     function renderCards() {
         const items = [['Training Reward','rollout',column('rollout','rollout/raw_reward')],['Task Success','rollout',column('rollout','rollout/success')],
@@ -469,6 +476,8 @@
             const result=await fetchJSON('/api/run?'+new URLSearchParams({run}));
             if (token!==sequence) return;
             data=result;
+            const selectedOption=$('runs').selectedOptions[0];
+            if (selectedOption) selectedOption.textContent=`${result.run.label} · ${result.status.state}`;
             $('content').hidden=false;
             const age=Math.max(0,(Date.now()/1000-result.modified)/60);
             $('status').textContent=`Log updated ${new Date(result.modified*1000).toLocaleString()} · ${age.toFixed(1)} min ago · ${result.series.rollout.length} rollout records / ${result.series.train.length} optimizer steps / ${result.series.eval.length} evaluations · ${result.parse_ms} ms read`;
@@ -480,21 +489,25 @@
             const url=new URL(location.href); url.searchParams.set('run',run); history.replaceState(null,'',url);
         } catch(error) {
             if (token!==sequence) return;
-            $('content').hidden=true; $('warnings').hidden=true; $('run-state').hidden=true; $('run-state-note').textContent='Could not read run status';
+            $('content').hidden=true; $('warnings').hidden=true; $('run-state').hidden=true; $('run-phase').textContent=''; $('run-state-note').textContent='Could not read run status';
             $('error').textContent=error.message; $('error').hidden=false; $('status').textContent='Could not load this run.';
         }
     }
     async function loadRuns() {
+        const token=++sequence;
         try {
             const previous=$('runs').value || new URLSearchParams(location.search).get('run');
             const result=await fetchJSON('/api/runs');
-            $('runs').innerHTML=result.runs.map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('');
-            if (result.runs.some(r => r.id===previous)) $('runs').value=previous;
-            if (!result.runs.length) { $('status').textContent='No *.log files found. Point --log-root at the directory containing training logs.'; $('content').hidden=true; return; }
+            if (token!==sequence) return;
+            $('error').hidden=true;
+            $('runs').innerHTML=result.runs.map(r => `<option value="${esc(r.id)}">${esc(r.label)} · ${esc(r.status.state)}</option>`).join('');
+            const selected=result.runs.find(r => r.id===previous || r.aliases?.includes(previous));
+            if (selected) $('runs').value=selected.id;
+            if (!result.runs.length) { $('status').textContent='No experiments found. Point --log-root at training logs or the parent directory of experiments.'; $('content').hidden=true; $('run-state').hidden=true; $('run-phase').textContent=''; $('run-identity').textContent=''; $('run-state-note').textContent='No experiments available'; return; }
             await loadRun();
-        } catch(error) { $('error').textContent=error.message; $('error').hidden=false; }
+        } catch(error) { if (token===sequence) { $('error').textContent=error.message; $('error').hidden=false; } }
     }
-    $('runs').addEventListener('change',() => { $('content').hidden=true; $('timeline-window').innerHTML=''; loadRun(); });
+    $('runs').addEventListener('change',() => { $('content').hidden=true; $('run-state').hidden=true; $('run-phase').textContent=''; $('run-state-note').textContent='Checking experiment status…'; $('timeline-window').innerHTML=''; loadRun(); });
     $('refresh').addEventListener('click',loadRuns);
     $('config-filter').addEventListener('input',filterConfig);
     $('timeline-window').addEventListener('change',drawTimeline);

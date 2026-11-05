@@ -31,7 +31,9 @@
     `<dt>${escape(key)}</dt><dd>${escape(display(value))}</dd>`).join("")}</dl>`;
   const array = (value) => Array.isArray(value) ? value : [];
   let data = null, selected = null, step = 0, timer = null, loadId = 0, detailId = 0;
+  let projectSources = [], lastProjectSource = null;
   const cache = new Map();
+  const imports = new Map();
 
   function notice(message) {
     $("notice").textContent = message || "";
@@ -55,11 +57,18 @@
     }
   }
   function updateURL(replace = false) {
-    if (!selected) return;
     const url = new URL(location.href);
-    url.searchParams.set("env", selected.name);
-    url.searchParams.set("step", step);
-    history[replace ? "replaceState" : "pushState"]({}, "", url);
+    const sourceId = data?.imported ? lastProjectSource : data?.source.id;
+    if (sourceId) url.searchParams.set("source", sourceId);
+    if (selected) {
+      url.searchParams.set("env", selected.name);
+      url.searchParams.set("step", step);
+    } else {
+      url.searchParams.delete("env");
+      url.searchParams.delete("step");
+    }
+    history[replace ? "replaceState" : "pushState"](
+      {importId: data?.imported ? data.source.importId : null}, "", url);
   }
   function matches() {
     const query = $("search").value.trim().toLowerCase();
@@ -99,7 +108,7 @@
           <span class="action-total-label"><i class="dot ${actionClass(action)}" aria-hidden="true"></i>${escape(label)}</span><strong>${count}</strong>
           <span class="action-tooltip" role="tooltip" id="action-meaning-${index}">${escape(meaning)}</span></button>`;
       }).join("")}</div>`;
-    $("source-label").textContent = data.imported ? `Imported Data · ${data.source.files.length} file${data.source.files.length === 1 ? "" : "s"}` : "Project Data";
+    $("source-label").textContent = data.imported ? `Imported Data · ${data.source.files.length} file${data.source.files.length === 1 ? "" : "s"}` : "Registry & History";
     $("source-info").innerHTML = metadata(data.imported ? [["Files", data.source.files.join(", ")]] :
       [["Registry", data.source.registry], ["History", data.source.history_dir]]) +
       data.warnings.map((warning) => `<p>${escape(warning)}</p>`).join("");
@@ -243,45 +252,69 @@
     updateURL(playing);
     if (focus) $(focus)?.focus({preventScroll: true});
   }
-  async function loadProject() {
+  async function loadProject(sourceId = lastProjectSource, {push = false, syncURL = true} = {}) {
     const id = ++loadId;
+    ++detailId;
     stop();
     notice("Loading project data…");
     $("reload").disabled = true;
+    $("environment-content").setAttribute("aria-busy", "true");
     try {
-      const result = await fetchJSON(document.body.dataset.catalogUrl);
+      const url = new URL(document.body.dataset.catalogUrl, location.href);
+      if (sourceId) url.searchParams.set("source", sourceId);
+      const result = await fetchJSON(url);
       if (id !== loadId) return;
-      useCatalog(result);
+      const switched = data?.imported || result.source.id !== data?.source.id;
+      useCatalog(result, {syncURL: false, resetSelection: push && switched});
+      if (syncURL) updateURL(!push);
     } catch (error) {
       if (id !== loadId) return;
       notice(error.message);
-      if (!data) empty("Unable to Load Data", "Click Project Data to retry, or import environment JSON.");
+      if (data) {
+        $("project-source").value = data.imported ? "" : lastProjectSource;
+        if (selected) renderStep();
+      }
+      if (!data) empty("Unable to Load Data", "Refresh Project Data to retry, or import environment JSON.");
     } finally {
-      if (id === loadId) $("reload").disabled = false;
+      if (id === loadId) {
+        $("reload").disabled = false;
+        $("environment-content").removeAttribute("aria-busy");
+      }
     }
   }
   function resetActions() {
     const names = [...new Set([...Object.keys(actions), ...data.environments.flatMap((env) => Object.keys(env.actions))])];
     $("action-filters").innerHTML = names.map((name) => `<label class="action-filter"><input type="checkbox" value="${escape(name)}" checked><span>${escape(actionLabel(name))}</span></label>`).join("");
   }
-  function useCatalog(result) {
+  function useCatalog(result, {syncURL = true, resetSelection = false} = {}) {
     data = result;
+    if (!result.imported) {
+      projectSources = result.sources || [{id: "snapshot", label: "Published Snapshot"}];
+      lastProjectSource = result.source.id || "snapshot";
+    } else {
+      lastProjectSource = result.source.projectSource;
+    }
+    $("project-source").innerHTML = projectSources.map((source) =>
+      `<option value="${escape(source.id)}">${escape(source.label)}</option>`).join("") +
+      (result.imported ? '<option value="" disabled>Imported Data</option>' : "");
+    $("project-source").value = result.imported ? "" : lastProjectSource;
+    $("project-source").disabled = false;
     cache.clear();
     $("search").value = "";
     resetActions();
     renderSummary();
-    const params = new URLSearchParams(location.search);
+    const params = new URLSearchParams(resetSelection ? "" : location.search);
     const visible = matches();
     const env = visible.find((e) => e.name === params.get("env")) || visible[0];
     const target = params.has("step") && /^\d+$/.test(params.get("step")) ? Number(params.get("step")) : undefined;
     if (env) {
       selectEnvironment(env, target, false);
-      updateURL(true);
     } else {
       selected = null;
       renderList();
       empty("No Evolution History", "Import evolution history JSON to explore published revisions.");
     }
+    if (syncURL) updateURL(true);
     notice(result.warnings.length ? `${result.warnings.length} data notice${result.warnings.length === 1 ? "" : "s"}. Expand the data source for details.` : "");
   }
   async function importFiles(event) {
@@ -292,6 +325,7 @@
     const id = ++loadId;
     ++detailId;
     $("reload").disabled = false;
+    $("environment-content").removeAttribute("aria-busy");
     notice("Loading imported files…");
     try {
       if (files.length > 1000 || files.reduce((total, f) => total + f.size, 0) > 30 * 1024 * 1024)
@@ -309,6 +343,9 @@
       });
       if (id !== loadId) return;
       result.warnings.push(...warnings);
+      result.source.importId = id;
+      result.source.projectSource = lastProjectSource;
+      imports.set(id, result);
       useCatalog(result);
       document.querySelector(".import-menu").open = false;
     } catch (error) {
@@ -338,7 +375,8 @@
   window.addEventListener("resize", () => {
     $("library-summary").querySelectorAll(".action-total").forEach(positionActionTooltip);
   });
-  $("reload").addEventListener("click", loadProject);
+  $("reload").addEventListener("click", () => loadProject());
+  $("project-source").addEventListener("change", (event) => loadProject(event.target.value, {push: true}));
   for (const input of ["import-files", "import-folder"]) $(input).addEventListener("change", importFiles);
   const applyFilters = () => {
     if (!data) return;
@@ -375,16 +413,17 @@
       }, 2600);
     }
   });
-  window.addEventListener("popstate", () => {
-    if (!data) return;
-    const params = new URLSearchParams(location.search);
-    const env = data.environments.find((e) => e.name === params.get("env") && e.revisions.length);
-    if (env) {
-      $("search").value = "";
-      resetActions();
-      selectEnvironment(env, Number(params.get("step")), false);
+  window.addEventListener("popstate", (event) => {
+    const imported = imports.get(event.state?.importId);
+    if (imported) {
+      ++loadId;
+      $("reload").disabled = false;
+      $("environment-content").removeAttribute("aria-busy");
+      useCatalog(imported, {syncURL: false});
+    } else {
+      loadProject(new URLSearchParams(location.search).get("source"), {syncURL: false});
     }
   });
   document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
-  loadProject();
+  loadProject(new URLSearchParams(location.search).get("source"));
 })();
