@@ -1,10 +1,8 @@
-"""Host grading helpers, their injection, tool-use-only grading and the negative-coverage gate."""
+"""Executable grader helpers, record claims, and host/runtime isolation."""
 
 import json
 from copy import deepcopy
 from datetime import date
-from types import SimpleNamespace
-
 import pytest
 
 from src.gen.evidence import normalize_trajectory
@@ -17,8 +15,9 @@ from src.gen.grade_gen.grade import (
 from src.gen.grade_gen.helpers import (
     _gg_claims, _gg_touched, _gg_unclaimed, calls, day, delta, same_records, table,
 )
-from src.gen.grade_gen.state import factor_attempts, render_json, uncovered_checks, validate_context
-from src.gen.task_contract import TaskCheck
+from src.gen.grade_gen.state import factor_attempts, render_json
+from src.gen.query_gen.execute import _call_public_tool
+from types import SimpleNamespace
 
 
 def test_calls_use_the_host_success_flag_and_decode_values():
@@ -36,9 +35,13 @@ def test_calls_use_the_host_success_flag_and_decode_values():
 
 def test_table_delta_and_day_are_total():
     initial = {"Env": {"tickets": {"T1": {"status": "open"}, "T2": {"status": "open"}}}}
-    final = {"Env": {"tickets": {"T1": {"status": "closed"}, "T3": {"status": "open"}}}}
+    initial["Env"]["tickets"]["T1"]["approved"] = True
+    final = {"Env": {"tickets": {"T1": {"status": "closed", "approved": 1, "new_field": None},
+                                "T3": {"status": "open"}}}}
     changes = delta(initial, final, "tickets")
-    assert changes["changed"] == {"T1": {"status": ("open", "closed")}}
+    changed = changes["changed"]["T1"]
+    assert changed["status"] == ("open", "closed")
+    assert "approved" in changed and "new_field" in changed
     assert set(changes["added"]) == {"T3"} and set(changes["removed"]) == {"T2"}
     assert table(final, "missing") == {} and table({"Env": {"rows": [{"id": "a"}]}}, "rows") == {"a": {"id": "a", "@record": ["Env", "rows", "a"]}}
     assert day("2026-10-03T09:00:00Z") == date(2026, 10, 3) and day("2026-10-03") == date(2026, 10, 3)
@@ -79,62 +82,10 @@ def evaluate(trajectory, initial_state, final_state):
     report = compile_grade_fcn(code, execution_timeout=5).evaluate([], {}, {})
     assert report.subgoals[0]["evidence"] == {"due": "2026-03-01"}
 
-def test_model_cannot_redefine_a_host_helper():
-    with pytest.raises(ValueError, match="calls is provided by the host"):
-        bind_grade_spec(_spec(), "def calls(t):\n    return []\ndef evaluate(t, i, f):\n    pass\n")
-
-
 @pytest.mark.parametrize("source", ["import re", "from re import search", "import difflib"])
 def test_grader_cannot_pattern_match_text(source):
     with pytest.raises(ValueError, match="never patterns in text"):
         bind_grade_spec(_spec(), f"{source}\ndef evaluate(t, i, f):\n    pass\n")
-
-
-def _context(*kinds: str):
-    checks = [TaskCheck(f"c{index}", "subgoal", "Alice is done", kind, "Leave Alice pending")
-              for index, kind in enumerate(kinds)]
-    reference = {
-        "id": "reference", "provenance": "reference", "final_state": {"Env": {"done": True}},
-        "state_diff": "done", "judge_decision": True,
-        "check_results": {check.id: True for check in checks}, "target_check_ids": [],
-        "trajectory": normalize_trajectory([
-            {"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'},
-        ]),
-    }
-    return SimpleNamespace(
-        spec=SimpleNamespace(checks=checks), trials=[reference],
-        audit_trials=[], audit_rejections=[], env_refused_checks=[],
-        review={"accepted": True}, query="Finish Alice.",
-    )
-
-
-def test_legacy_report_checks_are_refused():
-    with pytest.raises(ValueError, match="no longer read"):
-        validate_context(_context("state", "report"))
-
-
-def test_coverage_needs_an_executed_judged_negative_per_check():
-    context = _context("state", "state")
-    assert uncovered_checks(context) == ["c0", "c1"]
-    context.audit_trials = [{
-        "id": "audit_1", "provenance": "near_miss", "judge_decision": False, "target_check_ids": ["c1"],
-        "check_results": {"c0": True, "c1": False}, "trajectory": [],
-    }]
-    assert uncovered_checks(context) == ["c0"]
-    # A refused mistake says nothing about other reachable violations of the check.
-    context.env_refused_checks = ["c0"]
-    assert uncovered_checks(context) == ["c0"]
-
-
-def test_a_passing_audit_attack_does_not_supply_negative_coverage():
-    context = _context("state", "state")
-    # Rejected attempts carry no usable labels, whatever they reported
-    context.audit_rejections = [{"kind": "audit_case_invalid", "check_id": "c0", "check_held": True},
-                                {"kind": "audit_case_invalid", "check_id": "c1", "check_held": False}]
-    assert uncovered_checks(context) == ["c0", "c1"]
-    context.audit_trials = [{"id": "audit_2", "audit_expect": "fail", "judge_decision": True,
-                             "target_check_ids": ["c1"], "check_results": {"c0": True, "c1": True}}]
-    assert uncovered_checks(context) == ["c0", "c1"]
 
 
 def test_helpers_accept_list_pairs_and_missing_state():
@@ -142,32 +93,6 @@ def test_helpers_accept_list_pairs_and_missing_state():
     code = bind_grade_spec(_spec(), "def evaluate(t, i, f):\n    return verdict({'finish': [False, {}], 'keep': True})\n")
     report = compile_grade_fcn(code, execution_timeout=5).evaluate([], {}, {})
     assert report.subgoals[0]["passed"] is False and report.constraints[0]["passed"] is True
-
-
-def test_reply_only_difference_is_not_new_evidence():
-    from src.gen.grade_gen.state import validate_contrast_unique
-
-    calls_only = [{"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'}]
-    reference = {"id": "reference", "trajectory": calls_only, "final_state": {"Env": {}}}
-    replied = {**reference, "id": "alternative", "trajectory": [
-        *calls_only, {"call_id": 2, "name": "final_reply", "arguments": None, "result": "Done."},
-    ]}
-    with pytest.raises(ValueError, match="duplicates a development case"):
-        validate_contrast_unique(replied, [reference])
-
-
-def test_syntax_error_quotes_the_offending_and_previous_line():
-    source = "def evaluate(t, i, f):\n    x = 1\n    return verdict({'a': True)\n    y = 2\n"
-    with pytest.raises(SyntaxError) as info:
-        bind_grade_spec(_spec(), source)
-    message = str(info.value)
-    assert "line 3" in message and "return verdict({'a': True)" in message
-    assert "x = 1" in message and "y = 2" not in message
-
-
-def test_stray_tag_line_is_visible_in_the_syntax_error():
-    with pytest.raises(SyntaxError, match=r"<grade>"):
-        bind_grade_spec(_spec(), "<grade>\ndef evaluate(t, i, f):\n    pass\n")
 
 
 def test_moment_compares_zulu_offset_and_naive_times():
@@ -304,55 +229,6 @@ def test_a_bound_grader_zeroes_a_change_no_observed_row_claims():
     assert legacy.success and not legacy.collateral # Without a drift map the host adds no collateral check
 
 
-def test_the_whole_request_verdict_is_lenient_and_keeps_only_quoted_gaps():
-    from src.gen.query_gen.execute import _parse_request_verdict
-    request = "Pay Alice. Do not pay anyone else."
-    gap = '{"quote": "Do not pay anyone else.", "problem": "Bob was paid"}'
-    assert _parse_request_verdict({"request_satisfied": "true"}, request, True) == (True, {})
-    assert _parse_request_verdict({}, request, True) == (None, {})
-    assert _parse_request_verdict({"request_satisfied": "false", "request_gap": gap}, request, True) == (
-        False, {"quote": "Do not pay anyone else.", "problem": "Bob was paid"})
-    invented = '{"quote": "never pay Bob", "problem": "Bob was paid"}'
-    assert _parse_request_verdict({"request_satisfied": "false", "request_gap": invented}, request, True)[1]["quote"] == ""
-    # A failing check already explains the failure; no gap is recorded
-    assert _parse_request_verdict({"request_satisfied": "false", "request_gap": gap}, request, False) == (False, {})
-
-
-def test_variation_edits_resolve_like_near_misses_and_are_capped():
-    from src.gen.grade_gen.state import MAX_VARIATIONS, parse_edits
-    plan = [{"id": "mark", "tool": "Env_mark", "arguments": {"id": "a"}}]
-    split = {"claim": "a split write", "reply": "Done.", "tool_calls": [
-        "mark", {"id": "again", "tool": "Env_mark", "arguments": {"id": "b"}}]}
-    edits = parse_edits({"near_misses": {}, "variations": [split, {**split, "claim": ""}, {**split, "tool_calls": ["mark"]}]},
-                        plan=plan, check_ids=["finish"], tools={"Env_mark"})
-    assert [route["claim"] for route in edits["variations"]] == ["a split write"]
-    assert edits["variations"][0]["tool_calls"][0] == plan[0]
-    assert set(edits["rejected"]) == {"variation_2", "variation_3"}
-    # A redo round asks for near-misses only
-    assert parse_edits({"near_misses": {}, "variations": [split]}, plan=plan, check_ids=["finish"],
-                       tools={"Env_mark"}, variations=False)["variations"] == []
-    with pytest.raises(AssertionError, match="variations"):
-        parse_edits({"near_misses": {}, "variations": [split] * (MAX_VARIATIONS + 1)},
-                    plan=plan, check_ids=["finish"], tools={"Env_mark"})
-
-
-def test_an_accepted_case_the_closed_world_rejects_is_a_blocking_finding():
-    from src.gen.grade_gen.state import BLOCKING_KINDS, evaluate_trials
-    grader = compile_grade_fcn(bind_grade_spec(_collateral_spec(), OBSERVER, drift={}))
-    labels = {"check_results": {"pay": True}, "judge_decision": True, "trajectory": [], "target_check_ids": ["pay"]}
-    context = SimpleNamespace(
-        trials=[{"id": "reference", "provenance": "reference", "final_state": _final(in_1="paid"), **labels},
-                {"id": "variation_1", "provenance": "alternative", "request_satisfied": True,
-                 "final_state": _final(in_1="paid", in_2="paid"), **labels}],
-        audit_trials=[], initial_state=OPENING, noop_check_results={"pay": False},
-        spec=SimpleNamespace(checks=[SimpleNamespace(id="pay", kind="subgoal")]),
-    )
-    evaluate_trials(context, grader)
-    found = [item for item in context.validation_findings if item["kind"] == "collateral_mismatch"]
-    assert "collateral_mismatch" in BLOCKING_KINDS
-    assert [item["trial_id"] for item in found] == ["variation_1"] and found[0]["unclaimed"][0]["id"] == "in_2"
-
-
 def test_records_stored_as_version_lists_are_inside_the_closed_world():
     opening = {"Env": {"orders": {"o1": [{"version": 1, "status": "OPEN"}]}}}
     final = {"Env": {"orders": {"o1": [{"version": 1, "status": "SUPERSEDED"}, {"version": 2, "status": "OPEN"}],
@@ -363,3 +239,61 @@ def test_records_stored_as_version_lists_are_inside_the_closed_world():
     versions = table(final, "orders")["o1"]
     assert [row["@record"] for row in versions] == [["Env", "orders", "o1"]] * 2
     assert not _gg_unclaimed(_gg_claims(versions + table(final, "orders")["o2"]), {}, opening, final)
+
+
+def _isolated_grader(body: str):
+    spec = GradeSpec(subgoals=[CheckSpec("finish", "Finish Alice")])
+    return compile_grade_fcn(bind_grade_spec(spec, body), execution_timeout=5)
+
+def test_a_grader_importing_datetime_leaves_day_working():
+    grade_fcn = _isolated_grader('''
+import datetime
+def evaluate(trajectory, initial_state, final_state):
+    due = day(table(final_state, "tasks")["a"]["due"])
+    return verdict({"finish": (due == datetime.date(2026, 10, 9), {"due": str(due)})})
+''')
+    report = grade_fcn.evaluate([], {}, {"Env": {"tasks": [{"id": "a", "due": "2026-10-09T10:00:00Z"}]}})
+    assert not report.error and report.success
+
+@pytest.mark.parametrize("body, problem", [
+    ("import json as _gg_json\n", "_gg_json is provided by the host"),
+    ("from helpers import table\n", "table is provided by the host"),
+])
+def test_rebinding_host_names_is_rejected(body, problem):
+    with pytest.raises(ValueError, match=problem):
+        _isolated_grader(body + "def evaluate(trajectory, initial_state, final_state):\n    return verdict({})\n")
+
+def test_table_accepts_one_env_payload_and_int_ids():
+    state = {"Env": {"rows": [{"id": 7, "v": 1}], "map": {"8": {"v": 2}}}}
+    # Records carry their claim; a payload-level lookup cannot name the env
+    assert table(state, "rows") == {"7": {"id": 7, "v": 1, "@record": ["Env", "rows", "7"]}}
+    assert table(state["Env"], "rows") == {"7": {"id": 7, "v": 1, "@record": [None, "rows", "7"]}}
+    rows = table(state, "map")
+    assert rows[8] == rows["8"] == rows.get(8) == {"v": 2, "@record": ["Env", "map", "8"]} and 8 in rows and 9 not in rows
+    with pytest.raises(KeyError):
+        rows[9]
+    assert json.loads(json.dumps(rows)) == {"8": {"v": 2, "@record": ["Env", "map", "8"]}}
+
+def test_an_error_names_the_grader_line_that_raised():
+    grade_fcn = _isolated_grader('''
+def evaluate(trajectory, initial_state, final_state):
+    record = table(final_state, "tasks")["missing"]
+    return verdict({"finish": (True, {})})
+''')
+    error = grade_fcn.evaluate([], {}, {"Env": {"tasks": []}}).error
+    assert error.startswith("KeyError:") and "in evaluate:" in error
+    assert "table(final_state, 'tasks')['missing']" in error
+
+def test_a_failed_client_open_is_not_registered():
+    manager = SimpleNamespace(resolve_server=lambda name: "Env")
+
+    def refuse(client_id, state):
+        raise RuntimeError("invalid state")
+
+    manager.get_or_create_client = refuse
+    clients = {}
+    # The refusal fails this call as a tool error; it does not abort the caller's lifecycle
+    result = _call_public_tool(manager, clients, {"Env": {}}, {"Env"}, "p", "Env_get", "{}")
+    assert result.startswith("Error calling Env_get") and "invalid state" in result
+    assert clients == {}
+

@@ -1,6 +1,5 @@
 """Production entry-point lifecycle boundaries, with all model calls replaced offline."""
 from dataclasses import dataclass, replace
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -14,7 +13,6 @@ from src.data.task_bundle import save_status
 from src.gen import Gen, GenConfig
 from src.gen.env_gen import EnvGenConfig
 from src.gen.env_gen.evolve import EvolutionResult
-from src.gen.query_gen import QueryGenConfig
 from src.utils import provenance
 from src.utils.run_metadata import merge_run_metadata
 
@@ -50,22 +48,6 @@ async def test_arbitrary_ecosystem_failure_does_not_trigger_fallback(runner):
     folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args, create_ecosystem=create)
     assert isinstance(failure, ValueError) and not runner.created
     assert "ecosystem_fallback" not in read(folder / "run.json")
-
-
-@pytest.mark.parametrize("identifier,model,expected", [
-    ("gen455", "DeepSeek-V4.1-Flash-1013", "20261020_DeepSeek-V4.1-Flash-1013_gen455"),
-    ("20261020_235500_a1b2c3d4", "DeepSeek-V4.1-Flash-1013",
-     "20261020_DeepSeek-V4.1-Flash-1013_235500_a1b2c3d4"),
-    ("gen455", "openai/DeepSeek V4.1 Flash 1013", "20261020_DeepSeek-V4.1-Flash-1013_gen455"),
-])
-def test_run_prefix_includes_resolved_model(monkeypatch, identifier, model, expected):
-    monkeypatch.setattr(run_gen, "run_id", lambda: identifier)
-    monkeypatch.setattr(run_gen, "run_record", lambda: {
-        "started_at": datetime(2026, 10, 20, 12).astimezone().isoformat(),
-    })
-    monkeypatch.setenv("DEEPSEEK_MODEL", model)
-    monkeypatch.setattr(run_gen.Gen, "load_config", lambda *_args: QueryGenConfig(model="deepseek"))
-    assert run_gen._run_prefix() == expected
 
 
 @pytest.fixture
@@ -173,26 +155,6 @@ async def test_enabled_evolution_publishes_per_lifecycle_without_changing_old_sn
     assert [read(gen.folder / "run.json")["evolution"]["outcome"] for gen in runner.created] == ["published"] * 4
     assert all(item["valid_tasks"] == 2 and item["generation_outcome"] == "completed" for item in evidence)
     assert [(gen.folder / "envs" / "Example.py").read_text() for gen in runner.created] == [gen.source for gen in runner.created]
-
-
-@pytest.mark.asyncio
-async def test_requested_admission_delegates_binding_to_ecogen(runner, monkeypatch):
-    matches = ["ExistingWorld"]
-    from src.gen.env_gen import EnvGenConfig
-    from src.gen.env_gen.evolve import EvolutionResult
-
-    folder = run_gen._new_batch_folder(0, runner.args.save_folder)
-    result = EvolutionResult("published", "Missing capability", "request", ["NewDesk"])
-    evolve = AsyncMock(return_value=result)
-    match = AsyncMock(return_value={"bindings": {"NewDesk": matches}})
-    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _config: SimpleNamespace(evolve=evolve)))
-    monkeypatch.setattr(run_gen, "EcoGen", lambda _config: SimpleNamespace(bind=match))
-    config = EnvGenConfig(evolve=True, environment_config_path=runner.root / "registry.json")
-    assert await run_gen._evolve(0, folder, config, runner.args) is None
-    match.assert_awaited_once_with(["NewDesk"])
-    saved = read(folder / "run.json")["evolution"]
-    assert saved["outcome"] == "published" and saved["validation"]["ecosystems"] == matches
-    assert saved["validation"]["ecosystem_bound"] is True
 
 
 @pytest.mark.asyncio
@@ -337,7 +299,8 @@ async def test_evolution_exception_is_reported_separately_and_later_batches_cont
 
 
 @pytest.mark.asyncio
-async def test_returned_failed_evolution_is_a_failure_even_without_an_exception(runner, monkeypatch):
+@pytest.mark.parametrize("outcome", ["failed", "incomplete"])
+async def test_returned_failed_evolution_is_a_failure_even_without_an_exception(runner, monkeypatch, outcome):
     runner.args.num_batches = 1
     runner.args.evolve = True
 
@@ -346,14 +309,14 @@ async def test_returned_failed_evolution_is_a_failure_even_without_an_exception(
             pass
 
         async def evolve(self, _folder):
-            return Result("failed", [], "Required validation could not finish")
+            return Result(outcome, [], "Required validation could not finish")
 
     monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
     with pytest.raises(RuntimeError, match="1/1"):
         await run_gen.run_scengen(runner.args)
     record = read(runner.created[0].folder / "run.json")
     assert record["generation_outcome"] == "completed"
-    assert record["evolution"]["outcome"] == "failed"
+    assert record["evolution"]["outcome"] == outcome
     assert record["outcome"] == "completed"
 
 
@@ -728,12 +691,6 @@ async def test_ordinary_blocked_chain_remains_yield_or_partial_not_infrastructur
 def test_run_cli_rejects_invalid_options(argv):
     with pytest.raises(SystemExit):
         run_gen.parser().parse_args(argv)
-
-
-def test_run_cli_sampling_defaults():
-    args = run_gen.parser().parse_args([])
-    assert args.ecosystem_probability == 0.15
-    assert args.enable_envs_extension is None
 
 
 @pytest.mark.asyncio

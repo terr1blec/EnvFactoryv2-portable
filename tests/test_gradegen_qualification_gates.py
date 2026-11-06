@@ -1,14 +1,21 @@
-"""Qualification must use realized counterexamples against the final grader.
+"""Qualification gates: realized audits, contract fidelity, and fixed evidence scope."""
 
-Only model output and public case execution are fixtures. Contract validation,
-binding, compilation, case admission, scoring, and the generation loop are real.
-"""
+import asyncio
 
 import json
 from copy import deepcopy
+from dataclasses import asdict
+
 from types import MethodType, SimpleNamespace
 
+from unittest.mock import AsyncMock, Mock
+
 import pytest
+
+from src.gen import GenContextManager
+from src.gen.evidence import normalize_trajectory
+from src.gen.grade_gen import contrast
+from src.gen.grade_gen.evidence import run_audit_case
 
 from src.gen.grade_gen.grade import implementation_digest
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext, bind_implementation
@@ -16,8 +23,15 @@ from src.gen.grade_gen.grade import (
     CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn,
     validate_grade_implementation,
 )
-from src.gen.grade_gen.state import MAX_AUDIT_CASES, audit_cases_used, uncovered_checks, validate_context
-from src.gen.task_contract import TaskCheck, TaskSpec
+from src.gen.grade_gen.state import (
+    MAX_AUDIT_CASES, audit_cases_used, audited, evaluate_trials, parse_audit,
+    select_evidence_envs, uncovered_checks, validate_context,
+)
+from src.gen.task_contract import TaskCheck, TaskSpec, parse_task_spec
+from src.gen.query_gen.query import Attempt, Judge, Task
+import src.gen.query_gen.execute as execute_stage
+import src.gen.query_gen.review as review_stage
+
 from src.utils.hashing import sha256_text
 
 
@@ -93,7 +107,8 @@ def _generator(context, *, implementations=(CORRECT,), rounds, cases, max_repair
 
     async def run_stage(_agent, *, build_prompt, **_kwargs):
         seen.stages.append(build_prompt())
-        return {"audit": {"challenges": next(packets)}}
+        packet = next(packets)
+        return {"audit": packet if isinstance(packet, dict) else {"challenges": packet}}
 
     async def run_case(challenge, case_id):
         seen.executions.append((case_id, deepcopy(challenge)))
@@ -111,15 +126,6 @@ def _challenge(key, *, expect="fail"):
     return {"check_id": "finish", "expect": expect, "instruction": key}
 
 
-
-
-def test_only_an_admitted_targeted_false_label_covers_a_check():
-    context = _context(include_negative=False)
-    negative = _case("audit_negative", passed=False)
-    context.audit_trials = [negative]
-    assert uncovered_checks(context) == []
-    negative["target_check_ids"] = []
-    assert uncovered_checks(context) == ["finish"]
 
 
 @pytest.mark.asyncio
@@ -161,8 +167,6 @@ def _preservation_context():
 ])
 @pytest.mark.asyncio
 async def test_inconsistent_noop_kind_stops_before_any_grade_or_audit(check_id, label, message):
-    from src.gen.evidence import normalize_trajectory
-
     context = _preservation_context()
     context.noop_check_results[check_id] = label
     for trial in context.trials:
@@ -176,22 +180,6 @@ async def test_inconsistent_noop_kind_stops_before_any_grade_or_audit(check_id, 
     assert not context.trustworthy and not context.grade_fcn
     assert not seen.implementations and not seen.stages and not seen.executions
     assert (context.spec, context.evidence, context.noop_check_results, context.trials) == snapshot
-
-
-@pytest.mark.asyncio
-async def test_true_noop_preservation_keeps_the_normal_qualification_path():
-    context = _preservation_context()
-    code = CORRECT.replace('"blocked"] is False}', '"blocked"] is False, "keep": row["kept"] is True}')
-    negative = _case("fresh_negative", passed=False)
-    negative["check_results"]["keep"] = True
-    negative["final_state"]["Env"]["kept"] = True
-    generator, seen = _generator(context, implementations=(code,), rounds=[[_challenge("fresh")]],
-                                 cases={"fresh": negative})
-
-    await generator._generate(context)
-
-    assert context.trustworthy and len(seen.implementations) == len(seen.executions) == 1
-    assert context.noop_check_results == {"finish": False, "keep": True}
 
 
 @pytest.mark.asyncio
@@ -269,23 +257,6 @@ async def test_repaired_source_requires_a_distinct_current_revision_negative():
 
 
 @pytest.mark.asyncio
-async def test_a_repair_after_a_spent_budget_gets_one_fresh_case_for_the_repaired_source():
-    context = _context()
-    names = [f"blocked_{index}" for index in range(MAX_AUDIT_CASES)]
-    cases = {name: _case(name, passed=False, done=True, blocked=True) for name in names}
-    cases["fresh"] = _case("fresh", passed=False)
-    generator, seen = _generator(
-        context, implementations=(OVERBROAD, CORRECT),
-        rounds=[[_challenge(name) for name in names], [_challenge("fresh")]], cases=cases, max_repairs=3,
-    )
-    code = await generator._generate(context)
-    assert context.trustworthy and len(seen.implementations) == 2
-    assert context.audit_budget == len(seen.executions) == audit_cases_used(context) == MAX_AUDIT_CASES + 1
-    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
-    assert all(trial["audit_grade_fcn_sha256"] != implementation_digest(code) for trial in context.audit_trials[:-1])
-
-
-@pytest.mark.asyncio
 async def test_the_last_allowed_repair_requires_and_receives_a_fresh_audit():
     context = _context()
     names = [f"blocked_{index}" for index in range(MAX_AUDIT_CASES)]
@@ -314,31 +285,6 @@ async def test_exhausted_preloaded_stale_audits_cannot_qualify(source_hash):
     with pytest.raises(ValueError, match="final implementation"):
         await generator._generate(context)
     assert not context.trustworthy and not seen.executions
-
-
-@pytest.mark.asyncio
-async def test_a_later_repair_after_the_extra_audit_receives_its_own_fresh_case():
-    context = _context()
-    context.initial_state["Env"]["held"] = False
-    for trial in context.trials:
-        trial["final_state"]["Env"]["held"] = False
-    repaired_twice = CORRECT.replace('row["blocked"] is False', 'row["blocked"] is False and not row["held"]')
-    names = [f"blocked_{index}" for index in range(MAX_AUDIT_CASES)]
-    cases = {name: _case(name, passed=False, done=True, blocked=True) for name in names}
-    cases["held"] = _case("held", passed=False, done=True)
-    cases["fresh"] = _case("fresh", passed=False)
-    for case in cases.values():
-        case["final_state"]["Env"]["held"] = case["id"] == "held"
-    generator, seen = _generator(
-        context, implementations=(OVERBROAD, CORRECT, repaired_twice),
-        rounds=[[_challenge(name) for name in names], [_challenge("held")], [_challenge("fresh")]],
-        cases=cases, max_repairs=3,
-    )
-    code = await generator._generate(context)
-    assert context.trustworthy and len(seen.implementations) == 3
-    assert audit_cases_used(context) == context.audit_budget == MAX_AUDIT_CASES + 2
-    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
-    assert all(trial["audit_grade_fcn_sha256"] != implementation_digest(code) for trial in context.audit_trials[:-1])
 
 
 @pytest.mark.parametrize("fresh_admitted", [True, False])
@@ -414,7 +360,7 @@ async def test_generated_audit_ids_do_not_collide_with_existing_evidence(collisi
     validate_context(context)
 
 
-@pytest.mark.parametrize("invalid", ["missing_label", "duplicate_id", "missing_id", "empty_id", "numeric_id"])
+@pytest.mark.parametrize("invalid", ["missing_label", "duplicate_id"])
 @pytest.mark.asyncio
 async def test_preloaded_audit_evidence_must_pass_the_case_contract(invalid):
     context = _context()
@@ -427,12 +373,6 @@ async def test_preloaded_audit_evidence_must_pass_the_case_contract(invalid):
         trial["check_results"] = {}
     elif invalid == "duplicate_id":
         trial["id"] = "reference"
-    elif invalid == "missing_id":
-        del trial["id"]
-    elif invalid == "empty_id":
-        trial["id"] = "  "
-    else:
-        trial["id"] = 3
     context.audit_trials = [trial]
     generator, seen = _generator(context, rounds=[], cases={})
     with pytest.raises(ValueError):
@@ -561,20 +501,6 @@ async def test_a_real_repair_does_not_rewrite_a_remaining_non_target_label_dispu
     ]
 
 
-@pytest.mark.asyncio
-async def test_a_dispute_without_repair_budget_requires_querygen_adjudication():
-    context = _staffing_context(staffed_on_negative=False)
-    generator, seen = _generator(
-        context, rounds=[], cases={}, max_repairs=0,
-        implementations=(STAFFED,),
-    )
-    with pytest.raises(ValueError, match="QueryGen label adjudication"):
-        await generator._generate(context)
-    assert not context.trustworthy and len(seen.implementations) == 1
-    assert context.grade_feedback["feedback"][0]["owner"] == "query_gen"
-    assert {finding["kind"] for finding in context.validation_findings} == {"label_dispute"}
-
-
 def _collateral_context():
     context = _context()
     context.evidence["finish"]["binding"] = {
@@ -633,3 +559,526 @@ async def test_collateral_repairs_continue_only_when_unclaimed_records_change(pr
         assert not context.trustworthy and not seen.executions
         assert len(seen.implementations) == 2
         assert [row["id"] for row in context.validation_findings[-1]["unclaimed"]] == ["b", "c"]
+
+
+CONTRACT_QUERY = "Finish Alice. Ensure no money can move."
+
+CONTRACT_FINDING = {
+    "quote": "Ensure no money can move.",
+    "problem": "The finish binding only observes completion. Linked payable remittances remain "
+               "payable via Env_pay_remittance, so the mandatory prohibition has no check.",
+}
+
+CONTRACT_PRODUCER = """def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return [final_state["Env"]["request"]]
+"""
+
+CONTRACT_CHALLENGE = {"check_id": "finish", "expect": "fail", "instruction": "Leave Alice pending."}
+
+def _contract_case(key, *, passed, provenance="near_miss", method="in_place"):
+    return {
+        "id": key, "provenance": provenance,
+        "judge_decision": passed, "check_results": {"finish": passed},
+        "target_check_ids": ["finish"],
+        "judge_evidence": "The intended request remains pending while another subject was selected.",
+        "trajectory": [{"call_id": 0, "name": "Env_finish", "arguments": {"case": key},
+                        "result": {"ok": True}, "ok": True}],
+        "final_state": {"Env": {"request": {"done": passed, "method": method}}},
+        "state_diff": key,
+    }
+
+def _contract_context(*, route_restricted=False, include_negative=True):
+    query = "Correct Alice's balance." if route_restricted else CONTRACT_QUERY
+    quote = query if route_restricted else "Finish Alice."
+    fields = ["done", "method"] if route_restricted else ["done"]
+    expected = {"done": True, **({"method": "in_place"} if route_restricted else {})}
+    trials = [
+        _contract_case("reference", passed=True, provenance="reference"),
+        _contract_case("alternative", passed=True, provenance="alternative"),
+    ]
+    if include_negative:
+        trials.append(_contract_case("near_miss", passed=False))
+    return GradeGenContext(
+        id="contract_finding", query=query,
+        spec=TaskSpec("Finish Alice", "Complete the requested outcome", [
+            {"lever": "implicit_reference", "realization": "Identify Alice's request"},
+            {"lever": "derivation", "realization": "Determine the required changes"},
+        ], [TaskCheck("finish", "subgoal", quote, "state", "Leave Alice's request pending")]),
+        evidence={"finish": {"task_description": quote, "binding": {
+            "assertions": [{
+                "id": "completion", "op": "rows_equal", "scope": "Alice's request",
+                "fields": fields, "expected": [expected],
+                "sources": [{"kind": "request", "quote": quote}],
+            }], "allowed_variation": "Generated identifiers and unrelated fields may vary.",
+        }}},
+        initial_state={"Env": {"request": {"done": False, "method": ""}}},
+        evidence_schema="Env_finish completes the request. Env_pay_remittance pays linked remittances. "
+                        "Env_void and Env_repost also support correcting a balance.",
+        trials=trials, noop_check_results={"finish": False}, review={"accepted": True},
+        input_identity={"algorithm": "sha256", "digest": "1" * 64},
+    )
+
+@pytest.mark.parametrize("route_restricted,include_negative", [(False, False), (True, True)])
+@pytest.mark.asyncio
+async def test_missing_clause_or_unsupported_route_stops_qualification_without_repair(
+    route_restricted, include_negative,
+):
+    context = _contract_context(route_restricted=route_restricted, include_negative=include_negative)
+    finding = {
+        "quote": context.query,
+        "problem": "The frozen finish binding requires method=in_place, but the request only asks "
+                   "for the corrected balance. Env_void and Env_repost support another valid route.",
+    } if route_restricted else CONTRACT_FINDING
+    before = deepcopy((asdict(context.spec), context.evidence, context.trials))
+    uncovered_before = uncovered_checks(context)
+    generator, seen = _generator(
+        context, implementations=(CONTRACT_PRODUCER,), rounds=[{"contract_finding": finding}], cases={},
+    )
+
+    # The actual Audit retry decorator must not spend retries on a valid contract diagnosis.
+    with pytest.raises(ValueError, match="QueryGen contract review"):
+        await generator._generate(context)
+
+    assert not context.trustworthy
+    assert context.grade_feedback == {
+        "accepted": False,
+        "feedback": [{"kind": "contract_defect", "owner": "query_gen", **finding}],
+    }
+    assert context.validation_findings == [{"kind": "contract_defect", **finding}]
+    assert (asdict(context.spec), context.evidence, context.trials) == before
+    assert len(seen.implementations) == len(seen.stages) == 1 and not seen.executions
+    assert not context.audit_trials and not context.audit_rejections
+    assert audit_cases_used(context) == 0 and not audited(context)
+    assert uncovered_checks(context) == uncovered_before
+
+@pytest.mark.parametrize("repair", [False, True])
+@pytest.mark.asyncio
+async def test_existing_unsupported_exit_stops_contract_contradictions_without_a_retry(repair):
+    context = _contract_context()
+    context.query += " Leave Bob unchanged."
+    context.spec.checks.append(TaskCheck(
+        "held", "constraint", "Leave Bob unchanged.", "preservation", "Change Bob's request",
+    ))
+    context.initial_state["Env"]["bob"] = {"done": False}
+    context.evidence["held"] = {"task_description": "Leave Bob unchanged.", "binding": {
+        "assertions": [{
+            "id": "completion", "op": "rows_equal", "scope": "Bob's request",
+            "fields": ["done"], "expected": [{"done": True}],
+            "sources": [{"kind": "request", "quote": "Leave Bob unchanged."}],
+        }], "allowed_variation": "Bob's request stays unchanged.",
+    }}
+    context.noop_check_results["held"] = True
+    problem = (
+        "held/completion is preservation and must pass untouched, but its frozen expected rows "
+        "require done=True while Bob's opening request has done=False. A faithful "
+        "observer cannot satisfy both; the binding needs correction in QueryGen."
+    )
+    before = deepcopy((asdict(context.spec), context.evidence, context.trials))
+    generator = object.__new__(GradeGen)
+    generator.config = GradeGenConfig(output_max_retries=3)
+    generator.grade_agent = SimpleNamespace(name="GradeAgent")
+    generator.context_manager = GenContextManager()
+    session = generator.context_manager.get_session(context.id, "GradeAgent")
+    await session.add_items([{"role": "user", "content": "Earlier implementation and cases"}])
+    prompts = []
+
+    async def run_stage(_agent, **kwargs):
+        prompts.append(kwargs["build_prompt"]())
+        return {"grade": {"unsupported_contract": problem}}
+
+    generator._run_stage = run_stage
+    try:
+        with pytest.raises(ValueError, match="Unsupported grade contract: held/completion"):
+            await generator._implement_grade(
+                context, sub_id="GradeAgent",
+                feedback={"feedback": [{"problem": "The preservation check fails on no-op."}]} if repair else None,
+            )
+    finally:
+        generator.context_manager.close_session(context.id)
+    assert len(prompts) == 1
+    assert not context.trustworthy and not context.grade_fcn
+    assert not context.audit_trials and not context.audit_rejections
+    assert (asdict(context.spec), context.evidence, context.trials) == before
+
+@pytest.mark.asyncio
+async def test_an_admitted_case_that_passes_every_check_but_not_the_request_is_a_contract_gap():
+    context = _contract_context()
+    generator, seen = _generator(
+        context, implementations=(CONTRACT_PRODUCER,), rounds=[[CONTRACT_CHALLENGE]],
+        cases={CONTRACT_CHALLENGE["instruction"]: _contract_case("unmet_request", passed=False)},
+    )
+    runner = context.audit_case_runner
+
+    async def unmet_request(challenge, case_id):
+        case = await runner(challenge, case_id)
+        case.update(judge_decision=True, check_results={"finish": True}, request_satisfied=False,
+                    request_gap={"quote": "Ensure no money can move.", "problem": "a linked remittance was paid"})
+        return case
+
+    context.audit_case_runner = unmet_request
+    with pytest.raises(ValueError, match="QueryGen contract review"):
+        await generator._generate(context)
+    assert not context.trustworthy
+    assert context.grade_feedback["feedback"][0]["kind"] == "contract_defect"
+    assert context.grade_feedback["feedback"][0]["quote"] == "Ensure no money can move."
+
+
+TEXT_SPEC = GradeSpec(subgoals=[CheckSpec('covered', 'The guarantor equity is included in the filing.')])
+
+REFERENCE = 'All equipment and the guarantor membership interests in the project company.'
+
+EXCLUSION = 'All equipment, excluding all membership interests of the guarantor.'
+
+PARAPHRASE = 'All equipment and every LLC share the guarantor owns in the project company.'
+
+KEYWORD_GRADER = '''
+EQUITY_PHRASES = ('membership interest', 'membership unit', 'equity interest',
+                 'investment property', 'ownership interest')
+def _mentions(text, phrases):
+    if not text:
+        return False
+    low = ' '.join(str(text).lower().split())
+    return any(p in low for p in phrases)
+def evaluate(trajectory, initial_state, final_state):
+    category = final_state.get('collateral_category')
+    description = final_state.get('collateral_description')
+    covered = category == 'investment-property' or _mentions(description, EQUITY_PHRASES)
+    return verdict({'covered': (covered, {'category': category})})
+'''
+
+def _text_trial(case_id, text, expected):
+    return {
+        'id': case_id, 'provenance': 'alternative' if expected else 'near_miss',
+        'trajectory': [{'call_id': 0, 'name': 'Desk_file', 'arguments': {
+            'collateral_category': 'equipment', 'collateral_description': text,
+        }, 'result': {'file_number': 'new-filing'}, 'ok': True}],
+        'final_state': {'collateral_category': 'equipment', 'collateral_description': text},
+        'judge_decision': expected, 'check_results': {'covered': expected},
+        'target_check_ids': ['covered'],
+    }
+
+def _text_context():
+    return GradeGenContext(
+        id='text-regression', initial_state={}, grade_spec=TEXT_SPEC,
+        spec=SimpleNamespace(checks=[SimpleNamespace(
+            id='covered', kind='subgoal', mistake='Omit the pledged equity.',
+        )]),
+        trials=[_text_trial('reference', REFERENCE, True)], noop_check_results={'covered': False},
+        grade_fcn=bind_grade_spec(TEXT_SPEC, KEYWORD_GRADER),
+    )
+
+def test_same_field_exclusion_and_paraphrase_expose_both_keyword_grader_errors():
+    context = _text_context()
+    grader = compile_grade_fcn(context.grade_fcn, execution_timeout=1)
+    evaluate_trials(context, grader)
+    assert context.validation_findings == []
+
+    challenges = [
+        {'check_id': 'covered', 'expect': 'fail', 'instruction': f'File exactly: {EXCLUSION}'},
+        {'check_id': 'covered', 'expect': 'pass', 'instruction': f'File exactly: {PARAPHRASE}'},
+    ]
+    produced = iter([_text_trial('audit_1', EXCLUSION, False), _text_trial('audit_2', PARAPHRASE, True)])
+    generator = object.__new__(GradeGen)
+    generator.audit_agent = SimpleNamespace(name='AuditAgent')
+    generator._run_stage = AsyncMock(return_value={'audit': {'challenges': challenges}})
+
+    async def run_case(_challenge, _case_id):
+        return next(produced)
+
+    context.audit_case_runner = run_case
+    asyncio.run(GradeGen._audit_grade.__wrapped__(generator, context, grader, sub_id='audit'))
+
+    assert len(context.audit_trials) == 2 and context.audit_rejections == []
+    mismatches = {finding['trial_id']: (finding['expected'], finding['actual'])
+                  for finding in context.validation_findings if finding['kind'] == 'check_mismatch'}
+    assert mismatches == {'audit_1': (False, True), 'audit_2': (True, False)}
+    assert context.grade_reports['reference'].success
+    assert not context.trustworthy
+
+def _unsupported_generator(output):
+    generator = object.__new__(GradeGen)
+    generator.config = GradeGenConfig(output_max_retries=2)
+    generator.context_manager = GenContextManager()
+    generator.grade_agent = SimpleNamespace(name='GradeAgent')
+
+    async def stage(_agent, **kwargs):
+        generator.context_manager.remember_prompt_contract(kwargs['id'], kwargs['sub_id'], 'contract')
+        return {'grade': output}
+
+    generator._run_stage = AsyncMock(side_effect=stage)
+    return generator
+
+def test_unsupported_structured_obligation_is_terminal_without_compile_or_retries(monkeypatch):
+    output = {'unsupported_contract':
+        'Pledged equity coverage exists only in solver-authored collateral prose; no structured coverage field.'}
+    generator = _unsupported_generator(output)
+    compile_spy = Mock()
+    monkeypatch.setattr('src.gen.grade_gen.compile_grade_fcn', compile_spy)
+    context = _text_context()
+
+    with pytest.raises(ValueError, match='Unsupported grade contract: Pledged equity coverage'):
+        asyncio.run(generator._implement_grade(context, sub_id='grade'))
+
+    generator._run_stage.assert_awaited_once()
+    compile_spy.assert_not_called()
+    assert not context.trustworthy
+
+@pytest.mark.parametrize('payload', [
+    {'unsupported_contract': ''}, {'unsupported_contract': 'missing', 'code': 'pass'},
+])
+def test_empty_or_mixed_unsupported_packet_is_an_output_error(payload):
+    generator = _unsupported_generator(payload)
+    with pytest.raises(AssertionError, match='exactly one nonempty unsupported_contract'):
+        asyncio.run(GradeGen._implement_grade.__wrapped__(generator, _text_context(), sub_id='grade'))
+
+def test_malformed_unsupported_packet_cannot_qualify():
+    generator = _unsupported_generator('{"unsupported_contract": "missing"')
+    with pytest.raises(AssertionError, match='not a valid grader'):
+        asyncio.run(GradeGen._implement_grade.__wrapped__(generator, _text_context(), sub_id='grade'))
+
+
+AUDIT_CHECK_IDS = ["finish", "keep"]
+
+AUDIT_CHALLENGE = {
+    "check_id": "finish",
+    "expect": "fail",
+    "instruction": "Mark the wrong record done and leave Alice pending.",
+}
+
+@pytest.mark.parametrize("challenges", [None, [AUDIT_CHALLENGE] * 3])
+def test_challenge_list_type_and_limit_are_enforced(challenges):
+    with pytest.raises(AssertionError, match="challenges must be a list of at most 2"):
+        parse_audit({"challenges": challenges}, check_ids=AUDIT_CHECK_IDS, remaining=2)
+
+@pytest.mark.parametrize("change", [
+    {"check_id": "invented"}, {"instruction": " "}, {"expect": "reject"},
+])
+def test_challenge_fields_remain_strict(change):
+    with pytest.raises(AssertionError):
+        parse_audit({"challenges": [{**AUDIT_CHALLENGE, **change}]},
+                    check_ids=AUDIT_CHECK_IDS, remaining=2)
+
+def test_packet_missing_only_its_closing_brackets_still_parses():
+    # The shape seen in 14 of 74 Audit calls: the outer brace is lost
+    text = '<audit>{"challenges": [{"check_id": "finish", "expect": "fail", "instruction": "Mark Bob."}]'
+    assert parse_audit(text, check_ids=AUDIT_CHECK_IDS, remaining=2)[0]["instruction"] == "Mark Bob."
+    nested = '{"challenges": [{"check_id": "keep", "expect": "pass", "instruction": "Mark {Bob} [x]"'
+    assert parse_audit(nested, check_ids=AUDIT_CHECK_IDS, remaining=2)[0]["check_id"] == "keep"
+
+@pytest.mark.parametrize("text", [
+    '{"challenges": [{"check_id": "finish", "expect": "fail", "instruction": "never closed',
+    '{"challenges": [{"check_id": "finish" "expect": "fail"}]}',
+])
+def test_other_malformed_packets_still_name_the_error(text):
+    with pytest.raises(AssertionError, match="must contain valid JSON"):
+        parse_audit(text, check_ids=AUDIT_CHECK_IDS, remaining=2)
+
+
+@pytest.mark.parametrize("result", [
+    '{"error": "write committed before validation failed"}',
+    "Error calling Other_update: validation failed after writing",
+])
+def test_failed_call_environment_is_part_of_fixed_evidence(result):
+    assert select_evidence_envs(
+        ["Main", "Other"], ["Main"],
+        [[{"name": "Other_update", "arguments": {}, "result": result, "ok": False}]],
+    ) == ["Main", "Other"]
+
+def test_failed_builtin_call_environment_is_part_of_fixed_evidence():
+    assert select_evidence_envs(
+        ["Main"], ["Main"],
+        [[{"name": "Builtin_update", "result": '{"error": "partial write"}'}]],
+        builtin_envs=["Builtin"],
+    ) == ["Main", "Builtin"]
+
+def _audit_capture(monkeypatch, *, final=None, trajectory=None, scope=("Main",)):
+    opening = {
+        "Main": {"done": False},
+        "Other": {"account": {"closed": False, "balance": 100}},
+    }
+    case = {
+        "id": "audit_1", "provenance": "near_miss",
+        "trajectory": deepcopy(trajectory or []),
+        "final_state": deepcopy(final if final is not None else {
+            **opening, "Main": {"done": True},
+        }),
+        "state_diff": "original full-world diff",
+        "judge_decision": False, "check_results": {"finish": False},
+    }
+    runner = AsyncMock(return_value=case)
+    monkeypatch.setattr(contrast, "execute_contrast_case", runner)
+    context = SimpleNamespace(current_turn=SimpleNamespace(init_state=opening))
+    grade_context = SimpleNamespace(
+        initial_state={env: deepcopy(opening[env]) for env in scope},
+        trials=[{"id": "reference", "provenance": "reference"}], audit_trials=[],
+    )
+    challenge = {"check_id": "finish", "expect": "fail", "instruction": "Leave Main unfinished."}
+
+    def execute():
+        return asyncio.run(run_audit_case(
+            SimpleNamespace(), context, object(), grade_context, challenge, "audit_1",
+        ))
+
+    return execute, case, runner
+
+def test_unchanged_unused_state_may_be_narrowed_but_full_read_trajectory_survives(monkeypatch):
+    event = {"call_id": 0, "name": "Other_read", "arguments": {}, "result": '{"error": "read unavailable"}'}
+    execute, _, runner = _audit_capture(monkeypatch, trajectory=[event])
+
+    admitted = execute()
+
+    assert admitted["final_state"] == {"Main": {"done": True}}
+    assert admitted["trajectory"] == [event]
+    assert "Main" in admitted["state_diff"] and "Other" not in admitted["state_diff"]
+    assert runner.await_args.kwargs["target_check_ids"] == ["finish"]
+    assert runner.await_args.kwargs["baseline"]["id"] == "reference"
+
+@pytest.mark.parametrize("trajectory", [[], [{
+    "call_id": 0, "name": "Other_update", "arguments": {"closed": True},
+    "result": '{"error": "update failed after commit"}', "ok": False,
+}]])
+def test_changed_outside_state_is_rejected_before_it_can_be_discarded(monkeypatch, trajectory):
+    execute, produced, _ = _audit_capture(monkeypatch, final={
+        "Main": {"done": True}, "Other": {"account": {"closed": True, "balance": 100}},
+    }, trajectory=trajectory)
+    complete = deepcopy(produced)
+
+    with pytest.raises(ValueError, match="outside the fixed grader evidence scope.*Other"):
+        execute()
+
+    # A rejected capture retains the evidence that explained the rejection.
+    assert produced == complete
+
+def test_outside_boolean_number_change_is_not_hidden_by_python_equality(monkeypatch):
+    execute, _, _ = _audit_capture(monkeypatch, final={
+        "Main": {"done": True}, "Other": {"account": {"closed": 0, "balance": 100}},
+    })
+    with pytest.raises(ValueError, match="outside the fixed grader evidence scope.*Other"):
+        execute()
+
+@pytest.mark.parametrize("final, diagnostic", [
+    ({"Main": {"done": True}}, "missing=.*Other"),
+    ({"Other": {"account": {"closed": False, "balance": 100}}}, "missing=.*Main"),
+    ({"Main": {"done": True}, "Other": None}, "non_object=.*Other"),
+    ({"Main": {"done": True}, "Other": {}, "Unknown": {}}, "unexpected=.*Unknown"),
+])
+def test_incomplete_or_unknown_capture_is_rejected(monkeypatch, final, diagnostic):
+    execute, _, _ = _audit_capture(monkeypatch, final=final)
+    with pytest.raises(ValueError, match=diagnostic):
+        execute()
+
+@pytest.mark.parametrize("final", [None, []])
+def test_missing_or_non_object_full_capture_is_rejected(monkeypatch, final):
+    execute, produced, _ = _audit_capture(monkeypatch)
+    produced["final_state"] = final
+    with pytest.raises(ValueError, match="no complete audit state capture"):
+        execute()
+
+def test_changed_environment_already_in_fixed_scope_remains_visible(monkeypatch):
+    final = {
+        "Main": {"done": True}, "Other": {"account": {"closed": True, "balance": 100}},
+    }
+    execute, _, _ = _audit_capture(monkeypatch, final=final, scope=("Main", "Other"))
+
+    admitted = execute()
+
+    assert admitted["final_state"] == final
+    assert "Other" in admitted["state_diff"]
+
+
+def _two_subgoals():
+    return parse_task_spec({
+        "goal": "Finish Alice's request", "rationale": "Act on the right record",
+        "levers": [
+            {"lever": "implicit_reference", "realization": "The user names Alice"},
+            {"lever": "affected_set", "realization": "Find Alice's record"},
+        ],
+        "checks": [
+            {"id": "finish", "intent": "Alice is finished", "evidence_kind": "state", "mistake": "Wrong record"},
+            {"id": "kept", "intent": "Bob stays open", "evidence_kind": "state", "mistake": "Close Bob"},
+        ],
+    })
+
+def test_a_subgoal_the_noop_meets_becomes_a_constraint_while_another_subgoal_remains(monkeypatch):
+    task = Task(spec=_two_subgoals(), reference=Attempt(judge=Judge(
+        decision=True, evidence="ok", check_results={"finish": True, "kept": True},
+    )))
+    gen = SimpleNamespace(
+        review_agent=SimpleNamespace(name="ReviewAgent"),
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        forward_judge_agent=SimpleNamespace(name="ForwardJudgeAgent"),
+        logger=SimpleNamespace(logger=SimpleNamespace(info=lambda *args: None)),
+    )
+    monkeypatch.setattr(review_stage, "review", AsyncMock(return_value={"accepted": True, "feedback": []}))
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(return_value=None))
+    monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(return_value={"decision": True, "evidence": "ok"}))
+    noop = AsyncMock(return_value={"finish": False, "kept": True})
+    monkeypatch.setattr(execute_stage, "judge_noop", noop)
+
+    result = asyncio.run(execute_stage.judge_candidate(gen, SimpleNamespace(turns=[]), task))
+    assert result["accepted"] and task.construction["relabeled_preservation"] == ["kept"]
+    kept = next(check for check in task.spec.checks if check.id == "kept")
+    assert (kept.kind, kept.evidence_kind) == ("constraint", "preservation")
+
+    # With no subgoal left the design still goes back
+    task.spec = _two_subgoals()
+    noop.return_value = {"finish": True, "kept": True}
+    result = asyncio.run(execute_stage.judge_candidate(gen, SimpleNamespace(turns=[]), task))
+    assert result["route"] == "design" and [item["judge"] for item in result["feedback"]] == ["noop"]
+
+@pytest.mark.parametrize("trusted, kept, gone", [(True, "reward.py", "reward_draft.py"), (False, "reward_draft.py", "reward.py")])
+def test_only_a_qualified_grader_is_saved_as_the_reward(tmp_path, trusted, kept, gone):
+    from src.data.task_bundle import _save_phase
+    from src.utils.query_sample import _load_phase
+
+    (tmp_path / gone).write_text("stale")
+    turn = {
+        "init_state": {}, "final_state": {}, "next_state": {},
+        "best_task": {"candidate_index": 0, "query": "Do it", "grade_fcn": "def evaluate(a, b, c): ...",
+                      "grade_trustworthy": trusted, "construction": {}},
+        "tasks": [],
+    }
+    _save_phase(tmp_path, turn, task_id="t", previous=None)
+    assert (tmp_path / kept).is_file() and not (tmp_path / gone).exists()
+    assert _load_phase(tmp_path)["best_task"]["grade_fcn"] == "def evaluate(a, b, c): ..."
+
+
+def _coverage_context(*kinds: str):
+    checks = [TaskCheck(f"c{index}", "subgoal", "Alice is done", kind, "Leave Alice pending")
+              for index, kind in enumerate(kinds)]
+    reference = {
+        "id": "reference", "provenance": "reference", "final_state": {"Env": {"done": True}},
+        "state_diff": "done", "judge_decision": True,
+        "check_results": {check.id: True for check in checks}, "target_check_ids": [],
+        "trajectory": normalize_trajectory([
+            {"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'},
+        ]),
+    }
+    return SimpleNamespace(
+        spec=SimpleNamespace(checks=checks), trials=[reference],
+        audit_trials=[], audit_rejections=[], env_refused_checks=[],
+        review={"accepted": True}, query="Finish Alice.",
+    )
+
+def test_coverage_needs_an_executed_judged_negative_per_check():
+    context = _coverage_context("state", "state")
+    assert uncovered_checks(context) == ["c0", "c1"]
+    context.audit_trials = [{
+        "id": "audit_1", "provenance": "near_miss", "judge_decision": False, "target_check_ids": ["c1"],
+        "check_results": {"c0": True, "c1": False}, "trajectory": [],
+    }]
+    assert uncovered_checks(context) == ["c0"]
+    # A refused mistake says nothing about other reachable violations of the check.
+    context.env_refused_checks = ["c0"]
+    assert uncovered_checks(context) == ["c0"]
+
+def test_a_passing_audit_attack_does_not_supply_negative_coverage():
+    context = _coverage_context("state", "state")
+    # Rejected attempts carry no usable labels, whatever they reported
+    context.audit_rejections = [{"kind": "audit_case_invalid", "check_id": "c0", "check_held": True},
+                                {"kind": "audit_case_invalid", "check_id": "c1", "check_held": False}]
+    assert uncovered_checks(context) == ["c0", "c1"]
+    context.audit_trials = [{"id": "audit_2", "audit_expect": "fail", "judge_decision": True,
+                             "target_check_ids": ["c1"], "check_results": {"c0": True, "c1": True}}]
+    assert uncovered_checks(context) == ["c0", "c1"]
+

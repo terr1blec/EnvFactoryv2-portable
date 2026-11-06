@@ -20,7 +20,7 @@ from src.gen.artifacts import operation_folder
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
 from src.utils.hashing import sha256_json, sha256_text
-from src.gen.evidence import handoff_payload, last_payload, scan_handoff_receipts, wire_type_conflict
+from src.gen.evidence import admitted_handoff_payloads, handoff_payload, last_payload, scan_handoff_receipts, wire_type_conflict
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
     read_sketch, web_enabled, web_tools,
@@ -245,7 +245,7 @@ def _missing_research_sections(report: str, titles) -> List[str]:
 
 @dataclass
 class EnvGenConfig(GenConfig):
-    agent_names = ("research", "draft", "code", "judge", "critique", "review")
+    agent_names = ("research", "draft", "code", "judge", "grade", "critique", "review")
 
     # Pipeline Configuration
     max_iterations: int = 20 # Code and Judge stages; research and draft have their own output retries
@@ -310,6 +310,7 @@ class EnvGenConfig(GenConfig):
             **self.agent_settings,
             "code": {"max_tokens": 262144, **self.agent_settings.get("code", {})},
             "judge": {"max_tokens": 65536, **self.agent_settings.get("judge", {})},
+            "grade": {"max_tokens": 65536, **self.agent_settings.get("grade", {})},
         }
         if type(self.evolve) is not bool:
             raise ValueError("evolve must be a boolean")
@@ -428,6 +429,16 @@ class EnvGen(EnvEvolution, Gen):
     def for_evolution(cls, config: EnvGenConfig) -> "EnvGen":
         """Load only the critique, CodeAgent and edit reviewer; revise() creates its private runtime."""
         return cls(config, revision_only=True)
+
+    async def grade(self, *, name):
+        """Assess an existing environment against fixed LLM rubrics."""
+        from .grade import grade
+        return await grade(self, name)
+
+    async def repair(self, *, name, dry_run=False):
+        """Repair every failed rubric through the evolver's witnessed revision path."""
+        from .grade import repair
+        return await repair(self, name, dry_run=dry_run)
 
     def load_models(self):
         """Load models and settings through litellm interface."""
@@ -919,8 +930,8 @@ class EnvGen(EnvEvolution, Gen):
         return EnvGenState.Drafting
 
     @staticmethod
-    def _validate_draft_handoffs(sketch: dict, contracts: tuple) -> None:
-        """Check declared wire structure before a Draft can become the implementation contract."""
+    def _validate_draft_handoffs(sketch: dict, contracts: tuple, observed=None) -> None:
+        """Check wire structure and available producer variants before Code."""
         tools = {tool["name"]: tool for tool in sketch["tools"]}
         for contract in contracts:
             keys = set(contract["payload"])
@@ -939,14 +950,22 @@ class EnvGen(EnvEvolution, Gen):
                         f"missing {sorted(keys - names)}, required outside the wire {sorted(required - keys)}. "
                         "Do not wrap flat wire fields in a payload argument or require extra caller metadata."
                     )
-                    for key, value in contract["payload"].items():
-                        parameter = parameters[key]
-                        assert not wire_type_conflict(value, parameter), (
-                            f"Shared receiver {name}.{key} must accept the literal wire JSON type "
-                            f"{'null' if value is None else type(value).__name__}; its declared type is "
-                            f"{parameter['type']} with nullable={parameter.get('nullable', False)}. "
-                            "Preserve wire types; optional omission does not permit explicit null."
-                        )
+                    receive = f"{sketch['name'].lower()}_{name}"
+                    payloads = [("literal", contract["payload"])]
+                    payloads.extend(("observed", payload) for payload in (observed or {}).get(receive, []))
+                    conflicts = []
+                    for origin, payload in payloads:
+                        for key, value in payload.items():
+                            parameter = parameters.get(key, {})
+                            if wire_type_conflict(value, parameter):
+                                conflicts.append(
+                                    f"Shared receiver {name}.{key} must accept the {origin} wire JSON type "
+                                    f"{'null' if value is None else type(value).__name__}; value={value!r}, "
+                                    f"status={payload.get('status')!r}; its declared type is "
+                                    f"{parameter.get('type')} with nullable={parameter.get('nullable', False)}. "
+                                    "Preserve wire types; optional omission does not permit explicit null."
+                                )
+                    assert not conflicts, "\n".join(dict.fromkeys(conflicts))
                     continue
                 examples = []
                 for output in tool.get("outputs", []):
@@ -1093,7 +1112,10 @@ class EnvGen(EnvEvolution, Gen):
             "Keep the native fields and add a top-level `\"success\": false` (or an `error` key) to every refusal return. "
             "Reissue BOTH the <sketch> and <guidelines> blocks."
         )
-        self._validate_draft_handoffs(sketch, getattr(self.config, "handoff_contracts", ()))
+        contracts = getattr(self.config, "handoff_contracts", ())
+        incoming = tuple(contract for contract in contracts if contract["recipient"] == sketch["name"])
+        observed = await self._checks(admitted_handoff_payloads, incoming, self.config)
+        self._validate_draft_handoffs(sketch, contracts, observed)
 
         guidelines = output_json.get("guidelines")
         assert isinstance(guidelines, list) and guidelines and all(
@@ -1327,12 +1349,14 @@ class EnvGen(EnvEvolution, Gen):
                 + ("Existing tool parameters and the state schema stay fixed except for these exact JSON deltas: "
                  + json.dumps(context.schema_delta, ensure_ascii=False) + ". " + tools + "\n"
                  if context.schema_delta else f"Existing tool parameters and the state schema stay fixed. {tools}\n")
-                + "For a scope bounce, restore every protected definition in full from the Frozen Repair Source (or the "
-                "original '-' lines in the baseline diff), including fixtures, not just the value named in the feedback. The Current "
+                + "For a scope bounce, restore every protected definition in full from the "
+                "original '-' lines in the baseline diff, including fixtures, not just the value named in the feedback. The Current "
                 "Implementation may be a rejected candidate; it is not the frozen baseline. Keep the original witness "
                 "and scope: missing witness records require critique correction, never new seed fixtures, changed "
                 "defaults outside the explicit exceptions above, or broader repair scope.\n"
             )
+            if context.baseline_code == context.code:
+                contract += "\n# Frozen Repair Source\nThe Current Implementation below is the unchanged baseline.\n"
             if context.research_report:
                 contract += (
                     "\n# Existing Environment Research\n"
@@ -1558,6 +1582,7 @@ class EnvGen(EnvEvolution, Gen):
             "outcome": outcome, "reason": reason[:REASON_CHARS], "iterations": context.iterations,
             "code_sha256": sha256_text(context.code), "finished_at": utc_now(),
             "check_findings": context.check_findings,
+            "incomplete": bool(error and (provider_failure_kind(error) or isinstance(error, ModelOutputError))),
         }
         if revision_log:
             admission["agent_log"] = str(worker.logger.folder(context.id) / revision_log)

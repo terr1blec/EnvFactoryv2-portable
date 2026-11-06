@@ -277,7 +277,7 @@ def _is_tool(node) -> bool:
 
 
 def _segment(lines: list[str], node) -> str:
-    start = min([node.lineno, *(item.lineno for item in node.decorator_list)])
+    start = min([node.lineno, *(item.lineno for item in getattr(node, "decorator_list", []))])
     return "".join(lines[start - 1:node.end_lineno])
 
 
@@ -443,7 +443,7 @@ def research_excerpt(report: str, names, limit: int) -> str:
 
 
 def environment_context(env: str, source: str, sketch: dict, evidence: str, budget: int,
-                        research: str = "") -> dict:
+                        research: str = "", *, bindings=()) -> dict:
     """Every tool's signature, plus code, schema, sketch entries and research for tools the evidence names."""
     try:
         tree, tools, methods, tool_class = _interface(env, source)
@@ -457,6 +457,25 @@ def environment_context(env: str, source: str, sketch: dict, evidence: str, budg
         index[name] = f"({arguments}) {summary[0] if summary else ''}".strip()
     context = {"description": sketch.get("description", ""), "tools": index}
     cited, sites = cited_tools(env, source, evidence), failure_sites(env, source, evidence)
+    if bindings:
+        # Exact defect bindings must not disappear behind a source-prefix or excerpt budget.
+        wanted = set(bindings)
+        snippets = {}
+        for owner, nodes in [("", tree.body), *[(node.name + ".", node.body)
+                                               for node in tree.body if isinstance(node, ast.ClassDef)]]:
+            for node in nodes:
+                names = {getattr(node, "name", "")}
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+                names |= {target.id for target in targets if isinstance(target, ast.Name)}
+                for name in names:
+                    if owner + name in wanted:
+                        snippets[owner + name] = _segment(lines, node)
+        context["bindings"] = snippets
+        cited = list(dict.fromkeys([*cited, *(name for name, node in tools.items()
+                                             if f"{tool_class.name}.{node.name}" in wanted)]))
+        sites = list(dict.fromkeys([*sites, *(node.name for node in tree.body
+                                            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                                            and node.name in wanted)]))
     if not cited and not sites:
         return context
     # Cited tools and failure sites, plus the constructor and every method or module function they reach.
@@ -475,7 +494,8 @@ def environment_context(env: str, source: str, sketch: dict, evidence: str, budg
                          if isinstance(item, dict) and item.get("name") in cited_methods],
                "entities": sketch.get("entities", [])}
     remaining = room // 2
-    segments = {name: _segment(lines, node).rstrip("\n") + "\n" for name, node in primary.items()}
+    segments = {name: _segment(lines, node).rstrip("\n") + "\n" for name, node in primary.items()
+                if _segment(lines, node) not in context.get("bindings", {}).values()}
     excerpts = {}
     # Fit short operations first, then share the remainder across long ones independently.
     for index, (name, segment) in enumerate(sorted(segments.items(), key=lambda item: len(item[1]))):
@@ -484,7 +504,7 @@ def environment_context(env: str, source: str, sketch: dict, evidence: str, budg
             excerpt = excerpt.rstrip("\n") + "\n"
         excerpts[name] = excerpt
         remaining -= len(excerpt)
-    code = "".join(excerpts[name] for name in primary)
+    code = "".join(excerpts[name] for name in primary if name in excerpts)
     support = "".join(_segment(lines, node) for node in sorted(reached.values(), key=lambda node: node.lineno)
                       if node.name not in cited_methods)
     code += truncate(support, remaining)

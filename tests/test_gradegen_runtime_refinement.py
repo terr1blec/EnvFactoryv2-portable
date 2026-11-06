@@ -12,9 +12,6 @@ from src.gen import Gen, GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
 from src.gen.grade_gen.grade import GradeSpec
 from src.utils.litellm import DegenGuardResponsesModel
-from src.utils.pricing import estimate_cost
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize('terminal', ['response.completed', 'response.failed', 'cancel'])
 async def test_owned_response_stream_closes_on_terminal_or_cancellation(monkeypatch, terminal):
@@ -65,16 +62,6 @@ async def test_request_gate_bounds_case_fanout(monkeypatch):
     gen = SimpleNamespace(config=SimpleNamespace(connection_max_retries=0), _request_gate=asyncio.Semaphore(2))
     assert await asyncio.gather(*(Gen._run_agent_attempts(gen, None, None) for _ in range(7))) == ['done'] * 7
     assert maximum == 2
-
-
-def test_sol_short_context_cost_is_additive():
-    assert estimate_cost('openai/gpt-6.1-sol', 1000, 100, 100) == pytest.approx(0.00281)
-    # Flattened logs cannot determine whether one request exceeded the context tier.
-    assert estimate_cost('gpt-6.1-sol', 300000, 0, 3000) == pytest.approx(
-        3 * estimate_cost('gpt-6.1-sol', 100000, 0, 1000)
-    )
-
-
 
 
 @pytest.mark.asyncio
@@ -157,37 +144,6 @@ async def test_new_implementation_audit_drops_stale_session_and_retry_contract(m
         assert 'implementation_2' in seen[1][1] and 'implementation_1' not in seen[1][1]
     finally:
         generator.context_manager.close_session(context.id)
-
-
-@pytest.mark.asyncio
-async def test_repair_that_leaves_the_same_findings_stops_early(monkeypatch):
-    generator = object.__new__(GradeGen)
-    generator.config = GradeGenConfig(max_repairs=3, output_max_retries=1)
-    generator.grade_agent = SimpleNamespace(name='GradeAgent')
-    generator.logger = SimpleNamespace(logger=SimpleNamespace(info=lambda *_args: None))
-    context = GradeGenContext(id='stuck',
-                              spec=SimpleNamespace(checks=[SimpleNamespace(id='done', mistake='Skip it')]))
-    finding = {'kind': 'check_mismatch', 'trial_id': 'noop', 'check_id': 'done', 'expected': False, 'actual': True}
-
-    def evaluate(context, _grade_fcn):
-        context.validation_findings = [dict(finding)]
-
-    monkeypatch.setattr('src.gen.grade_gen.validate_context', lambda *_args: None)
-    monkeypatch.setattr('src.gen.grade_gen.grade_spec_from_contract', lambda *_args: GradeSpec())
-    monkeypatch.setattr('src.gen.grade_gen.compile_grade_fcn', lambda *_args, **_kwargs: object())
-    monkeypatch.setattr('src.gen.grade_gen.evaluate_trials', evaluate)
-    monkeypatch.setattr('src.gen.grade_gen.implementation_feedback', lambda findings: {'feedback': findings})
-    implementations = []
-
-    async def implement(_context, **_kwargs):
-        implementations.append(1)
-        return 'code'
-
-    generator._implement_grade = implement
-    with pytest.raises(ValueError, match='same findings'):
-        await generator._generate(context)
-    # The first implementation and one repair; the second identical round stops
-    assert len(implementations) == 2
 
 
 @pytest.mark.asyncio

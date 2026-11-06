@@ -90,16 +90,20 @@ def _ecosystem_path(path, registry_path, tool_folder):
     return target
 
 
+def _recoverable_destination(path, registry_path, library_root, batch_run, ecosystem):
+    return path in (registry_path, batch_run, ecosystem) or path.is_relative_to(library_root)
+
+
 def _restore(receipt: dict, registry_path: Path, tool_folder: Path) -> None:
     prepared = []
     batch_run = ((Path(receipt["batch_folder"]) / "run.json").resolve()
                  if receipt.get("batch_folder") else None)
     ecosystem = _ecosystem_path(receipt.get("ecosystem_registry"), registry_path, tool_folder)
+    library_root = tool_folder.resolve().parent
     # Validate every restore target and every backup before writing anything.
     for entry in receipt["files"]:
         path = Path(entry["path"]).resolve()
-        if (path not in (registry_path.resolve(), batch_run, ecosystem)
-                and not path.is_relative_to(tool_folder.resolve().parent)):
+        if not _recoverable_destination(path, registry_path.resolve(), library_root, batch_run, ecosystem):
             raise ValueError(f"Invalid recovery destination: {path}")
         value = None if entry["before"] is None else base64.b64decode(entry["before"], validate=True)
         if value is not None and sha256_bytes(value) != entry["before_sha256"]:
@@ -191,6 +195,11 @@ def _commit_locked(tool_folder, registry_path, files, update_registry, *, guard,
         return refusal
     replacements = {**{Path(path).resolve(): value for path, value in files.items()},
                     registry_path: json_bytes(update_registry(registry))}
+    library_root = tool_folder.resolve().parent
+    batch_run = (Path(batch_folder) / "run.json").resolve() if batch_folder else None
+    for path in replacements:
+        if not _recoverable_destination(path, registry_path, library_root, batch_run, ecosystem_config_path):
+            raise ValueError(f"Invalid publication destination: {path}")
     previous = {path: (path.read_bytes() if path.is_file() else None) for path in replacements}
     previous[registry_path] = registry_bytes if registry_path.is_file() else None
     pending = pending_receipt(tool_folder)

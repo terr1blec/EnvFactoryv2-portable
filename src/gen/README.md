@@ -20,9 +20,14 @@ agent_settings:
 ```
 
 Unknown fields and agent names fail validation. Unlisted agents inherit
-`reasoning_effort` and `max_tokens`; EnvGen Code/Judge retain their distinct
-262144/65536 default budgets. `effort_cap` and `max_tokens_cap` apply to all agents,
+`reasoning_effort` and `max_tokens`; EnvGen Code retains a 262144 default budget,
+while Judge and static Grade retain 65536. `effort_cap` and `max_tokens_cap` apply to all agents,
 including overrides.
+
+Static environment/ecosystem rubric grading uses `agent_settings.grade` in its stage
+YAML. Move any grade-specific overrides previously placed under `judge` or `ecosystem`
+to `grade`; those interactive overrides no longer control static diagnosis. Canonical
+model/effort/budgets are unchanged, and endpoint-wide caps still apply.
 
 The shared config uses `model: deepseek`. Configure
 `DEEPSEEK_MODEL`, `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` in `.env`. Use a LiteLLM
@@ -114,6 +119,8 @@ Use `--max-phases` for the phase cap, `--save-folder` for new task output (defau
 switch. `--batch-timeout` bounds creation, its lock wait and scenario generation
 together; `--batch-soft-timeout` stops new phases and task evolution. Zero disables
 either timeout. `--health-url` optionally checks provider readiness before a batch.
+Required evolution validation that fails or remains incomplete makes the generation
+command fail, while preserving completed task artifacts and its separate evolution outcome.
 
 `--resume PATH...` continues task folders in place; a phase folder starts a new task
 branched from that phase. Resumes run serially and use their frozen environment bindings.
@@ -187,7 +194,7 @@ python scripts/gen/run_envgen.py --evolve tasks/<batch_a> tasks/<batch_b> --dry-
 python scripts/gen/run_envgen.py --requests tasks   # build systems evolution requested
 ```
 
-See [evolution](env_gen/EVOLVE.md) for actions (repair, clarify, extend, request, decompose),
+See [evolution](env_gen/README.md#evolution) for actions (repair, clarify, extend, request, decompose),
 validation and publication. One critique proposes up to `max_evolve_actions` (default 3)
 edits, at most one per environment, which are validated and published in parallel. Failed
 validation can feed back for `max_evolve_repairs` corrections (default 1); other actions are unaffected.
@@ -229,6 +236,7 @@ Paths derive from the selected library; a named library uses the same layout as
 | Raw agent traces | `logs/environments/`, `logs/ecosystem/` |
 | Archived generation version and result | `reports/environments/<Env>/<operation_id>/{source.py,sketch.json,research.md,judge.json}` |
 | Published evolution index linking to batch evidence | `reports/environments/<Env>/<edit_id>/evolve.json` |
+| Standalone environment rubric grade and repair | `reports/environments/<Env>/<operation_id>/{grade.json,repair.json,plan.json,attempts/}` |
 | Ecosystem brief, build, handoff and grade evidence | `reports/ecosystem/<Name>/<operation_id>/{spec.json,build.json,handoff.json,grade.json}` |
 | Repair plan, reviews, sources and assessments | Same ecosystem operation folder: `repair.json`, `plan.json`, `baseline/`, `members/<Env>/candidate.py`, `candidate/`, `assessments/` |
 | Published recovery requirements | Repair operation's `regression_suite.json` |
@@ -237,16 +245,17 @@ Paths derive from the selected library; a named library uses the same layout as
 
 Only relevant files exist. Operation IDs are distinct from the process `run_id`;
 multiple operations may share a run. Generation preserves the admitted version
-before later edits, including unnamed research when Draft fails. Grade/build
-summaries reference the joint ledger rather than copying it. Repair retains unchanged
+before later edits, including unnamed research when Draft fails. Rubric grades reference
+member assessments; native build summaries reference their joint ledger. Repair retains unchanged
 sources in `baseline/` and changed sources in `members/`; its report and recovery
 requirements publish in the same transaction as source and registries.
 
-[Evolution](env_gen/EVOLVE.md#storage) keeps each invocation's diagnostics under the
+[Evolution](env_gen/README.md#evolution-storage) keeps each invocation's diagnostics under the
 triggering batch. Raw logs and diagnostic reports cannot serve as independent evidence
-for another evolution. Legacy files remain readable in place: grade still discovers
+for another evolution. Legacy files remain readable in place: repair still discovers
 blockers in `logs/EcoGen`, and the viewer accepts historical `logs/EnvEvo` references
-with the same path and symlink boundaries. The handoff receipt format is unchanged.
+with the same path and symlink boundaries. Native handoff receipts remain the only
+structured-ecosystem selection authority; static rubric grades are diagnostic reports.
 
 `<library>/.pending_publication.json` is temporary rollback state, removed after
 commit or recovery. `temp/` and agent `in_progress` files are scratch/checkpoints,
@@ -282,3 +291,16 @@ python -m pytest -q tests/test_query_gen_construction.py tests/test_ecosystem_bi
 
 These checks cover construction and qualification safeguards. Assess live agent
 performance from the actual traces and report the scope of any reproduced defect.
+
+Keep all maintained Python test scripts directly under `tests/`; do not create
+nested test directories such as `tests/gen/`.
+
+Tests are organized by subsystem rather than individual fixes. Keep behavioral,
+boundary, publication and qualification regressions in those suites; do not add
+separate wording, forwarding or duplicated sample suites. After changing shared
+test fixtures, run the complete suite:
+
+```bash
+python -m pytest -q tests
+```
+

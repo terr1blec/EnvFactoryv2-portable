@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from src.gen.env_gen.evidence import reach, tool_methods
 from src.gen.env_gen.checks import contract_drift, declared_effects, is_read_tool, public_contract, run_checks
+from src.gen.patch import at, resolve_arguments
 from src.gen.query_gen.execute import _decode_tool_result, replay_public_calls, unopenable_world
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager, _snapshot_sources
 from src.tools.tool_parser import DeepSeek_V4ToolParser
@@ -125,6 +126,15 @@ def changed_definitions(baseline: bytes, candidate: bytes) -> list[str]:
     return sorted(name for name, body in before.items() if after.get(name, body) != body or name not in after)
 
 
+def validate_scope_bindings(scope, bindings):
+    """Do not mistake an existing module binding for a new class helper."""
+    existing = set(bindings)
+    for name in scope:
+        bare = name.rsplit(".", 1)[-1]
+        if name not in existing and "." in name and bare in existing:
+            raise ValueError(f"Repair scope must use the existing module-level binding {bare!r}, not {name!r}")
+
+
 def repair_scope(env: str, baseline: bytes, regression: dict) -> set[str]:
     """Exact declared defect bindings and optional new private helpers; paired witnesses validate behavior."""
     scope = regression.get("scope")
@@ -133,6 +143,7 @@ def repair_scope(env: str, baseline: bytes, regression: dict) -> set[str]:
                        for name in scope) or len(scope) != len(set(scope))):
         raise ValueError("Repair regression.scope must list distinct definitions, e.g. ['AIRPORTS'] or ['Desk.tool']")
     definitions = _definitions(baseline)
+    validate_scope_bindings(scope, definitions)
     existing = set(scope) & definitions.keys()
     if not existing:
         raise ValueError("Repair scope must name an existing definition with the defect")
@@ -229,7 +240,7 @@ def regression_opening(manager: ToolManager, regression: dict) -> dict:
     return opening
 
 
-def witness_spec(regression: dict):
+def witness_spec(regression: dict, *, members=None):
     """Check the declarative shape even when an extension's new calls cannot run yet."""
     calls, assertions = regression.get("calls"), regression.get("assertions")
     if not isinstance(calls, list) or not 1 <= len(calls) <= 20:
@@ -250,8 +261,16 @@ def witness_spec(regression: dict):
         if item["target"] == "result" and (type(item.get("call")) is not int or not 0 <= item["call"] < len(calls)):
             raise ValueError("Regression assertion has invalid call index")
         pointer = item.get("path", "")
-        if not isinstance(pointer, str) or (pointer and not pointer.startswith("/")):
-            raise ValueError("Regression assertion requires a JSON pointer")
+        if isinstance(pointer, list):
+            if any(not isinstance(k, str) and type(k) is not int for k in pointer):
+                raise ValueError("Regression assertion requires literal path keys/indices")
+        elif not isinstance(pointer, str) or (pointer and not pointer.startswith("/")):
+            raise ValueError("Regression assertion requires a path array or legacy JSON pointer")
+        if item["target"] == "state" and members is not None:
+            root = (pointer[0] if pointer else None) if isinstance(pointer, list) else (
+                pointer.split("/")[1].replace("~1", "/").replace("~0", "~") if pointer else None)
+            if root not in members:
+                raise ValueError(f"Regression state path must start with a known member: {sorted(members)}")
 
 
 def _baseline_witness_problem(regression: dict, result: dict, action: str) -> str:
@@ -283,7 +302,7 @@ def _numbers(value):
 
 
 def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, repair_env: str | None = None) -> dict:
-    witness_spec(regression)
+    witness_spec(regression, members=initial_state)
     calls, assertions = regression.get("calls"), regression.get("assertions")
     state = deepcopy(initial_state)
     clients, results, opened = {}, [], {}
@@ -307,7 +326,7 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
                 # Constructors may fill empty collections; validate_candidate compares both sides' worlds
                 opened[env] = manager.get_config(client)
             # Lists come back as str(list), not JSON; a JSON-only decode hides every field behind "<absent>"
-            results.append(_decode(manager.call_tool(clients[env], name, deepcopy(call["arguments"]))))
+            results.append(_decode(manager.call_tool(clients[env], name, resolve_arguments(call["arguments"], results))))
     finally:
         for env, client in clients.items():
             state[env] = manager.close_client(client)
@@ -327,10 +346,9 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
             value = results[item["call"]]
         pointer = item.get("path", "")
         try:
-            actual = resolve_pointer(value, pointer) if pointer else value
+            actual = at(value, pointer) if isinstance(pointer, list) else resolve_pointer(value, pointer) if pointer else value
         except (KeyError, IndexError, TypeError, ValueError):
-            # An absent key is what "equals": null means for results such as {"error": null}
-            passed.append(item["equals"] is None)
+            passed.append(False) # Both new paths and legacy pointers require an actual JSON null.
             observed.append("<absent>")
         else:
             # JSON bool is not the number 1, while 590.0 is 590
@@ -901,15 +919,38 @@ def behavior_diff(before: ToolManager, after: ToolManager, env: str, folder: Pat
     return {"probes": probes, "recorded_calls": len(calls),
             **{key: {"count": len(items), "examples": items[:shown]} for key, items in groups.items()}}
 
+def replay_retained_regressions(before, after, regressions, *, report=None):
+    """Replay each retained public witness once from its canonical baseline opening."""
+    seen = set()
+    count = 0
+    if report is not None:
+        report["preservation_replays"] = count
+    for regression in regressions:
+        key = json.dumps({k: v for k, v in regression.items() if k != "scope"}, sort_keys=True)
+        if key in seen:
+            continue
+        seen.add(key)
+        opening = regression_opening(before, regression)
+        result = _witness(after, regression, opening)
+        if not result["passed"]:
+            raise ValueError("A previously published public witness regressed: "
+                             + json.dumps(result["observed"], ensure_ascii=False)[:2000])
+        count += 1
+        if report is not None:
+            report["preservation_replays"] = count
+    return count
+
+
 
 def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decision, staging: Path,
-                       accepted: list[str]) -> dict:
+                       accepted: list[str], *, regressions=()) -> dict:
     """A required incomplete check is a rejection, never an empty pass; ``accepted`` are baseline findings."""
     report = {"passed": False, "checks": {}, "reference_replays": 0, "baseline_findings": list(accepted)}
     managers, stage, executed = [], "admission", None
     try:
         if not candidate.admission.get("admitted"):
             admission = candidate.admission
+            report["incomplete"] = bool(admission.get("incomplete"))
             raise ValueError(f"EnvGen did not admit the candidate ({admission.get('outcome')}): "
                              f"{admission.get('reason') or '; '.join(admission.get('check_findings') or [])}")
         stage = "interface"
@@ -1025,6 +1066,9 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                         raise ValueError(f"Saved reference changed: {error}")
                     report["reference_replays"] += 1
         report["checks"]["references"] = "passed" if report["reference_replays"] else "skipped"
+        stage = "preservation"
+        count = replay_retained_regressions(before, after, regressions, report=report)
+        report["checks"]["preservation"] = "passed" if count else "skipped"
         if decision.action != "clarify":
             try:
                 # A witness covers its own opening; the same arguments still need probing on the batch's other worlds.

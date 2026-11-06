@@ -1,4 +1,4 @@
-"""EcoGen binding: direct creation, registry-derived resume, and safe merges."""
+"""Ecosystem registries, selection, binding, and concurrency-safe merges."""
 
 import json
 import logging
@@ -12,9 +12,10 @@ import pytest
 
 from src.gen.artifacts import report_root
 from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
-from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems, validate_ecosystem
+from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems, usable_ecosystems, validate_ecosystem
 from src.gen.env_gen.library import settle_commit
 from src.utils.decorator import ModelOutputValidationError
+from src.utils.hashing import sha256_json
 
 
 from src.gen.eco_gen.registry import handoff_fingerprint
@@ -23,6 +24,87 @@ from src.gen.eco_gen.registry import handoff_fingerprint
 def spec(name, *members):
     return dict(name=name, description="A concrete workplace.", keywords=["workplace"],
                 environments={env: f"Owns {env} operations" for env in members})
+
+
+@pytest.mark.parametrize("field,value", [
+    ("name", "../escape"), ("name", ""), ("description", None),
+    ("keywords", "requests"), ("keywords", []), ("keywords", [None]),
+    ("environments", []), ("environments", {}), ("environments", {"A": None}),
+    ("environments", {"../escape": "role"}), ("environments", {"Bad Name": "role"}),
+    ("environments", {"A_B": "role"}), ("environments", {"A-B": "role"}),
+    ("environments", {"Clock": "role"}), ("environments", {"cLoCk": "role"}),
+    ("environments", {"Author": "role"}), ("environments", {"aUtHoR": "role"}),
+    ("environments", {"System": "one", "system": "two"}),
+    *(("initial_time", value) for value in (None, 123, "", "not-a-date", "2026-07-20", "2026-07-20T09:00:00")),
+])
+def test_contract_rejects_bad_shapes(field, value):
+    with pytest.raises(ValueError):
+        validate_ecosystem({**spec("Requests", "A", "B"), field: value})
+
+
+def test_missing_registry_save_and_load_with_overlap(tmp_path):
+    path = tmp_path / "nested" / "ecosystems.json"
+    assert load_ecosystems(path) == {}
+    save_ecosystems(path, {"Requests": spec("Requests", "A", "B"), "Notices": spec("Notices", "B", "C")})
+    assert set(load_ecosystems(path)) == {"Requests", "Notices"}
+    assert not list(path.parent.glob(".ecosystems.json.*"))
+
+
+@pytest.mark.parametrize("payload", [
+    "[]", "{broken", '{"Requests": {"name": "Different"}}',
+    '{"Requests": {}, "Requests": {}}',
+])
+def test_invalid_registry_is_not_replaced(tmp_path, payload):
+    path = tmp_path / "ecosystems.json"
+    path.write_text(payload)
+    with pytest.raises(ValueError):
+        load_ecosystems(path)
+    assert path.read_text() == payload
+
+
+def test_atomic_write_failure_preserves_registry(tmp_path, monkeypatch):
+    path = tmp_path / "ecosystems.json"
+    save_ecosystems(path, {"Requests": spec("Requests", "A", "B")})
+    original = path.read_bytes()
+
+    def fail(*_):
+        raise OSError("disk failure")
+
+    monkeypatch.setattr("src.gen.eco_gen.registry.os.replace", fail)
+    with pytest.raises(OSError):
+        save_ecosystems(path, {"Requests": spec("Requests", "A", "B"), "Notices": spec("Notices", "B", "C")})
+    assert path.read_bytes() == original
+    assert not list(tmp_path.glob(".ecosystems.json.*"))
+
+
+@pytest.mark.parametrize("initial_time", [None, "2026-07-20T09:00:00-05:00"])
+def test_ecosystem_facts_and_initial_time_round_trip(tmp_path, initial_time):
+    path = tmp_path / "ecosystems.json"
+    original = {**spec("Fair", "Gate", "Stalls"),
+                "facts": "Clearwater, Iowa; America/Chicago; July 20-26, 2026; USD",
+                "initial_time": "2026-07-20T09:00:00-05:00"}
+    if initial_time is None:
+        original.pop("initial_time")
+    save_ecosystems(path, {"Fair": original})
+    saved = load_ecosystems(path)["Fair"]
+    assert saved == original
+    assert "facts" not in validate_ecosystem(spec("Plain", "Gate"))
+
+
+@pytest.mark.parametrize("version", [None, 2, 3])
+def test_old_handoff_receipt_requires_revalidation_under_current_protocol(version):
+    entry = spec("Requests", "A", "B")
+    entry["handoffs"] = [{"producer": "A", "recipient": "B", "produce_tool": "send",
+                          "receive_tool": "receive", "payload_path": [], "payload": {"id": "R1"}}]
+    hashes = {"A": "a" * 64, "B": "b" * 64}
+    old_contract = {key: entry.get(key) for key in ("facts", "initial_time", "environments", "handoffs")}
+    if version is not None:
+        old_contract["validation_version"] = version
+    old_hash = sha256_json(old_contract, strict=True)
+    entry["handoff_validation"] = {"passed": True, "contract_hash": old_hash, "source_hashes": hashes}
+    assert usable_ecosystems({"Requests": entry}, ["A", "B"], 16, hashes) == {}
+    entry["handoff_validation"]["contract_hash"] = handoff_fingerprint(entry)
+    assert usable_ecosystems({"Requests": entry}, ["A", "B"], 16, hashes) == {"Requests": entry}
 
 
 @pytest.fixture

@@ -3,9 +3,15 @@ import asyncio
 import hashlib
 import json
 
+from unittest.mock import AsyncMock
+
+import litellm
+
+from src.gen.env_gen import EnvGenContext
+from src.utils.decorator import ModelOutputError, provider_failure_kind
 import pytest
 
-from src.gen.env_gen import EnvGen, EnvGenState, _tool_outcome
+from src.gen.env_gen import EnvGen, EnvGenState
 from src.gen.env_gen.state import JudgeEvidenceError, Verdict, validate_judge_output
 from src.tools.tool_manager import ToolManager
 import src.gen.env_gen as envgen_module
@@ -63,19 +69,6 @@ def _env_with(manager):
 
 
 
-def test_tool_outcome_separates_transport_and_business_status():
-    assert _tool_outcome('{"ok": true}') == "success"
-    assert _tool_outcome(
-        '{"id":"pi_1","status":"requires_payment_method",'
-        '"last_payment_error":{"decline_code":"generic_decline"}}'
-    ) == "success"
-    assert _tool_outcome('{"error": {"code": "invalid"}}') == "rejected"
-    assert _tool_outcome(
-        '{"resourceType":"OperationOutcome","issue":[{"severity":"error"}]}'
-    ) == "rejected"
-    assert _tool_outcome('{"status":"error","message":"invalid input"}') == "rejected"
-    assert _tool_outcome('{"success":false}') == "rejected"
-    assert _tool_outcome("Error calling example: crashed") == "error"
 
 
 def test_judge_routes_default_state_failure_to_code_agent():
@@ -935,7 +928,7 @@ def _producer_batch_judge(result, *, native, contracts):
         def call_tool(self, client_id, name, arguments):
             self.calls.append(name)
             if name == "example_export":
-                if _tool_outcome(self.result) == "success":
+                if envgen_module._tool_outcome(self.result) == "success":
                     self.clients[client_id]["count"] += 1
                 return self.result
             return '{"local_readback_flag":true}'
@@ -1317,3 +1310,249 @@ def test_runtime_no_call_partial_audit_keeps_only_static_pass_and_concrete_failu
     assert route == EnvGenState.Coding and context.verdict.incomplete
     assert set(context.verdict.items) == {"S1", "L2"}
     assert "Return the retained reason." in prompt
+
+
+class _Mailbox:
+    def __init__(self):
+        self.prompts, self.closed, self.set = {}, [], []
+
+    @staticmethod
+    def _key(id, sub_id):
+        return f"{id}:{sub_id}"
+
+    def close_session(self, id, sub_id=None):
+        self.closed.append(sub_id)
+        self.prompts.pop(f"{id}:{sub_id}", None)
+
+    def set_prompt(self, id, sub_id, prompt):
+        self.set.append((sub_id, prompt))
+        self.prompts[f"{id}:{sub_id}"] = [prompt]
+
+def _loop_env(max_iterations):
+    env = object.__new__(EnvGen)
+    env.config = SimpleNamespace(max_iterations=max_iterations, mode=SimpleNamespace(name="Real"))
+    env._replace_config = lambda **_k: env.config
+    noop = lambda *_a, **_k: None
+    env.logger = SimpleNamespace(logger=SimpleNamespace(info=noop, error=noop, warning=noop, exception=noop))
+    env.context_manager = _Mailbox()
+    env.research_agent = SimpleNamespace(name="ResearchAgent")
+    env.draft_agent = SimpleNamespace(name="DraftAgent")
+    env.code_agent = SimpleNamespace(name="CodeAgent")
+    env.judge_agent = SimpleNamespace(name="JudgeAgent")
+    return env
+
+def _rejection():
+    return litellm.APIError(status_code=400, message='{"code":"4001","result":"unauthorized_access_rejected: "}',
+                            llm_provider="deepseek", model="m")
+
+class TestPipelineBudgets:
+
+    def test_a_provider_failure_restarts_the_stage_once_with_its_pending_prompt(self, tmp_path):
+        import litellm
+
+        env = _loop_env(3)
+        calls = []
+
+        async def code(ctx):
+            env.context_manager.prompts.pop(f"{ctx.id}:CodeAgent", None) # The first run consumes the mailbox
+            calls.append(1)
+            if len(calls) == 1:
+                raise litellm.Timeout("slow", model="m", llm_provider="p")
+            return EnvGenState.Terminated
+
+        context = SimpleNamespace(id="x", code="")
+        env.context_manager.prompts["x:CodeAgent"] = ["revise"]
+        assert asyncio.run(env._enter(code, context, "CodeAgent")) == EnvGenState.Terminated
+        assert len(calls) == 2 and env.context_manager.closed == ["CodeAgent"]
+        assert env.context_manager.set == [("CodeAgent", "revise")]
+
+    def test_contract_errors_and_a_second_provider_failure_still_abort(self):
+        import litellm
+
+        env = _loop_env(3)
+        context = SimpleNamespace(id="y", code="")
+
+        async def contract(ctx):
+            raise ModelOutputError("bad output")
+
+        async def timeouts(ctx):
+            raise litellm.Timeout("slow", model="m", llm_provider="p")
+
+        with pytest.raises(ModelOutputError):
+            asyncio.run(env._enter(contract, context, "CodeAgent"))
+        assert env.context_manager.closed == []
+        with pytest.raises(litellm.Timeout):
+            asyncio.run(env._enter(timeouts, context, "CodeAgent"))
+        assert env.context_manager.closed == ["CodeAgent"]
+
+    @pytest.mark.parametrize("limit", [1, 4])
+    def test_judge_round_limit_stops_without_an_unjudgeable_extra_repair(self, limit):
+        env = _loop_env(50)
+        env.config.max_judge_rounds = limit
+        context = EnvGenContext(config=env.config, id="budget", state=EnvGenState.Coding)
+        calls = []
+
+        async def code(ctx):
+            calls.append("code")
+            return EnvGenState.Judging
+
+        async def judge(ctx):
+            calls.append("judge")
+            ctx.judge_round += 1
+            return EnvGenState.Coding
+
+        env.code, env.judge = code, judge
+        asyncio.run(env._drive(context))
+        assert calls == ["code", "judge"] * limit
+        assert context.state != EnvGenState.Terminated
+
+    def test_last_judge_can_still_admit_at_the_round_limit(self):
+        env = _loop_env(2)
+        env.config.max_judge_rounds = 1
+        context = EnvGenContext(config=env.config, id="budget", state=EnvGenState.Coding)
+
+        async def code(ctx):
+            return EnvGenState.Judging
+
+        async def judge(ctx):
+            ctx.judge_round += 1
+            return EnvGenState.Terminated
+
+        env.code, env.judge = code, judge
+        asyncio.run(env._drive(context))
+        assert context.state == EnvGenState.Terminated and context.judge_round == 1
+
+    def test_round_limit_never_runs_the_final_budget_fallback(self):
+        env = _loop_env(0)
+        env.config.max_judge_rounds = 4
+        context = EnvGenContext(config=env.config, id="budget", state=EnvGenState.Judging, judge_round=4)
+        env.judge = AsyncMock(side_effect=AssertionError("must not call a fifth judge"))
+        asyncio.run(env._drive(context))
+        env.judge.assert_not_called()
+
+    def test_round_limit_never_starts_a_draft_revision_that_cannot_be_audited(self):
+        env = _loop_env(20)
+        env.config.max_judge_rounds = 4
+        context = EnvGenContext(config=env.config, id="budget", state=EnvGenState.Drafting,
+                                judge_round=4, draft_feedback="Correct a stranded workflow.")
+        env.draft = AsyncMock(side_effect=AssertionError("must not redraft after the final audit"))
+        asyncio.run(env._drive(context))
+        env.draft.assert_not_called()
+
+    def test_provider_retry_cannot_start_another_audit_past_the_limit(self):
+        import litellm
+
+        env = _loop_env(20)
+        env.config.max_judge_rounds = 1
+        context = EnvGenContext(config=env.config, id="retry", state=EnvGenState.Judging)
+        attempts = []
+
+        async def judge(ctx):
+            if ctx.judge_round == env.config.max_judge_rounds:
+                # _enter retries the same stage after a provider failure; exercise the real cap guard.
+                return await EnvGen.judge(env, ctx)
+            ctx.judge_round += 1
+            attempts.append(ctx.judge_round)
+            raise litellm.Timeout("transient", model="m", llm_provider="p")
+
+        env.judge = judge
+        asyncio.run(env._drive(context))
+        assert attempts == [1] and context.state == EnvGenState.Judging
+
+    def test_round_limit_rejection_is_reported_separately_from_iteration_budget(self):
+        env = _loop_env(50)
+        env.config.max_judge_rounds = 1
+        outcomes = []
+
+        async def research(ctx):
+            return EnvGenState.Judging
+
+        async def judge(ctx):
+            ctx.judge_round += 1
+            return EnvGenState.Coding
+
+        async def terminate(ctx, **kwargs):
+            outcomes.append(kwargs)
+
+        env.research, env.judge, env.terminate = research, judge, terminate
+        assert asyncio.run(env.gen()) is None
+        assert outcomes[0]["success"] is False and outcomes[0]["outcome"] == "judge_round_limit"
+
+    def test_a_gateway_content_rejection_moves_research_offline_once_and_is_never_resent_elsewhere(self):
+        assert provider_failure_kind(_rejection()) == "content"
+        env = _loop_env(3)
+        offline = []
+
+        async def research(ctx):
+            offline.append(ctx.offline_research)
+            if not ctx.offline_research:
+                raise _rejection()
+            return EnvGenState.Drafting
+
+        context = EnvGenContext(config=env.config, id="gateway")
+        assert asyncio.run(env._enter(research, context, "ResearchAgent")) == EnvGenState.Drafting
+        assert offline == [False, True]
+
+        attempts = []
+
+        async def code(ctx):
+            attempts.append(1)
+            raise _rejection()
+
+        with pytest.raises(litellm.APIError):
+            asyncio.run(env._enter(code, context, "CodeAgent"))
+        assert len(attempts) == 1
+
+    def test_a_retry_drafts_from_the_earlier_report_and_reports_why_it_failed(self):
+        env = _loop_env(1)
+        stages = []
+
+        async def draft(ctx):
+            stages.append(("draft", ctx.research_report))
+            ctx.sketch = {"name": "Permits"}
+            return EnvGenState.Coding
+
+        async def code(ctx):
+            return EnvGenState.Coding # Never judged: the budget runs out
+
+        async def terminate(ctx, success=False, **_kw):
+            stages.append(("terminate", success))
+
+        env.draft, env.code, env.terminate = draft, code, terminate
+        assert asyncio.run(EnvGen.gen(env, research_report="saved report")) is None
+        assert stages == [("draft", "saved report"), ("terminate", False)]
+        assert env.research_report == "saved report" and "ended in state=code" in env.failure_reason
+
+    def test_a_report_that_never_yields_a_sketch_is_not_reused(self):
+        env = _loop_env(1)
+
+        async def draft(_context):
+            raise ValueError("No valid sketch was produced")
+
+        async def terminate(_context, **_kwargs):
+            pass
+
+        env.draft, env.terminate = draft, terminate
+        assert asyncio.run(EnvGen.gen(env, research_report="prior research")) is None
+        assert env.research_report == ""
+        assert "No valid sketch" in env.failure_reason
+
+    def test_revision_only_content_rejection_preserves_the_provider_error(self):
+        env = _loop_env(1)
+        env.revision_only = True
+        del env.research_agent
+        rejection = litellm.APIError(
+            status_code=400, message="unauthorized_access_rejected", llm_provider="deepseek", model="m",
+        )
+        calls = []
+
+        async def code(_context):
+            calls.append(1)
+            raise rejection
+
+        context = SimpleNamespace(id="revision", code="existing source")
+        with pytest.raises(litellm.APIError) as caught:
+            asyncio.run(env._enter(code, context, env.code_agent.name))
+        assert caught.value is rejection
+        assert len(calls) == 1
+

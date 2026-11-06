@@ -1,7 +1,9 @@
-"""Design/build an ecosystem, or grade/repair an existing --ecosystem NAME."""
+"""Design/build an ecosystem, or grade/repair one or all existing ecosystems."""
 
 import argparse
 import asyncio
+from dataclasses import replace
+import json
 import os
 from pathlib import Path
 import signal
@@ -12,6 +14,8 @@ sys.path.insert(0, str(ROOT))
 
 from src.gen import Gen
 from src.gen.eco_gen import EcoGen, EcoGenConfig
+from src.gen.eco_gen.registry import load_ecosystems
+from src.gen.env_gen.grade import latest_grades
 from src.utils.provenance import recorded, terminate
 
 
@@ -39,15 +43,16 @@ def parser(*, binding=False):
         result.add_argument("--ecosystem", help="Create this exact name, or resume/optionally extend its saved ecosystem.")
         mode = result.add_mutually_exclusive_group()
         mode.add_argument("--grade", action="store_true",
-                            help="Reassess an existing ecosystem without designing or building members.")
-        mode.add_argument("--repair", action="store_true", help="Stage and validate repairs of one existing ecosystem.")
+                            help="Reassess all existing ecosystems, or only --ecosystem NAME.")
+        mode.add_argument("--repair", action="store_true",
+                            help="Repair all existing ecosystems, or only --ecosystem NAME.")
         result.add_argument("--dry-run", action="store_true", help="With --repair, validate without changing library files or receipts.")
         result.add_argument("--allow-contract-update", action="store_true", help="Allow reviewed, scoped facts/handoff corrections during repair.")
         result.add_argument("--enable-envs-extension", action=argparse.BooleanOptionalAction, default=None,
                             help="Let Design optionally add members to the saved --ecosystem; defaults to config (true).")
         result.add_argument("--environment-guidance")
         result.add_argument("--max-env-retries", type=int, help="Additional attempts per missing environment; defaults to config.")
-        result.add_argument("--concurrency", type=int, help="Maximum simultaneous environment builds; defaults to config.")
+        result.add_argument("--concurrency", type=int, help="Maximum parallel member builds or maintenance workers; defaults to config.")
         result.add_argument("--count", type=_positive_count, default=1,
                             help="Design this many ecosystems; a failed one does not stop the rest.")
     return result
@@ -61,13 +66,13 @@ def load_settings(args):
 
 
 async def main(args):
-    if (args.grade or args.repair) and not args.ecosystem:
-        raise SystemExit("--grade/--repair requires --ecosystem NAME")
     if (args.dry_run or args.allow_contract_update) and not args.repair:
         raise SystemExit("--dry-run and --allow-contract-update require --repair")
-    if args.ecosystem and args.count != 1:
-        raise SystemExit("--ecosystem names one ecosystem; it cannot be combined with --count")
+    if (args.ecosystem or args.grade or args.repair) and args.count != 1:
+        raise SystemExit("--ecosystem/--grade/--repair cannot be combined with --count")
     config = load_settings(args)
+    if (args.grade or args.repair) and not args.ecosystem:
+        return await run_maintenance(args, config)
     with recorded("ecogen", config, ecosystem=args.ecosystem, count=args.count,
                   mode="grade" if args.grade else "repair" if args.repair else "gen") as record:
         if args.repair:
@@ -102,6 +107,41 @@ async def main(args):
         if failed:
             record["outcome"] = "partial" if built else "failed"
             raise RuntimeError(f"{len(failed)} of {args.count} ecosystems failed; {len(built)} completed")
+
+
+async def run_maintenance(args, config):
+    """Bound parallel ecosystem operations; each worker retains its own agent-run limit."""
+    names = list(load_ecosystems(config.ecosystem_config_path))
+    semaphore = asyncio.Semaphore(config.concurrency)
+    async def run(name):
+        async with semaphore:
+            generator = EcoGen(replace(config))
+            try:
+                if args.repair:
+                    report = await generator.repair(name=name, dry_run=args.dry_run,
+                                                    allow_contract_update=args.allow_contract_update)
+                else:
+                    base = generator._env_config()
+                    cached = latest_grades(base, load_ecosystems(config.ecosystem_config_path)[name]["environments"])
+                    report = await generator.grade(name=name, member_grades=cached)
+            except Exception as exc:
+                report = {"ecosystem": name, "status": "incomplete", "outcome": "error", "reason": str(exc)}
+            print(json.dumps(report, ensure_ascii=False), flush=True)
+            return report
+    with recorded("ecosystem_repair" if args.repair else "ecosystem_grade", config,
+                  ecosystems=names, concurrency=config.concurrency) as record:
+        tasks = [asyncio.create_task(run(name)) for name in names]
+        try:
+            reports = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        record["results"] = reports
+        record["outcome"] = "completed" if all(r["status"] == "passed" for r in reports) else "partial"
+    if any(r["status"] != "passed" for r in reports):
+        raise SystemExit(1)
 
 if __name__ == "__main__":
     args = parser().parse_args()

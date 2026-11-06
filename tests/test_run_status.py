@@ -8,6 +8,7 @@ from src.data.task_bundle import (
     save_plan, save_status, save_task, skip_code,
 )
 from src.utils.run_metadata import merge_run_metadata
+from src.utils.query_sample import is_query_sample, sample_init_state, sample_narrative, sample_turns
 
 TRACE = 'Traceback (most recent call last):\n  File "x.py", line 1\nKeyError: \'missing_counter\'\n'
 
@@ -226,3 +227,59 @@ def test_resume_keeps_original_provenance_and_clears_stale_outcome(tmp_path, mon
     [first] = done["attempts"]
     assert (first["run_id"], first["commit"], first["outcome"], first["error_type"]) == ("first", "abc", "failed", "RuntimeError")
     assert first["started_at"] == "T1" and done["started_at"] == "T2"
+
+
+def test_nested_query_sample_accessors():
+    turn = {"tasks": []}
+    sample = {
+        "scenarios": [
+            {
+                "narrative": "Opening phase.",
+                "state": {"Workspace": {"status": "ready"}},
+                "turns": [turn],
+            },
+            {
+                "narrative": "Follow-up phase.",
+                "state": {"Workspace": {"status": "updated"}},
+                "turns": [],
+            },
+        ],
+    }
+
+    assert is_query_sample(sample)
+    assert sample_turns(sample) == [turn]
+    assert sample_narrative(sample) == "Opening phase.\n\nFollow-up phase."
+    assert sample_init_state(sample) == {"Workspace": {"status": "ready"}}
+
+
+def test_flat_query_sample_is_not_supported():
+    assert not is_query_sample({
+        "scenario": "Old phase.",
+        "init_state": {"Workspace": {"status": "ready"}},
+        "turns": [{"tasks": []}],
+    })
+
+
+def test_envgen_scenarios_are_not_query_samples():
+    assert not is_query_sample({"scenarios": [{"trajectory": []}]})
+
+
+def test_incomplete_batch_metadata_is_not_a_task(tmp_path):
+    import pytest
+    from src.utils.query_sample import load_query_sample, query_sample_paths
+    for name in ("run.json", "status.json"):
+        (tmp_path / name).write_text("{}")
+    assert query_sample_paths(tmp_path) == []
+    assert query_sample_paths(tmp_path / "run.json") == []
+    with pytest.raises(ValueError, match="batch metadata"):
+        load_query_sample(tmp_path / "run.json")
+
+
+def test_flat_task_discovery_keeps_committed_batches_only(tmp_path):
+    from src.utils.query_sample import query_sample_paths
+    for name, artifact in (("done", "lifecycle.json"), ("failed", "run.json"),
+                           ("planned", "plan.json")):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / artifact).write_text("{}")
+    assert query_sample_paths(tmp_path) == [tmp_path / "done"]

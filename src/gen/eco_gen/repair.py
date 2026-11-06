@@ -9,14 +9,22 @@ from pathlib import Path
 from uuid import uuid4
 
 from src.gen.artifacts import operation_folder, report_root
-from src.gen.eco_gen.grade import (_brief, _capture, _handoff_reports, _known_blockers, _locks, _now, grade,
+from src.gen.eco_gen.grade import (_brief, _capture, _handoff_reports, _known_blockers, _locks, _now,
                                     regression_requirements)
-from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, save_ecosystems, validate_ecosystem, write_ecosystem_json
-from src.gen.eco_gen.repair_evidence import case_spec
+from src.gen.eco_gen.registry import (handoff_fingerprint, load_ecosystems, native_handoff_passed,
+    save_ecosystems, validate_ecosystem, write_ecosystem_json)
+from src.gen.eco_gen.repair_evidence import case_spec, regressions_passed
 from src.gen.env_gen import EnvGen
+from src.gen.env_gen.evolve import revision_metadata
+from src.gen.env_gen.evidence import environment_context
+from src.gen.env_gen.grade import _research
 from src.gen.env_gen.checks import contract_drift, public_contract, run_checks, declared_effects
 from src.gen.env_gen.library import commit, json_bytes, settle_commit, sha256_bytes
-from src.gen.env_gen.validation import out_of_scope, _definitions
+from src.gen.env_gen.validation import (out_of_scope, _definitions, validate_scope_bindings,
+    witness_spec, replay_retained_regressions)
+from src.gen.env_gen.consumers import capture_consumers, validate_consumers, merge_consumer_receipts
+from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
+from types import MethodType, SimpleNamespace
 from src.gen.patch import apply_delta, same_json
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import validate_authoring_compatibility
@@ -48,7 +56,6 @@ def _isolated(generator, base, snapshot, frozen, folder):
     with _locks(generator, base):
         if snapshot.changed(generator, base):
             raise RepairRefused("stale_snapshot: library changed during capture")
-        snapshot.read(generator.config.ecosystem_config_path)
         for name, entry in snapshot.entries.items():
             if entry is None and (Path(base.tool_folder) / f"{name}.py").exists():
                 raise RepairRefused(f"Missing member {name} has an unpublished source; restore publication metadata first")
@@ -101,23 +108,7 @@ def _prior_failures(generator, base, snapshot):
     return failures
 
 
-def _replay_candidate(generator, base, snapshot, hashes):
-    paths = _handoff_reports(generator, base, snapshot.spec["name"])
-    contract_hash = handoff_fingerprint(snapshot.spec)
-    for path in sorted(paths, key=lambda p: p.stat().st_mtime_ns, reverse=True):
-        try:
-            old = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if (isinstance(old, dict) and old.get("ecosystem") == snapshot.spec["name"] and old.get("source_hashes") == hashes
-                and old.get("contract_hash", contract_hash) == contract_hash
-                and isinstance(old.get("ledger"), list) and old["ledger"]
-                and not str(old.get("error") or "").startswith("Auditor reported a blocked workflow:")):
-            return {"artifact": str(path), "ledger": old["ledger"]}
-    return None
-
-
-def _surfaces(config, names):
+def _surfaces(config, names, findings=()):
     manager = ToolManager(builtin_config_path="")
     entries = json.loads(config.environment_config_path.read_text())
     try:
@@ -129,10 +120,15 @@ def _surfaces(config, names):
             source = Path(entry["path"]).read_bytes()
             if not manager.register_server(name, entry["path"], source_code=source):
                 raise RepairRefused(f"Could not load {name}")
+            sketch = json.loads((config.sketch_folder / f"{name}.json").read_text())
+            relevant = [f for f in findings if name in f.get("members", [])]
+            bindings = [binding for finding in relevant for binding in finding.get("scope", [])]
             result[name] = {"public_contract": public_contract(manager, name),
                             "authoring_policy": manager.authoring_policy(name),
                             "opening": manager.default_world(name), "bindings": sorted(_definitions(source)),
-                            "source_excerpt": source.decode()[:18000]}
+                            "source_context": environment_context(name, source.decode(), sketch,
+                                json.dumps(relevant, ensure_ascii=False), config.max_evidence_chars,
+                                _research(config, name), bindings=bindings)}
         return result
     finally:
         manager.shutdown()
@@ -174,11 +170,15 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
         raise RepairRefused("Invalid repair action")
     if not isinstance(plan.get("reason"), str) or not plan["reason"].strip():
         raise RepairRefused("Repair plan needs a concrete reason")
+    if plan["action"] == "blocked":
+        return deepcopy(snapshot.spec)
     members, cases = plan.get("members", []), plan.get("regressions", [])
     if not isinstance(members, list) or len(members) > len(snapshot.entries) or not isinstance(cases, list) or len(cases) > 12:
         raise RepairRefused("Repair exceeds the member/regression budget")
     seen = set()
     for member in members:
+        if not isinstance(member, dict):
+            raise RepairRefused("Member repairs must be objects")
         name = member.get("name")
         if name not in surfaces or name in seen:
             raise RepairRefused("Only distinct existing members may be revised")
@@ -190,6 +190,10 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
             raise RepairRefused("Member repair requires exact AST bindings and an actionable instruction")
         if not set(member["scope"]) & set(surfaces[name]["bindings"]):
             raise RepairRefused("Repair scope must include an existing defective binding")
+        try:
+            validate_scope_bindings(member["scope"], surfaces[name]["bindings"])
+        except ValueError as exc:
+            raise RepairRefused(str(exc)) from exc
         expected = apply_delta(surfaces[name]["public_contract"], member.get("schema_delta", []))
         if not set(surfaces[name]["public_contract"]["tools"]) <= set(expected["tools"]):
             raise RepairRefused("Schema repair cannot remove existing public tools")
@@ -212,7 +216,7 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
     ids = set()
     known = {case["id"]: case for case in published_cases}
     for case in cases:
-        case_spec(case)
+        case_spec(case, members=snapshot.entries)
         if case["id"] in ids or (case["id"] in known and known[case["id"]] != case):
             raise RepairRefused("Regression IDs must be unique; published witnesses are immutable")
         ids.add(case["id"])
@@ -222,6 +226,9 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
             raise RepairRefused("A repair witness needs normal behavior preservation assertions")
     if members and not cases:
         raise RepairRefused("Source changes require executable fail-before/pass-after cases")
+    required = {f["id"] for f in findings if f["status"] == "failed"}
+    if not required <= {identifier for case in cases for identifier in case.get("finding_ids", [])}:
+        raise RepairRefused("Repair witnesses must address every failed native finding")
     for member in seen:
         if not any(any(call["tool"].startswith(member.lower() + "_") for call in case["calls"]) for case in cases):
             raise RepairRefused(f"No public regression exercises {member}")
@@ -259,6 +266,61 @@ def _check_baseline(cases, result):
             raise RepairRefused("The proposed defect did not reproduce on the baseline")
 
 
+async def _native_audit(generator, spec, config, folder, *, replay_from=None):
+    if replay_from is not None:
+        paths = _handoff_reports(*replay_from, spec["name"])
+        for path in sorted(paths, key=lambda path: path.stat().st_mtime_ns, reverse=True):
+            try:
+                prior = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if (not isinstance(prior, dict) or prior.get("contract_hash") != handoff_fingerprint(spec)
+                    or "regressions" in prior
+                    or not isinstance(prior.get("ledger"), list) or not prior["ledger"]):
+                continue
+            replay = await generator._operation(generator.audit_handoffs, spec, config,
+                replay_events=prior["ledger"], report_path=folder / "handoff_replay.json")
+            if native_handoff_passed(spec, replay) or replay.get("status") in {"defect", "invalid_sources"}:
+                return replay
+            break
+    return await generator._operation(generator.audit_handoffs, spec, config,
+        report_path=folder / "handoff.json")
+
+
+@retry("_repair_plan_agent")
+async def _planned_repair(generator, context, packet, snapshot, surfaces, findings, blockers,
+                          published_cases, config, folder, allow_contract_update):
+    plan = await generator.plan_repair(context, packet)
+    write_ecosystem_json(folder / "plan.json", plan)
+    before = None
+    try:
+        if isinstance(plan, dict) and plan.get("action") == "blocked":
+            unchanged = _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases,
+                allow_contract_update=allow_contract_update)
+            return plan, unchanged, None
+        if isinstance(plan, dict) and plan.get("contract_delta") and not allow_contract_update:
+            return plan, _contract_candidate(snapshot.spec, plan["contract_delta"]), None
+        candidate_spec = _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases,
+            allow_contract_update=allow_contract_update)
+        new_cases = plan.get("regressions", [])
+        if new_cases:
+            before = await generator.audit_handoffs(context, snapshot.spec, config,
+                regression_cases=new_cases, report_path=folder / "baseline_regressions.json")
+            if before["status"] not in {"passed", "defect"}:
+                raise RepairRefused("Baseline witness execution is incomplete; no source defect established")
+            if plan.get("members") or plan.get("contract_delta"):
+                _check_baseline(new_cases, before)
+            elif not regressions_passed(new_cases, before):
+                raise RepairRefused("Evidence continuation must pass on unchanged baseline source")
+        return plan, candidate_spec, before
+    except (ValueError, KeyError, TypeError) as exc:
+        if isinstance(exc, RepairRefused) and "incomplete" in str(exc):
+            raise
+        evidence = _regression_summary(before) if before is not None else None
+        raise ModelOutputValidationError(str(exc) + "\nBaseline witness feedback: " +
+            json.dumps(evidence, ensure_ascii=False)) from exc
+
+
 def _verify_member(name, config, before, member, candidate, original_surface):
     if not candidate.admission.get("admitted") or sha256_bytes(candidate.source) != candidate.admission.get("code_sha256"):
         raise RepairRefused(f"{name} candidate was not mechanically admitted")
@@ -285,6 +347,60 @@ def _verify_member(name, config, before, member, candidate, original_surface):
         manager.shutdown()
 
 
+def _member_history_regressions(base, snapshot):
+    """Retain the same member-local witnesses consumed by ordinary environment revision."""
+    result = {}
+    for name in snapshot.entries:
+        content = snapshot.files[(Path(base.tool_folder).parent / "evolution" / f"{name}.json").resolve()]
+        prior = snapshot.files.get((Path(base.judge_folder) / f"{name}.json").resolve())
+        admission = json.loads(prior) if prior else {}
+        history = json.loads(content) if content else {"revisions": admission.get("revisions", [])}
+        if not isinstance(history, dict) or not isinstance(history.get("revisions", []), list):
+            raise RepairRefused(f"Invalid evolution history for {name}; restore publication metadata first")
+        cases = []
+        for row in history.get("revisions", []):
+            if not isinstance(row, dict):
+                raise RepairRefused(f"Invalid evolution revision for {name}")
+            if regression := row.get("regression"):
+                witness_spec(regression, members=[name])
+                cases.append(deepcopy(regression))
+        result[name] = cases
+    return result
+
+
+def _verify_member_history(snapshot, config, validated, regressions, changed):
+    result = {"passed": True, "members": {}}
+    entries = json.loads(validated[config.environment_config_path.resolve()])
+    for name in changed:
+        cases = regressions[name]
+        if not cases:
+            continue
+        entry = snapshot.entries[name]
+        if entry is None:
+            raise RepairRefused(f"Retained {name} witnesses need an authoritative baseline opening")
+        before, after = ToolManager(builtin_config_path=""), ToolManager(builtin_config_path="")
+        row = {"passed": False, "preservation_replays": 0}
+        result["members"][name] = row
+        try:
+            baseline = snapshot.files[Path(entry["path"]).resolve()]
+            candidate = validated[Path(entries[name]["path"]).resolve()]
+            if (not before.register_server(name, entry["path"], source_code=baseline)
+                    or not after.register_server(name, entries[name]["path"], source_code=candidate)):
+                raise RepairRefused(f"Could not load {name} for retained public witness replay")
+            replay_retained_regressions(before, after, cases, report=row)
+            row["passed"] = True
+        except RepairRefused:
+            raise
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            row["reason"] = str(exc)
+            result.update(passed=False, reason=f"{name}: {exc}")
+            return result
+        finally:
+            before.shutdown()
+            after.shutdown()
+    return result
+
+
 def _candidate_files(config):
     paths = [config.environment_config_path, config.ecosystem_config_path]
     registry = json.loads(config.environment_config_path.read_text())
@@ -299,15 +415,24 @@ def _candidate_files(config):
     return files
 
 
-def _check_current(generator, base, snapshot, validated):
+def _check_current(generator, base, snapshot, validated, consumers, consumer_result, replacements):
     if any((path.read_bytes() if path.is_file() else None) != content for path, content in validated.items()):
         raise RepairRefused("stale_snapshot: candidate files changed after validation")
     with _locks(generator, base):
         if snapshot.changed(generator, base):
             raise RepairRefused("stale_snapshot: live library changed during repair")
+        proposed = {}
+        for name, replacement in replacements.items():
+            entry = snapshot.entries[name]
+            path = Path(entry["path"]) if entry else Path(base.tool_folder) / f"{name}.py"
+            proposed[path.resolve()] = replacement["source"]
+            proposed[(Path(base.sketch_folder) / f"{name}.json").resolve()] = json_bytes(replacement["sketch"])
+        if refusal := merge_consumer_receipts(base, consumers, consumer_result, proposed):
+            raise RepairRefused(refusal)
 
 
-def _publish(generator, base, snapshot, config, spec, changed, report, cases, validated):
+def _publish(generator, base, snapshot, config, spec, changed, report, cases, validated, consumers, consumer_result, native,
+             *, action="repair", reserved_members=(), existing_cases=None):
     """The library lock precedes the ecosystem lock throughout commit and rollback."""
     destination = generator.config.ecosystem_config_path.resolve()
     files, replacements = {}, {}
@@ -318,43 +443,54 @@ def _publish(generator, base, snapshot, config, spec, changed, report, cases, va
         source = validated[Path(staged[name]["path"]).resolve()]
         digest = sha256_bytes(source)
         replacements[name] = {**(entry or staged[name]), "path": str(source_path), "code_sha256": digest,
-                              "admitted_at": _now(), "repair_operation": report["operation_id"]}
+                              "admitted_at": _now(), **({"repair_operation": report["operation_id"]} if action == "repair" else {})}
         files[source_path] = source
         for original, target in ((config.sketch_folder, base.sketch_folder), (config.judge_folder, base.judge_folder)):
             files[Path(target) / f"{name}.json"] = validated[(original / f"{name}.json").resolve()]
         research = config.research_folder / f"{name}.md"
         if not entry and research.is_file():
             files[Path(base.research_folder) / research.name] = validated[research.resolve()]
-        history_path = Path(base.tool_folder).parent / "evolution" / f"{name}.json"
-        content = snapshot.files[history_path.resolve()]
-        prior = json.loads(content) if content else {"env_name": name, "revisions": []}
-        prior["revisions"] = [*prior.get("revisions", []), {"action": "ecosystem_repair",
-            "before_sha256": entry.get("code_sha256") if entry else None, "after_sha256": digest,
-            "published_at": _now(), "edit_id": report["operation_id"], "report": report["artifact"]}]
-        files[history_path] = json_bytes(prior)
+        if action == "repair":
+            history_path = Path(base.tool_folder).parent / "evolution" / f"{name}.json"
+            content = snapshot.files[history_path.resolve()]
+            prior = json.loads(files[Path(base.judge_folder) / f"{name}.json"]) if files.get(Path(base.judge_folder) / f"{name}.json") else {}
+            history, admission = revision_metadata(name, prior, content, action="repair",
+                reason=report.get("reason", "Resolve native ecosystem blockers"), before_sha256=entry.get("code_sha256") if entry else None,
+                after_sha256=digest, edit_id=report["operation_id"], report=report["artifact"],
+                validation={"passed": True, "path": report["artifact"]}, trigger_ecosystem=spec["name"],
+                artifact_path=str(Path(report["artifact"]).parent))
+            files[history_path] = json_bytes(history)
+            files[Path(base.judge_folder) / f"{name}.json"] = json_bytes(admission)
     hashes = {n: e["code_sha256"] for n, e in staged.items() if n in spec["environments"]}
-    latest = load_ecosystems(destination)
-    latest[spec["name"]] = {**spec, "handoff_validation": {
-        "passed": True, "contract_hash": handoff_fingerprint(spec), "source_hashes": hashes}}
-    invalidated, old_receipts = [], {}
-    for name, other in latest.items():
-        if name != spec["name"] and set(other["environments"]) & set(changed):
-            old_receipts[name] = other.pop("handoff_validation", None)
-            invalidated.append(name)
-    files[destination] = json_bytes(latest)
+    if not native_handoff_passed(spec, native) or native["source_hashes"] != hashes:
+        raise RepairRefused("Full current native proof is required for publication")
     if cases:
         files[Path(report["artifact"]).parent / "regression_suite.json"] = json_bytes({
             "published": True, "ecosystem": spec["name"], "source_hashes": hashes, "cases": cases})
     published = {**report, "status": "passed", "outcome": "published", "published": True,
-                 "receipt_published": True, "invalidated_ecosystems": invalidated,
-                 "invalidated_receipts": old_receipts, "finished_at": _now()}
+                 "receipt_published": True, "finished_at": _now()}
     files[Path(report["artifact"])] = json_bytes(published)
-    # Snapshot includes the whole ecosystem registry so an unrelated concurrent binding
-    # is not accidentally replaced by this precomputed dependency/receipt update.
+    # Dependency receipts are merged inside the commit guard under both locks.
     def guard(_registry):
         if snapshot.changed(generator, base) or any(
                 (path.read_bytes() if path.is_file() else None) != content for path, content in validated.items()):
             return "stale_snapshot: library, ecosystem or candidate changed during repair"
+        if existing_cases is not None and regression_requirements(generator, spec["name"]) != list(existing_cases):
+            return "stale_snapshot: published ecosystem recovery requirements changed during revision"
+        # Merge receipts under both publication locks, allowing independent ecosystem
+        # repairs to finish concurrently without overwriting each other's definitions.
+        if refusal := merge_consumer_receipts(base, consumers, consumer_result, files):
+            return refusal
+        latest = json.loads(files[destination]) if destination in files else load_ecosystems(destination)
+        reserved = {member.casefold() for name, other in latest.items() if name != spec["name"]
+                    for member in other["environments"]}
+        if reserved & {name.casefold() for name in reserved_members}:
+            return "stale_snapshot: new member names were reserved by another ecosystem"
+        latest[spec["name"]] = {**_brief(spec), "handoff_validation": {
+            "passed": True, "contract_hash": handoff_fingerprint(spec), "source_hashes": hashes,
+            "artifact": str(Path(report["artifact"]).resolve())}}
+        files[destination] = json_bytes(latest)
+        files[Path(report["artifact"])] = json_bytes(published)
         return ""
     for path in files:
         target = Path(path).resolve()
@@ -390,31 +526,60 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
         write_ecosystem_json(folder / "spec.json", snapshot.spec)
         isolated, config = await settle_commit(_isolated, generator, base, snapshot, frozen, folder)
         validated = await settle_commit(_candidate_files, config)
+        member_regressions = await settle_commit(_member_history_regressions, base, snapshot)
         original_hashes = {n: e["code_sha256"] for n, e in snapshot.entries.items() if e}
         report["source_hashes"] = original_hashes
         published_cases = regression_requirements(generator, name)
         with _locks(generator, base):
             prior_failures = _prior_failures(generator, base, snapshot)
-        replay = await settle_commit(_replay_candidate, generator, base, snapshot, original_hashes)
-        diagnosis = await grade(isolated, name, publish=False, replay_events=replay["ledger"] if replay else None,
-                                regression_cases=published_cases)
+        consumers = await settle_commit(capture_consumers, base, list(snapshot.entries), exclude=(name,))
+        missing = [n for n, e in snapshot.entries.items() if e is None]
+        native = None if missing else await _native_audit(isolated, snapshot.spec, config, baseline,
+            replay_from=(generator, base))
+        diagnosis = {"status": "passed" if native and native_handoff_passed(snapshot.spec, native) else "incomplete",
+                     "findings": [], "artifact": str(baseline / "diagnosis.json"), "usage": None,
+                     "native_audit": native}
+        for member in missing:
+            diagnosis["findings"].append({"id": f"F{len(diagnosis['findings']) + 1}",
+                "code": "missing_member", "owner": "member", "status": "incomplete",
+                "message": "Member has not been registered.", "members": [member]})
+        if native and not native_handoff_passed(snapshot.spec, native):
+            concrete = native["status"] in {"defect", "invalid_sources"}
+            diagnosis["status"] = "failed" if concrete else "incomplete"
+            diagnosis["findings"].append({"id": "F1", "code": "native_blocker" if concrete else "native_evidence",
+                "owner": "member" if concrete else "evidence", "status": "failed" if concrete else "incomplete",
+                "message": native.get("error") or json.dumps(native.get("checks", [])),
+                "members": list(snapshot.entries), "evidence": native["artifact"],
+                "source_checks": native.get("source_checks", []), "native_checks": native.get("checks", [])})
         blockers = await settle_commit(_known_blockers, generator, base, snapshot,
                                        {"source_hashes": original_hashes, "contract_hash": handoff_fingerprint(snapshot.spec)})
         report["known_blockers"] = blockers
-        if diagnosis["status"] == "passed" and diagnosis.get("regression_audit", {}).get("status") == "passed":
-            covered = {path for case in published_cases for path in case.get("blocker_artifacts", [])}
-            blockers = [blocker for blocker in blockers if blocker["artifact"] not in covered]
+        if published_cases:
+            baseline_regressions = await isolated._operation(isolated.audit_handoffs, snapshot.spec, config,
+                regression_cases=published_cases,
+                report_path=folder / "published_regressions.json")
+            if regressions_passed(published_cases, baseline_regressions) and baseline_regressions["source_hashes"] == original_hashes:
+                covered = {path for case in published_cases for path in case.get("blocker_artifacts", [])}
+                blockers = [blocker for blocker in blockers if blocker["artifact"] not in covered]
+            elif baseline_regressions["status"] != "defect":
+                report.update(outcome="evidence_incomplete", baseline_diagnosis=diagnosis["artifact"],
+                              reason="Published recovery regression assessment is incomplete")
+                return report
+            else:
+                diagnosis["status"] = "failed"
+                diagnosis["findings"].append({"id": f"F{len(diagnosis['findings']) + 1}", "code": "recovery_regression",
+                    "owner": "member", "status": "failed", "message": "A published recovery witness failed.",
+                    "members": list(snapshot.entries), "evidence": baseline_regressions["artifact"]})
         report["pending_blockers"] = blockers
-        report["baseline_grade"] = diagnosis["artifact"]
-        if replay:
-            report["replay_source"] = replay["artifact"]
+        for blocker in blockers:
+            diagnosis["findings"].append({"id": f"F{len(diagnosis['findings']) + 1}",
+                "code": "known_blocker_requires_regression", "owner": "evidence", "status": "incomplete",
+                "message": blocker["error"], "members": list(snapshot.entries), "evidence": blocker["artifact"]})
+        write_ecosystem_json(Path(diagnosis["artifact"]), diagnosis)
+        report["baseline_native"] = native["artifact"] if native else None
         report["stages"].append({"phase": "baseline", "status": diagnosis["status"], "artifact": diagnosis["artifact"]})
         report["usage"] = diagnosis["usage"]
-        if any(f["code"] in {"source_mismatch", "missing_admission", "missing_metadata", "grade_error"}
-               for f in diagnosis["findings"]):
-            raise RepairRefused("Baseline needs publication/metadata/infrastructure recovery; source repair cannot manufacture admission")
         candidate_spec, cases = deepcopy(snapshot.spec), published_cases
-        missing = [n for n, e in snapshot.entries.items() if e is None]
         if diagnosis["status"] != "passed" or blockers:
             # A joint budget/provider failure without a concrete defect is not a Code request.
             only_missing = bool(missing) and all(f["code"] == "missing_member" for f in diagnosis["findings"])
@@ -426,46 +591,35 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
             report["usage"] = None # Missing-member, planning and Code costs live in linked raw logs.
             needs_plan = not only_missing or bool(prior_failures) or bool(blockers) or allow_contract_update
             if needs_plan:
-                surfaces = await settle_commit(_surfaces, config, snapshot.entries)
-                packet = {"spec": _brief(snapshot.spec), "findings": diagnosis["findings"],
-                    "source_checks": diagnosis.get("source_checks"), "blockers": blockers,
+                surfaces = await settle_commit(_surfaces, config, snapshot.entries, diagnosis["findings"])
+                packet = {"spec": _brief(snapshot.spec), "findings": diagnosis["findings"], "blockers": blockers,
                     "published_regressions": published_cases, "members": surfaces,
+                    "member_regressions": member_regressions,
                     "allow_contract_update": allow_contract_update, "prior_member_failures": prior_failures,
                     "missing_member_research": {n: (config.research_folder / f"{n}.md").read_text()[:12000]
                         for n in missing if (config.research_folder / f"{n}.md").is_file()}}
+                if native is not None:
+                    packet["joint_evidence"] = {"artifact": native["artifact"], "error": native.get("error"),
+                        "source_checks": native.get("source_checks", []), "checks": native.get("checks", []),
+                        "recent_calls": native.get("ledger", [])[-30:]}
                 focused = {n for f in diagnosis["findings"] for n in f.get("members", []) if n in surfaces}
                 if focused and not missing:
                     packet["members"] = {n: surfaces[n] for n in focused}
-                packet["shared_consumers"] = {n: _brief(s) for n, s in load_ecosystems(generator.config.ecosystem_config_path).items()
-                    if n != snapshot.spec["name"] and set(s["environments"]) & set(snapshot.entries)}
-                # Native error evidence is compact; complete ledgers remain in their artifact.
-                if audit := diagnosis.get("handoff_audit"):
-                    detail = json.loads(Path(audit["artifact"]).read_text())
-                    packet["joint_evidence"] = {"error": detail.get("error"), "checks": detail.get("checks"),
-                                                 "recent_calls": detail.get("ledger", [])[-30:]}
-                plan = await isolated._operation(isolated.plan_repair, packet)
-                write_ecosystem_json(folder / "plan.json", plan)
+                packet["shared_consumers"] = {n: deepcopy(s) for n, s in consumers.dependencies.items()
+                    if n != snapshot.spec["name"]}
+                isolated._repair_plan_agent = SimpleNamespace(name="EcosystemRepairPlanAgent")
+                planner = MethodType(_planned_repair, isolated)
+                plan, candidate_spec, before = await isolated._operation(planner, packet, snapshot, surfaces,
+                    diagnosis["findings"], blockers, published_cases, config, folder, allow_contract_update)
+                report["reason"] = plan["reason"]
                 if isinstance(plan, dict) and plan.get("contract_delta") and not allow_contract_update:
-                    _contract_candidate(snapshot.spec, plan["contract_delta"])
                     report.update(outcome="contract_update_required", reason=plan.get("reason", "Shared contract update required"))
                     return report
-                candidate_spec = _validate_plan(plan, snapshot, surfaces, diagnosis["findings"], blockers, published_cases,
-                                                allow_contract_update=allow_contract_update)
                 if plan["action"] == "blocked":
                     raise RepairRefused(plan["reason"])
                 if plan["action"] == "contract_update_required" and not plan.get("contract_delta"):
                     raise RepairRefused("Contract update requested without a concrete scoped delta")
-                await _review(isolated, {"phase": "plan", "baseline": packet, "plan": plan}, folder / "plan_review.json")
-                report["stages"].append({"phase": "plan_review", "status": "passed", "artifact": str(folder / "plan_review.json")})
                 new_cases = plan.get("regressions", [])
-                if new_cases:
-                    before = await isolated._operation(isolated.audit_handoffs, snapshot.spec, config,
-                        allow_missing_evidence=True, regression_cases=new_cases,
-                        report_path=folder / "baseline_regressions.json")
-                    if plan.get("members") or plan.get("contract_delta"):
-                        _check_baseline(new_cases, before)
-                    elif before["status"] != "passed":
-                        raise RepairRefused("Evidence continuation must pass on unchanged baseline source")
                 cases = [*published_cases, *(c for c in new_cases if c["id"] not in {p["id"] for p in published_cases})]
                 editor = None
                 for member in plan.get("members", []):
@@ -480,7 +634,8 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                     prior = json.loads((config.judge_folder / f"{name}.json").read_text())
                     candidate = await editor.revise(env_name=name, source=source, sketch=sketch,
                         feedback=member["instruction"] + "\nFixed repair plan and public witnesses:\n" + json.dumps({
-                            "spec": _brief(candidate_spec), "member": member, "regressions": new_cases}, ensure_ascii=False),
+                            "spec": _brief(candidate_spec), "member": member, "regressions": new_cases,
+                            "member_regressions": member_regressions[name]}, ensure_ascii=False),
                         staging_folder=folder / "revisions", scope=set(member["scope"]), scope_exact=True,
                         guidelines=prior.get("guidelines") or [],
                         schema_delta=member.get("schema_delta", []),
@@ -497,6 +652,9 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                     diff = "".join(difflib.unified_diff(source.decode().splitlines(True), candidate.source.decode().splitlines(True),
                                                         fromfile="baseline.py", tofile="candidate.py"))
                     (member_folder / "revision.diff").write_text(diff)
+                    if candidate.admission.get("incomplete"):
+                        report.update(outcome="incomplete", reason=candidate.admission.get("reason"))
+                        return report
                     await settle_commit(_verify_member, name, config, source, member, candidate, surfaces[name])
                     entries[name]["path"] = str(candidate_path.resolve())
                     entries[name]["code_sha256"] = sha256_bytes(candidate.source)
@@ -523,34 +681,65 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
             report["changed_members"].extend(missing)
             save_ecosystems(config.ecosystem_config_path, {snapshot.spec["name"]: candidate_spec})
             validated = await settle_commit(_candidate_files, config)
-            final = await grade(isolated, snapshot.spec["name"], publish=False, regression_cases=cases)
-            report["candidate_grade"] = final["artifact"]
-            report["stages"].append({"phase": "candidate_grade", "status": final["status"], "artifact": final["artifact"]})
-            expected_hashes = {n: e["code_sha256"] for n, e in json.loads(validated[config.environment_config_path.resolve()]).items()}
-            if final["status"] == "passed" and final["source_hashes"] != expected_hashes:
-                raise RepairRefused("stale_snapshot: grade evaluated a different candidate source set")
-            if final["status"] != "passed":
-                report.update(status=final["status"], outcome="candidate_rejected", reason="Candidate ecosystem did not pass the full grade")
+        retained = await settle_commit(_verify_member_history, snapshot, config, validated,
+                                      member_regressions, report["changed_members"])
+        report["member_regressions"] = retained
+        if not retained["passed"]:
+            report.update(status="failed", outcome="candidate_rejected", reason=retained["reason"])
+            return report
+        final = native if not report["changed_members"] and candidate_spec == snapshot.spec else None
+        if final is None:
+            final = await _native_audit(isolated, candidate_spec, config, folder / "candidate_audit")
+        regression = None
+        if cases:
+            regression = await isolated._operation(isolated.audit_handoffs, candidate_spec, config,
+                regression_cases=cases, report_path=folder / "candidate_regressions.json")
+            if not regressions_passed(cases, regression) or regression["source_hashes"] != final["source_hashes"]:
+                status = "failed" if regression["status"] == "defect" else "incomplete"
+                report.update(status=status, outcome="candidate_rejected" if status == "failed" else "incomplete",
+                    reason="Required candidate recovery regressions did not pass")
                 return report
+        report["candidate_native"] = final["artifact"]
+        report["stages"].append({"phase": "candidate_native", "status": final["status"], "artifact": final["artifact"]})
+        expected_hashes = {n: e["code_sha256"] for n, e in json.loads(validated[config.environment_config_path.resolve()]).items()}
+        if final["source_hashes"] != expected_hashes:
+            raise RepairRefused("stale_snapshot: native audit evaluated a different candidate source set")
+        if not native_handoff_passed(candidate_spec, final):
+            concrete = final["status"] in {"defect", "invalid_sources"}
+            report.update(status="failed" if concrete else "incomplete",
+                outcome="candidate_rejected" if concrete else "evidence_incomplete",
+                reason=final.get("error") or "Candidate ecosystem lacks complete original-scope native proof")
+            return report
+        staged = json.loads(config.environment_config_path.read_text())
+        consumer_replacements = {n: {"source": Path(staged[n]["path"]).read_bytes(),
+            "sketch": json.loads((config.sketch_folder / f"{n}.json").read_text()),
+            "admission": json.loads((config.judge_folder / f"{n}.json").read_text())}
+            for n in report["changed_members"]}
+        consumer_result = await validate_consumers(generator, consumers, consumer_replacements, folder / "consumers")
+        report["consumer_validation"] = consumer_result
+        if not consumer_result.get("passed"):
+            raise RepairRefused(consumer_result.get("reason") or "Affected verified consumers did not pass")
+        if diagnosis["status"] != "passed" or blockers or report["changed_members"]:
             await _review(isolated, {"phase": "final", "spec": _brief(candidate_spec),
-                "baseline_grade": diagnosis, "candidate_grade": final, "blockers": blockers, "regressions": cases,
+                "baseline_diagnosis": diagnosis, "candidate_native": final, "blockers": blockers, "regressions": cases,
                 "plan": plan if needs_plan else {"missing_members": missing},
                 "shared_consumers": packet["shared_consumers"] if needs_plan else {},
+                "consumer_validation": consumer_result,
                 "baseline_regressions": _regression_summary(before) if needs_plan and new_cases else None,
-                "candidate_regressions": _regression_summary(json.loads(Path(final["regression_audit"]["artifact"]).read_text()))
-                    if final.get("regression_audit") else None,
+                "candidate_regressions": _regression_summary(regression) if regression else None,
+                "member_regressions": retained,
                 "diffs": {p.parent.name: p.read_text() for p in folder.glob("members/*/revision.diff")},
-                "new_sources": {n: Path(json.loads(config.environment_config_path.read_text())[n]["path"]).read_text() for n in missing}},
-                folder / "final_review.json")
-        await settle_commit(_check_current, generator, base, snapshot, validated)
+                "new_sources": {n: Path(staged[n]["path"]).read_text() for n in missing}}, folder / "final_review.json")
+        await settle_commit(_check_current, generator, base, snapshot, validated,
+            consumers, consumer_result, consumer_replacements)
         report.update(status="passed", outcome="dry_run" if dry_run else "ready", validated_source_hashes={
             n: e["code_sha256"] for n, e in json.loads(validated[config.environment_config_path.resolve()]).items()})
         if not dry_run:
-            new_requirements = [case for case in cases if case["id"] not in {c["id"] for c in published_cases}]
             await settle_commit(_publish, generator, base, snapshot, config, candidate_spec,
-                                report["changed_members"], report, new_requirements, validated)
+                                report["changed_members"], report, cases, validated, consumers, consumer_result, final,
+                                existing_cases=published_cases)
         return report
-    except RepairRefused as exc:
+    except (RepairRefused, ModelOutputError, ModelOutputValidationError) as exc:
         report.update(status="incomplete", outcome="stale_snapshot" if str(exc).startswith("stale_snapshot") else "refused", reason=str(exc))
         return report
     except asyncio.CancelledError:

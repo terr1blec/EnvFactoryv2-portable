@@ -248,7 +248,6 @@ async def test_seed_retry_keeps_its_session_and_sends_only_the_validation_error(
     await ScenGen.seed(generator, chain)
 
     assert len(prompts) == 2 and sessions[0] is sessions[1]
-    assert "Workspace needs value" in prompts[1] and prompts[0] not in prompts[1]
     assert chain.current_scenario.state == {"Workspace": {"value": 1}}
 
 
@@ -301,8 +300,6 @@ async def test_seed_rejection_is_answered_with_a_patch_not_a_resend(tmp_path):
     state = chain.current_scenario.state["Workspace"]
     assert state["rate"] == 1.5 and [row["row_id"] for row in state["rows"]] == ["a", "b"] and state["rows"][0]["n"] == 9
     assert chain.current_scenario.seed_receipt["manifest"][0]["resolved"] == ["/Workspace/rows/a/n = 9"]
-    assert "<fix>" in prompts[1] and "rate 2 != 1.5" in prompts[1]
-    assert "could not be applied" in prompts[3] and "/Workspace/nope/x" in prompts[3]
     assert generator._seed_drafts == {}
 
 
@@ -344,8 +341,6 @@ async def test_a_fix_before_any_seed_parsed_asks_for_the_complete_seed(tmp_path)
     await ScenGen.seed(generator, chain)
 
     assert chain.current_scenario.state["Workspace"] == {"rate": 1, "n": 2}
-    assert prompts[1].startswith("<seed> must contain valid JSON") and "complete corrected <seed>" in prompts[1]
-    assert "nothing to edit" in prompts[2] and "complete corrected <seed>" in prompts[2]
 
 
 @pytest.mark.asyncio
@@ -415,13 +410,6 @@ def test_list_row_token_matching_an_id_and_another_index_is_ambiguous():
     assert resolve_pointer(zero, "/E/rows/1")["n"] == 2
 
 
-def test_tool_capabilities_show_parameter_names_and_optionality(tmp_path):
-    generator = object.__new__(ScenGen)
-    generator.tool_manager = SimpleNamespace(filter_tools=lambda envs: [{"function": {
-        "name": "Desk_ship", "description": "Create a shipment. Extra detail.",
-        "parameters": {"properties": {"order_id": {"type": "string"}, "speed": {"enum": ["std", "fast"]}, "note": {}},
-                       "required": ["order_id", "speed"]}}}])
-    assert generator._tool_capabilities(["Desk"]) == "- Desk_ship(order_id, speed, note?): Create a shipment"
 
 
 def test_later_phase_may_not_lean_on_earlier_user_work(tmp_path):

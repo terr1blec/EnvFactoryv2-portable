@@ -260,9 +260,13 @@ in controller feedback identify the records you still need to read.
 
 Use the producer's actual creation or correction paths; reimporting an already held
 opening fixture is not fresh proof. Where correction or withdrawal is promised, exercise
-that native path too and check that the old contribution is no longer actionable. A
-remaining identity/version incompatibility after legitimate receiver prerequisites are
-prepared is a blocker, not something unrelated first issues can cover. Do not force
+that native path too. After receiving newer contradictory evidence, try the next
+authorizing write BEFORE local re-evaluation: an old approval or admitted version must
+not authorize new work when the contract requires current evidence. Preserve historical
+records and legitimate corrections. Exercise materially different legal wire statuses,
+including conditional-null fields, through actual producers rather than invented wires.
+A remaining identity/version incompatibility after legitimate receiver prerequisites
+are prepared is a blocker, not something unrelated first issues can cover. Do not force
 reversibility where the settled business contract makes an action terminal.
 
 Opening presence follows the shared facts and initial_time; literal wire examples do

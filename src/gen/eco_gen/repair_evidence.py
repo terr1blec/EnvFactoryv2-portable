@@ -1,18 +1,11 @@
 """Declarative public-call regressions; execution stays in the joint audit driver."""
 
-from copy import deepcopy
 import json
 
-from src.gen.patch import same_json
+from src.gen.patch import at, resolve_arguments, same_json
 
 
-def at(value, path):
-    for key in path:
-        value = value[key]
-    return value
-
-
-def case_spec(case):
+def case_spec(case, *, members=None):
     if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"]:
         raise ValueError("Every regression needs a nonempty id")
     calls, assertions = case.get("calls"), case.get("assertions")
@@ -33,19 +26,19 @@ def case_spec(case):
         if check["target"] == "result" and (type(check.get("call")) is not int
                                              or not 0 <= check["call"] < len(calls)):
             raise ValueError("Assertion call index is outside the regression")
+        if check["target"] == "state" and members is not None:
+            if not check["path"] or check["path"][0] not in members:
+                raise ValueError(f"Regression state path must start with a known member: {sorted(members)}")
 
 
-def resolve_arguments(value, results):
-    if isinstance(value, dict):
-        if "$result" in value:
-            if (set(value) != {"$result", "path"} or type(value["$result"]) is not int
-                    or not 0 <= value["$result"] < len(results) or not isinstance(value["path"], list)):
-                raise ValueError("A wire reference needs a preceding $result index and path array")
-            return deepcopy(at(results[value["$result"]], value["path"]))
-        return {key: resolve_arguments(item, results) for key, item in value.items()}
-    if isinstance(value, list):
-        return [resolve_arguments(item, results) for item in value]
-    return value
+def regressions_passed(cases, report, *, source_hashes=None):
+    """A partial case run cannot discharge the required recovery obligations."""
+    rows = report.get("regressions", []) if isinstance(report, dict) else None
+    return (isinstance(report, dict) and report.get("status") == "passed" and not report.get("error")
+            and (source_hashes is None or report.get("source_hashes") == source_hashes)
+            and isinstance(rows, list) and len(rows) == len(cases)
+            and all(isinstance(row, dict) and row.get("passed") is True for row in rows)
+            and {row.get("id") for row in rows} == {case["id"] for case in cases})
 
 
 def execute_case(case, call, state):
@@ -54,7 +47,7 @@ def execute_case(case, call, state):
     for index, step in enumerate(case["calls"]):
         try:
             arguments = resolve_arguments(step["arguments"], results)
-        except (KeyError, IndexError, TypeError) as exc:
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
             unresolved.append(index)
             result = {"error": {"code": "REGRESSION_REFERENCE_UNAVAILABLE", "message": str(exc)}}
         else:

@@ -8,6 +8,32 @@ def same_json(left, right):
     return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
 
 
+def at(value, path):
+    for key in path:
+        value = value[key]
+    return value
+
+
+def resolve_arguments(value, results):
+    """Forward a previous public result through literal JSON path arrays."""
+    if isinstance(value, dict):
+        if "$result" in value:
+            if (set(value) != {"$result", "path"} or type(value["$result"]) is not int
+                    or not 0 <= value["$result"] < len(results) or not isinstance(value["path"], list)
+                    or any(not isinstance(k, str) and type(k) is not int for k in value["path"])):
+                raise ValueError("A wire reference needs a preceding $result index and literal path array")
+            result = results[value["$result"]]
+            try:
+                return deepcopy(at(result, value["path"]))
+            except (KeyError, IndexError, TypeError) as exc:
+                raise ValueError(f"Result {value['$result']} has no path {value['path']}; it returned: "
+                                 + json.dumps(result, ensure_ascii=False, default=str)[:1800]) from exc
+        return {key: resolve_arguments(item, results) for key, item in value.items()}
+    if isinstance(value, list):
+        return [resolve_arguments(item, results) for item in value]
+    return value
+
+
 def apply_delta(original, delta):
     """Apply explicit leaf changes; no wildcards, root replacement, or overlapping paths."""
     result, paths = deepcopy(original), []

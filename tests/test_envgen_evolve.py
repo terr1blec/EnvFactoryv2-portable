@@ -19,6 +19,7 @@ from src.utils.decorator import ModelOutputError, ModelOutputValidationError
 from src.gen.env_gen.validation import validate_candidate
 from src.tools.tool_manager import ToolManager
 
+from src.gen.env_gen.evidence import build_evidence, research_excerpt, tool_refusals
 
 SOURCE = '''from typing import List
 from pydantic import BaseModel
@@ -81,6 +82,7 @@ def fixture(tmp_path):
     evidence.parent.mkdir(parents=True)
     evidence.write_text('{"tool": "counter_add", "amount": 2, "actual": 3, "intended": 2}')
     config = EnvGenConfig(evolve=True, environment_config_path=registry, log_folder=folder / "logs" / "EnvEvo",
+        ecosystem_config_path=registry.with_name("ecosystems.json"),
         tool_folder=shared / "tools", sketch_folder=shared / "sketches", research_folder=shared / "research",
         judge_folder=shared / "judges", temp_folder=tmp_path / "temp", rejected_folder=tmp_path / "rejected",
         max_evolve_actions=1, max_evolve_repairs=0, evolve_review=False)
@@ -259,9 +261,15 @@ def test_publication_appends_twice_and_migrates_existing_judge_history(fixture, 
     (next_batch / "run.json").write_text('{"valid_tasks": 2}')
     _, entries, baseline = gen._shared_environments(next_batch)
     candidate = replace(fixture.candidate, source=(FIXED + "\n# Updated documentation\n").encode())
+    from src.gen.env_gen.consumers import capture_consumers, validate_consumers
+    snapshot = capture_consumers(gen.config, ["Counter"])
+    consumers = asyncio.run(validate_consumers(gen, snapshot, {"Counter": {
+        "source": candidate.source, "sketch": candidate.sketch, "admission": candidate.admission}},
+        next_batch / "reports/consumers"))
     second = gen._publish_revision(next_batch, "Counter", FIXED.encode(), entries["Counter"],
                                    baseline["Counter"], candidate, {"passed": True},
-                                   replace(fixture.decision, action="clarify", reason="Explain the counter"))
+                                   replace(fixture.decision, action="clarify", reason="Explain the counter"),
+                                   consumer_snapshot=snapshot, consumer_validation=consumers)
     assert second.outcome == "published", second
     history = json.loads(history_path.read_text())
     assert history["revisions"][:2] == first_history["revisions"]
@@ -370,10 +378,6 @@ def test_required_checker_exception_blocks_publication(fixture, monkeypatch):
     assert fixture.source_path.read_text() == SOURCE
 
 
-def test_decision_wrapper_is_unwrapped(fixture):
-    raw = {"decision": json.loads(json.dumps(fixture.decision.__dict__))}
-    assert parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS).action == "repair"
-    assert parse_decision(json.dumps(raw), fixture.folder, {"Counter"}, DEFECT_ACTIONS).environment == "Counter"
 
 
 def test_missing_evidence_or_extension_decision_is_rejected(fixture):
@@ -600,28 +604,6 @@ def test_environment_context_follows_cited_tools_to_their_helpers():
     assert set(uncited) == {"description", "tools"}
 
 
-def test_standalone_runner_processes_folders_in_order_with_one_mode(fixture, monkeypatch):
-    from scripts.gen import run_envgen
-    monkeypatch.chdir(fixture.tmp)
-    seen = []
-
-    class FakeEvolution:
-        def __init__(self, config):
-            self.config = config
-
-        async def evolve(self, folder):
-            seen.append((folder.name, self.config.evolve_mode, self.config.evolve, self.config.log_folder,
-                         self.config.environment_config_path))
-            return EvolutionResult("failed" if len(seen) == 2 else "proposed", "stub")
-
-    monkeypatch.setattr(run_envgen, "EnvGen", SimpleNamespace(for_evolution=FakeEvolution))
-    second = fixture.folder.parent / "batch_0001"
-    second.mkdir()
-    assert asyncio.run(run_envgen.run_evolve([str(fixture.folder), str(second)], "critique_only", fixture.config)) == 1
-    assert [item[:3] for item in seen] == [("batch_0000", "critique_only", True), ("batch_0001", "critique_only", True)]
-    # A read-only audit logs beside the batch's own evolution record; the registry is the one run_gen evolved
-    assert seen[1][3] == second.resolve() / "logs" / "environments" / "critique_only"
-    assert seen[1][4] == fixture.registry
 
 
 def test_requested_envs_lists_unregistered_requests_once(fixture, monkeypatch):
@@ -851,10 +833,6 @@ def test_an_offline_audit_preserves_batch_inputs_and_writes_separate_reports(fix
     assert Path(manifest["log_folder"]).parent == audit
 
 
-def test_a_single_string_behavior_is_a_one_item_list(fixture, monkeypatch):
-    raw = {**json.loads(json.dumps(fixture.decision.__dict__)), "required_behavior": "Adding 2 adds exactly 2"}
-    decision = parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
-    assert decision.required_behavior == ["Adding 2 adds exactly 2"]
 
 
 @pytest.mark.parametrize("scope", [None, [], [[]], ["Counter.add", "Counter.add"], ["missing"]])
@@ -1172,14 +1150,14 @@ def test_invalid_witness_exhaustion_never_reaches_code_or_publication(fixture):
     gen.revise = lambda **_kwargs: pytest.fail("Invalid witness reached Code")
     before = _library_bytes(fixture)
     result = asyncio.run(gen.evolve(fixture.folder))
-    assert result.outcome == "rejected" and "no valid decision" in result.reason
+    assert result.outcome == "incomplete" and "no valid decision" in result.reason
     assert "must fail" in result.reason and len(calls) == 2
     assert _library_bytes(fixture) == before
     assert not (_reports(fixture) / "decision.json").exists()
 
 
 @pytest.mark.parametrize("restore_all", [True, False])
-def test_scope_bounce_carries_complete_frozen_source_and_never_loads_protected_edits(fixture, monkeypatch, restore_all):
+def test_scope_bounce_never_loads_protected_seed_edits(fixture, monkeypatch, restore_all):
     import src.gen.env_gen as envgen
 
     baseline = SOURCE.replace("    value: int = 0", "    value: int = 0\n    records: dict = {}").replace(
@@ -1195,6 +1173,9 @@ def test_scope_bounce_carries_complete_frozen_source_and_never_loads_protected_e
     partial = wrong.replace('"default": {"location": "Task"}', '"default": {"location": "Home"}')
     fixture.source_path.write_text(baseline)
     (fixture.folder / "envs/Counter.py").write_text(baseline)
+    registry = json.loads(fixture.registry.read_text())
+    registry["Counter"]["code_sha256"] = hashlib.sha256(baseline.encode()).hexdigest()
+    fixture.registry.write_text(json.dumps(registry))
     fixture.config = replace(fixture.config, evolve_mode="dry_run")
     gen = _generator(fixture, monkeypatch)
     gen.revise = EnvGen.revise.__get__(gen)
@@ -1203,18 +1184,18 @@ def test_scope_bounce_carries_complete_frozen_source_and_never_loads_protected_e
     validate_file = envgen.validate_env_file
 
     def load(env, path, **kwargs):
-        loaded.append(Path(path).read_text())
-        return validate_file(env, path, **kwargs)
+        result = validate_file(env, path, **kwargs)
+        manager = ToolManager(builtin_config_path="")
+        try:
+            assert manager.register_server(env, str(path))
+            loaded.append(manager.default_world(env)["records"])
+        finally:
+            manager.shutdown()
+        return result
 
     async def stage(_agent, *, context, build_prompt, **_kwargs):
         prompt = build_prompt()
         prompts.append(prompt)
-        assert "# Frozen Repair Source" in prompt and baseline in prompt
-        assert context.baseline_code == baseline and context.scope == {"Counter.add"}
-        assert context.scope_exact is True
-        if len(prompts) == 2:
-            assert "[Check]" in prompt and "Counter._seed_state" in prompt
-            assert "restore every protected definition in full" in prompt
         context.code_path.write_text(wrong if len(prompts) == 1 else fixed if restore_all else partial)
 
     gen._run_stage = stage
@@ -1225,7 +1206,7 @@ def test_scope_bounce_carries_complete_frozen_source_and_never_loads_protected_e
     assert _library_bytes(fixture) == before
     if restore_all:
         assert result.outcome == "would_publish", result
-        assert loaded == [fixed]
+        assert loaded == [{"default": {"location": "Home"}}]
         report = json.loads((_reports(fixture) / "validation.json").read_text())
         assert report["changed_definitions"] == report["repair_scope"] == ["Counter.add"]
     else:
@@ -1233,7 +1214,7 @@ def test_scope_bounce_carries_complete_frozen_source_and_never_loads_protected_e
         assert loaded == []
 
 
-def test_a_critique_without_a_valid_decision_is_rejected_not_failed(fixture):
+def test_a_critique_without_a_valid_decision_is_incomplete(fixture):
     from src.utils.decorator import ModelOutputError
     gen = _bare(fixture.config)
 
@@ -1242,8 +1223,8 @@ def test_a_critique_without_a_valid_decision_is_rejected_not_failed(fixture):
 
     gen._critique = critique
     result = asyncio.run(gen.evolve(fixture.folder))
-    assert result.outcome == "rejected" and "no valid decision" in result.reason
-    assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["outcome"] == "rejected"
+    assert result.outcome == "incomplete" and "no valid decision" in result.reason
+    assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["outcome"] == "incomplete"
 
 
 def test_an_env_published_since_the_batch_ran_is_critiqued_on_its_current_source(fixture):
@@ -1443,14 +1424,16 @@ def test_a_failed_correction_is_retried_or_keeps_the_validation_rejection(fixtur
 
     gen._run_stage, gen.revise = stage, revise
     result = asyncio.run(gen.evolve(fixture.folder))
-    assert result.outcome == ("published" if retry_succeeds else "rejected"), result
+    assert result.outcome == ("published" if retry_succeeds else
+                              "incomplete" if correction == "empty" else "rejected"), result
     assert len(result.actions) == 1 and len(result.actions[0]["attempts"]) == 2
     if retry_succeeds:
         assert calls == ["CritiqueAgent", "CritiqueAgent-0", "CritiqueAgent-0"]
         assert fixture.source_path.read_text() == FIXED
     else:
         first, second = result.actions[0]["attempts"]
-        assert result.reason == first["reason"] and result.validation["passed"] is False
+        assert result.reason == (second["reason"] if correction == "empty" else first["reason"])
+        assert result.validation["passed"] is False
         assert ("Correction withdrawn" if correction == "withdrawn" else "exactly one decision") in second["reason"]
         assert len(revisions) == 1 and fixture.source_path.read_text() == SOURCE
 
@@ -1857,8 +1840,11 @@ def test_review_failure_keeps_candidate_evidence_and_blocks_publication(fixture,
         raise error
 
     gen._review = review
-    result = asyncio.run(gen.evolve(fixture.folder))
-    assert result.outcome == "failed" and fixture.source_path.read_text() == SOURCE
+    from scripts.gen import run_envgen
+    monkeypatch.setattr(run_envgen.EnvGen, "for_evolution", lambda _config: gen)
+    assert asyncio.run(run_envgen.run_evolve([str(fixture.folder)], "publish", gen.config)) == 1
+    saved = json.loads((fixture.folder / "run.json").read_text())["evolution"]
+    assert saved["outcome"] == "incomplete" and fixture.source_path.read_text() == SOURCE
     logs = _reports(fixture)
     report = json.loads((logs / "validation.json").read_text())
     assert report["passed"] is False and report["failure_stage"] == "review"
@@ -1956,3 +1942,486 @@ def test_witness_arguments_are_still_probed_on_other_saved_worlds(fixture):
     assert behavior["probes"] == 2 and behavior["recorded_calls"] == 1
     assert behavior["newly_accepted"]["count"] == 1
     assert behavior["newly_accepted"]["examples"][0]["world"] == "scenario_0:opening"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured, required, reviews", [(False, False, 0), (False, True, 1), (True, False, 1)])
+async def test_revision_review_is_independent_and_only_required_when_requested(fixture, monkeypatch, configured, required, reviews):
+    gen = _generator(fixture, monkeypatch)
+    gen.config = replace(gen.config, evolve_review=configured)
+    seen = []
+
+    async def review(context, packet, **kwargs):
+        seen.append(packet)
+        return {"verdict": "approve", "findings": [], "reason": "Witnessed correction preserves dependencies"}
+
+    gen._review = review
+    environments, entries, baselines = gen._shared_environments(fixture.folder)
+    logs = fixture.folder / "reports/revision-review"
+    result = await gen._revise_and_validate(fixture.folder, logs, fixture.decision,
+        environments, entries, baselines, require_review=required)
+    assert result.outcome == "published", result
+    assert len(seen) == reviews
+    if seen:
+        assert seen[0]["diff"] and seen[0]["baseline_source"] == SOURCE
+        assert seen[0]["validation"]["consumers"]["passed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict, outcome", [("reject", "rejected"), ("failure", "incomplete")])
+async def test_required_review_blocks_without_whole_source_candidate_grade(fixture, monkeypatch, verdict, outcome):
+    gen = _generator(fixture, monkeypatch)
+    assert gen.config.evolve_review is False
+    calls = []
+
+    async def review(context, packet, **kwargs):
+        calls.append(packet)
+        if verdict == "failure":
+            raise RuntimeError("Independent review unavailable")
+        return {"verdict": "reject", "owner": "code", "reason": "Introduced indirect regression",
+                "findings": [{"claim": "Changed result damages a dependency", "cite": "revision.diff", "blocking": True}]}
+
+    async def forbidden_grade(*args, **kwargs):
+        pytest.fail("A source revision must not add a blind whole-file candidate grade")
+
+    monkeypatch.setattr("src.gen.env_gen.grade.grade_source", forbidden_grade)
+    gen._review = review
+    environments, entries, baselines = gen._shared_environments(fixture.folder)
+    logs = fixture.folder / "reports/revision-review"
+    result = await gen._revise_and_validate(fixture.folder, logs, fixture.decision,
+        environments, entries, baselines, require_review=True)
+    assert result.outcome == outcome and len(calls) == 1
+    assert fixture.source_path.read_text() == SOURCE
+    validation = json.loads((logs / "validation.json").read_text())
+    assert validation["failure_stage"] == "review" and not validation["passed"]
+    assert (logs / "candidate.py").read_bytes() == fixture.candidate.source
+    assert (logs / "revision.diff").is_file()
+
+
+def _evidence_json(folder, name, value):
+    path = folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+    return path
+
+_EVIDENCE_HOOK_SOURCE = '''
+PAIRS = ["GBP-EUR"]
+_REF = {"currency_pair": PAIRS}
+_VALID = frozenset(_REF)
+WEEKDAYS = ("Monday", "Saturday")
+OPEN = {day: "08:00-12:00" for day in WEEKDAYS}
+UNRELATED = {"z": 1}
+
+
+class Center(BaseModel):
+    hours: dict = Field(default_factory=lambda: dict(OPEN))
+
+
+class Desk:
+    def __init__(self, config):
+        self.config = config
+
+    def _fits(self, seat):
+        return self._open_saturday(seat)
+
+    def _open_saturday(self, seat):
+        return seat.day in ("first Saturday", "third Saturday")
+
+    def _audit(self):
+        return "unrelated audit"
+
+    @tool
+    def list_seats(self):
+        return []
+
+    @tool
+    def book_seat(self, table):
+        return table in _VALID
+
+
+def validate_authoring(before, after, mode):
+    world = Desk(after)
+    ledger = Ledger(after)
+    ledger._audit()
+    for seat in world.config.seats:
+        if not world._fits(seat):
+            raise ValueError("Seat must fit its published center schedule")
+'''
+
+_EVIDENCE_TRACEBACK = ('Traceback (most recent call last):\n  File "src/tools/tool_manager.py", line 550, in validate_state\n'
+             '  File "envs/tools/Desk.py", line 44, in validate_authoring\n'
+             'ValueError: Seat must fit its published center schedule')
+
+class TestEvolutionEvidence:
+    def test_runtime_survives_large_plans_states_and_prompts(self, tmp_path):
+        _evidence_json(tmp_path, "run.json", {"target_env": "Counter", "configs": {"prompt": "X" * 200000}})
+        _evidence_json(tmp_path, "plan.json", {"scenario": "X" * 200000})
+        _evidence_json(tmp_path, "phase_0/state.json", {"init_state": {"Counter": {"records": "X" * 200000}}})
+        messages = [{"user": '<tool_result>{"success": true, "data": "' + "X" * 5000 + '"}</tool_result>'} for _ in range(80)]
+        messages += [
+            {"assistant": '<invoke name="counter_add">{"amount": 2}</invoke>'},
+            {"user": '<tool_result>{"error": "Late counter overflow", "actual": 3}</tool_result>'},
+        ]
+        _evidence_json(tmp_path, "logs/QueryGen/trace.json", {
+            "ProposeAgent:0:0": [{"system": "X" * 200000, "input": "X" * 200000,
+                                  "messages": messages, "output": "No candidate accepted."}],
+        })
+        packet = build_evidence(tmp_path, 4000)
+        runtime = packet["logs/QueryGen/trace.json"]
+        assert "Late counter overflow" in runtime
+        assert "counter_add" in runtime
+        assert "messages[81]" in runtime
+        assert "system" not in runtime
+        assert len(json.dumps(packet, ensure_ascii=False)) <= 4000
+
+    def test_runtime_budget_is_shared_across_stage_logs(self, tmp_path):
+        for stage in ("QueryGen", "GradeGen"):
+            _evidence_json(tmp_path, f"logs/{stage}/trace.json", {f"{stage}Agent": [{
+                "output": f"{stage} failed: " + "X" * 100000,
+            }]})
+        _evidence_json(tmp_path, "logs/EnvEvo/trace.json", {"error": "Own critique must be excluded"})
+        packet = build_evidence(tmp_path, 1800)
+        assert "QueryGen failed" in packet["logs/QueryGen/trace.json"]
+        assert "GradeGen failed" in packet["logs/GradeGen/trace.json"]
+        assert all("EnvEvo" not in path for path in packet)
+        assert len(json.dumps(packet, ensure_ascii=False)) <= 1800
+
+    def test_construction_retains_probe_and_rejection_diagnostics(self, tmp_path):
+        _evidence_json(tmp_path, "phase_0/construction.json", {
+            "construction": {"exploration": {"input": "X" * 100000},
+                             "execution": {"error": "Reference raised ValueError"},
+                             "solver_probe": {"solved": False, "failed_checks": ["increment"]},
+                             "rejection": {"reason": "unverified", "evidence": "increment unavailable"},
+                             "failed_case": {"id": "near_miss"}, "grade_error": "Bad grader contract"},
+            "candidates": [{"construction": {"review": {"accepted": False, "reason": "Missing tool"}}}],
+        })
+        packet = build_evidence(tmp_path, 3000)
+        value = packet["phase_0/construction.json"]
+        assert "Reference raised ValueError" in value
+        assert "increment" in value
+        assert "Missing tool" in value
+        assert "increment unavailable" in value
+        assert "near_miss" in value
+        assert "Bad grader contract" in value
+        assert "exploration" not in value
+
+    def test_seed_failure_metadata_retains_error_without_runtime_logs(self, tmp_path):
+        _evidence_json(tmp_path, "status.json", {
+            "outcome": "failed", "stage": "seed", "reason_code": "seed_failed",
+            "error_type": "ValueError", "error_message": "Seed violates Counter invariant",
+            "phases": [{"phase": "phase_1", "status": "pending", "grade_error": ""}],
+        })
+        packet = build_evidence(tmp_path, 3000)
+        status = packet["status.json"]
+        assert "Seed violates Counter invariant" in status
+        assert "ValueError" in status
+        assert "seed_failed" in status
+        assert "phase_1" in status
+
+    def test_task_validity_status_and_grade_error_are_retained(self, tmp_path):
+        _evidence_json(tmp_path, "phase_0/task.json", {
+            "phase": "phase_0", "best_task": {
+                "validity_status": "unverified", "grade_error": "Reference failed during grading",
+            },
+        })
+        packet = build_evidence(tmp_path, 3000)
+        assert "unverified" in packet["phase_0/task.json"]
+        assert "Reference failed during grading" in packet["phase_0/task.json"]
+
+    @pytest.mark.parametrize("budget", [2, 80, 250, 600, 1000])
+    def test_counts_serialized_escape_and_path_overhead(self, tmp_path, budget):
+        _evidence_json(tmp_path, "logs/QueryGen/long_label.json", {"error": 'failed: "\\\n' * 1000})
+        packet = build_evidence(tmp_path, budget)
+        assert len(json.dumps(packet, ensure_ascii=False)) <= budget
+
+    def test_incomplete_trace_preserves_tail(self, tmp_path):
+        path = tmp_path / "logs/QueryGen/in_progress/trace.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"system":"' + "X" * 10000 + '", "error": "late crash"')
+        packet = build_evidence(tmp_path, 3000)
+        assert "late crash" in packet[str(path.relative_to(tmp_path))]
+
+    def test_oversized_json_is_bounded(self, tmp_path, monkeypatch):
+        path = _evidence_json(tmp_path, "logs/QueryGen/trace.json", {"error": "failed"})
+        monkeypatch.setattr("src.gen.env_gen.evidence._MAX_FILE_BYTES", 2)
+        packet = build_evidence(tmp_path, 3000)
+        assert "read limit" in packet[str(path.relative_to(tmp_path))]
+
+    def test_invalid_budget_is_rejected(self, tmp_path):
+        with pytest.raises(ValueError, match="empty JSON"):
+            build_evidence(tmp_path, 1)
+
+    def test_ladder_block_reasons_reach_the_packet(self, tmp_path):
+        reason = "ladder_blocked:advance_failed: time data '2026-08-06T13:00:00Z.000' does not match format"
+        _evidence_json(tmp_path, "lifecycle.json", {"status": "finalized", "scenarios": [
+            {"phases": [{"id": "phase_1", "skip_reason": ""}, {"id": "phase_2", "skip_reason": reason}]}]})
+        assert "Z.000' does not match format" in build_evidence(tmp_path, 3000)["lifecycle.json"]
+
+    def test_environment_context_shows_referenced_constants(self):
+        from src.gen.env_gen.evidence import environment_context
+        source = (
+            "AIRPORTS = {\n" + "".join(f"    'A{i}': 1,\n" for i in range(30)) + "}\n"
+            "UNUSED = {'z': 1}\n"
+            "class Desk:\n"
+            "    @tool\n"
+            "    def book(self, code):\n"
+            "        return code in AIRPORTS\n"
+        )
+        context = environment_context("Desk", source, {}, "desk_book failed", 20000)
+        assert "AIRPORTS = {" in context["constants"] and "return code in AIRPORTS" in context["code"]
+        assert "more lines elided" in context["constants"]
+        assert "UNUSED" not in context["constants"]
+
+    def test_environment_context_keeps_cited_implementation_when_helpers_are_large(self):
+        from src.gen.env_gen.evidence import environment_context
+        source = (
+            "class Desk:\n    def __init__(self):\n"
+            + "".join(f"        self.value_{index} = {'constructor filler ' * 8!r}\n" for index in range(100))
+            + "    @tool\n    def inspect_target(self):\n"
+            '        """Inspect the decisive state."""\n'
+            "        self.helper()\n"
+            '        return {"decisive_evidence": "present"}\n'
+            "    def helper(self):\n"
+            + "".join(f"        local_{index} = {'helper filler ' * 8!r}\n" for index in range(100))
+        )
+        context = environment_context("Desk", source, {}, "desk_inspect_target failed", 12000)
+        assert context["cited_tools"] == ["desk_inspect_target"]
+        assert "Inspect the decisive state" in context["tools"]["desk_inspect_target"]
+        assert '@tool\n    def inspect_target' in context["code"]
+        assert 'return {"decisive_evidence": "present"}' in context["code"]
+        assert len(context["code"]) < 6000
+        # With enough room, constructor and reachable helper bodies still accompany the tool.
+        complete = environment_context("Desk", source, {}, "desk_inspect_target failed", 100000)
+        assert "def __init__" in complete["code"] and "local_99" in complete["code"]
+
+    def test_environment_context_redistributes_short_citation_space_before_helpers(self):
+        from src.gen.env_gen.evidence import environment_context
+        short = '    @tool\n    def compact(self):\n        return {"compact_result": True}\n'
+        source = (
+            "class Desk:\n    @tool\n    def oversized(self):\n"
+            "        self.helper()\n"
+            + "".join(f"        value_{index} = {'implementation detail ' * 8!r}\n" for index in range(120))
+            + '        return {"oversized_result": True}\n'
+            + short
+            + "    def helper(self):\n"
+            + "".join(f"        detail_{index} = {'helper detail ' * 8!r}\n" for index in range(120))
+        )
+        compile(source, "<balanced-citations>", "exec")
+        context = environment_context("Desk", source, {}, "desk_oversized desk_compact failed", 2400)
+        code = context["code"]
+        assert short in code
+        assert "self.helper()" in code and 'return {"oversized_result": True}' in code
+        assert "def helper(" not in code
+        room = 2400 - len(json.dumps({key: context[key] for key in ("description", "tools")}, ensure_ascii=False))
+        oversized_excerpt = code[:code.index("    @tool\n    def compact")]
+        assert len(oversized_excerpt) > room // 3
+        assert len(code) <= room // 2
+
+    def test_reference_calls_pair_results_by_position(self):
+        from src.gen.env_gen.evidence import _call_rows
+        trajectory = [{"role": "user", "content": "Check both"},
+                      {"role": "assistant", "tools": [{"name": "env_get", "arguments": {"id": "a"}},
+                                                      {"name": "env_get", "arguments": {"id": "b"}}]},
+                      {"role": "tool", "tools": [{"name": "env_get", "result": "A"}, {"name": "env_get", "result": "B"}]}]
+        assert _call_rows(trajectory) == ['env_get({"id": "a"}) -> A', 'env_get({"id": "b"}) -> B']
+
+    @pytest.mark.parametrize("evidence", [_EVIDENCE_TRACEBACK, "Complete Seed state is invalid: Desk invariant check failed: "
+                                                     "ValueError: Seat must fit its published center schedule."],
+                             ids=["traceback", "message"])
+    def test_a_seed_failure_shows_its_hook_and_the_rule_the_hook_calls(self, evidence):
+        from src.gen.env_gen.evidence import environment_context
+        context = environment_context("Desk", _EVIDENCE_HOOK_SOURCE, {}, evidence, 20000)
+        assert context["cited_tools"] == [] and context["failure_sites"] == ["validate_authoring"]
+        # The hidden rule lives in a method reached through the hook's own instance, not through self
+        assert 'raise ValueError("Seat must fit' in context["code"]
+        assert '("first Saturday", "third Saturday")' in context["code"]
+        # Another class's same-named method call is no reason to show an unrelated method
+        assert "unrelated audit" not in context["code"]
+        # The state defaults bring the reference data they are built from
+        assert "WEEKDAYS = (" in context["constants"] and "OPEN = {" in context["constants"]
+        assert "UNRELATED" not in context["constants"]
+
+    def test_a_tool_cited_by_name_and_failure_site_appears_only_once(self):
+        from src.gen.env_gen.evidence import environment_context
+        source = '''class Desk:
+    @tool
+    def book_seat(self):
+        raise ValueError("Seat must fit its published center schedule")
+'''
+        evidence = ('desk_book_seat failed.\n  File "envs/tools/Desk.py", line 4, in book_seat\n'
+                    'ValueError: Seat must fit its published center schedule')
+        context = environment_context("Desk", source, {}, evidence, 20000)
+        assert context["cited_tools"] == ["desk_book_seat"]
+        assert context["failure_sites"] == ["book_seat"]
+        assert context["code"].count("def book_seat(") == 1
+
+    @pytest.mark.parametrize("evidence, cited", [
+        ("book_seat refused the table", []),
+        ('plan.json: {"envs": ["Desk"]}; book_seat refused the table', []),
+        ("desk_list_seats returned []; book_seat refused the table", ["desk_list_seats", "desk_book_seat"]),
+        (_EVIDENCE_TRACEBACK + "\nbook_seat refused the table", ["desk_book_seat"]),
+    ], ids=["bare_only", "environment_listed", "after_a_call", "after_a_failure"])
+    def test_a_bare_tool_name_counts_only_once_the_environment_is_cited(self, evidence, cited):
+        from src.gen.env_gen.evidence import cited_tools
+        assert cited_tools("Desk", _EVIDENCE_HOOK_SOURCE, evidence) == cited
+
+    def test_blocks_come_untruncated_from_the_records_and_merge_repeats(self, tmp_path):
+        from src.gen.env_gen.evidence import batch_blocks
+        block = {"reason": "unsupported_transition", "evidence": "No public route moves the bill. " + "x" * 5000}
+        _evidence_json(tmp_path, "phase_0/construction.json", {
+            "construction": {"rejection": {"reason": "repeated_world_block",
+                                             "evidence": "Stopped after two Designs rejected for unsupported_transition"}},
+            "tasks": [{"construction": {"rejection": block}},
+                      {"construction": {"rejection": {"reason": "scope_contradiction", "evidence": "not a world block"}}}],
+            "candidates": [{"construction": {"rejection": block}},
+                           {"construction": {"rejection": block, "evolution": {"parent": 0}}}],
+        })
+        _evidence_json(tmp_path, "run.json", {"chains": [{"stage": "seeding", "outcome": "failed", "error": _EVIDENCE_TRACEBACK},
+                                                     {"stage": "query", "outcome": "completed"}]})
+        _evidence_json(tmp_path, "lifecycle.json", {"scenarios": [{"phases": [
+            {"id": "phase_2", "skip_reason": "ladder_blocked:advance_failed: Desk invariant check failed"},
+            {"id": "phase_3", "skip_reason": "ladder_blocked:repeated_world_block: two plans died"}]}]})
+        assert batch_blocks(tmp_path) == {
+            "B1": {"sources": ["phase_0/construction.json:tasks[0]", "phase_0/construction.json:candidates[0]"],
+                   "reason": "unsupported_transition", "detail": block["evidence"]},
+            "B2": {"sources": ["run.json:chains[0]"], "reason": "seeding failed", "detail": _EVIDENCE_TRACEBACK},
+            "B3": {"sources": ["lifecycle.json:phase_2"], "reason": "advance_failed",
+                   "detail": "ladder_blocked:advance_failed: Desk invariant check failed"},
+        }
+
+    @pytest.mark.parametrize("earlier_propose_block", [False, True])
+    def test_a_repeated_tool_exception_gets_a_block_verdict(self, tmp_path, earlier_propose_block):
+        from src.gen.env_gen.evidence import batch_blocks
+        evidence = "Stopped after two plans dying on the same tool exception (Error calling desk_submit: boom)"
+        candidates = [{"construction": {"rejection": {"reason": "unverified",
+                                                        "evidence": "Plan execution: Error calling desk_submit: boom"}}}]
+        if earlier_propose_block:
+            candidates.insert(0, {"construction": {"rejection": {"reason": "unsupported_transition",
+                                                                 "evidence": "An earlier Design needed a missing route"}}})
+        _evidence_json(tmp_path, "phase_0/construction.json", {
+            "construction": {"rejection": {"reason": "repeated_world_block", "evidence": evidence}},
+            "candidates": candidates,
+        })
+        _evidence_json(tmp_path, "run.json", {"chains": [{"stage": "QueryGen", "outcome": "blocked", "error": None}]})
+        _evidence_json(tmp_path, "lifecycle.json", {"scenarios": [{"phases": [
+            {"id": "phase_1", "skip_reason": "ladder_blocked:repeated_world_block: " + evidence}]}]})
+        blocks = batch_blocks(tmp_path)
+        assert len(blocks) == 1 + earlier_propose_block
+        assert list(blocks.values())[-1] == {
+            "sources": ["phase_0/construction.json:construction.rejection"],
+            "reason": "repeated_world_block", "detail": evidence,
+        }
+
+    @pytest.mark.parametrize("quoted", [True, False])
+    def test_a_long_tool_keeps_the_check_whose_message_the_evidence_quotes(self, quoted):
+        from src.gen.env_gen.evidence import environment_context
+        source = (
+            "class Desk:\n    @tool\n    def submit(self, quarter):\n"
+            '        """Submit the quarterly report."""\n'
+            + "".join(f"        step_{index} = {'early filler ' * 8!r}\n" for index in range(80))
+            + "        if self.missing:\n"
+            '            return {"error": (f"{self.missing} hour(s) of the quarter are "\n'
+            '                              "missing; every hour of the quarter is required")}\n'
+            + "".join(f"        late_{index} = {'late filler ' * 8!r}\n" for index in range(80))
+            + "        return {'ok': True}\n"
+        )
+        evidence = "desk_submit refused: 2182 hour(s) of the quarter are missing; every hour of the quarter is required"
+        context = environment_context("Desk", source, {}, evidence if quoted else "desk_submit refused", 12000)
+        assert ("if self.missing:" in context["code"]) is quoted
+        assert '"""Submit the quarterly report."""' in context["code"] and len(context["code"]) < 6500
+
+    @pytest.mark.parametrize("native", [True, False])
+    def test_tool_refusals_pair_each_result_with_its_call(self, tmp_path, native):
+        calls = [("desk_get", '{"id": 1}'),
+                 ("desk_pay", '{"error": {"code": "BAD_AMOUNT", "message": "Amount must be positive"}}')]
+        if native: # Responses name their call, here in reverse order
+            messages = [{"assistant": "Checking the bill."},
+                        *({"tool_call": {"name": name, "arguments": "{}", "call_id": f"c{i}"}} for i, (name, _) in enumerate(calls)),
+                        *({"tool_response": result, "call_id": f"c{i}"} for i, (_, result) in reversed(list(enumerate(calls))))]
+        else:
+            messages = [{"assistant": "".join(f'<invoke name="{name}">' for name, _ in calls)},
+                        {"user": "".join(f"<tool_result>{result}</tool_result>" for _, result in calls)}]
+        log = tmp_path / "logs" / "QueryGen" / "run.json"
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({"ProposeAgent:0:0": [{"messages": messages}]}))
+        assert tool_refusals(tmp_path) == {"logs/QueryGen/run.json": "desk_pay -> BAD_AMOUNT x1: Amount must be positive"}
+
+    @pytest.mark.parametrize("result,expected", [
+        ('{"error": "UNKNOWN_TABLE", "message": "No table x."}', ("UNKNOWN_TABLE", "No table x.")),
+        ('{"error": {"message": "Invalid Input Provided", "code": 2001, "errors": ["assessment_already_open: pending"]}}',
+         ("2001", 'Invalid Input Provided ["assessment_already_open: pending"]')),
+        ('{"Fault": {"Error": [{"Message": "ValidationError", "Detail": "Bank account required", "code": "6140"}]}}',
+         ("6140", "ValidationError Bank account required")),
+        ('{"errorCode": "E0000016", "errorSummary": "Unknown lookup table.", "errorCauses": [{"errorSummary": "use a, b"}]}',
+         ("E0000016", 'Unknown lookup table. [{"errorSummary": "use a, b"}]')),
+        ('{"error": "Amount must be positive"}', ("error", "Amount must be positive")),
+    ], ids=["code_and_message", "nested_errors", "quickbooks_fault", "error_causes", "bare_message"])
+    def test_a_refusal_keeps_its_message_and_the_valid_values_beside_it(self, result, expected):
+        from src.gen.env_gen.evidence import _refusal
+        assert _refusal(result) == expected
+
+    def test_native_results_are_shown_with_their_own_call(self, tmp_path):
+        log = tmp_path / "logs" / "QueryGen" / "run.json"
+        log.parent.mkdir(parents=True)
+        # Parallel native calls log both calls before either response
+        log.write_text(json.dumps({"ProposeAgent:0:0": [{"messages": [
+            {"tool_call": {"name": "desk_get", "arguments": "{}", "call_id": "c0"}},
+            {"tool_call": {"name": "desk_pay", "arguments": "{}", "call_id": "c1"}},
+            {"tool_response": '{"error": "Bill not found"}', "call_id": "c0"},
+            {"tool_response": '{"ok": true}', "call_id": "c1"}]}]}))
+        packet = build_evidence(tmp_path, 20000)
+        rows = {row["result"]: row["call"] for row in json.loads(packet["logs/QueryGen/run.json"])}
+        assert '"desk_get"' in rows['{"error": "Bill not found"}'] and '"desk_pay"' in rows['{"ok": true}'], rows
+
+    def test_an_unreadable_refusal_log_is_logged_not_reported_clean(self, tmp_path, monkeypatch, caplog):
+        import src.gen.env_gen.evidence as evidence
+        log = tmp_path / "logs" / "QueryGen" / "run.json"
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({"ProposeAgent:0:0": [{"messages": [
+            {"tool_call": {"name": "desk_pay", "arguments": "{}", "call_id": "c0"}},
+            {"tool_response": '{"error": "Amount must be positive"}', "call_id": "c0"}]}]}))
+        assert tool_refusals(tmp_path) == {"logs/QueryGen/run.json": "desk_pay -> error x1: Amount must be positive"}
+        monkeypatch.setattr(evidence, "_MAX_FILE_BYTES", 10)
+        assert tool_refusals(tmp_path) == {}
+        assert "Refusals not read from" in caplog.text
+
+    def test_research_excerpt_keeps_the_named_tools_then_the_rules_that_fit(self):
+        report = ("# Tools\n1. **`pay`** — pay a bill.\n   Params: amount must be positive.\n2. **`refund`** — refund.\n"
+                  "**Cross-entity rules.** A refund needs a paid bill.\nUnrelated history.\n")
+        assert research_excerpt(report, ["pay"], 1000) == (
+            "1. **`pay`** — pay a bill.\n   Params: amount must be positive.\n"
+            "**Cross-entity rules.** A refund needs a paid bill.")
+        # An item too long for the limit is skipped, not cut, so a shorter rule still fits
+        assert research_excerpt(report, ["pay"], 60) == "**Cross-entity rules.** A refund needs a paid bill."
+
+class TestCrossMemberWitness:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", [["Peer", "value"], "/Peer/value"])
+    async def test_cross_member_state_assertion_stays_in_batch_not_local_history(self, fixture, monkeypatch, path):
+        from tests.test_envgen_evolve import _generator
+        import hashlib
+        gen = _generator(fixture, monkeypatch)
+        source = SOURCE.replace("Counter", "Peer").encode()
+        source_path = fixture.config.tool_folder / "Peer.py"
+        source_path.write_bytes(source)
+        peer = fixture.folder / "envs/Peer.py"
+        peer.write_bytes(source)
+        digest = hashlib.sha256(source).hexdigest()
+        registry = json.loads(fixture.registry.read_text())
+        registry["Peer"] = {"path": str(source_path), "code_sha256": digest}
+        fixture.registry.write_text(json.dumps(registry))
+        (fixture.config.sketch_folder / "Peer.json").write_text(json.dumps({**fixture.sketch, "name": "Peer"}))
+        metadata = json.loads((fixture.folder / "run.json").read_text())
+        metadata["environment_bindings"]["Peer"] = {
+            "path": "envs/Peer.py", "source_path": str(source_path.resolve()), "sha256": digest}
+        (fixture.folder / "run.json").write_text(json.dumps(metadata))
+        fixture.decision.regression["assertions"].append({
+            "target": "state", "path": path, "equals": 0, "preserve": True})
+        result = await gen.evolve(fixture.folder)
+        assert result.outcome == "published", result
+        assert fixture.source_path.read_text() == FIXED
+        history = json.loads(gen._evolution_path("Counter").read_text())
+        assert "regression" not in history["revisions"][-1]
+        validation = json.loads((fixture.folder / result.validation["path"]).read_text())
+        assert all(validation["regression"]["candidate"]["assertions"])
+

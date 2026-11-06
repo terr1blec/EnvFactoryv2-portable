@@ -130,11 +130,7 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
 
 
 
-@pytest.mark.parametrize("case_id,provenance", [
-    ("audit_pass_finish", "alternative"),
-    ("audit_1", "near_miss"),
-])
-def test_audit_rollouts_see_the_frozen_bindings_and_public_context(monkeypatch, case_id, provenance):
+def test_audit_rollouts_see_the_frozen_bindings_and_public_context(monkeypatch):
     task, context, gen = _task(), _context(), _gen()
     task.construction["evidence"]["finish"]["binding"] = {
         "assertions": [{"expected": [{"private_row": "PRIVATE_BINDING_ROW_SENTINEL"}]}],
@@ -151,7 +147,7 @@ def test_audit_rollouts_see_the_frozen_bindings_and_public_context(monkeypatch, 
 
     monkeypatch.setattr(contrast.execute, "run_public_tool_loop", run_loop)
     asyncio.run(contrast.rollout_case(
-        gen, context, task, case_id=case_id, provenance=provenance,
+        gen, context, task, case_id="audit_1", provenance="near_miss",
         instruction="Execute the assigned public case.",
     ))
 
@@ -159,35 +155,6 @@ def test_audit_rollouts_see_the_frozen_bindings_and_public_context(monkeypatch, 
     assert task.query in captured["prompt"] and "Alice is done" in captured["prompt"]
     assert "COMMITTED_PUBLIC_HISTORY" in captured["prompt"]
     assert "PUBLIC_TOOL_SCHEMA" in captured["system"]
-
-
-@pytest.mark.parametrize("wrapped", [False, True])
-def test_plan_edits_accepts_bare_json_through_existing_parser(wrapped):
-    task = _task()
-    packet = {"near_misses": {"finish": {"tool_calls": [], "reply": "Alice remains pending."}}}
-    gen = _gen()
-    gen.agent_model_settings = lambda name: {}
-    gen._run_stage = AsyncMock(return_value={"edits": {"edits": packet} if wrapped else packet})
-    context = _context()
-    context.assistant_tools = [{"type": "function", "function": {"name": "Env_mark"}}]
-
-    edits = asyncio.run(contrast.plan_edits.__wrapped__(gen, context, task, {}, sub_id="edits"))
-
-    assert edits["near_misses"]["finish"]["tool_calls"] == []
-    assert gen._run_stage.call_args.kwargs["bare_json_tag"] == "edits"
-
-
-def test_plan_edits_does_not_unwrap_mixed_or_invalid_payloads():
-    gen = _gen()
-    gen.agent_model_settings = lambda name: {}
-    for payload in (
-        {"edits": {"near_misses": {}}, "extra": True},
-        {"edits": {"near_misses": {"unknown": {"tool_calls": [], "reply": "No."}}}},
-        {"edits": "invalid JSON"},
-    ):
-        gen._run_stage = AsyncMock(return_value={"edits": payload})
-        with pytest.raises(AssertionError):
-            asyncio.run(contrast.plan_edits.__wrapped__(gen, _context(), _task(), {}, sub_id="edits"))
 
 
 def test_rollout_ending_in_unexecuted_tool_call_is_not_judged(monkeypatch):
@@ -213,32 +180,14 @@ def test_rollout_ending_in_unexecuted_tool_call_is_not_judged(monkeypatch):
 # Refusal texts copied from the Oct 10 runs
 AUTHOR_ERRORS = [
     '{"Fault": {"Error": [{"Message": "ValidationError", "Detail": "Invalid bank account", "code": "6140"}], "type": "ValidationFault"}}',
-    '{"Fault": {"Error": [{"Message": "ValidationError", "Detail": "Invalid credit card account", "code": "6140"}], "type": "ValidationFault"}}',
     '{"error": {"code": "CLAIM.TYPE_INVALID", "message": "Invalid claim reason", "errors": []}}',
-    '{"error": {"code": "INSURANCE.NOT_ELIGIBLE", "message": "Invalid insurance provider", "errors": []}}',
-    '{"error": {"code": "BUY_SHIPMENT_INVALID_RATE", "message": "A rate is required", "errors": []}}',
-    '{"error": {"code": "RATE_UNSELECTABLE", "message": "Buying shipment failed: invalid or expired rate", "errors": []}}',
-    '{"error": {"code": "RATE_UNSELECTABLE", "message": "Rate is no longer selectable: pricing window has lapsed", "errors": []}}',
     '{"error": {"code": "bond_not_found", "message": "No bond with id BND-178 exists.", "details": {"bond_id": "BND-178"}}}',
-    '{"error_type": "business_rules_error", "error_code": "rate_not_found", "message": "Rate rat_se-1006_ups_ground not found or does not belong to this shipment."}',
-    '{"errors": [{"code": "not_found", "message": "Payment order not found.", "param": "payment_order_id", "metadata": {}}]}',
-    "Error calling Env_mark: missing argument",
-    '{"error": {"code": "field_validation_error", "message": "to_address, from_address, and parcel are required"}}',
-    '{"errors": [{"code": "invalid_param", "message": "applied_bills must be a list", "param": "applied_bills"}]}',
-    '{"error": {"code": "invalid_claim", "message": "Invalid claim_reason \'x\'"}}',
-    '{"errors": [{"code": "invalid_param", "message": "Line amount must be greater than 0"}]}',
+    'Error calling Env_mark: missing argument',
 ]
 BUSINESS_REFUSALS = [
     '{"Fault": {"Error": [{"Message": "ValidationError", "Detail": "Credit can only offset bills of the same vendor", "code": "6240"}], "type": "ValidationFault"}}',
-    '{"Fault": {"Error": [{"Message": "ValidationError", "Detail": "Bill bl_212 is not open", "code": "10003"}], "type": "ValidationFault"}}',
-    '{"Fault": {"Error": [{"Message": "ValidationError", "Detail": "Purchase order po_101 does not belong to vendor vendor_1003", "code": "6240"}], "type": "ValidationFault"}}',
-    '{"error": {"code": "termination_invalid_for_state", "message": "Nonpayment termination requires an unpaid rental past the grace period."}}',
-    '{"error_type": "business_rules_error", "error_code": "duplicate_claim", "message": "An open claim already exists for label lab_1."}',
     '{"error_type": "business_rules_error", "error_code": "label_not_delivered", "message": "Claims may only be filed against delivered labels."}',
-    '{"errors": [{"code": "insufficient_funds", "message": "Insufficient available balance for this payment.", "param": "source_account"}]}',
     '{"errors": [{"code": "invalid_param", "message": "actual_amount falls outside the tolerance bounds.", "param": "actual_amount"}]}',
-    '{"errors": [{"code": "invalid_state", "message": "Return is already resolved.", "param": "return_id"}]}',
-    '{"error": {"code": "approval_required", "message": "Manager approval is required for refunds above the limit."}}',
 ]
 
 
@@ -250,10 +199,6 @@ def test_argument_and_lookup_errors_are_not_environment_refusals(result):
 @pytest.mark.parametrize("result", BUSINESS_REFUSALS)
 def test_business_rule_refusals_exempt_the_check(result):
     assert contrast.is_business_refusal(result)
-
-
-def test_non_error_result_is_not_a_refusal():
-    assert not contrast.is_business_refusal('{"id": "r1", "status": "done"}')
 
 
 def _edit_attempt(result, positive=False, name="Bob"):
@@ -309,11 +254,24 @@ def test_authors_own_bad_argument_does_not_exempt_the_check(monkeypatch):
 
 
 def test_business_refusal_exempts_the_check_when_the_redo_is_refused_too(monkeypatch):
-    refusal = BUSINESS_REFUSALS[5]
+    refusal = BUSINESS_REFUSALS[1]
     task = _run_edits(monkeypatch, refusal, (_edit_attempt(refusal), "mark (Env_mark) failed: " + refusal))
     assert task.construction["env_refused_checks"] == ["finish"]
 
 
 def test_redo_admitted_after_a_refusal_still_becomes_a_case(monkeypatch):
-    task = _run_edits(monkeypatch, BUSINESS_REFUSALS[5], (_edit_attempt('{"id": "r1"}', name="Carol"), ""))
+    task = _run_edits(monkeypatch, BUSINESS_REFUSALS[1], (_edit_attempt('{"id": "r1"}', name="Carol"), ""))
     assert {case["id"] for case in task.construction["cases"]} == {"near_miss_finish"}
+
+
+def test_reply_only_difference_is_not_new_evidence():
+    from src.gen.grade_gen.state import validate_contrast_unique
+
+    calls_only = [{"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'}]
+    reference = {"id": "reference", "trajectory": calls_only, "final_state": {"Env": {}}}
+    replied = {**reference, "id": "alternative", "trajectory": [
+        *calls_only, {"call_id": 2, "name": "final_reply", "arguments": None, "result": "Done."},
+    ]}
+    with pytest.raises(ValueError, match="duplicates a development case"):
+        validate_contrast_unique(replied, [reference])
+

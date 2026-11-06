@@ -113,10 +113,14 @@ def validate_ecosystem(raw: dict) -> dict:
         seen.add(identity)
     validation = raw.get("handoff_validation")
     if validation is not None:
-        if (not isinstance(validation, dict) or set(validation) != {"passed", "contract_hash", "source_hashes"}
+        if (not isinstance(validation, dict)
+                or not {"passed", "contract_hash", "source_hashes"} <= set(validation)
+                or set(validation) - {"passed", "contract_hash", "source_hashes", "artifact"}
                 or type(validation["passed"]) is not bool
                 or not isinstance(validation["contract_hash"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", validation["contract_hash"])
+                or ("artifact" in validation and (not isinstance(validation["artifact"], str)
+                    or not validation["artifact"].strip()))
                 or not isinstance(validation["source_hashes"], dict)
                 or any(name not in environments or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
                        for name, value in validation["source_hashes"].items())):
@@ -190,6 +194,32 @@ def write_ecosystem_json(path: str | Path, payload: dict) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def native_handoff_passed(spec, audit):
+    """Only a complete, successful native audit can issue a joint execution receipt."""
+    contracts = spec.get("handoffs", [])
+    if (not isinstance(audit, dict) or audit.get("status") != "passed" or "regressions" in audit
+            or audit.get("error") or audit.get("contract_hash") != handoff_fingerprint(spec)
+            or any(row.get("status") not in {"compatible", "needs_evidence"}
+                   for row in audit.get("source_checks", []))):
+        return False
+    hashes = audit.get("source_hashes", {})
+    if (not isinstance(hashes, dict) or set(hashes) != set(spec["environments"])
+            or any(not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                   for digest in hashes.values())):
+        return False
+    expected = {(h["producer"], h["recipient"], f"{h['producer'].lower()}_{h['produce_tool']}",
+                 f"{h['recipient'].lower()}_{h['receive_tool']}") for h in contracts}
+    checks = audit.get("checks", [])
+    return (isinstance(checks, list) and len(checks) == len(expected)
+            and all(isinstance(row, dict) and row.get("passed") is True and not row.get("errors")
+                    and type(row.get("required_receipts")) is int and row["required_receipts"] >= 1
+                    and type(row.get("fresh_receipts")) is int
+                    and row.get("completed_receipts") == row["fresh_receipts"] >= row["required_receipts"]
+                    and not row.get("pending_receipts") for row in checks)
+            and {(row.get("producer"), row.get("recipient"), row.get("produce_tool"), row.get("receive_tool"))
+                 for row in checks} == expected)
+
+
 def usable_ecosystems(registry: dict, admitted: list[str], max_envs: int, source_hashes=None) -> dict:
     available = set(admitted)
     def verified(spec):
@@ -198,6 +228,7 @@ def usable_ecosystems(registry: dict, admitted: list[str], max_envs: int, source
         receipt = spec.get("handoff_validation", {})
         return (receipt.get("passed") is True and receipt.get("contract_hash") == handoff_fingerprint(spec)
                 and source_hashes is not None
+                and set(receipt.get("source_hashes", {})) == set(spec["environments"])
                 and all(receipt.get("source_hashes", {}).get(name) == source_hashes.get(name)
                         and source_hashes.get(name) for name in spec["environments"]))
     return {name: spec for name, spec in registry.items()

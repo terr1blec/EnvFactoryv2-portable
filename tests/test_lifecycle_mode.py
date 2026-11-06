@@ -12,7 +12,7 @@ from types import MethodType, SimpleNamespace
 
 import pytest
 
-from src.gen import Gen, GenContextManager
+from src.gen import GenContextManager
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
 from src.gen.query_gen.query import (
     Attempt,
@@ -499,24 +499,6 @@ async def test_resolved_context_persists_without_reproposing(tmp_path):
     assert saved["outcome"] == "blocked"
     assert saved["metrics"]["phases_done"] == 0
     assert saved["metrics"]["phases_skipped"] == 4
-
-
-def test_plan_override_does_not_lower_seed_or_default_effort(monkeypatch):
-    generator = object.__new__(ScenGen)
-    generator.config = ScenGenConfig(
-        agent_settings={"plan": {"effort": "low", "max_tokens": 32768}},
-        reasoning_effort="high", max_tokens=131072,
-    )
-    generator.template = SimpleNamespace(native_tool_calls=False)
-    generator.plan_model = generator.seed_model = "test-model"
-    monkeypatch.setattr("src.gen.scen_gen.Agent", lambda **kwargs: SimpleNamespace(**kwargs))
-    monkeypatch.setattr("src.gen.scen_gen.web_tools", lambda *_args: [])
-    generator.load_agents()
-    assert generator.plan_agent.model_settings.extra_body["reasoning_effort"] == "low"
-    assert generator.plan_agent.model_settings.max_tokens == 32768
-    assert generator.seed_agent.model_settings.extra_body["reasoning_effort"] == "high"
-    assert generator.seed_agent.model_settings.max_tokens == 131072
-    assert Gen._load_model_setting(generator).max_tokens == 131072
 
 
 def seeded_chain(tmp_path):

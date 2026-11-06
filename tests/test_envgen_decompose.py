@@ -471,13 +471,13 @@ def test_known_counterparty_account_bypass_exhausts_critique_without_calling_cod
     protected[w.config.environment_config_path] = w.config.environment_config_path.read_bytes()
     protected.update({path: path.read_bytes() for path in w.folder.rglob("*") if path.is_file() and path.name != "run.json"})
     result = asyncio.run(gen.evolve(w.folder))
-    assert result.outcome == "rejected" and "no valid decision" in result.reason, result
+    assert result.outcome == "incomplete" and "no valid decision" in result.reason, result
     assert "skips the new hop" in result.reason and len(prompts) == 2
     assert problem in prompts[1]
     assert all(path.read_bytes() == value for path, value in protected.items())
     assert not (w.folder / "logs/EnvEvo/decision.json").exists()
     assert not (w.folder / "logs/EnvEvo/validation.json").exists()
-    assert json.loads((w.folder / "run.json").read_text())["evolution"]["outcome"] == "rejected"
+    assert json.loads((w.folder / "run.json").read_text())["evolution"]["outcome"] == "incomplete"
 
 
 def test_decompose_preflight_uses_the_frozen_sketch_writer_classification(referenced):

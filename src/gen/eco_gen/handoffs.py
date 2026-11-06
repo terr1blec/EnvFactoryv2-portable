@@ -5,8 +5,9 @@ import hashlib
 import json
 from pathlib import Path
 
+from src.gen import evidence
 from src.gen.evidence import (
-    handoff_payload as _payload, handoff_receiving_arguments, scan_handoff_receipts,
+    handoff_payload, handoff_receiving_arguments, scan_handoff_receipts,
     wire_type_conflict, wire_values_equal,
 )
 from src.utils.tool_result import is_tool_crash, is_tool_error
@@ -19,33 +20,8 @@ def _native_refusal(result):
         return False
 
 
-class MissingSourceEvidence(ValueError):
-    """The current implementation needs fresh execution, not a code repair."""
-
-
-def _admitted_ledger(registry, config, name):
-    source = registry[name]
-    source_hash, source_path = source.get("code_sha256"), source.get("path")
-    if not source_hash or not source_path or hashlib.sha256(Path(source_path).read_bytes()).hexdigest() != source_hash:
-        raise ValueError(f"The published {name} source does not match its registry hash.")
-    try:
-        audit = json.loads((config.judge_folder / f"{name}.json").read_text())
-        if not isinstance(audit, dict) or not isinstance(audit.get("scenarios", []), list):
-            raise ValueError("Invalid audit structure")
-    except (OSError, ValueError) as exc:
-        raise MissingSourceEvidence(f"No readable admitted {name} audit: {exc}") from exc
-    scenarios = [s for s in audit.get("scenarios", []) if isinstance(s, dict)
-                 and s.get("decision") is True and s.get("code_hash") == source_hash]
-    if not scenarios:
-        raise MissingSourceEvidence(f"No admitted {name} audit matches the published source.")
-    ledger = scenarios[-1].get("tool_ledger", [])
-    if not isinstance(ledger, list) or any(not isinstance(entry, dict) for entry in ledger):
-        raise MissingSourceEvidence(f"Invalid admitted {name} tool ledger.")
-    return ledger, source_hash
-
-
 def check_handoff_sources(contracts, config, receiver_schemas=None):
-    """Check every observed producer wire shape, without reconstructing recipient worlds."""
+    """Check all observed wires and retain every conflict without constructing worlds."""
     if not contracts:
         return []
     registry = json.loads(config.environment_config_path.read_text())
@@ -55,7 +31,8 @@ def check_handoff_sources(contracts, config, receiver_schemas=None):
         produce = f"{producer.lower()}_{contract['produce_tool']}"
         row = {"producer": producer, "recipient": recipient, "produce_tool": produce,
                "receive_tool": f"{recipient.lower()}_{contract['receive_tool']}",
-               "passed": False, "status": "needs_evidence", "source_hashes": {}, "observed_outputs": 0}
+               "passed": False, "status": "needs_evidence", "source_hashes": {}, "observed_outputs": 0,
+               "conflicts": []}
         rows.append(row)
         try:
             row["status"] = "invalid_source"
@@ -63,35 +40,42 @@ def check_handoff_sources(contracts, config, receiver_schemas=None):
                 source = registry[name]
                 if (not source.get("code_sha256") or hashlib.sha256(Path(source["path"]).read_bytes()).hexdigest()
                         != source["code_sha256"]):
-                    row["status"] = "invalid_source"
                     raise ValueError(f"The published {name} source does not match its registry hash.")
                 row["source_hashes"][name] = source["code_sha256"]
+            if producer not in bound:
+                try:
+                    bound[producer] = evidence._admitted_ledger(registry, config, producer)
+                except evidence.MissingSourceEvidence as problem:
+                    bound[producer] = (None, str(problem))
             row["status"] = "needs_evidence"
-            missing = []
-            for name in (producer, recipient):
-                if name not in bound:
-                    try:
-                        bound[name] = _admitted_ledger(registry, config, name)
-                    except MissingSourceEvidence as problem:
-                        bound[name] = (None, str(problem))
-                if bound[name][0] is None:
-                    missing.append(bound[name][1])
-            for entry in bound[producer][0] or []:
-                if entry.get("tool_name") == produce and entry.get("outcome") == "success":
-                    row["status"] = "incompatible"
+            properties = (receiver_schemas or {}).get(row["receive_tool"], {}).get("properties", {})
+            errors = []
+            for index, entry in enumerate(bound[producer][0] or []):
+                if entry.get("tool_name") != produce or entry.get("outcome") != "success":
+                    continue
+                try:
                     if is_tool_error(entry["result"]):
                         raise ValueError("The producer audit labels a rejected producing call as successful.")
-                    payload = _payload(contract, entry["result"])
-                    properties = (receiver_schemas or {}).get(row["receive_tool"], {}).get("properties", {})
-                    incompatible = [key for key, value in payload.items()
-                                    if wire_type_conflict(value, properties.get(key, {}))]
-                    if incompatible:
-                        raise ValueError(f"Observed producer wire has incompatible receiver types/nullability: {incompatible}")
-                    row["observed_outputs"] += 1
-            row["status"] = "needs_evidence"
-            if missing or not row["observed_outputs"]:
-                raise MissingSourceEvidence("; ".join(missing) or
-                                            "The current producer audit did not exercise its declared producing tool.")
+                    payload = handoff_payload(contract, entry["result"])
+                except (KeyError, TypeError, ValueError) as problem:
+                    errors.append(f"Producer observed event {index}: {problem}")
+                    continue
+                row["observed_outputs"] += 1
+                for key, value in payload.items():
+                    schema = properties.get(key, {})
+                    if wire_type_conflict(value, schema):
+                        row["conflicts"].append({"producer_event": index, "field": key,
+                                                 "value": value, "receiver_schema": deepcopy(schema),
+                                                 "status": payload.get("status")})
+            if row["conflicts"]:
+                fields = sorted({conflict["field"] for conflict in row["conflicts"]})
+                errors.append(f"Observed producer wire has incompatible receiver types/nullability: {fields}")
+            if errors:
+                row.update(status="incompatible", error="; ".join(errors))
+                continue
+            if bound[producer][0] is None or not row["observed_outputs"]:
+                raise evidence.MissingSourceEvidence(bound[producer][1] if bound[producer][0] is None else
+                                                    "The current producer audit did not exercise its declared producing tool.")
         except (OSError, KeyError, TypeError, ValueError) as problem:
             row["error"] = str(problem)
         else:
@@ -153,7 +137,7 @@ class HandoffAudit:
                         self._errors[index].append(f"Receiver event {sequence} acknowledged a source payload without a fresh receipt or native refusal.")
             if env == contract["producer"] and tool == produce and event["outcome"] == "success":
                 try:
-                    payload = _payload(contract, result)
+                    payload = handoff_payload(contract, result)
                 except (TypeError, ValueError) as problem:
                     self._errors[index].append(f"Producer event {sequence}: {problem}")
                 else:

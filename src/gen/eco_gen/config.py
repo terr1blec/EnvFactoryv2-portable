@@ -9,7 +9,7 @@ from src.gen.env_gen import EnvGenConfig
 
 @dataclass
 class EcoGenConfig(GenConfig):
-    agent_names = ("ecosystem",)
+    agent_names = ("ecosystem", "grade")
     log_folder: str | None = None
     report_folder: str | None = None
 

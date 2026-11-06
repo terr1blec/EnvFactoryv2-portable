@@ -1,9 +1,11 @@
 """Shared execution evidence helpers for generation and validation."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 
 from src.utils.diff import diff_dict
 from src.utils.tool_result import is_tool_crash, is_tool_error
@@ -30,6 +32,62 @@ def render_state_diff(initial_state: dict, final_state: dict) -> str:
 def current_time_note(current_time: str) -> str:
     """The system-prompt suffix that gives the assistant the world clock it was validated with."""
     return f"\n\nCurrent time: {current_time or 'unspecified'}"
+
+
+class MissingSourceEvidence(ValueError):
+    """The current implementation needs fresh execution, not a code repair."""
+
+
+def _admitted_ledger(registry, config, name):
+    source = registry[name]
+    source_hash, source_path = source.get("code_sha256"), source.get("path")
+    if not source_hash or not source_path or hashlib.sha256(Path(source_path).read_bytes()).hexdigest() != source_hash:
+        raise ValueError(f"The published {name} source does not match its registry hash.")
+    try:
+        audit = json.loads((config.judge_folder / f"{name}.json").read_text())
+        if not isinstance(audit, dict) or not isinstance(audit.get("scenarios", []), list):
+            raise ValueError("Invalid audit structure")
+    except (OSError, ValueError) as exc:
+        raise MissingSourceEvidence(f"No readable admitted {name} audit: {exc}") from exc
+    scenarios = [s for s in audit.get("scenarios", []) if isinstance(s, dict)
+                 and s.get("decision") is True and s.get("code_hash") == source_hash]
+    if not scenarios:
+        raise MissingSourceEvidence(f"No admitted {name} audit matches the published source.")
+    ledgers = [scenario.get("tool_ledger", []) for scenario in scenarios]
+    if any(not isinstance(ledger, list) or any(not isinstance(entry, dict) for entry in ledger)
+           for ledger in ledgers):
+        raise MissingSourceEvidence(f"Invalid admitted {name} tool ledger.")
+    ledger = [entry for scenario_ledger in ledgers for entry in scenario_ledger]
+    return ledger, source_hash
+
+
+def admitted_handoff_payloads(contracts, config):
+    """Available source-bound producer variants; hints, never admission evidence."""
+    if not contracts:
+        return {}
+    path = Path(config.environment_config_path)
+    registry = json.loads(path.read_text()) if path.is_file() else {}
+    bound, payloads = {}, {}
+    for contract in contracts:
+        producer = contract["producer"]
+        if producer not in bound:
+            try:
+                bound[producer] = _admitted_ledger(registry, config, producer)[0]
+            except (OSError, KeyError, TypeError, ValueError):
+                bound[producer] = [] # Missing or stale evidence cannot constrain a Draft.
+        produce = f"{producer.lower()}_{contract['produce_tool']}"
+        receive = f"{contract['recipient'].lower()}_{contract['receive_tool']}"
+        for entry in bound[producer]:
+            if entry.get("tool_name") != produce or entry.get("outcome") != "success":
+                continue
+            try:
+                if is_tool_error(entry["result"]):
+                    continue
+                payload = handoff_payload(contract, entry["result"])
+            except (KeyError, TypeError, ValueError):
+                continue # Malformed producer wires remain blockers for the joint gate.
+            payloads.setdefault(receive, []).append(payload)
+    return payloads
 
 
 def handoff_payload(contract, result):

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.gen.eco_gen import EcoGen
+from src.gen import GenContextManager
 from src.gen.eco_gen.grade import regression_requirements
 from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems, handoff_fingerprint
 from src.gen.env_gen import EnvGen, EnvGenConfig, CandidateRevision
@@ -27,6 +28,7 @@ def setup(tmp_path, monkeypatch, **kwargs):
         sketch_folder=old.sketch_folder, judge_folder=old.judge_folder, research_folder=tmp_path / "research",
         temp_folder=tmp_path / "temp", log_folder=tmp_path / "logs/environments")
     gen._env_base = base
+    gen.context_manager = GenContextManager()
     # Repeat deterministic mock agent actions for each independent audit, not across worlds.
     audit = EcoGen.audit_handoffs
     async def independent(self, *args, **kwargs):
@@ -62,8 +64,11 @@ def coding(gen, monkeypatch, *, bad_scope=False, bad_opening=False, bad_policy=F
                          "schema_delta": [], "opening_delta": []}], "contract_delta": [], "regressions": [witness()]}
     if bad_policy:
         plan["members"][0]["scope"].append("AUTHORING_POLICY")
-    async def planning(_context, packet):
-        return deepcopy(plan)
+    async def planning(context, packet):
+        gen.context_manager.remember_prompt_contract(context.id, "EcosystemRepairPlanAgent", json.dumps(packet))
+        candidate = deepcopy(plan)
+        candidate["regressions"][0]["blocker_artifacts"] = [b["artifact"] for b in packet.get("blockers", [])]
+        return candidate
     async def review(_context, packet):
         return {"approved": True, "reason": "Fixed native duplicate refusal and unchanged authority/business behavior."}
     gen.plan_repair = planning
@@ -89,6 +94,31 @@ def broken_source():
 
 
 @pytest.mark.asyncio
+async def test_module_helper_scope_is_rejected_before_ecosystem_revision(tmp_path, monkeypatch):
+    source = broken_source() + '\ndef _parse_instant(value):\n    return value\n'
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=source)
+    plan, revised = coding(gen, monkeypatch)
+    plan["members"][0]["scope"].append("Recipient._parse_instant")
+    before = all_bytes(tmp_path)
+    report = await gen.repair(name="Linked")
+    assert "module-level binding" in report["reason"], report
+    assert revised == [] and all_bytes(tmp_path) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", [["rows"], ["Unknown", "rows"], []])
+async def test_state_witness_requires_known_member_before_revision(tmp_path, monkeypatch, path):
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    plan, revised = coding(gen, monkeypatch)
+    plan["regressions"][0]["assertions"].append({"target": "state", "path": path, "equals": {}})
+    before = all_bytes(tmp_path)
+    report = await gen.repair(name="Linked")
+    assert "state path must start with" in report["reason"], report
+    assert revised == [] and all_bytes(tmp_path) == before
+    assert not report["published"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dry_run", [False, True])
 async def test_evidence_repair_keeps_source_and_dry_run_preserves_registries(tmp_path, monkeypatch, dry_run):
     gen, _, base, entries = setup(tmp_path, monkeypatch)
@@ -107,7 +137,7 @@ async def test_evidence_repair_keeps_source_and_dry_run_preserves_registries(tmp
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dry_run", [True, False])
-async def test_member_fix_is_witnessed_and_group_published_only_after_grade(tmp_path, monkeypatch, dry_run):
+async def test_member_fix_is_witnessed_and_group_published_only_after_native_audit(tmp_path, monkeypatch, dry_run):
     gen, _, base, entries = setup(tmp_path, monkeypatch, source=broken_source())
     path = base.judge_folder / "Recipient.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), "guidelines": ["Keep duplicate refusal atomic."]}))
@@ -129,10 +159,12 @@ async def test_member_fix_is_witnessed_and_group_published_only_after_grade(tmp_
         assert b'duplicate": True' not in Path(new["path"]).read_bytes()
         assert receipt(gen)["source_hashes"]["Recipient"] == new["code_sha256"]
         assert regression_requirements(gen, "Linked")[0]["id"] == "duplicate_refusal"
-        # A future grade must execute the published recovery witness too.
-        grade = await gen.grade(name="Linked")
-        assert grade["status"] == "passed", grade
-        assert grade["regression_audit"]["status"] == "passed"
+        history = json.loads((base.tool_folder.parent / "evolution/Recipient.json").read_text())
+        assert history["revisions"][-1]["action"] == "repair"
+        assert history["revisions"][-1]["trigger_ecosystem"] == "Linked"
+        # Future repair validation retains the published executable witness.
+        again = await gen.repair(name="Linked")
+        assert again["status"] == "passed", again
 
 
 @pytest.mark.asyncio
@@ -159,7 +191,7 @@ async def test_repair_cannot_widen_authoring_permissions_even_inside_scope(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_repair_invalidates_other_ecosystem_receipts_for_changed_member(tmp_path, monkeypatch):
+async def test_repair_preserves_other_verified_ecosystem_receipts_for_changed_member(tmp_path, monkeypatch):
     gen, spec, base, entries = setup(tmp_path, monkeypatch, source=broken_source())
     coding(gen, monkeypatch)
     other = {**deepcopy(spec), "name": "Other"}
@@ -168,8 +200,9 @@ async def test_repair_invalidates_other_ecosystem_receipts_for_changed_member(tm
     save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec, "Other": other})
     report = await gen.repair(name="Linked")
     assert report["outcome"] == "published", report
-    assert report["invalidated_ecosystems"] == ["Other"]
-    assert "handoff_validation" not in load_ecosystems(gen.config.ecosystem_config_path)["Other"]
+    current = load_ecosystems(gen.config.ecosystem_config_path)["Other"]["handoff_validation"]
+    assert current["passed"]
+    assert current["source_hashes"]["Recipient"] == json.loads(base.environment_config_path.read_text())["Recipient"]["code_sha256"]
 
 
 @pytest.mark.asyncio
@@ -188,6 +221,27 @@ async def test_concurrent_source_change_rejects_publication(tmp_path, monkeypatc
     report = await gen.repair(name="Linked", dry_run=dry_run)
     assert report["outcome"] == "stale_snapshot", report
     assert recipient.read_bytes() == before and receipt(gen) is None
+
+
+@pytest.mark.asyncio
+async def test_publication_merges_sibling_ecosystem_created_during_review(tmp_path, monkeypatch):
+    gen, spec, _, entries = setup(tmp_path, monkeypatch, source=broken_source())
+    coding(gen, monkeypatch)
+    review = gen.review_repair
+    async def mutate(context, packet):
+        if packet["phase"] == "final":
+            latest = load_ecosystems(gen.config.ecosystem_config_path)
+            sibling = {"name": "Sibling", "description": "An independent civic setting.", "keywords": ["civic"],
+                       "environments": {"Unrelated": "Owns independent civic mapping."}}
+            latest["Sibling"] = sibling
+            save_ecosystems(gen.config.ecosystem_config_path, latest)
+        return await review(context, packet)
+    gen.review_repair = mutate
+    report = await gen.repair(name="Linked")
+    assert report["outcome"] == "published", report
+    current = load_ecosystems(gen.config.ecosystem_config_path)
+    assert current["Sibling"]["environments"] == {"Unrelated": "Owns independent civic mapping."}
+    assert current["Linked"]["handoff_validation"]["passed"]
 
 
 @pytest.mark.asyncio
@@ -241,6 +295,41 @@ async def test_provider_failure_never_triggers_source_revision(tmp_path, monkeyp
     assert report["status"] == "incomplete" and all_bytes(tmp_path) == before
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["published", "candidate"])
+async def test_incomplete_regression_audit_is_not_a_member_defect(tmp_path, monkeypatch, phase):
+    from src.gen.artifacts import report_root
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source() if phase == "candidate" else NATIVE_SOURCE)
+    if phase == "published":
+        suite = report_root(gen.config) / "ecosystem/Linked/prior/regression_suite.json"
+        suite.parent.mkdir(parents=True)
+        suite.write_text(json.dumps({"published": True, "cases": [witness()]}))
+        async def plan(*args, **kwargs):
+            pytest.fail("An incomplete published regression cannot trigger source repair")
+        gen.plan_repair = plan
+        revised = []
+        monkeypatch.setattr(EnvGen, "for_evolution", lambda _: pytest.fail("Incomplete evidence cannot trigger coding"))
+    else:
+        _, revised = coding(gen, monkeypatch)
+    audit = gen.audit_handoffs.__func__
+    async def incomplete(self, context, *args, **kwargs):
+        path = kwargs.get("report_path")
+        if path is not None and Path(path).name == f"{phase}_regressions.json":
+            report = {"status": "incomplete", "artifact": str(path),
+                      "error": "Private regression world could not initialize", "regressions": []}
+            Path(path).write_text(json.dumps(report))
+            return report
+        return await audit(self, context, *args, **kwargs)
+    gen.audit_handoffs = MethodType(incomplete, gen)
+    before = all_bytes(tmp_path)
+    report = await gen.repair(name="Linked")
+    assert report["status"] == "incomplete", report
+    assert report["outcome"] == ("evidence_incomplete" if phase == "published" else "incomplete")
+    assert not report["published"] and all_bytes(tmp_path) == before and receipt(gen) is None
+    assert len(revised) == (1 if phase == "candidate" else 0)
+    assert not (tmp_path / "evolution/Recipient.json").exists()
+
+
 def delta(path, before, after, *, present=True):
     return {"path": path, "before_present": present, "before": before,
             "after_present": True, "after": after}
@@ -262,37 +351,24 @@ def test_exact_schema_exceptions_cannot_mask_unrelated_drift():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("argv", [["--repair"], ["--ecosystem", "A", "--dry-run"],
-    ["--ecosystem", "A", "--allow-contract-update"], ["--ecosystem", "A", "--repair", "--count", "2"]])
-async def test_repair_cli_rejects_ambiguous_modes_before_loading_models(argv, monkeypatch):
+@pytest.mark.parametrize("argv", [["--ecosystem", "A", "--dry-run"],
+    ["--ecosystem", "A", "--allow-contract-update"], ["--ecosystem", "A", "--repair", "--count", "2"],
+    ["--ecosystem", "A", "--grade", "--count", "2"], ["--ecosystem", "A", "--grade", "--repair"]])
+async def test_maintenance_cli_rejects_ambiguous_modes_before_loading_models(argv, monkeypatch):
     from scripts.gen import run_ecogen
     monkeypatch.setattr(run_ecogen, "load_settings", lambda _: pytest.fail("must validate flags before models"))
     with pytest.raises(SystemExit):
         await run_ecogen.main(run_ecogen.parser().parse_args(argv))
 
 
-def test_grade_and_repair_cli_are_mutually_exclusive():
-    from scripts.gen.run_ecogen import parser
-    with pytest.raises(SystemExit):
-        parser().parse_args(["--ecosystem", "A", "--grade", "--repair"])
+
+
+
+
 
 
 @pytest.mark.asyncio
-async def test_cli_forwards_repair_flags_and_records_artifact(tmp_path, monkeypatch):
-    from scripts.gen import run_ecogen
-    result = {"ecosystem": "A", "artifact": str(tmp_path / "repair.json"), "status": "passed", "outcome": "dry_run"}
-    run = AsyncMock(return_value=result)
-    record = {}
-    monkeypatch.setattr(run_ecogen, "load_settings", lambda _: object())
-    monkeypatch.setattr(run_ecogen, "recorded", lambda *a, **k: nullcontext(record))
-    monkeypatch.setattr(run_ecogen, "EcoGen", lambda _: SimpleNamespace(repair=run))
-    await run_ecogen.main(run_ecogen.parser().parse_args(["--ecosystem", "A", "--repair", "--dry-run"]))
-    run.assert_awaited_once_with(name="A", dry_run=True, allow_contract_update=False)
-    assert record["outcome"] == "dry_run" and record["repair"] == result["artifact"]
-
-
-@pytest.mark.asyncio
-async def test_missing_member_build_is_isolated_until_joint_grade_and_reuses_saved_research(tmp_path, monkeypatch):
+async def test_missing_member_build_is_isolated_until_native_audit_and_reuses_saved_research(tmp_path, monkeypatch):
     gen, spec, base, entries = setup(tmp_path, monkeypatch)
     original_source = Path(entries["Recipient"]["path"]).read_bytes()
     registry = json.loads(base.environment_config_path.read_text())
@@ -348,8 +424,9 @@ async def test_historical_business_blocker_needs_fixed_witness_and_stays_checked
     gen.plan_repair, gen.review_repair = plan, review
     result = await gen.repair(name="Linked")
     assert result["status"] == "passed" and not result["changed_members"], result
-    grade = await gen.grade(name="Linked")
-    assert grade["status"] == "passed" and grade["regression_audit"]["status"] == "passed", grade
+    again = await gen.repair(name="Linked")
+    assert again["status"] == "passed", again
+    assert regression_requirements(gen, "Linked")[0]["id"] == case["id"]
 
 
 @pytest.mark.asyncio
@@ -446,7 +523,8 @@ async def test_nullable_wire_repair_keeps_field_required_and_proves_live_null_st
         {"tool": "recipient_lookup", "arguments": {"business_id": {"$result": 4, "path": ["record_id"]}}}]
     case["assertions"][-1] = {"target": "result", "call": 7, "path": ["record", "value"], "equals": None}
     case["assertions"].append({"target": "state", "path": ["Recipient", "rows", "R2", "value"], "equals": None})
-    async def plan(_ctx, _packet):
+    async def plan(_ctx, packet):
+        case["blocker_artifacts"] = [b["artifact"] for b in packet.get("blockers", [])]
         return {"action": "repair", "reason": "The genuine zero-quantity producer branch emits null; receive is required+nullable",
             "members": [{"name": "Recipient", "scope": ["Recipient.receive"], "instruction": "Accept and persist actual null with requiredness preserved",
                          "schema_delta": [exception], "opening_delta": []}], "contract_delta": [], "regressions": [case]}
@@ -506,7 +584,7 @@ def test_interrupted_group_commit_recovers_external_ecosystem_registry_and_sourc
 
 
 @pytest.mark.asyncio
-async def test_candidate_edit_after_grade_cannot_publish_unvalidated_bytes(tmp_path, monkeypatch):
+async def test_candidate_edit_after_native_audit_cannot_publish_unvalidated_bytes(tmp_path, monkeypatch):
     gen, _, base, _ = setup(tmp_path, monkeypatch, source=broken_source())
     coding(gen, monkeypatch)
     review = gen.review_repair
@@ -542,10 +620,11 @@ async def test_later_evolution_cannot_drop_fixed_regression_behind_green_edges(t
     current = json.loads(admission.read_text())
     current["code_sha256"] = sha256_bytes(changed)
     admission.write_text(json.dumps(current))
-    grade = await gen.grade(name="Linked")
-    assert grade["handoff_audit"]["status"] == "passed", grade
-    assert grade["status"] == "failed" and grade["findings"][0]["code"] == "recovery_regression", grade
-    assert receipt(gen)["passed"] is False
+    before = path.read_bytes()
+    repair = await gen.repair(name="Linked")
+    assert repair["status"] != "passed", repair
+    assert path.read_bytes() == before
+    assert regression_requirements(gen, "Linked")[0]["id"] == case["id"]
 
 
 @pytest.mark.asyncio
@@ -585,7 +664,7 @@ def test_malformed_prior_member_failure_is_ignored(tmp_path, monkeypatch, conten
 
 
 @pytest.mark.asyncio
-async def test_malformed_replay_event_falls_back_to_fresh_grade(tmp_path, monkeypatch):
+async def test_malformed_replay_event_falls_back_to_fresh_native_audit(tmp_path, monkeypatch):
     gen, spec, _, entries = setup(tmp_path, monkeypatch)
     history = gen.config.log_folder / "handoff_audit_Linked_bad_event.json"
     history.parent.mkdir(exist_ok=True)
@@ -608,3 +687,302 @@ async def test_replay_rejects_crashed_helpers_in_a_matching_ledger(tmp_path, mon
     assert original["status"] == "defect"
     assert report["status"] == "defect", report
     assert "crashed" in report["error"]
+
+
+def test_unavailable_regression_result_path_retains_unresolved_call():
+    from src.gen.eco_gen.repair_evidence import execute_case
+    case = {"id": "missing_reference", "calls": [
+        {"tool": "producer_emit", "arguments": {}},
+        {"tool": "recipient_receive", "arguments": {"value": {"$result": 0, "path": ["missing"]}}}],
+        "assertions": [{"target": "result", "call": 0, "path": ["value"], "equals": 6}]}
+    called = []
+    def call(tool, arguments):
+        called.append(tool)
+        return {"value": 6}
+    report = execute_case(case, call, lambda: {})
+    assert report["unresolved_calls"] == [1] and not report["passed"]
+    assert called == ["producer_emit"]
+
+
+@pytest.mark.asyncio
+async def test_descriptive_ecosystem_repair_needs_no_joint_agent(tmp_path, monkeypatch):
+    gen, spec, _, _ = setup(tmp_path, monkeypatch)
+    spec.pop("handoffs")
+    save_ecosystems(gen.config.ecosystem_config_path, {spec["name"]: spec})
+    gen._run_agent = AsyncMock(side_effect=AssertionError("No handoff workflow exists to audit"))
+    result = await gen.repair(name=spec["name"])
+    assert result["outcome"] == "published" and not result["changed_members"]
+    gen._run_agent.assert_not_awaited()
+
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["plan", "witness"])
+async def test_plan_and_baseline_witness_share_bounded_corrections(tmp_path, monkeypatch, failure):
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    plan, revised = coding(gen, monkeypatch)
+    gen.config.output_max_retries = 1
+    prompts = []
+    async def planning(context, packet):
+        key = "EcosystemRepairPlanAgent"
+        prompts.append(gen.context_manager.get_prompt(context.id, key))
+        gen.context_manager.remember_prompt_contract(context.id, key, json.dumps(packet))
+        candidate = deepcopy(plan)
+        candidate["regressions"][0]["blocker_artifacts"] = [b["artifact"] for b in packet.get("blockers", [])]
+        if len(prompts) == 1:
+            if failure == "plan":
+                candidate["members"][0]["scope"] = ["Missing.binding"]
+            else:
+                candidate["regressions"][0]["assertions"][0]["equals"] = 999
+        return candidate
+    gen.plan_repair = planning
+    result = await gen.repair(name="Linked", dry_run=True)
+    assert result["status"] == "passed", result
+    assert len(prompts) == 2 and len(revised) == 1
+    assert "Baseline witness feedback" in prompts[1]
+    assert ("existing defective binding" if failure == "plan" else "preservation assertions") in prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_final_independent_review_blocks_even_with_evolution_review_disabled(tmp_path, monkeypatch):
+    gen, _, base, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    coding(gen, monkeypatch)
+    base.evolve_review = False
+    reviews = []
+    async def refuse(_context, packet):
+        reviews.append(packet)
+        return {"approved": False, "reason": "The affected dependency diff is unsafe"}
+    gen.review_repair = refuse
+    before = all_bytes(tmp_path)
+    result = await gen.repair(name="Linked")
+    assert result["outcome"] == "refused", result
+    assert len(reviews) == 1 and reviews[0]["diffs"]
+    assert all_bytes(tmp_path) == before and receipt(gen) is None
+
+
+@pytest.mark.asyncio
+async def test_partial_native_audit_and_passing_regression_never_certify_repair(tmp_path, monkeypatch):
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    coding(gen, monkeypatch)
+    audit = gen.audit_handoffs.__func__
+    async def partial(self, context, *args, **kwargs):
+        report = await audit(self, context, *args, **kwargs)
+        if "candidate_audit" in str(kwargs.get("report_path", "")):
+            report.update(status="passed", checks=[])
+            Path(report["artifact"]).write_text(json.dumps(report))
+        return report
+    gen.audit_handoffs = MethodType(partial, gen)
+    before = all_bytes(tmp_path)
+    result = await gen.repair(name="Linked")
+    assert result["outcome"] == "evidence_incomplete" and result["status"] == "incomplete", result
+    assert receipt(gen) is None and all_bytes(tmp_path) == before
+
+
+@pytest.mark.asyncio
+async def test_invalid_plan_exhausts_existing_budget_without_nested_retries(tmp_path, monkeypatch):
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    plan, revised = coding(gen, monkeypatch)
+    gen.config.output_max_retries = 1
+    attempts = []
+    async def invalid(context, packet):
+        attempts.append(context.id)
+        gen.context_manager.remember_prompt_contract(context.id, "EcosystemRepairPlanAgent", json.dumps(packet))
+        candidate = deepcopy(plan)
+        candidate["members"][0]["scope"] = ["Missing.binding"]
+        return candidate
+    gen.plan_repair = invalid
+    before = all_bytes(tmp_path)
+    report = await gen.repair(name="Linked")
+    assert report["outcome"] == "refused", report
+    assert "Max output retries" in report["reason"]
+    assert len(attempts) == 2 and len(set(attempts)) == 1 and not revised
+    assert all_bytes(tmp_path) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_shared_consumer_refusal_blocks_repair_even_after_trigger_passes(tmp_path, monkeypatch, dry_run):
+    import src.gen.eco_gen.repair as repair_module
+    gen, spec, _, entries = setup(tmp_path, monkeypatch, source=broken_source())
+    coding(gen, monkeypatch)
+    other = {**deepcopy(spec), "name": "Other"}
+    other["handoff_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(other),
+        "source_hashes": {n: e["code_sha256"] for n, e in entries.items()}}
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec, "Other": other})
+    async def refuse(generator, snapshot, replacements, folder):
+        assert "Other" in snapshot.consumers and "Linked" not in snapshot.consumers
+        assert set(replacements) == {"Recipient"}
+        return {"passed": False, "reason": "Other historical recovery regression failed"}
+    monkeypatch.setattr(repair_module, "validate_consumers", refuse)
+    before = all_bytes(tmp_path)
+    report = await gen.repair(name="Linked", dry_run=dry_run)
+    assert report["outcome"] == "refused", report
+    assert "Other historical" in report["reason"] and all_bytes(tmp_path) == before
+    assert load_ecosystems(gen.config.ecosystem_config_path)["Other"]["handoff_validation"] == other["handoff_validation"]
+
+
+@pytest.mark.asyncio
+async def test_missing_standalone_ledgers_recover_unchanged_sources_with_full_native_proof(tmp_path, monkeypatch):
+    gen, _, base, entries = setup(tmp_path, monkeypatch)
+    for name, entry in entries.items():
+        (base.judge_folder / f"{name}.json").write_text(json.dumps({
+            "registered": True, "code_sha256": entry["code_sha256"]}))
+    source_bytes = {name: Path(entry["path"]).read_bytes() for name, entry in entries.items()}
+    monkeypatch.setattr(EnvGen, "for_evolution", lambda _: pytest.fail("Missing evidence does not request Code"))
+    report = await gen.repair(name="Linked")
+    assert report["status"] == "passed" and report["changed_members"] == [], report
+    assert receipt(gen)["passed"] and gen.rubric_calls == []
+    assert all(Path(entries[name]["path"]).read_bytes() == value for name, value in source_bytes.items())
+
+
+@pytest.mark.asyncio
+async def test_dry_run_rechecks_consumer_contract_after_final_review(tmp_path, monkeypatch):
+    gen, spec, _, entries = setup(tmp_path, monkeypatch, source=broken_source())
+    coding(gen, monkeypatch)
+    other = {**deepcopy(spec), "name": "Other"}
+    other["handoff_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(other),
+        "source_hashes": {n: e["code_sha256"] for n, e in entries.items()}}
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec, "Other": other})
+    review = gen.review_repair
+    async def mutate(context, packet):
+        latest = load_ecosystems(gen.config.ecosystem_config_path)
+        latest["Other"]["facts"] += " Independently amended consumer obligation."
+        save_ecosystems(gen.config.ecosystem_config_path, latest)
+        return await review(context, packet)
+    gen.review_repair = mutate
+    original_sources = {name: Path(entry["path"]).read_bytes() for name, entry in entries.items()}
+    report = await gen.repair(name="Linked", dry_run=True)
+    assert report["outcome"] == "stale_snapshot", report
+    assert all(Path(entries[name]["path"]).read_bytes() == value for name, value in original_sources.items())
+    assert receipt(gen) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("change", ["facts", "role", "addition"])
+async def test_descriptive_shared_promise_drift_blocks_ecosystem_repair(tmp_path, monkeypatch, dry_run, change):
+    gen, spec, _, entries = setup(tmp_path, monkeypatch, source=broken_source())
+    coding(gen, monkeypatch)
+    descriptive = {"name": "SharedOffice", "description": "An independently promised recipient service.",
+        "keywords": ["office"], "facts": "Only prepared local orders may receive results.",
+        "environments": {"Recipient": "Preserve prepared local order behavior."}}
+    if change != "addition":
+        save_ecosystems(gen.config.ecosystem_config_path, {spec["name"]: spec, "SharedOffice": descriptive})
+    review = gen.review_repair
+    async def mutate(context, packet):
+        latest = load_ecosystems(gen.config.ecosystem_config_path)
+        if change == "addition":
+            latest["SharedOffice"] = descriptive
+        elif change == "facts":
+            latest["SharedOffice"]["facts"] += " Newly promised order cancellation semantics."
+        else:
+            latest["SharedOffice"]["environments"]["Recipient"] = "Also owns order cancellation."
+        save_ecosystems(gen.config.ecosystem_config_path, latest)
+        return await review(context, packet)
+    gen.review_repair = mutate
+    before = {name: Path(entry["path"]).read_bytes() for name, entry in entries.items()}
+    result = await gen.repair(name=spec["name"], dry_run=dry_run)
+    assert result["outcome"] == "stale_snapshot" and not result["published"], result
+    assert all(Path(entries[name]["path"]).read_bytes() == source for name, source in before.items())
+    assert receipt(gen) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("regress", [False, True])
+async def test_ecosystem_repair_replays_persisted_member_local_witness(tmp_path, monkeypatch, regress):
+    from src.gen.env_gen.evolve import revision_metadata
+    from src.gen.env_gen.validation import _witness, regression_opening
+    from src.tools.tool_manager import ToolManager
+    gen, _, base, entries = setup(tmp_path, monkeypatch, source=broken_source())
+    local = {"scope": ["Recipient.receive"], "calls": [
+        {"tool": "recipient_prepare", "arguments": {"record_id": "LOCAL-8"}},
+        {"tool": "recipient_receive", "arguments": {"record_id": "LOCAL-8", "value": 8}},
+        {"tool": "recipient_lookup", "arguments": {"business_id": "LOCAL-8"}}],
+        "assertions": [{"target": "result", "call": 2, "path": ["record", "value"], "equals": 8}]}
+    manager = ToolManager(str(base.environment_config_path), builtin_config_path="")
+    try:
+        assert _witness(manager, local, regression_opening(manager, local))["passed"]
+    finally:
+        manager.shutdown()
+    admission = json.loads((base.judge_folder / "Recipient.json").read_text())
+    history, _ = revision_metadata("Recipient", admission, None, action="repair", reason="Preserve local value-eight orders",
+        before_sha256=None, after_sha256=entries["Recipient"]["code_sha256"], edit_id="prior-local",
+        report="prior-local-repair.json", validation={"passed": True}, regression=local)
+    (base.tool_folder.parent / "evolution/Recipient.json").write_text(json.dumps(history))
+    coding(gen, monkeypatch)
+    editor = EnvGen.for_evolution(base)
+    revise = editor.revise
+    async def candidate(**kwargs):
+        result = await revise(**kwargs)
+        source = result.source.replace(b'"value": value}', b'"value": 0 if value == 8 else value}') if regress else result.source
+        return CandidateRevision(result.env_name, source, result.sketch,
+            {"admitted": True, "code_sha256": sha256_bytes(source)})
+    editor.revise = candidate
+    before = all_bytes(tmp_path)
+    result = await gen.repair(name="Linked")
+    if regress:
+        assert result["outcome"] == "candidate_rejected" and result["status"] == "failed", result
+        assert all_bytes(tmp_path) == before and receipt(gen) is None
+    else:
+        assert result["outcome"] == "published", result
+        assert result["member_regressions"]["members"]["Recipient"]["preservation_replays"] == 1
+
+
+@pytest.mark.asyncio
+async def test_deliberate_blocked_plan_preserves_reason_without_code_or_replanning(tmp_path, monkeypatch):
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    reason = "The genuine defect has no available public recovery witness."
+    gen.plan_repair = AsyncMock(return_value={"action": "blocked", "reason": reason,
+        "members": [], "regressions": []})
+    monkeypatch.setattr(EnvGen, "for_evolution", lambda _: pytest.fail("Blocked plans cannot authorize Code"))
+    before = all_bytes(tmp_path)
+    result = await gen.repair(name="Linked")
+    assert result["outcome"] == "refused" and result["reason"] == reason
+    assert gen.plan_repair.await_count == 1 and all_bytes(tmp_path) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("receipt_format", ["bound", "legacy", "refreshed"])
+async def test_custom_root_recovery_obligation_survives_standalone_consumer_edits(tmp_path, monkeypatch, receipt_format):
+    from dataclasses import replace
+    from src.gen.env_gen.consumers import capture_consumers, validate_consumers
+    from tests.test_envgen_consumers import _publish
+    gen, spec, base, entries = setup(tmp_path, monkeypatch)
+    gen.config.report_folder = tmp_path / "eco_reports"
+    case = witness()
+    case["id"] = "value_eight_recovery"
+    case["calls"][0]["arguments"]["quantity"] = 4
+    for assertion in case["assertions"][:2]:
+        assertion["equals"] = 8
+    suite = gen.config.report_folder / "ecosystem/Linked/prior/regression_suite.json"
+    suite.parent.mkdir(parents=True)
+    suite.write_text(json.dumps({"published": True, "ecosystem": "Linked", "cases": [case]}))
+    repaired = await gen.repair(name=spec["name"])
+    assert repaired["outcome"] == "published", repaired
+    editing = replace(base, report_folder=tmp_path / "standalone_reports")
+    if receipt_format == "legacy":
+        latest = load_ecosystems(editing.ecosystem_config_path)
+        latest["Linked"]["handoff_validation"].pop("artifact")
+        save_ecosystems(editing.ecosystem_config_path, latest)
+    elif receipt_format == "refreshed":
+        snapshot = capture_consumers(editing, ["Recipient"])
+        source = Path(entries["Recipient"]["path"]).read_bytes() + b"\n# Retain local order semantics.\n"
+        replacement = {"Recipient": {"source": source,
+            "sketch": json.loads((editing.sketch_folder / "Recipient.json").read_text()),
+            "admission": {"admitted": True, "code_sha256": sha256_bytes(source)}}}
+        checked = await validate_consumers(gen, snapshot, replacement, tmp_path / "safe-consumer")
+        assert checked["passed"], checked
+        assert _publish(editing, snapshot, checked, replacement) == ""
+        editing = replace(editing, report_folder=tmp_path / "next_standalone_reports")
+    snapshot = capture_consumers(editing, ["Recipient"])
+    source = Path(entries["Recipient"]["path"]).read_bytes()
+    candidate = source.replace(b'"value": value}', b'"value": 0 if value == 8 else value}')
+    replacement = {"Recipient": {"source": candidate,
+        "sketch": json.loads((editing.sketch_folder / "Recipient.json").read_text()),
+        "admission": {"admitted": True, "code_sha256": sha256_bytes(candidate)}}}
+    checked = await validate_consumers(gen, snapshot, replacement, tmp_path / "broken-consumer")
+    assert not checked["passed"], checked
+    assert checked["consumers"]["Linked"]["audit"]["status"] == "passed"
+    assert checked["consumers"]["Linked"]["regressions"]["status"] == "defect"
+    assert Path(entries["Recipient"]["path"]).read_bytes() == source

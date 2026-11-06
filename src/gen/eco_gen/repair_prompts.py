@@ -1,10 +1,13 @@
 """Repair uses focused diagnosis and a separate preservation review, never redesign."""
 
-REPAIR_PLAN_PROMPT = '''You diagnose an existing ecosystem. Output one <repair> JSON object.
+REPAIR_PLAN_PROMPT = '''You diagnose an existing ecosystem. Return only one JSON object.
 Preserve its setting, membership, responsibilities, independent authority, business gates, IDs and
 opening operational facts. A handoff tool list is not a ban on useful local tools. Budget exhaustion,
 missing audit evidence and provider failures are not implementation bugs. Prefer public workflow
 continuation/replay over source changes. Do not propose optional cleanup. Work only on supplied findings.
+Concrete source-bound native wire/refusal/state evidence is the diagnosis; do not request whole-member
+grading. Host plan validation and baseline public execution feed corrections back in the same bounded
+planning session. Fix invalid bindings or witnesses from that feedback before requesting any Code.
 
 Shape: {"action":"repair|evidence|contract_update_required|blocked", "reason":"...",
 "members":[{"name":"ExistingMember", "scope":["Class.method","Model.field"],
@@ -18,6 +21,8 @@ stored model fields. Nullable is not optional: preserve requiredness/defaults. E
 outside these exceptions. Opening exceptions may only align an authoritative shared reference ID; never
 manufacture completion, consent, authorization, payment, or change clocks. Name exact AST bindings to
 edit; include affected imports/models/helpers, not whole classes. Empty member lists are legal for evidence.
+Copy existing binding names verbatim from each member's supplied bindings list. Module-level helpers
+are bare names; do not invent a Class.helper binding for an existing module helper.
 
 A regression is {"id":"stable_unique_name", "finding_ids":["F1"], "blocker_artifacts":[],
 "calls":[{"tool":"member_public_tool","arguments":{...}}],
@@ -36,20 +41,27 @@ If the actual shared facts/wire are contradictory, describe the smallest additiv
 Only facts and handoffs may change, never remove existing edges/fields or reassign authority. Keep fixed
 user requirements. Without contract-update permission return contract_update_required plus the concrete
 candidate delta. Missing members are built separately; never revise nonexistent source.
+For a missing member's contract_conflict, inspect supplied Research and saved rejection first. A local
+Draft guard unsupported by its researched native policy is a local construction correction, not proof
+of a shared wire contradiction. Preserve grounded local evidence requirements; do not invent peer state.
 If a public regression cannot reproduce a proposed bug, return evidence or blocked rather than guessing.
 '''
 
-REPAIR_REVIEW_PROMPT = '''Independently review an ecosystem repair. Output <review>
+REPAIR_REVIEW_PROMPT = '''Independently review an ecosystem repair. Return only one JSON object:
 {"approved":true|false,"reason":"specific evidence and preservation judgement"}.
 Reject changes that merely force a green audit, weaken gates/independent authority, fabricate upstream
 knowledge or operational opening facts, drop contract obligations, hide nullable/status mismatches,
 replace null with empty/zero, invent ID aliases, or broaden scope beyond the root cause.
+Reject unrequested stricter refusals of previously legitimate actions, even when the generated repair
+plan asks for them. The original business contract governs preservation.
 Check fail-before/pass-after public witnesses are about the reported defect, use actual producer wires,
 exercise matching stored state/readback, include legitimate/illegal status contrasts and normal behavior.
 Required+nullable must stay required. Schema exceptions and opening reference corrections need exact
 business justification. For shared contract changes retain all fixed requirements and justify dependency
 closure. Existing named recovery witnesses and historical blocker requirements cannot be rewritten.
-The plan review must approve scope and witness validity before coding. The final review must also assess
-the actual source diff, mechanical/joint results, baseline/candidate witnesses and compatibility with
-other ecosystems that share modified members. An unavailable or uncertain review is not approval.
+Assess scope, witness validity, the actual source diff, full original-scope native joint results,
+baseline/candidate witnesses and independently executed compatibility with every verified ecosystem
+that shares modified members. Static grades or a passing partial regression are not a joint certificate.
+Your diff/dependency judgement independently blocks publication even if ordinary evolve_review is false.
+An unavailable or uncertain review is not approval.
 '''

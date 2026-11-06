@@ -797,7 +797,7 @@ follow a reference to a related record. Decompose when embedded data from a rela
 saved task's decision and the real system (or, for designed APIs, a coherent design) exposes that
 record through its own lookup; otherwise unchanged. When the evidence also lists env tool refusals
 or exceptions, and the actions allow repair or extend, you may instead repair or extend when one shows
-a defect those actions name below (an exception, a refusal that does not name the valid values, a step
+a defect those actions name below (an exception, a misleading refusal of valid input, a step
 the real system supports that no tool performs); refusing invalid input while naming the valid values
 is no defect.
 
@@ -817,14 +817,14 @@ Actions:
 - repair: behavior is wrong. An exception raised inside environment code on a schema-valid state or
   input, a closed constant table or vocabulary missing values tasks need (add the values the real
   system commonly uses, not only those one task used), a value computed wrongly (such as an amount
-  that is always 0), or an error message that does not name the valid values.
+  that is always 0), or an error message that contradicts the accepted inputs or required recovery.
   Tools, parameters and the state schema stay unchanged. Name only the definitions needed for this
   defect in regression.scope; the witness must exercise their public behavior. A missing airport
   vocabulary does not justify editing airline, container-weight or dangerous-goods tables too.
   Ground domain values and rules in the supplied contract/research, not in a guessed expected
   output. A lookup that merely returns a newly inserted constant is not a workflow witness.
   A message repair needs a refusal observed in this batch and covers every refusal of the same kind in
-  the environment (each bare "Invalid filter." or unknown-table site), not only the one observed; a
+  the environment, not only the one observed; missing optional error-message detail alone is no defect. A
   prior publication is no evidence of a new defect. A rule fix covers every case the rule spans (each
   billing mode, period or sibling deadline), not only the witness's case.
   When the block's cause is a seeded value or record the environment's own vocabulary, reference data or
@@ -861,7 +861,7 @@ or add values to a set it defines as closed, to let one task pass: a seeded stat
 is a Seed defect. prior_publications lists the environment's latest published revisions; say so in
 reason when a decision reverses or contradicts one.
 
-Return one <decision> JSON object {"decisions": [decision, ...], "blocks": {"B1": verdict, ...}}, where
+Return only one JSON object {"decisions": [decision, ...], "blocks": {"B1": verdict, ...}}, where
 "blocks" is a top-level key present exactly when the input lists blocks; without blocks a single decision
 object is also accepted. For no edit, return one unchanged decision whose reason says why. Each decision
 object has these fields:
@@ -898,8 +898,8 @@ decompose: for decompose only, {
 regression: for repair and extend only (null otherwise) {
   "initial_state": {"EnvironmentName": {...}},
   "calls": [{"tool": "environmentname_tool", "arguments": {...}}],
-  "assertions": [{"target": "result", "call": 0, "path": "/field", "equals": value},
-                 {"target": "state", "path": "/EnvironmentName/field", "equals": value,
+  "assertions": [{"target": "result", "call": 0, "path": ["field"], "equals": value},
+                 {"target": "state", "path": ["EnvironmentName", "field"], "equals": value,
                   "preserve": true}]
 }
 For repair, regression also requires "scope": ["AIRPORTS"] or ["EnvironmentName.method"]. Use exact
@@ -916,8 +916,8 @@ latest saved next/final world, or the seeded opening when there are no phases; p
 {} is NOT the task's seeded opening: it loads only the published environment's default fixtures.
 For task-derived ids, locations, clocks and policy values, use "saved" unless evidence establishes
 the complete prerequisite combination in the default world. Calls are ordinary public
-tools, never Author tools; an extend witness calls the new tool. Assertions use JSON pointers
-(empty path means the whole value), with exact intended values derived from the existing
+tools, never Author tools; an extend witness calls the new tool. Assertions use literal JSON path arrays
+([] means the whole value), with exact intended values derived from the existing
 contract, not guessed desired outputs. When calls use records from the saved batch, use "saved"
 unless the supplied evidence establishes those records also exist in the chosen default world.
 A clock-only initial_state still uses default records; it does not load the batch's records.
@@ -971,6 +971,9 @@ A finding is blocking when it shows one of these concrete defects:
 - erasure: a write that deletes or overwrites records, obligations, violations or history the contract tracks,
   where the real system records a status change, so a compliance or audit read loses what happened.
 - collateral: newly_refused or changed behavior outside required_behavior, or a preserve claim the diff breaks.
+  A stricter refusal is still blocking when it rejects previously valid behavior; accepting no invalid input
+  does not excuse that regression. For example, when lower versions are stored as history, receiving a late
+  predecessor need not reopen a terminal current version. Reject an unrelated change that forbids that receipt.
 - partial: the same defect left in sibling code of this environment (another refusal of the same kind,
   another branch of the same rule, other periods or modes the rule covers), or required_behavior only partly
   delivered.
@@ -979,14 +982,17 @@ A finding is blocking when it shows one of these concrete defects:
   tool), the research or sketch documents the embedded data as part of the tool's result, or no saved task
   reads a moved field.
 Unexecuted lines are no defect by themselves; read them closely for the above. These are environment defects
-even when the caller also erred: an exception on valid input, a refusal message that does not name the valid
-values, a closed vocabulary missing values the real system commonly uses, a missing read or step the real system
+even when the caller also erred: an exception on valid input, a misleading refusal of valid input,
+a closed vocabulary missing grounded supported values, a missing read or step the real system
 supports. A correct fix of such a defect is approved even if it is not the batch's main blocker. A value only a
 seeded record holds, which the environment's own enums, reference data or state machine do not list, is a Seed
 defect: accepting it, or no longer validating stored values, is blocking. Style, wording, a different edit you
-would prefer, and follow-up work outside the decision's defect are non-blocking notes.
+would prefer, and unchanged pre-existing gaps outside the decision's defect are non-blocking notes.
+Do not label a demonstrated collateral regression non-blocking because the main repair passes its witness,
+or because the changed rule seems defensible. Its original contract and the decision's preservation claims
+must still hold; otherwise set blocking=true and owner=code.
 
-Return one <review> JSON object:
+Return only one JSON object:
 {"findings": [{"claim": "what is wrong and what should hold instead",
                "cite": "where it shows: an evidence path, a quoted diff line, a behavior entry, research or a witness assertion",
                "blocking": true or false}],

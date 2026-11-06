@@ -1,10 +1,22 @@
-"""Host integration for Draft-only budgets and business-contract audit input."""
+"""Draft contracts, bounded Code admission, reached-state replay, and atomic publication."""
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import asyncio
 import json
 
+import errno
+import hashlib
+from pathlib import Path
+
+
+from src.gen import GenContextManager
+from src.gen.artifacts import operation_folder
+from src.gen.env_gen import EnvGenConfig, library
+from src.tools.tool_validation import ToolValidationError
+from src.utils.decorator import ModelOutputError, ModelOutputValidationError
+from src.utils.sketch import load_sketches_from_config
+import src.gen.env_gen as envgen_module
 import pytest
 
 from src.gen.env_gen import (
@@ -17,9 +29,33 @@ from src.gen.env_gen.checks import STATE_ROUND_TRIP_PREFIX
 from src.gen.env_gen.state import Verdict, validate_judge_output
 import src.gen.env_gen as module
 
-from tests.test_envgen_artifacts import _generator
 from tests.test_envgen_checks import GOOD_BODY, _manager
 from tests.test_envgen_default_state import _FakeContextManager, _FakeToolManager, _env_with
+
+
+def _generator(tmp_path):
+    generator = object.__new__(EnvGen)
+    generator.config = EnvGenConfig(
+        log_folder=tmp_path / "logs", temp_folder=tmp_path / "temp",
+        research_folder=tmp_path / "research", sketch_folder=tmp_path / "sketches",
+        tool_folder=tmp_path / "tools", judge_folder=tmp_path / "judges",
+        rejected_folder=tmp_path / "rejected", environment_config_path=tmp_path / "envs.json",
+    )
+    generator.logger = SimpleNamespace(
+        logger=SimpleNamespace(info=lambda *_a, **_k: None, warning=lambda *_a, **_k: None, exception=lambda *_a, **_k: None),
+        logs={},
+    )
+    generator.tool_manager = SimpleNamespace(unregister_server=lambda _name: None, filter_tools=lambda _names: [])
+    generator.context_manager = GenContextManager()
+    generator.code_agent = SimpleNamespace(name="CodeAgent")
+
+    async def dump_log(*_args):
+        return ""
+
+    generator.dump_log = dump_log
+    return generator
+
+
 
 
 def test_judge_source_compaction_preserves_code_after_a_docstring():
@@ -624,3 +660,719 @@ def test_draft_handoff_does_not_mistake_a_negative_business_outcome_for_a_refusa
     env, context = _draft_env(tmp_path, packet, {"guidelines": ["Every completed outcome is retained."]})
     env.config.handoff_contracts = (_draft_handoff(payload={"record_id": "opening", "status": "approved"}),)
     assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
+
+
+@pytest.mark.parametrize("compatible", [False, True])
+def test_receiver_draft_covers_observed_null_and_fractional_producer_variants(tmp_path, compatible):
+    from tests.test_ecosystem_handoffs import contract, source_fixture
+    payloads = [{**contract()["payload"], "lot": None},
+                {**contract()["payload"], "revision": 1.5}]
+    edge, source_config, _ = source_fixture(tmp_path, payloads)
+    edge.update(recipient="Portal", receive_tool="record_lot")
+    packet = _draft_packet()
+    packet["tools"][0]["parameters"] = [
+        {"name": "id", "type": "string", "required": True},
+        {"name": "lot", "type": "string", "required": True, "nullable": compatible},
+        {"name": "revision", "type": "number" if compatible else "integer", "required": True},
+        {"name": "supersedes", "type": "string", "required": True, "nullable": True},
+    ]
+    env, context = _draft_env(tmp_path, packet, {"guidelines": ["Imported values remain exact."]})
+    env.config.environment_config_path = source_config.environment_config_path
+    env.config.judge_folder = source_config.judge_folder
+    env.config.handoff_contracts = (edge,)
+    if compatible:
+        assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
+        assert all(p["required"] for p in context.sketch["tools"][0]["parameters"])
+    else:
+        with pytest.raises(AssertionError) as rejected:
+            asyncio.run(EnvGen.draft.__wrapped__(env, context))
+        assert "record_lot.lot" in str(rejected.value) and "record_lot.revision" in str(rejected.value)
+        assert context.sketch == {} and context.env_name == ""
+
+
+_PUBLICATION_CODE = "# valid code\n"
+
+@pytest.fixture
+def _publication_run_id(monkeypatch):
+    monkeypatch.setattr("src.gen.env_gen.run_id", lambda: "run1")
+
+def _publication_context(generator, **fields):
+    values = dict(id="ctx", env_name="Portal", research_report="report",
+                  sketch={"name": "Portal"}, code=_PUBLICATION_CODE, default_state={"rows": 1})
+    return EnvGenContext(config=generator.config, **(values | fields))
+
+def _stuck_setup(tmp_path, *, code=_PUBLICATION_CODE):
+    generator = _generator(tmp_path)
+    context = _publication_context(generator)
+    context.code = code
+    path = context.code_path
+    path.write_text(code, encoding="utf-8")
+    manager = generator.context_manager
+    manager.set_prompt("ctx", "CodeAgent", "REVISE")
+    return generator, context, path, manager
+
+@pytest.mark.usefixtures("_publication_run_id")
+class TestPublication:
+    @pytest.mark.asyncio
+    async def test_an_admitted_env_publishes_with_provenance(self, tmp_path):
+        generator = _generator(tmp_path)
+        cfg = generator.config
+        context = _publication_context(generator, judge_round=2, iterations=5)
+        await generator.terminate(context, success=True, outcome="admitted")
+
+        per_run = json.loads((cfg.judge_folder / "Portal.json").read_text())
+        assert [path.name for path in cfg.judge_folder.iterdir()] == ["Portal.json"]
+        sha = hashlib.sha256(_PUBLICATION_CODE.encode()).hexdigest()
+        assert per_run["outcome"] == "admitted" and per_run["run_id"] == "run1" and per_run["code_sha256"] == sha
+        assert per_run["iterations"] == 5 and per_run["judge_rounds"] == 2 and per_run["incomplete"] is False
+        entry = json.loads(cfg.environment_config_path.read_text())["Portal"]
+        assert entry["mode"] == "real" and entry["version"] == "v3" and entry["path"].endswith("tools/Portal.py")
+        assert entry["code_sha256"] == sha and entry["run_id"] == "run1"
+        assert entry["admitted_at"] == per_run["finished_at"]
+        assert not cfg.rejected_folder.exists()
+        artifact = Path(generator.last_report)
+        report = json.loads(artifact.read_text())
+        assert artifact == operation_folder(cfg, "environments", "Portal", context.id) / "judge.json"
+        assert Path(report["artifacts"]["sketch"]).is_file()
+        (cfg.tool_folder / "Portal.py").write_text("# later evolution\n")
+        assert Path(report["artifacts"]["source"]).read_text() == _PUBLICATION_CODE
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("collision", ["registry_case", "implementation", "admission"])
+    @pytest.mark.parametrize("expected_name", [None, "Portal"])
+    async def test_fresh_generation_never_overwrites_case_collisions_or_unregistered_files(self, tmp_path, collision, expected_name):
+        generator = _generator(tmp_path)
+        cfg = generator.config
+        if collision == "registry_case":
+            cfg.environment_config_path.write_text('{"portal": {"path": "old.py"}}')
+        elif collision == "implementation":
+            (cfg.tool_folder / "Portal.py").write_text("# existing user code\n")
+        else:
+            await generator.terminate(_publication_context(generator), success=True, outcome="admitted")
+        cfg.expected_name = expected_name
+        registry_before = cfg.environment_config_path.read_bytes()
+        published_before = {path: path.read_bytes() for folder in (
+            cfg.tool_folder, cfg.sketch_folder, cfg.research_folder, cfg.judge_folder,
+        ) for path in folder.iterdir()}
+        with pytest.raises(ValueError, match="already registered or its implementation exists"):
+            await generator.terminate(_publication_context(generator), success=True, outcome="admitted")
+        assert cfg.environment_config_path.read_bytes() == registry_before
+        assert all(path.read_bytes() == content for path, content in published_before.items())
+
+    @pytest.mark.asyncio
+    async def test_a_rejected_run_records_why_beside_its_artifacts(self, tmp_path):
+        generator = _generator(tmp_path)
+        cfg = generator.config
+        context = _publication_context(generator, judge_incomplete=True)
+        await generator.terminate(context, success=False, outcome="aborted", reason="ModelOutputError: boom")
+
+        payload = json.loads((cfg.rejected_folder / "Portal.run1.ctx.judge.json").read_text())
+        assert payload["registered"] is False and payload["outcome"] == "aborted"
+        assert payload["reason"] == "ModelOutputError: boom" and payload["incomplete"] is True
+        assert (cfg.rejected_folder / "Portal.run1.ctx.py").read_text() == _PUBLICATION_CODE
+        assert sorted(path.name.removeprefix("Portal.run1.ctx.") for path in cfg.rejected_folder.iterdir()) == [
+            "json", "judge.json", "md", "py"]
+        assert json.loads(cfg.environment_config_path.read_text()) == {}
+        assert not any(any(folder.iterdir()) for folder in (
+            cfg.tool_folder, cfg.sketch_folder, cfg.research_folder, cfg.judge_folder,
+        ))
+
+    @pytest.mark.asyncio
+    async def test_unnamed_research_survives_a_failure_before_draft(self, tmp_path):
+        generator = _generator(tmp_path)
+        context = _publication_context(generator, env_name="", sketch={}, code="", research_report="Research before Draft failed")
+        await generator.terminate(context, success=False, reason="Draft unavailable")
+        report = json.loads(Path(generator.last_report).read_text())
+        assert Path(report["artifacts"]["research"]).read_text() == context.research_report
+        assert report["registered"] is False
+
+    @pytest.mark.asyncio
+    async def test_a_rejected_rerun_keeps_every_artifact_of_the_accepted_run(self, tmp_path):
+        generator = _generator(tmp_path)
+        cfg = generator.config
+        await generator.terminate(_publication_context(generator), success=True, outcome="admitted")
+        published = {path: path.read_bytes() for folder in (
+            cfg.tool_folder, cfg.sketch_folder, cfg.research_folder, cfg.judge_folder,
+        ) for path in folder.iterdir()}
+        registry = cfg.environment_config_path.read_bytes()
+        await generator.terminate(_publication_context(generator, code="# rejected candidate\n",
+                                          research_report="rejected report",
+                                          sketch={"name": "Rejected"}), success=False)
+        assert all(path.read_bytes() == content for path, content in published.items())
+        assert cfg.environment_config_path.read_bytes() == registry
+
+    @pytest.mark.asyncio
+    async def test_a_failed_commit_still_dumps_the_log_and_keeps_the_scratch_code(self, tmp_path, monkeypatch):
+        generator = _generator(tmp_path)
+        dumped = []
+
+        async def dump_log(*args):
+            dumped.append(args)
+
+        generator.dump_log = dump_log
+        context = _publication_context(generator)
+        context.code_path.write_text(context.code)
+        monkeypatch.setattr("src.gen.env_gen.commit", lambda *_a, **_k: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            await generator.terminate(context, success=True)
+        assert dumped and context.code_path.exists()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("offline", [False, True])
+    async def test_reused_research_keeps_provenance_and_conflict_is_not_admitted(self, tmp_path, offline):
+        from src.gen.env_gen import ContractConflictError, _judge_contract
+        generator = _generator(tmp_path)
+        generator.revision_only = False
+        recorded = {}
+
+        async def drive(context):
+            assert context.state == EnvGenState.Drafting
+            assert context.research_report == "saved evidence"
+            assert context.offline_research is offline
+            context.sketch = {"name": "Portal"}
+            context.env_name = "Portal"
+            if offline:
+                assert "Offline/model-knowledge research" in _judge_contract(context)
+            raise ContractConflictError("The fixed source identity contradicts the required handoff.")
+
+        async def terminate(context, **kwargs):
+            recorded.update(kwargs)
+
+        generator._drive, generator.terminate = drive, terminate
+        assert await generator.gen("saved evidence", offline_research=offline) is None
+        assert generator.research_report == "saved evidence" and generator.offline_research is offline
+        assert generator.contract_conflict
+        assert recorded["success"] is False and recorded["outcome"] == "contract_conflict"
+        assert "source identity" in recorded["reason"]
+
+    @pytest.mark.asyncio
+    async def test_a_stuck_code_revision_restarts_from_the_last_valid_code(self, tmp_path):
+        generator, context, path, manager = _stuck_setup(tmp_path)
+        stale_session = manager.get_session("ctx", "CodeAgent")
+        seen = {}
+
+        async def code(ctx):
+            if "calls" not in seen:
+                seen["calls"] = 1
+                ctx.code = "# rejected candidate\n"
+                path.write_text(ctx.code, encoding="utf-8")
+                raise ModelOutputError("Max output retries reached for CodeAgent: unchanged")
+            seen["file"], seen["code"] = path.read_text(encoding="utf-8"), ctx.code
+            seen["prompt"] = manager.get_prompt("ctx", "CodeAgent")
+            seen["session_is_new"] = manager.get_session("ctx", "CodeAgent") is not stale_session
+            return EnvGenState.Judging
+
+        assert await generator._enter(code, context, "CodeAgent") == EnvGenState.Judging
+        assert seen == {"calls": 1, "file": _PUBLICATION_CODE, "code": _PUBLICATION_CODE, "prompt": "REVISE", "session_is_new": True}
+        assert context.code_restarts == 1
+
+    @pytest.mark.asyncio
+    async def test_a_failed_restart_or_an_exhausted_budget_still_raises(self, tmp_path):
+        generator, context, _path, _manager = _stuck_setup(tmp_path)
+        attempts = []
+
+        async def always_stuck(_ctx):
+            attempts.append(1)
+            raise ModelOutputError("Max output retries reached for CodeAgent")
+
+        with pytest.raises(ModelOutputError):
+            await generator._enter(always_stuck, context, "CodeAgent")
+        assert len(attempts) == 2 and context.code_restarts == 1
+
+        attempts.clear()
+        context.code_restarts = 2
+        with pytest.raises(ModelOutputError):
+            await generator._enter(always_stuck, context, "CodeAgent")
+        assert len(attempts) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_stuck_first_implementation_restarts_by_revising_its_last_candidate(self, tmp_path):
+        generator, context, path, manager = _stuck_setup(tmp_path, code="")
+        routed = {}
+        generator._route_code_revision = lambda ctx, feedback, **kw: routed.update(code=ctx.code, feedback=feedback, **kw)
+        attempts = []
+
+        async def code(ctx):
+            attempts.append(1)
+            if len(attempts) == 1:
+                ctx.code = "# rejected candidate\n"
+                try:
+                    raise ModelOutputValidationError("docstring lists two params on one line")
+                except ModelOutputValidationError as cause:
+                    raise ModelOutputError("Max output retries reached for CodeAgent") from cause
+            return EnvGenState.Judging
+
+        assert await generator._enter(code, context, "CodeAgent") == EnvGenState.Judging
+        assert routed == {"code": "# rejected candidate\n", "feedback": "docstring lists two params on one line", "judged": False}
+        assert len(attempts) == 2 and context.code_restarts == 1
+
+    @pytest.mark.asyncio
+    async def test_a_first_code_stage_without_any_candidate_and_other_stages_do_not_restart(self, tmp_path):
+        generator, context, _path, _manager = _stuck_setup(tmp_path, code="")
+        attempts = []
+
+        async def stuck(_ctx):
+            attempts.append(1)
+            raise ModelOutputError("Max output retries reached")
+
+        with pytest.raises(ModelOutputError):
+            await generator._enter(stuck, context, "CodeAgent")
+        context.code = _PUBLICATION_CODE
+        with pytest.raises(ModelOutputError):
+            await generator._enter(stuck, context, "DraftAgent")
+        assert len(attempts) == 2
+
+    @pytest.mark.asyncio
+    async def test_publication_reconciles_tools_but_preserves_original_draft_and_business_rule(self, tmp_path):
+        generator = _generator(tmp_path)
+        original = {'name': 'Portal', 'entities': [], 'tools': [
+            {'name': 'get_case', 'goal': 'Inspect', 'behavior': 'Refuse another owner; Contrast: own case succeeds, another owner refuses.',
+             'parameters': [{'name': 'old_id', 'type': 'string'}]},
+            {'name': 'cancel_drill', 'behavior': 'Expected cancellation'},
+        ]}
+        expected = deepcopy(original)
+        generator.tool_manager.filter_tools = lambda _: [
+            {'function': {'name': 'portal_get_case', 'parameters': {'type': 'object', 'properties': {
+                'csid': {'type': 'string', 'description': 'Case identifier'}}, 'required': ['csid']}}},
+            {'function': {'name': 'portal_list_cases', 'description': 'Discover cases.\nOnly your cases.',
+                          'parameters': {'type': 'object', 'properties': {}}}},
+        ]
+        context = _publication_context(generator, sketch=original)
+        await generator.terminate(context, success=True)
+        catalog = json.loads((generator.config.sketch_folder / 'Portal.json').read_text())
+        assert [t['name'] for t in catalog['tools']] == ['get_case', 'list_cases']
+        assert catalog['tools'][0]['behavior'] == original['tools'][0]['behavior']
+        assert catalog['tools'][0]['parameters'][0]['name'] == 'csid'
+        audit = json.loads((generator.config.judge_folder / 'Portal.json').read_text())
+        assert audit['draft_sketch'] == context.sketch == expected
+        assert audit['tool_catalog_changes'] == {'added': ['list_cases'], 'removed': ['cancel_drill']}
+        rendered = load_sketches_from_config(generator.config.environment_config_path, generator.config.sketch_folder)
+        assert 'get_case, list_cases' in rendered and 'cancel_drill' not in rendered
+
+    @pytest.mark.parametrize("recover", [False, True])
+    def test_a_failed_library_lock_never_commits_or_recovers_files(self, tmp_path, monkeypatch, recover):
+        tools = tmp_path / "envs" / "tools"
+        tools.mkdir(parents=True)
+        source = tools / "Office.py"
+        source.write_bytes(b"previous source\n")
+        registry = tmp_path / "registry.json"
+        registry.write_bytes(b'{"Office": {"version": 1}}')
+        receipt = library.pending_receipt(tools)
+        if recover:
+            receipt.write_text(json.dumps({"version": 2, "edit_id": "pending", "files": []}))
+        before = {path: path.read_bytes() for path in (source, registry, receipt) if path.exists()}
+
+        def no_lock(*_args):
+            raise OSError(errno.ENOTSUP, "file locking unavailable")
+
+        monkeypatch.setattr(library.fcntl, "flock", no_lock)
+        with pytest.raises(RuntimeError, match="refusing an unlocked transaction"):
+            if recover:
+                library.recover_pending_publication(registry, tools)
+            else:
+                library.commit(tools, registry, {source: b"replacement\n"},
+                               lambda current: {**current, "Office": {"version": 2}})
+        assert {path: path.read_bytes() for path in before} == before
+        assert receipt.exists() is recover
+
+    @pytest.mark.parametrize("indirect", [False, True])
+    def test_external_destination_is_rejected_before_any_publication(self, tmp_path, indirect):
+        tools = tmp_path / "library" / "tools"
+        tools.mkdir(parents=True)
+        source = tools / "Office.py"
+        source.write_bytes(b"previous source\n")
+        registry = tmp_path / "registry.json"
+        registry.write_bytes(b'{"Office": {"version": 1}}')
+        external = tmp_path / "diagnostics" / "regression_suite.json"
+        external.parent.mkdir()
+        external.write_bytes(b"previous recovery requirements\n")
+        destination = external
+        if indirect:
+            link = tools.parent / "diagnostics"
+            link.symlink_to(external.parent, target_is_directory=True)
+            destination = link / external.name
+        before = {path: path.read_bytes() for path in (source, registry, external)}
+        files = {source: b"candidate\n"}
+
+        def guard(_registry):
+            files[destination] = b"candidate recovery\n"
+            return ""
+
+        with pytest.raises(ValueError):
+            library.commit(tools, registry, files,
+                           lambda current: {**current, "Office": {"version": 2}}, guard=guard)
+        assert {path: path.read_bytes() for path in before} == before
+        assert not library.pending_receipt(tools).exists()
+        library.commit(tools, registry, {source: b"valid revision\n"},
+                       lambda current: {**current, "Office": {"version": 2}})
+        assert source.read_bytes() == b"valid revision\n"
+        assert json.loads(registry.read_text())["Office"]["version"] == 2
+
+    def test_a_commit_never_overwrites_an_unreadable_registry(self, tmp_path):
+        from src.gen.env_gen.library import commit
+        registry = tmp_path / "environments.json"
+        registry.write_text('{"Existing": {"path": "a.py"}')
+        (tmp_path / "tools").mkdir()
+        with pytest.raises(ValueError, match="not valid JSON"):
+            commit(tmp_path / "tools", registry, {}, lambda current: {**current, "New": {}})
+        assert registry.read_text() == '{"Existing": {"path": "a.py"}'
+
+class _AdmissionManager:
+    def __init__(self):
+        self.registered = []
+        self.unregistered = []
+
+    def register_server(self, env, path):
+        self.registered.append((env, path))
+        return True
+
+    def unregister_server(self, env):
+        self.unregistered.append(env)
+
+class _AdmissionContextManager:
+    def __init__(self):
+        self.prompts = {}
+        self.retries = []
+
+    def get_prompt_contract(self, *_args):
+        return "original contract"
+
+    def set_prompt(self, *_args):
+        self.retries.append(_args)
+
+    def get_prompt(self, *_args):
+        return "original contract"
+
+    def clear_prompt_contract(self, *_args):
+        return None
+
+    def close_session(self, *_args, **_kwargs):
+        return None
+
+@pytest.fixture
+def _no_admission_checks(monkeypatch):
+    monkeypatch.setattr(envgen_module, "run_checks", lambda *_args: [])
+
+def _admission_env(tmp_path):
+    env = object.__new__(EnvGen)
+    env.config = SimpleNamespace(
+        temp_folder=Path(tmp_path), max_tools=20, output_max_retries=1,
+    )
+    env.tool_manager = _AdmissionManager()
+    env.code_agent = SimpleNamespace(name="CodeAgent")
+    env.context_manager = _AdmissionContextManager()
+    env._route_code_revision = lambda *_args, **_kwargs: EnvGenState.Coding
+    return env
+
+def _admission_context(folder="."):
+    return SimpleNamespace(
+        id="run", env_name="Example", code_path=Path(folder) / "Example_code.py", code="old", code_prev="", check_findings=[], check_bounces=0,
+        sketch={}, guidelines=[], draft_guidelines="None", tool_calls={},
+        strict_checks=False, accepted_findings=[], frozen_contract=None, scope=None,
+    )
+
+def _nudging_env(tmp_path, nudge_writes):
+    env = _admission_env(tmp_path)
+    env.code_agent = SimpleNamespace(name="CodeAgent")
+    env.context_manager.get_session = lambda **_k: "session"
+    env.logger = SimpleNamespace(logger=SimpleNamespace(info=lambda *_a: None, warning=lambda *_a: None))
+    env.config.max_sdk_turns = 3
+    nudges = []
+
+    async def run_agent(agent, *, input, session, context, max_turns):
+        nudges.append(input)
+        if nudge_writes:
+            (tmp_path / "Example_code.py").write_text("edited", encoding="utf-8")
+
+    async def log(**_kwargs):
+        return {}
+
+    async def stage(*_args, **_kwargs):
+        pass # Prose only: the file from the last round is still there
+
+    env._run_agent, env.log, env._run_stage = run_agent, log, stage
+    return env, nudges
+
+def _draft(tmp_path, sketch, max_tools=20):
+    env = _admission_env(tmp_path)
+    env.config.max_tools, env.config.max_guidelines, env.config.environment_guidance = max_tools, 3, None
+    env.config.max_entities = 10
+    env.draft_agent = SimpleNamespace(name="DraftAgent")
+    context = _admission_context(tmp_path)
+    context.research_report = "Design a request system."
+
+    async def stage(*_args, **_kwargs):
+        return {"sketch": sketch, "guidelines": ["Request ownership remains intact across approval and cancellation."]}
+
+    env._run_stage = stage
+    asyncio.run(EnvGen.draft.__wrapped__(env, context))
+    return context
+
+@pytest.mark.usefixtures("_no_admission_checks")
+class TestCodeAdmission:
+    def test_code_conflict_reported_on_the_nudge_also_stops(self, tmp_path):
+        env, nudges = _nudging_env(tmp_path, nudge_writes=False)
+        context = _admission_context(tmp_path)
+        context.code_path.write_text(context.code)
+        env._run_agent = AsyncMock(return_value=SimpleNamespace(
+            final_output="<contract_conflict>The frozen handoff contradicts its prerequisite.</contract_conflict>",
+        ))
+        env.log = AsyncMock(return_value={"contract_conflict": "The frozen handoff contradicts its prerequisite."})
+        with pytest.raises(envgen_module.ContractConflictError, match="frozen handoff"):
+            asyncio.run(env.code(context))
+        assert env._run_agent.await_count == 1 and env.context_manager.retries == []
+        assert env.tool_manager.registered == []
+
+    @pytest.mark.parametrize("validation_error", [
+        ToolValidationError(["default state is invalid"]), SyntaxError("default state is invalid"),
+    ])
+    def test_code_validation_failure_enters_bounded_retry_and_preserves_candidate(self, monkeypatch, tmp_path, validation_error):
+        env = _admission_env(tmp_path)
+        context = _admission_context(tmp_path)
+        context.code_prev = "last judged revision"
+        calls = {"stage": 0, "validation": 0}
+
+        async def stage(*_args, **_kwargs):
+            calls["stage"] += 1
+            (tmp_path / "Example_code.py").write_text(
+                "bad candidate" if calls["stage"] == 1 else "fixed candidate",
+                encoding="utf-8",
+            )
+
+        def validate(*_args, **_kwargs):
+            calls["validation"] += 1
+            if calls["validation"] == 1:
+                raise validation_error
+
+        env._run_stage = stage
+        monkeypatch.setattr(envgen_module, "validate_env_file", validate)
+        monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_: None)
+        assert asyncio.run(env.code(context)) == EnvGenState.Judging
+        assert calls == {"stage": 2, "validation": 2}
+        assert context.code == "fixed candidate"
+        assert context.code_prev == "last judged revision"
+        assert len(env.tool_manager.registered) == 1
+        assert env.context_manager.retries
+        assert "default state is invalid" in env.context_manager.retries[0][-1]
+
+    def test_code_exhaustion_never_registers_or_judges_and_keeps_rejected_source(self, monkeypatch, tmp_path):
+        env = _admission_env(tmp_path)
+        env.config.output_max_retries = 0
+        context = _admission_context(tmp_path)
+
+        async def stage(*_args, **_kwargs):
+            (tmp_path / "Example_code.py").write_text("rejected source", encoding="utf-8")
+
+        env._run_stage = stage
+        monkeypatch.setattr(
+            envgen_module, "validate_env_file",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(ToolValidationError(["bad schema"])),
+        )
+        with pytest.raises(ModelOutputError, match="Max output retries reached"):
+            asyncio.run(env.code(context))
+        assert context.code == "rejected source"
+        assert env.tool_manager.registered == []
+
+    @pytest.mark.parametrize("writes_candidate", [False, True])
+    def test_code_conflict_stops_before_nudge_validation_or_retry(self, tmp_path, writes_candidate):
+        env = _admission_env(tmp_path)
+        context = _admission_context(tmp_path)
+        env._run_agent = AsyncMock(side_effect=AssertionError("Conflict must not be nudged"))
+        calls = []
+
+        async def stage(*_args, **_kwargs):
+            calls.append(1)
+            if writes_candidate:
+                context.code_path.write_text("unadmitted candidate")
+            return {"contract_conflict": "Required analysis precedes the sample it must analyze."}
+
+        env._run_stage = stage
+        with pytest.raises(envgen_module.ContractConflictError, match="precedes the sample"):
+            asyncio.run(env.code(context))
+        assert calls == [1] and env.context_manager.retries == []
+        assert env.tool_manager.registered == [] and context.code == "old"
+        env._run_agent.assert_not_awaited()
+
+    @pytest.mark.parametrize("error", [
+        ValueError("/counters/x is missing"),
+        KeyError("generated hook assumed missing state"),
+        TypeError("generated hook used the wrong shape"),
+        AssertionError("generated hook assertion failed"),
+    ])
+    def test_authoring_failure_unregisters_candidate_and_is_retryable(self, monkeypatch, tmp_path, error):
+        env = _admission_env(tmp_path)
+        context = _admission_context(tmp_path)
+        calls = {"stage": 0}
+        async def stage(*_args, **_kwargs):
+            calls["stage"] += 1
+            (tmp_path / "Example_code.py").write_text(f"candidate {calls['stage']}", encoding="utf-8")
+        env._run_stage = stage
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(
+            envgen_module, "validate_authoring_compatibility",
+            lambda *_args: (_ for _ in ()).throw(error),
+        )
+        with pytest.raises(ModelOutputError, match="Authoring compatibility"):
+            asyncio.run(env.code(context))
+        assert len(env.tool_manager.registered) == 2
+        assert env.tool_manager.unregistered == ["Example", "Example"]
+        assert context.code == "candidate 2"
+
+    def test_infrastructure_validation_error_is_not_model_retryable(self, monkeypatch, tmp_path):
+        env = _admission_env(tmp_path)
+        context = _admission_context(tmp_path)
+        calls = {"stage": 0}
+        async def stage(*_args, **_kwargs):
+            calls["stage"] += 1
+            (tmp_path / "Example_code.py").write_text("candidate", encoding="utf-8")
+        env._run_stage = stage
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("disk failure")))
+        with pytest.raises(RuntimeError, match="disk failure"):
+            asyncio.run(EnvGen.code(env, context))
+        assert calls["stage"] == 1
+        assert env.tool_manager.registered == []
+
+    def test_ecosystem_build_cannot_publish_a_different_name(self, tmp_path):
+        env = _admission_env(tmp_path)
+        env.config.expected_name = "Requested"
+        env.draft_agent = SimpleNamespace(name="DraftAgent")
+        context = _admission_context(tmp_path)
+        context.research_report = "Report"
+
+        async def stage(*args, **kwargs):
+            return {"sketch": {"name": "AlreadyAccepted"}}
+
+        env._run_stage = stage
+        with pytest.raises(AssertionError, match="exactly Requested"):
+            asyncio.run(EnvGen.draft.__wrapped__(env, context))
+        assert context.env_name == "Example"
+        assert context.sketch == {}
+
+    @pytest.mark.parametrize("payload", ["", "...", {"reason": "Wrong output shape"}])
+    def test_malformed_conflict_remains_a_bounded_output_retry(self, tmp_path, payload):
+        env = _admission_env(tmp_path)
+        context = _admission_context(tmp_path)
+        env._run_stage = AsyncMock(return_value={"contract_conflict": payload})
+        with pytest.raises(ModelOutputError, match="must explain"):
+            asyncio.run(env.code(context))
+        assert env._run_stage.await_count == 2 and len(env.context_manager.retries) == 1
+        assert env.tool_manager.registered == []
+
+    def test_a_reply_without_an_edit_gets_a_free_nudge_in_the_same_session(self, monkeypatch, tmp_path):
+        env, nudges = _nudging_env(tmp_path, nudge_writes=True)
+        context = _admission_context(tmp_path)
+        (tmp_path / "Example_code.py").write_text("old", encoding="utf-8")
+        validated = []
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: validated.append(1))
+        monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_a: None)
+        assert asyncio.run(env.code(context)) == EnvGenState.Judging
+        assert len(nudges) == 1 and validated == [1]
+        assert context.code == "edited" and not env.context_manager.retries # No retry slot was spent
+
+    def test_an_unchanged_revision_after_the_nudge_goes_on_and_a_missing_file_is_retried(self, monkeypatch, tmp_path):
+        env, nudges = _nudging_env(tmp_path, nudge_writes=False)
+        context = _admission_context(tmp_path)
+        (tmp_path / "Example_code.py").write_text("old", encoding="utf-8")
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+        monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_a: None)
+        assert asyncio.run(env.code(context)) == EnvGenState.Judging and len(nudges) == 1
+        (tmp_path / "Example_code.py").unlink()
+        with pytest.raises(ModelOutputError, match="write_code"):
+            asyncio.run(env.code(context))
+        assert len(nudges) == 3 # The retry is nudged again
+
+    def test_check_findings_route_to_revision_without_a_judge_round(self, monkeypatch, tmp_path):
+        env = _admission_env(tmp_path)
+        context = _admission_context(tmp_path)
+        routed = []
+        env._route_code_revision = lambda ctx, feedback, **kwargs: routed.append((feedback, kwargs)) or EnvGenState.Coding
+
+        async def stage(*_args, **_kwargs):
+            (tmp_path / "Example_code.py").write_text("new", encoding="utf-8")
+
+        env._run_stage = stage
+        env.logger = SimpleNamespace(logger=SimpleNamespace(info=lambda *_a: None))
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+        monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_a: None)
+        monkeypatch.setattr(envgen_module, "run_checks", lambda *_a: ["refused call changed /counter"])
+        assert asyncio.run(env.code(context)) == EnvGenState.Coding
+        assert routed == [("[Check] refused call changed /counter", {"judged": False})]
+
+    def test_repeated_check_findings_go_to_the_judge(self, monkeypatch, tmp_path):
+        env = _admission_env(tmp_path)
+        context = _admission_context(tmp_path)
+        context.check_findings = ["refused call changed /counter"]
+        env._route_code_revision = lambda *_a, **_k: pytest.fail("a repeated finding must not bounce again")
+
+        async def stage(*_args, **_kwargs):
+            (tmp_path / "Example_code.py").write_text("newer", encoding="utf-8")
+
+        env._run_stage = stage
+        env.logger = SimpleNamespace(logger=SimpleNamespace(info=lambda *_a: None, warning=lambda *_a: None))
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+        monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_a: None)
+        monkeypatch.setattr(envgen_module, "run_checks", lambda *_a: ["refused call changed /counter"])
+        assert asyncio.run(env.code(context)) == EnvGenState.Judging
+
+    def test_draft_rejects_a_refusal_body_the_host_would_read_as_a_success(self, tmp_path):
+        def sketch(refusal):
+            return {"name": "Example", "tools": [{"name": "get_item", "writes": False, "behavior": "Contrast: known item reads; unknown item refuses.", "outputs": [
+                {"label": "success", "return": {"item_id": "i1"}}, {"label": "refusal", "return": refusal}]}]}
+
+        with pytest.raises(AssertionError, match=r"get_item \['responseCode', 'responseMessage'\].*\"success\": false"):
+            _draft(tmp_path, sketch({"responseCode": "99", "responseMessage": "x"}))
+        assert _draft(tmp_path, sketch({"errorCode": "NOT_FOUND", "errorMessage": "x", "parameter": "id"})).env_name == "Example"
+        assert _draft(tmp_path, sketch({"errorCode": "NOT_FOUND", "message": "x", "success": False})).env_name == "Example"
+        assert _draft(tmp_path, sketch({"error": {"code": "not_found"}})).env_name == "Example"
+
+    @pytest.mark.parametrize("actual", ["2026-07-20T14:00:00Z", "2026-07-20T16:00:00+02:00"])
+    def test_code_accepts_equivalent_default_instants(self, tmp_path, monkeypatch, actual):
+        env, context = _admission_env(tmp_path), _admission_context(tmp_path)
+        env.config.expected_initial_time = "2026-07-20T09:00:00-05:00"
+        env.tool_manager.default_world = lambda _: {"current_time": actual}
+
+        async def stage(*_args, **_kwargs):
+            context.code_path.write_text("candidate")
+
+        env._run_stage = stage
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+        monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_: None)
+        monkeypatch.setattr(envgen_module, "run_checks", lambda *_: [])
+        assert asyncio.run(env.code(context)) == EnvGenState.Judging
+        assert env.tool_manager.unregistered == []
+
+    def test_code_repairs_a_mismatched_default_before_judge(self, tmp_path, monkeypatch):
+        env, context = _admission_env(tmp_path), _admission_context(tmp_path)
+        env.config.expected_initial_time = "2026-07-20T09:00:00-05:00"
+        calls = []
+
+        async def stage(*_args, **_kwargs):
+            calls.append(1)
+            context.code_path.write_text(f"candidate-{len(calls)}")
+
+        env._run_stage = stage
+        env.tool_manager.default_world = lambda _: {"current_time": "2025-01-01T00:00:00Z" if len(calls) == 1 else "2026-07-20T09:00:00-05:00"}
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+        monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_: None)
+        monkeypatch.setattr(envgen_module, "run_checks", lambda *_: [])
+        assert asyncio.run(env.code(context)) == EnvGenState.Judging
+        assert len(calls) == 2 and env.tool_manager.unregistered == ["Example"]
+        assert "align opening fixtures" in env.context_manager.retries[0][-1]
+
+    @pytest.mark.parametrize("actual", ["2025-01-01T00:00:00Z", "2026-07-20T14:00:00", None])
+    def test_an_unrepaired_or_naive_default_never_reaches_judge(self, tmp_path, monkeypatch, actual):
+        env, context = _admission_env(tmp_path), _admission_context(tmp_path)
+        env.config.expected_initial_time = "2026-07-20T09:00:00-05:00"
+        env.config.output_max_retries = 0
+        env.tool_manager.default_world = lambda _: {"current_time": actual}
+
+        async def stage(*_args, **_kwargs):
+            context.code_path.write_text("candidate")
+
+        env._run_stage = stage
+        monkeypatch.setattr(envgen_module, "validate_env_file", lambda *_a, **_k: None)
+        monkeypatch.setattr(envgen_module, "validate_authoring_compatibility", lambda *_: None)
+        with pytest.raises(ModelOutputError, match="Default current_time.*does not match"):
+            asyncio.run(env.code(context))
+        assert env.tool_manager.unregistered == ["Example"]
+

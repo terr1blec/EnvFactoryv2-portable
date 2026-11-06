@@ -28,6 +28,7 @@ from .checks import declared_effects
 from .evidence import (_excerpt, _read, batch_blocks, build_evidence, cited_tools, environment_context, failure_sites,
                        reference_evidence, tool_refusals)
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
+from .consumers import _locks, capture_consumers, merge_consumer_receipts, validate_consumers
 from .validation import (_ExecutedLines, _baseline_witness_problem, _manager, _witness, baseline_findings,
                          decompose_problem, regression_opening, revision_scope, scope_reached, validate_candidate,
                          witness_spec)
@@ -115,7 +116,7 @@ def _aggregate_actions(records: list[dict]) -> EvolutionResult:
         return EvolutionResult(**{key: value for key, value in records[0].items()
                                   if key in EvolutionResult.__dataclass_fields__ and key != "actions"},
                                actions=list(records))
-    outcome = next(value for value in ("failed", "published", "would_publish", "proposed", "rejected", "unchanged")
+    outcome = next(value for value in ("failed", "incomplete", "published", "would_publish", "proposed", "rejected", "unchanged")
                    if any(item["outcome"] == value for item in records))
     changed, hashes = [], {}
     for record in records:
@@ -258,9 +259,36 @@ def _baseline(folder: Path, environments: dict, env: str) -> bytes:
 
 def _validation_summary(report: dict, path: str) -> dict:
     """Keep execution evidence in the task log, rather than copy it into metadata."""
-    return {**{key: report[key] for key in ("passed", "checks", "reference_replays", "failure_stage", "reason")
+    return {**{key: report[key] for key in ("passed", "checks", "reference_replays", "preservation_replays", "consumers", "failure_stage", "reason")
                if key in report},
             "path": path}
+
+
+def local_regression(env, regression):
+    """Only member-local calls, openings and assertions can replay without the triggering batch."""
+    if (not regression or any(not call["tool"].startswith(env.lower() + "_") for call in regression["calls"])
+            or set(regression.get("initial_state", {})) - {env}):
+        return None
+    try:
+        witness_spec(regression, members=[env])
+    except ValueError:
+        return None
+    return regression
+
+
+def revision_metadata(env, prior, history_content, *, action, reason, before_sha256, after_sha256,
+                      edit_id, report, validation, **context):
+    """One append-only publication format for batch evolution and grade-driven repairs."""
+    history = json.loads(history_content) if history_content else {"env_name": env, "revisions": prior.get("revisions", [])}
+    if not isinstance(history, dict) or not isinstance(history.get("revisions", []), list):
+        raise ValueError(f"Invalid evolution history for {env}; repair metadata before publishing")
+    revision = {"action": action, "reason": reason, "published_at": utc_now(), "run_id": run_id(),
+                "before_sha256": before_sha256, "after_sha256": after_sha256, "edit_id": edit_id,
+                "report": str(report), "validation": validation, **context}
+    history = {**history, "env_name": env, "revisions": [*history.get("revisions", []), revision]}
+    judge = {**{key: value for key, value in prior.items() if key != "revisions"},
+             "registered": True, "code_sha256": after_sha256, "validation": validation, "evolution_report": str(report)}
+    return history, judge
 
 
 def _witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str) -> str:
@@ -365,9 +393,11 @@ def _review_input(decision: EvolutionDecision, environment: dict, packet: dict, 
             # unchanged callers, consumers, guards and schema constraints that a diff cannot show.
             "baseline_source": environment["source"], "sketch": environment["sketch"],
             "research": environment.get("research", ""),
+            "guidelines": environment.get("guidelines", []),
+            "shared_contracts": environment.get("shared_contracts", {}),
             "prior_publications": environment.get("publications", []),
             "diff": diff,
-            "validation": {key: validation[key] for key in ("checks", "reference_replays", "baseline_drift", "decomposition")
+            "validation": {key: validation[key] for key in ("checks", "reference_replays", "baseline_drift", "decomposition", "consumers")
                            if key in validation},
             "witness": _excerpt(witness, budget // 10), "behavior": validation.get("behavior", {})}
 
@@ -522,6 +552,7 @@ class EnvEvolution:
             descriptions[env] = environment_context(env, environments[env]["source"], environments[env]["sketch"],
                                                     text, share, environments[env].get("research", ""))
             descriptions[env]["actions"] = list(environments[env].get("actions", actions))
+            descriptions[env]["shared_contracts"] = environments[env].get("shared_contracts", {})
             if changed := environments[env].get("changed_since_batch", False):
                 descriptions[env]["changed_since_batch"] = True
             if (cited[env] or changed) and environments[env].get("publications"):
@@ -622,8 +653,18 @@ class EnvEvolution:
                     "Do not change fixtures or defaults to make it applicable.")
         return decision
 
-    @retry("review_agent", fresh_session=True)
     async def _review(self, context: EvolveContext, review: dict, *, sub_id: str) -> dict:
+        """Load an independently blocking reviewer even when ordinary evolution disables review."""
+        if not hasattr(self, "review_agent"):
+            from agents import Agent
+            from .prompts import EDIT_REVIEW_PROMPT
+            self.review_agent = Agent(name="ReviewAgent",
+                model=self._load_model(self.config.model_alias("review"), replay_reasoning=False),
+                model_settings=self.agent_model_settings("review"), instructions=EDIT_REVIEW_PROMPT)
+        return await self._review_stage(context, review, sub_id=sub_id)
+
+    @retry("review_agent", fresh_session=True)
+    async def _review_stage(self, context: EvolveContext, review: dict, *, sub_id: str) -> dict:
         """Approve or reject one validated edit; a reject names its owner and cited findings."""
         output = await self._run_stage(self.review_agent, id=context.id, sub_id=sub_id, context=context,
                                        tags=("review",), bare_json_tag="review",
@@ -631,7 +672,8 @@ class EnvEvolution:
         return parse_review(last_payload(output["review"]))
 
     def _publish_revision(self, folder: Path, env: str, before: bytes, entry: dict, baseline_files: dict,
-                          candidate, report: dict, decision: EvolutionDecision, *, logs: Path | None = None,
+                          candidate, report: dict, decision: EvolutionDecision, *,
+                          consumer_snapshot, consumer_validation, logs: Path | None = None,
                           previous: list[dict] = (), attempts: list[dict] = ()) -> EvolutionResult:
         config = self.config
         logs = logs or folder / "logs/EnvEvo"
@@ -647,20 +689,14 @@ class EnvEvolution:
         # Keep admissions/current validation separate from the append-only publication history.
         # Existing libraries migrate their judge revisions only on a successful publication.
         prior = json.loads(baseline_files[judge_path]) if baseline_files[judge_path] else {}
-        history = (json.loads(baseline_files[history_path]) if baseline_files[history_path]
-                   else {"env_name": env, "revisions": prior.get("revisions", [])})
-        revision = {"action": decision.action, "reason": decision.reason,
-                    "published_at": utc_now(), "trigger_batch": folder.name, "trigger_batch_path": str(folder),
-                    "before_sha256": sha256_bytes(before), "after_sha256": sha256_bytes(candidate.source),
-                    "edit_id": edit_id, "run_id": run_id(), "validation": summary, "artifact_path": artifact}
         report_path = operation_folder(config, "environments", env, edit_id) / "evolve.json"
-        revision["report"] = str(report_path)
-        if notes := [item["claim"] for item in (report.get("review") or {}).get("findings", [])]:
-            revision["review_notes"] = notes # Gaps the reviewer left open, shown to later critiques
-        history = {**history, "env_name": env, "revisions": [*history.get("revisions", []), revision]}
-        judge = {**{key: value for key, value in prior.items() if key != "revisions"},
-                 "registered": True, "code_sha256": sha256_bytes(candidate.source), "validation": summary,
-                 "evolution_report": str(report_path)}
+        notes = [item["claim"] for item in (report.get("review") or {}).get("findings", [])]
+        history, judge = revision_metadata(env, prior, baseline_files[history_path],
+            action=decision.action, reason=decision.reason, before_sha256=sha256_bytes(before),
+            after_sha256=sha256_bytes(candidate.source), edit_id=edit_id, report=report_path, validation=summary,
+            trigger_batch=folder.name, trigger_batch_path=str(folder), artifact_path=artifact,
+            **({"review_notes": notes} if notes else {}),
+            **({"regression": regression} if (regression := local_regression(env, decision.regression)) else {}))
         publication_report = {**result.to_dict(), "operation_id": edit_id, "run_id": run_id(),
                               "batch": str(folder), "artifact_path": artifact, "attempts": list(attempts)}
         run_path = folder / "run.json"
@@ -670,24 +706,25 @@ class EnvEvolution:
             **_aggregate_actions([*previous, current]).to_dict(),
             "blocks": (metadata.get("evolution") or {}).get("blocks", {}),
         }}
+        files = {source_path: candidate.source, sketch_path: json_bytes(candidate.sketch),
+                 judge_path: json_bytes(judge), history_path: json_bytes(history),
+                 report_path: json_bytes(publication_report), run_path: json_bytes(run_record)}
 
         def stale(registry: dict) -> str:
-            # Other environments may be registered meanwhile; only this one's files must be unchanged.
+            # Independent writes survive; changed members and verified peers must match the captured version.
             if (registry.get(env) != entry or not source_path.is_file() or source_path.read_bytes() != before
                     or any((path.read_bytes() if path.is_file() else None) != value
                            for path, value in baseline_files.items())):
                 return f"Stale edit: {env} changed in the shared library during revision"
-            return ""
+            return merge_consumer_receipts(config, consumer_snapshot, consumer_validation, files)
 
         refusal = commit(
             config.tool_folder, config.environment_config_path,
-            {source_path: candidate.source, sketch_path: json_bytes(candidate.sketch),
-             judge_path: json_bytes(judge), history_path: json_bytes(history),
-             report_path: json_bytes(publication_report),
-             run_path: json_bytes(run_record)},
+            files,
             lambda registry: {**registry, env: {**entry, "code_sha256": sha256_bytes(candidate.source),
                                                 "run_id": run_id(), "admitted_at": utc_now()}},
             guard=stale, batch_folder=folder, edit_id=edit_id,
+            ecosystem_config_path=config.ecosystem_config_path,
         )
         return EvolutionResult("rejected", refusal, decision.action, validation=summary) if refusal else result
 
@@ -702,11 +739,16 @@ class EnvEvolution:
         return any(item.get("action") == "decompose" and item.get("run_id") == run_id() for item in revisions)
 
     def _shared_environments(self, folder: Path):
+        with _locks(self.config):
+            return self._shared_environments_locked(folder)
+
+    def _shared_environments_locked(self, folder: Path):
         """This batch's shared environments, each with its current shared source as the edit baseline.
 
         A revision published while the batch ran makes that revision the baseline (``changed_since_batch``);
         excluding the environment instead hid it from half the critiques of a parallel run."""
         registry = json.loads(self.config.environment_config_path.resolve().read_bytes())
+        from .grade import shared_contracts
         environments, entries, baseline = {}, {}, {}
         for snapshot in sorted((folder / "envs").glob("*.py")):
             env = snapshot.stem
@@ -725,8 +767,10 @@ class EnvEvolution:
             baseline[env] = {sketch.resolve(): sketch_bytes, judge: judge.read_bytes() if judge.is_file() else None,
                              history: history.read_bytes() if history.is_file() else None}
             research = self.config.research_folder / f"{env}.md"
+            baseline[env][research.resolve()] = research.read_bytes() if research.is_file() else None
             environments[env] = {"source": current.decode("utf-8"), "baseline": current, "sketch": json.loads(sketch_bytes),
-                                 "research": research.read_text() if research.is_file() else "",
+                                 "research": baseline[env][research.resolve()].decode() if baseline[env][research.resolve()] else "",
+                                 "shared_contracts": shared_contracts(self.config, env),
                                  "publications": prior_publications(baseline[env][history]),
                                  **({"changed_since_batch": True} if current != snapshot.read_bytes() else {})}
         return environments, entries, baseline
@@ -770,20 +814,23 @@ class EnvEvolution:
     async def _revise_and_validate(self, folder: Path, logs: Path, decision: EvolutionDecision, environments: dict,
                                    entries: dict, baseline_metadata: dict, *, previous: list[dict] = (),
                                    attempts: list[dict] = (), validation_feedback: dict | None = None,
-                                   action_logs: Path | None = None, packet: dict | None = None) -> EvolutionResult:
+                                   packet: dict | None = None,
+                                   require_review: bool = False) -> EvolutionResult:
         env = decision.environment
         before = _baseline(folder, environments, env)
-        action_logs = action_logs or logs
         artifact = _artifact_path(folder, logs)
         sketch = environments[env]["sketch"]
         baseline_files = baseline_metadata[env]
         judge_path = (self.config.judge_folder / f"{env}.json").resolve()
-        research = self.config.research_folder / f"{env}.md"
+        research = environments[env].get("research", "")
         prior_admission = json.loads(baseline_files[judge_path]) if baseline_files[judge_path] else {}
         guidelines = prior_admission.get("guidelines") or sketch.get("guidelines") or []
         if not isinstance(guidelines, list) or not all(isinstance(item, str) for item in guidelines):
             guidelines = []
         feedback = SCOPES[decision.action] + "\n" + json.dumps(asdict(decision), ensure_ascii=False)
+        if environments[env].get("shared_contracts"):
+            feedback += "\nFrozen shared business contracts:\n" + json.dumps(
+                environments[env]["shared_contracts"], ensure_ascii=False)
         if rejected := earlier_rejections(folder, {env: before}, decision=decision).get(env):
             feedback += "\nEarlier revisions of this environment were rejected; avoid their causes:\n" + "\n".join(
                 f"- {reason}" for reason in rejected)
@@ -791,21 +838,33 @@ class EnvEvolution:
             feedback += ("\nPrevious validation failed. Correct the implementation against the same intended behavior; "
                          "do not weaken the witness or preserved contracts.\n"
                          + json.dumps(validation_feedback, ensure_ascii=False))
-        if decision.action == "repair":
-            # The original instruction survives scope bounces, unlike the changing candidate source.
-            feedback += (
-                "\n\n# Frozen Repair Source\n"
-                "This is the complete original source, not the current candidate. On a scope bounce, restore "
-                "each protected definition in full from here, removing every addition inside it; restoring only "
-                "one changed value is insufficient. Keep only the declared repair and private helpers. "
-                "Never add fixtures or change defaults to satisfy the witness.\n```python\n"
-                + before.decode("utf-8") + "\n```")
+        history_path = self._evolution_path(env).resolve()
+        history = json.loads(baseline_files.get(history_path) or b"{}")
+        # Decomposition reconstructs intentionally changed read results through its own reference checks.
+        regressions = ([] if decision.action == "decompose" else
+                       [row["regression"] for row in history.get("revisions", []) if row.get("regression")])
+        consumer_snapshot = await asyncio.to_thread(capture_consumers, self.config, [env])
+        contracts = environments[env].get("shared_contracts")
+        if contracts is not None and consumer_snapshot.dependencies != contracts:
+            reason = f"Stale edit: {env}'s shared business contract changed before consumer capture"
+            validation = {"passed": False, "failure_stage": "consumers", "reason": reason}
+            atomic_bytes(logs / "validation.json", json_bytes(validation))
+            return EvolutionResult("rejected", reason, decision.action,
+                                   validation=_validation_summary(validation, f"{artifact}/validation.json"))
+        source_path = Path(entries[env]["path"]).resolve()
+        if (consumer_snapshot.entries.get(env) != entries[env] or consumer_snapshot.files.get(source_path) != before
+                or any(consumer_snapshot.files.get(path) != content for path, content in baseline_files.items())):
+            reason = f"Stale edit: {env} changed before consumer capture"
+            validation = {"passed": False, "failure_stage": "consumers", "reason": reason}
+            atomic_bytes(logs / "validation.json", json_bytes(validation))
+            return EvolutionResult("rejected", reason, decision.action,
+                                   validation=_validation_summary(validation, f"{artifact}/validation.json"))
         with TemporaryDirectory(prefix="toolagent-envevo-") as temporary:
             staging = Path(temporary)
             accepted = await asyncio.to_thread(baseline_findings, folder, env, before, sketch, staging)
             candidate = await self.revise(env_name=env, source=before, sketch=deepcopy(sketch), feedback=feedback,
                                           staging_folder=staging,
-                                          research_report=research.read_text() if research.is_file() else "",
+                                          research_report=research,
                                           guidelines=guidelines, accepted_findings=accepted,
                                           additive=decision.action in ("extend", "decompose"),
                                           scope=revision_scope(env, before, decision), scope_exact=decision.action == "repair")
@@ -814,20 +873,38 @@ class EnvEvolution:
                                     ("admission.json", json_bytes(candidate.admission))):
                 atomic_bytes(logs / filename, value)
             validation = await asyncio.to_thread(validate_candidate, folder, env, before, candidate, decision,
-                                                 staging, accepted)
+                                                 staging, accepted, regressions=regressions)
         diff = "".join(difflib.unified_diff(before.decode().splitlines(True), candidate.source.decode().splitlines(True),
                                             fromfile=f"{env}:before", tofile=f"{env}:candidate"))
-        review_required = validation["passed"] and self.config.evolve_review
+        # Keep candidate evidence even if a dependent audit or the independent review cannot finish.
+        atomic_bytes(logs / "validation.json", json_bytes(validation))
+        atomic_bytes(logs / "revision.diff", diff.encode("utf-8"))
+        consumer_validation = None
+        if validation["passed"]:
+            consumer_validation = await validate_consumers(self, consumer_snapshot,
+                {env: {"source": candidate.source, "sketch": candidate.sketch, "admission": candidate.admission}},
+                logs / "consumers")
+            from src.gen.artifacts import audit_reference
+            validation["consumers"] = {"passed": consumer_validation["passed"],
+                "reason": consumer_validation["reason"], "members": consumer_validation["members"],
+                "scopes": {name: {key: audit_reference(row[key]) for key in ("audit", "regressions") if key in row}
+                           for name, row in consumer_validation["consumers"].items()}}
+            if not consumer_validation["passed"]:
+                validation.update(passed=False, failure_stage="consumers", reason=consumer_validation["reason"],
+                                  incomplete=consumer_validation.get("incomplete", False))
+        review_required = validation["passed"] and (require_review or self.config.evolve_review)
         if review_required:
             validation.update(passed=False, failure_stage="review", reason="Review did not finish")
         # Persist the candidate evidence before a model/provider failure can discard the private runtime.
         atomic_bytes(logs / "validation.json", json_bytes(validation))
-        atomic_bytes(logs / "revision.diff", diff.encode("utf-8"))
         if review_required:
             # The checks prove the edit meets its own witness; the reviewer judges whether the witness and edit are right
             try:
                 review_input = await asyncio.to_thread(_review_input, decision, environments[env], packet or {},
                                                        validation, diff, self.config.max_evidence_chars, folder)
+                review_input["guidelines"] = guidelines
+                review_input["verified_consumers"] = {name: deepcopy(spec["handoff_validation"])
+                                                    for name, spec in consumer_snapshot.consumers.items()}
                 review = await self._review(EvolveContext(folder.name), review_input,
                     sub_id=f"ReviewAgent:{_artifact_path(folder, logs)}")
                 validation["review"] = review
@@ -839,20 +916,34 @@ class EnvEvolution:
                     validation.pop("reason")
             except Exception as exc:
                 validation["reason"] = f"Review failed: {type(exc).__name__}: {exc}"
-                raise
+                validation["incomplete"] = True
             finally:
                 atomic_bytes(logs / "validation.json", json_bytes(validation))
         source_hashes = {env: {"before": sha256_bytes(before), "after": sha256_bytes(candidate.source)}}
         if not validation["passed"]:
-            return EvolutionResult("rejected", validation.get("reason", "Candidate validation failed"),
+            incomplete = validation.get("incomplete")
+            return EvolutionResult("incomplete" if incomplete else "rejected",
+                                   validation.get("reason", "Candidate validation failed"),
                                    decision.action, validation=_validation_summary(validation, f"{artifact}/validation.json"),
                                    source_hashes=source_hashes)
         if self.config.evolve_mode != "publish":
+            def current():
+                proposed = {Path(entries[env]["path"]).resolve(): candidate.source,
+                            (self.config.sketch_folder / f"{env}.json").resolve(): json_bytes(candidate.sketch)}
+                with _locks(self.config):
+                    return merge_consumer_receipts(self.config, consumer_snapshot, consumer_validation, proposed)
+
+            if refusal := await asyncio.to_thread(current):
+                validation.update(passed=False, failure_stage="consumers", reason=refusal)
+                atomic_bytes(logs / "validation.json", json_bytes(validation))
+                return EvolutionResult("rejected", refusal, decision.action,
+                    validation=_validation_summary(validation, f"{artifact}/validation.json"), source_hashes=source_hashes)
             return EvolutionResult("would_publish", decision.reason, decision.action, [env],
                                    _validation_summary(validation, f"{artifact}/validation.json"), source_hashes)
         current_attempt = {"artifact_path": _artifact_path(folder, logs), "outcome": "published", "reason": decision.reason}
         return self._publish_revision(folder, env, before, entries[env], baseline_files, candidate, validation, decision,
-                                      logs=logs, previous=previous, attempts=[*attempts, current_attempt])
+                                      logs=logs, previous=previous, attempts=[*attempts, current_attempt],
+                                      consumer_snapshot=consumer_snapshot, consumer_validation=consumer_validation)
 
     async def _run_actions(self, folder: Path, logs: Path, packet: dict, environments: dict, entries: dict,
                            baseline_metadata: dict, actions: tuple[str, ...], mode: str,
@@ -861,8 +952,8 @@ class EnvEvolution:
         try:
             context = context or EvolveContext(folder.name)
             decisions = await self._critique(context, folder, packet, environments, actions, mode)
-        except ModelOutputError as exc: # No valid decision is no edit, not an infrastructure failure
-            return EvolutionResult("rejected", f"The critique produced no valid decision: {exc}"[:500])
+        except ModelOutputError as exc:
+            return EvolutionResult("incomplete", f"The critique produced no valid decision: {exc}"[:500])
         atomic_bytes(logs / "decision.json", json_bytes(
             asdict(decisions[0]) if len(decisions) == 1 else [asdict(decision) for decision in decisions]))
         if self.config.evolve_mode == "publish":
@@ -902,8 +993,9 @@ class EnvEvolution:
                     [corrected] = await self._critique(EvolveContext(folder.name, feedback, decision), folder, packet,
                                                        environments, actions, mode, sub_id=f"CritiqueAgent-{index}")
                 except (ModelOutputError, ModelOutputValidationError) as exc:
-                    outcome = EvolutionResult("rejected", f"The correction produced no valid decision: {exc}"[:500],
+                    outcome = EvolutionResult("incomplete", f"The correction produced no valid decision: {exc}"[:500],
                                               decision.action)
+                    current = replace(current, outcome="incomplete", reason=outcome.reason)
                 else:
                     if corrected.action == "unchanged":
                         outcome = EvolutionResult("rejected", f"Correction withdrawn: {corrected.reason}", decision.action)
@@ -922,7 +1014,7 @@ class EnvEvolution:
                     else:
                         outcome = await self._revise_and_validate(
                             folder, attempt_logs, decision, environments, entries, baseline_metadata,
-                            previous=records, attempts=attempts, validation_feedback=feedback, action_logs=action_logs,
+                            previous=records, attempts=attempts, validation_feedback=feedback,
                             packet=packet)
                 except Exception as exc:
                     logger.exception("Evolution action %d failed for %s", index, folder)

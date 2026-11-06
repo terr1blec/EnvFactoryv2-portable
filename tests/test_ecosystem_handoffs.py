@@ -1,14 +1,16 @@
-"""Source-bound handshake coverage uses actual joint-world calls, never cold replay."""
+"""Source-bound handoffs: wire evidence, native atomic receipts, and exact-scope recovery."""
 
 from copy import deepcopy
 import hashlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from src.gen.eco_gen.handoffs import HandoffAudit, check_handoff_sources
-from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, save_ecosystems, usable_ecosystems, validate_ecosystem
+from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, native_handoff_passed, save_ecosystems, usable_ecosystems, validate_ecosystem
+from src.gen.evidence import admitted_handoff_payloads, contains_wire_payload, handoff_payload, scan_handoff_receipts, wire_type_conflict
 
 
 
@@ -198,6 +200,343 @@ def receiver_schema(*, required_hint=False):
             "required": list(contract()["payload"]) + (["purchase_order_id"] if required_hint else [])}
 
 
+def receipt_ledger(wire):
+    held = "1" * 64
+    return [
+        {"tool_name": "plant_import_result", "outcome": "success", "arguments": json.dumps(wire),
+         "result": '{"status":"IMPORTED"}', "before_state_hash": "0" * 64, "after_state_hash": held},
+        {"tool_name": "plant_import_result", "outcome": "rejected", "arguments": json.dumps(wire),
+         "result": '{"error":{"code":"DUPLICATE"}}', "before_state_hash": held, "after_state_hash": held},
+        {"tool_name": "plant_lookup", "outcome": "success", "arguments": '{"record_type":"result","business_id":"C1"}',
+         "result": json.dumps({"items": [wire]}), "before_state_hash": held, "after_state_hash": held},
+    ]
+
+
+
+
+@pytest.mark.parametrize("expected,actual,equal", [
+    (1, True, False), (True, 1, False), (1, 1.0, True),
+    (1, "1", False), (None, "null", False),
+    ({"x": [1, {"valid": False}]}, {"x": [True, {"valid": 0}]}, False),
+    ({"x": [1, {"valid": False}]}, {"x": [1.0, {"valid": False}]}, True),
+])
+def test_readback_equality_respects_json_types(expected, actual, equal):
+    assert contains_wire_payload({"response": {"value": actual}}, {"value": expected}) is equal
+
+
+@pytest.mark.parametrize("value,schema,conflict", [
+    (None, {"type": "string"}, True),
+    (None, {"type": "string", "nullable": True}, False),
+    (None, {"type": "null"}, False),
+    ("null", {"type": "null"}, True),
+    (True, {"type": "integer"}, True),
+    (False, {"type": "number"}, True),
+    (1, {"type": "integer"}, False),
+    (1.0, {"type": "integer"}, False),
+    (1.5, {"type": "integer"}, True),
+    (1, {"type": "number"}, False),
+    (1.5, {"type": "number"}, False),
+    ("1", {"type": "number"}, True),
+    (1, {"type": "boolean"}, True),
+    (False, {"type": "boolean"}, False),
+    ({}, {"type": "array"}, True),
+    ([], {"type": "array"}, False),
+    ([], {"type": "object"}, True),
+    ({"nested": None}, {"type": "object"}, False),
+    (None, {"type": ["string", "null"]}, False),
+    (True, {"type": ["string", "number"]}, True),
+    (None, {"anyOf": [{"type": "string"}, {"type": "null"}]}, False),
+    (None, {"anyOf": [{"type": "string"}, {"type": "number"}]}, True),
+    (1, {"anyOf": [{"type": "string"}, {"type": "integer"}]}, False),
+    (None, {"type": "string", "anyOf": [{"type": "null"}]}, True),
+    (None, {}, False),
+    (None, {"$ref": "#/$defs/Unknown"}, False),
+    (None, {"type": []}, False),
+    (None, {"type": "unsupported"}, False),
+    (None, {"anyOf": [{"type": "string"}, {}]}, False),
+    (None, {"type": ["string", "unsupported"]}, False),
+    ("FAIL", {"type": "string", "enum": ["PASS"]}, False),
+    ("not a date", {"type": "string", "format": "date-time"}, False),
+])
+def test_wire_type_check_only_reports_provable_primitive_conflicts(value, schema, conflict):
+    assert wire_type_conflict(value, schema) is conflict
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+@pytest.mark.parametrize("arguments", ['{}', '{"record_type":"result","business_id":"C1"}'])
+@pytest.mark.parametrize("receipt_result", ['{"status":"IMPORTED"}', "Imported C1"])
+def test_public_lists_and_generic_getters_prove_readback_without_argument_mapping(read_first, arguments, receipt_result):
+    wire = contract()["payload"]
+    ledger = receipt_ledger(wire)
+    ledger[0]["result"] = receipt_result
+    ledger[-1]["arguments"] = arguments
+    if read_first:
+        ledger[1], ledger[2] = ledger[2], ledger[1]
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), {})
+    assert not violations and len(witnesses) == 1
+    assert witnesses[0]["receipt"] == 0
+    assert witnesses[0]["read"] == (1 if read_first else 2)
+    assert witnesses[0]["duplicate"] == (2 if read_first else 1)
+    assert witnesses[0]["payload"] == wire
+
+
+@pytest.mark.parametrize("missing", ["read", "duplicate", "both"])
+def test_pending_receipt_diagnostics_identify_only_the_missing_components(missing):
+    ledger = receipt_ledger(contract()["payload"])
+    if missing in {"read", "both"}:
+        ledger.pop(2)
+    if missing in {"duplicate", "both"}:
+        ledger.pop(1)
+    pending = []
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(contract()["payload"]), {}, pending=pending) == ([], [])
+    assert len(pending) == 1 and pending[0]["receipt"] == 0
+    assert (pending[0]["read"] is None) == (missing in {"read", "both"})
+    assert (pending[0]["duplicate"] is None) == (missing in {"duplicate", "both"})
+
+
+@pytest.mark.parametrize("broken", [
+    "missing_duplicate", "duplicate_before_receipt", "success_noop", "success_error_body", "rejected_success_body",
+    "raw_exception", "duplicate_writes", "duplicate_missing_hash", "duplicate_empty_hash", "duplicate_different_state",
+    "duplicate_extra_argument", "duplicate_changed_value", "duplicate_wrong_tool", "read_different_state", "read_missing_hash",
+    "receipt_noop", "receipt_missing_hash", "receipt_extra_argument", "wrong_read_values",
+    "duplicate_unknown_outcome", "duplicate_nonstring_outcome", "duplicate_nonstring_result",
+    "duplicate_transport_refusal", "duplicate_malformed_call",
+])
+def test_member_receipt_evidence_still_requires_the_native_atomic_triplet(broken):
+    wire = contract()["payload"]
+    ledger = receipt_ledger(wire)
+    receipt, duplicate, read = ledger
+    if broken == "missing_duplicate":
+        ledger.remove(duplicate)
+    elif broken == "duplicate_before_receipt":
+        ledger[0], ledger[1] = duplicate, receipt
+    elif broken == "success_noop":
+        duplicate.update(outcome="success", result='{"duplicate":true}')
+    elif broken == "success_error_body":
+        duplicate["outcome"] = "success"
+    elif broken == "rejected_success_body":
+        duplicate["result"] = '{"duplicate":true}'
+    elif broken == "raw_exception":
+        duplicate["result"] = "Error calling plant_import_result: duplicate guard crashed"
+    elif broken == "duplicate_writes":
+        duplicate["after_state_hash"] = "2" * 64
+    elif broken == "duplicate_missing_hash":
+        duplicate.pop("after_state_hash")
+    elif broken == "duplicate_empty_hash":
+        duplicate.update(before_state_hash="", after_state_hash="")
+    elif broken == "duplicate_different_state":
+        duplicate.update(before_state_hash="2" * 64, after_state_hash="2" * 64)
+    elif broken == "duplicate_extra_argument":
+        duplicate["arguments"] = json.dumps({**wire, "unknown": "value"})
+    elif broken == "duplicate_changed_value":
+        duplicate["arguments"] = json.dumps({**wire, "revision": True})
+    elif broken == "duplicate_wrong_tool":
+        duplicate["tool_name"] = "plant_other_import"
+    elif broken == "read_different_state":
+        read.update(before_state_hash="2" * 64, after_state_hash="2" * 64)
+    elif broken == "read_missing_hash":
+        read.pop("before_state_hash")
+    elif broken == "receipt_noop":
+        receipt["before_state_hash"] = receipt["after_state_hash"]
+    elif broken == "receipt_missing_hash":
+        receipt.pop("after_state_hash")
+    elif broken == "receipt_extra_argument":
+        receipt["arguments"] = json.dumps({**wire, "unknown": "value"})
+    elif broken == "duplicate_unknown_outcome":
+        duplicate["outcome"] = "unknown"
+    elif broken == "duplicate_nonstring_outcome":
+        duplicate["outcome"] = ["rejected"]
+    elif broken == "duplicate_nonstring_result":
+        duplicate["result"] = {"error": "not a recorded tool result"}
+    elif broken == "duplicate_transport_refusal":
+        duplicate["result"] = "[Tool call limit reached]"
+    elif broken == "duplicate_malformed_call":
+        duplicate.update(outcome="error", result="Error calling plant_import_result: unknown tool")
+    else:
+        read["result"] = json.dumps({"items": [{**wire, "revision": True}]})
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), {})
+    assert not witnesses
+    assert bool(violations) is (broken in {"success_noop", "raw_exception", "duplicate_writes"})
+
+
+@pytest.mark.parametrize("bad_result,outcome,writes", [
+    ('{"duplicate":true}', "success", False),
+    ('{"duplicate":true}', "success", True),
+    ("Error calling plant_import_result: duplicate guard crashed", "error", False),
+])
+def test_a_complete_triplet_cannot_hide_a_later_bad_exact_duplicate(bad_result, outcome, writes):
+    wire = contract()["payload"]
+    ledger = receipt_ledger(wire)
+    bad = {**ledger[1], "outcome": outcome, "result": bad_result}
+    if writes:
+        bad["after_state_hash"] = "2" * 64
+    ledger.append(bad)
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), {})
+    assert len(witnesses) == len(violations) == 1
+    assert violations[0]["receipt"] == 0 and violations[0]["duplicate"] == 3
+
+
+@pytest.mark.parametrize("transition", ["stale", "missing_before", "missing_after", "continuous_return"])
+def test_duplicate_violation_requires_a_continuous_hash_chain_from_its_receipt(transition):
+    wire = contract()["payload"]
+    ledger = receipt_ledger(wire)
+    held, changed = "1" * 64, "2" * 64
+    write = {"tool_name": "plant_update", "arguments": "{}", "result": '{"updated":true}',
+             "outcome": "success", "before_state_hash": held, "after_state_hash": changed}
+    if transition == "missing_before":
+        write.pop("before_state_hash")
+    elif transition == "missing_after":
+        write.pop("after_state_hash")
+    ledger.insert(1, write)
+    if transition == "continuous_return":
+        ledger.insert(2, {**write, "before_state_hash": changed, "after_state_hash": held})
+    duplicate = ledger[-2]
+    duplicate.update(outcome="success", result='{"duplicate":true}')
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), {})
+    assert not witnesses
+    assert bool(violations) is (transition == "continuous_return")
+
+
+def test_nullable_null_transport_is_normalized_for_member_duplicate_evidence():
+    wire = contract()["payload"]
+    ledger = receipt_ledger(wire)
+    ledger[1]["arguments"] = json.dumps({**wire, "supersedes": "null"})
+    schema = {"properties": {"supersedes": {"nullable": True}}}
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema)
+    assert len(witnesses) == 1 and not violations
+    assert witnesses[0]["arguments"]["supersedes"] is None
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(wire), {}) == ([], [])
+    ledger[1].update(outcome="success", result='{"duplicate":true}')
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema)[1]
+    assert not scan_handoff_receipts(ledger, "plant_import_result", set(wire), {})[1]
+
+
+@pytest.mark.parametrize("hint,duplicate_hint", [("PO-39", "PO-39"), (None, "null")])
+def test_optional_receiver_hints_are_part_of_duplicate_identity_but_not_public_wire(hint, duplicate_hint):
+    wire = contract()["payload"]
+    ledger = receipt_ledger(wire)
+    ledger[0]["arguments"] = json.dumps({**wire, "purchase_order_id": hint})
+    ledger[1]["arguments"] = json.dumps({**wire, "purchase_order_id": duplicate_hint})
+    schema = receiver_schema()
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema)
+    assert len(witnesses) == 1 and not violations
+    assert witnesses[0]["payload"] == wire
+    assert witnesses[0]["arguments"] == {**wire, "purchase_order_id": hint}
+    ledger.append({**ledger[1], "outcome": "success", "result": '{"duplicate":true}'})
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema)
+    assert len(witnesses) == 1 and len(violations) == 1
+    assert violations[0]["receipt"] == 0 and violations[0]["duplicate"] == 3
+
+
+@pytest.mark.parametrize("broken", ["changed_hint", "omitted_hint", "unknown_hint", "required_hint", "missing_wire"])
+def test_receiver_hints_do_not_relax_exact_call_or_wire_requirements(broken):
+    wire = contract()["payload"]
+    ledger = receipt_ledger(wire)
+    schema = receiver_schema(required_hint=broken == "required_hint")
+    args = {**wire, "purchase_order_id": "PO-39"}
+    ledger[0]["arguments"] = json.dumps(args)
+    duplicate = dict(args)
+    if broken == "changed_hint":
+        duplicate["purchase_order_id"] = "PO-40"
+    elif broken == "omitted_hint":
+        duplicate.pop("purchase_order_id")
+    elif broken == "unknown_hint":
+        duplicate["unknown"] = "value"
+    elif broken == "missing_wire":
+        duplicate.pop("lot")
+    ledger[1]["arguments"] = json.dumps(duplicate)
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema) == ([], [])
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_nonfinite_wire_cannot_prove_a_member_receipt(nested):
+    wire = {**contract()["payload"], "revision": {"values": [float("inf")]} if nested else float("inf")}
+    ledger = receipt_ledger(wire)
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(wire), {}) == ([], [])
+
+
+def test_nonfinite_producer_wire_is_rejected():
+    edge = {"payload_path": ["wire"], "payload": contract()["payload"]}
+    raw = json.dumps({"wire": {**contract()["payload"], "revision": {"values": [float("inf")]}}, "local": "audit"})
+    with pytest.raises(ValueError):
+        handoff_payload(edge, raw)
+
+
+def test_interleaved_receipts_keep_immediate_duplicate_proof_and_allow_later_reads():
+    wire = contract()["payload"]
+    first = receipt_ledger(wire)
+    other = receipt_ledger({**wire, "id": "C2"})
+    other[0].update(before_state_hash="1" * 64, after_state_hash="2" * 64)
+    for event in [first[2], *other[1:]]:
+        event.update(before_state_hash="2" * 64, after_state_hash="2" * 64)
+    ledger = [first[0], first[1], other[0], other[1], first[2], other[2]]
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), {})
+    assert {w["receipt"] for w in witnesses} == {0, 2}
+    assert not violations
+
+
+def test_later_expiry_refusal_is_not_proof_of_duplicate_safety():
+    wire = contract()["payload"]
+    receipt, duplicate, read = receipt_ledger(wire)
+    clock = {"tool_name": "advance_time", "arguments": "{}", "result": '{"success":true}',
+             "outcome": "success", "before_state_hash": "1" * 64, "after_state_hash": "2" * 64}
+    read.update(before_state_hash="2" * 64, after_state_hash="2" * 64)
+    duplicate.update(before_state_hash="2" * 64, after_state_hash="2" * 64,
+                     result='{"error":{"code":"EXPIRED"}}')
+    assert scan_handoff_receipts([receipt, clock, read, duplicate], "plant_import_result", set(wire), {}) == ([], [])
+
+
+@pytest.mark.parametrize("result,outcome,writes", [
+    ('{"duplicate":true}', "success", False),
+    ('{"duplicate":true}', "success", True),
+    ('Error calling plant_import_result: crashed', "error", False),
+    ('{"error":{"code":"DUPLICATE"}}', "rejected", True),
+])
+def test_read_after_an_unrelated_write_still_exposes_bad_duplicate(result, outcome, writes):
+    wire = contract()["payload"]
+    receipt, duplicate, read = receipt_ledger(wire)
+    write = {"tool_name": "plant_update_other", "arguments": "{}", "result": '{"updated":true}',
+             "outcome": "success", "before_state_hash": "1" * 64, "after_state_hash": "2" * 64}
+    read.update(before_state_hash="2" * 64, after_state_hash="2" * 64)
+    duplicate.update(before_state_hash="2" * 64, after_state_hash=("3" if writes else "2") * 64,
+                     result=result, outcome=outcome)
+    witnesses, violations = scan_handoff_receipts([receipt, write, read, duplicate], "plant_import_result", set(wire), {})
+    assert not witnesses and len(violations) == 1
+
+
+@pytest.mark.parametrize("read_time,declared,equal", [
+    ("2026-08-03T13:00:00Z", True, True),
+    ("2026-08-03T15:00:00+02:00", True, True),
+    ("2026-08-03T13:00:01Z", True, False),
+    ("2026-08-03T13:00:00", True, False),
+    ("2026-08-03T13:00:00Z", False, False),
+])
+def test_only_declared_datetime_readbacks_compare_instants(read_time, declared, equal):
+    wire = {**contract()["payload"], "observed_at": "2026-08-03T13:00:00+00:00"}
+    schema = {"properties": {"observed_at": {"type": "string", **({"format": "date-time"} if declared else {})}}}
+    ledger = receipt_ledger(wire)
+    ledger[2]["result"] = json.dumps({"wire": {**wire, "observed_at": read_time}})
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema)
+    assert bool(witnesses) is equal and not violations
+    # A semantic read does not permit changing the original receiving arguments.
+    ledger[1]["arguments"] = json.dumps({**wire, "observed_at": "2026-08-03T13:00:00Z"})
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema) == ([], [])
+
+
+@pytest.mark.parametrize("sent,read,equal", [
+    ("2026-08-03T13:00:00.0000001Z", "2026-08-03T13:00:00.0000002Z", False),
+    ("2026-08-03T13:00:00.1234567Z", "2026-08-03T15:00:00.12345670+02:00", True),
+    ("2026-08-03T13:00:00.9999999Z", "2026-08-03T13:00:01Z", False),
+])
+def test_datetime_readback_preserves_submicrosecond_precision(sent, read, equal):
+    wire = {**contract()["payload"], "observed_at": sent}
+    schema = {"properties": {"observed_at": {"type": "string", "format": "date-time"}}}
+    ledger = receipt_ledger(wire)
+    ledger[2]["result"] = json.dumps({"wire": {**wire, "observed_at": read}})
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), schema)
+    assert bool(witnesses) is equal and not violations
+
+
 def test_shared_contract_round_trip_render_and_isolation(tmp_path):
     raw = spec()
     normalized = validate_ecosystem(raw)
@@ -253,13 +592,74 @@ def test_static_source_check_is_hash_bound_and_does_not_construct_recipient_worl
     assert row["source_hashes"] == {name: entry["code_sha256"] for name, entry in registry.items()}
 
 
-def test_static_source_check_catches_nullable_status_outputs_before_joint_model_calls(tmp_path):
-    c, config, _ = source_fixture(tmp_path, [{**contract()["payload"], "lot": None}])
-    schemas = {"plant_import_result": {"properties": {"lot": {"type": "string"}}}}
+
+
+def test_source_check_reports_all_later_wire_fields_and_events(tmp_path):
+    payloads = [contract()["payload"], {**contract()["payload"], "lot": None},
+                {**contract()["payload"], "id": None, "revision": 1.5}]
+    c, config, _ = source_fixture(tmp_path, payloads)
+    schemas = {"plant_import_result": {"properties": {
+        "id": {"type": "string"}, "lot": {"type": "string"}, "revision": {"type": "integer"},
+    }}}
     row = check_handoff_sources([c], config, schemas)[0]
-    assert not row["passed"] and "types/nullability" in row["error"]
-    schemas["plant_import_result"]["properties"]["lot"]["nullable"] = True
-    assert check_handoff_sources([c], config, schemas)[0]["passed"]
+    assert row["status"] == "incompatible" and not row["passed"]
+    assert [(c["producer_event"], c["field"], c["value"]) for c in row["conflicts"]] == [
+        (1, "lot", None), (2, "id", None), (2, "revision", 1.5),
+    ]
+    assert row["observed_outputs"] == 3
+    assert row["conflicts"][-1]["receiver_schema"] == {"type": "integer"}
+
+
+def test_all_passing_current_source_scenarios_constrain_the_receiver(tmp_path):
+    edge, config, _ = source_fixture(tmp_path, [{**contract()["payload"], "lot": None}])
+    path = config.judge_folder / "Lab.json"
+    audit = json.loads(path.read_text())
+    later = deepcopy(audit["scenarios"][0])
+    later["tool_ledger"][0]["result"] = json.dumps(contract()["payload"])
+    stale = deepcopy(audit["scenarios"][0])
+    stale["code_hash"] = "prior-source"
+    stale["tool_ledger"][0]["result"] = json.dumps({**contract()["payload"], "revision": 1.5})
+    rejected = deepcopy(stale)
+    rejected.update(code_hash=later["code_hash"], decision=False)
+    audit["scenarios"].extend([stale, rejected, later])
+    path.write_text(json.dumps(audit))
+    schemas = {"plant_import_result": {"properties": {
+        "lot": {"type": "string"}, "revision": {"type": "integer"},
+    }}}
+    hints = admitted_handoff_payloads([edge], config)["plant_import_result"]
+    assert [payload["lot"] for payload in hints] == [None, "L1"]
+    row = check_handoff_sources([edge], config, schemas)[0]
+    assert row["status"] == "incompatible" and row["observed_outputs"] == 2
+    assert [(item["field"], item["value"]) for item in row["conflicts"]] == [("lot", None)]
+
+
+@pytest.mark.parametrize("stale", ["source", "audit"])
+def test_stale_producer_evidence_cannot_supply_draft_constraints(tmp_path, stale):
+    c, config, registry = source_fixture(tmp_path, [{**contract()["payload"], "lot": None}])
+    assert admitted_handoff_payloads([c], config)["plant_import_result"][0]["lot"] is None
+    if stale == "source":
+        Path(registry["Lab"]["path"]).write_text("# changed producer\n")
+    else:
+        path = config.judge_folder / "Lab.json"
+        audit = json.loads(path.read_text())
+        audit["scenarios"][0]["code_hash"] = "old"
+        path.write_text(json.dumps(audit))
+    assert admitted_handoff_payloads([c], config) == {}
+    assert not check_handoff_sources([c], config)[0]["passed"]
+
+
+def test_source_changed_while_loading_ledger_is_not_an_evidence_gap(tmp_path, monkeypatch):
+    from src.gen import evidence
+    edge, config, _ = source_fixture(tmp_path)
+    original = evidence._admitted_ledger
+
+    def changing_source(registry, settings, name):
+        Path(registry[name]["path"]).write_text("# concurrently changed source\n")
+        return original(registry, settings, name)
+
+    monkeypatch.setattr(evidence, "_admitted_ledger", changing_source)
+    row = check_handoff_sources([edge], config)[0]
+    assert row["status"] == "invalid_source" and not row["passed"]
 
 
 @pytest.mark.parametrize("annotation", [
@@ -281,18 +681,20 @@ def test_documented_datetime_annotation_reaches_public_tool_schema(tmp_path, ann
         manager.shutdown()
 
 
-@pytest.mark.parametrize("member", ["Lab", "Plant"])
 @pytest.mark.parametrize("change", ["source", "audit"])
-def test_changed_source_or_stale_admitted_audit_cannot_supply_static_evidence(tmp_path, member, change):
+def test_recipient_source_is_required_but_its_standalone_audit_is_not(tmp_path, change):
     c, config, _ = source_fixture(tmp_path)
     if change == "source":
-        (tmp_path / f"{member}.py").write_text("# changed\n")
+        (tmp_path / "Plant.py").write_text("# changed\n")
     else:
-        audit = json.loads((tmp_path / f"{member}.json").read_text())
+        audit = json.loads((tmp_path / "Plant.json").read_text())
         audit["scenarios"][0]["code_hash"] = "old"
-        (tmp_path / f"{member}.json").write_text(json.dumps(audit))
+        (tmp_path / "Plant.json").write_text(json.dumps(audit))
     row = check_handoff_sources([c], config)[0]
-    assert not row["passed"] and "source" in row["error"]
+    if change == "audit":
+        assert row["passed"] and row["status"] == "compatible"
+    else:
+        assert not row["passed"] and "source" in row["error"]
 
 
 def test_every_successful_producer_output_is_checked_beyond_the_old_twelve_record_cap(tmp_path):
@@ -314,6 +716,16 @@ def test_missing_live_producing_call_is_not_static_coverage(tmp_path):
     c, config, _ = source_fixture(tmp_path, [])
     row = check_handoff_sources([c], config)[0]
     assert not row["passed"] and "did not exercise" in row["error"]
+
+
+@pytest.mark.parametrize("member", ["Lab", "Plant"])
+def test_missing_standalone_ledger_only_requires_producer_evidence(tmp_path, member):
+    c, config, _ = source_fixture(tmp_path)
+    (tmp_path / f"{member}.json").unlink()
+    row = check_handoff_sources([c], config)[0]
+    assert row["status"] == ("compatible" if member == "Plant" else "needs_evidence")
+    assert row["passed"] is (member == "Plant")
+    assert set(row["source_hashes"]) == {"Lab", "Plant"}
 
 
 def test_nonfinite_producer_output_cannot_become_a_wire_witness(tmp_path):
@@ -448,6 +860,9 @@ def test_a_type_correct_native_precondition_refusal_does_not_poison_later_legal_
     early = {**edge["payload"], "id": "C0"}
     record(audit, "Lab", "lab_issue_result", {}, early)
     record(audit, "Plant", "plant_import_result", early, {"error": "earlier local order is missing"}, "empty", "empty")
+    early_result = audit.results()[0]
+    assert not early_result["passed"] and early_result["fresh_receipts"] == early_result["completed_receipts"] == 0
+    assert not early_result["errors"]
     transfer(audit, edge["payload"])
     transfer(audit, {**edge["payload"], "id": "C2"})
     row = audit.results()[0]
@@ -516,12 +931,6 @@ def test_a_crash_on_an_actual_third_producer_payload_cannot_be_hidden_by_two_goo
     assert not row["passed"] and row["completed_receipts"] == 2 and row["errors"]
 
 
-def test_corrupted_read_values_do_not_count_as_a_completed_transfer():
-    audit = HandoffAudit([contract()]); payload = contract()["payload"]
-    transfer(audit, payload, read={"rows": [{**payload, "revision": True}]})
-    transfer(audit, {**payload, "id": "C2"})
-    row = audit.results()[0]
-    assert not row["passed"] and row["fresh_receipts"] == 2 and row["completed_receipts"] == 1
 
 
 @pytest.mark.parametrize("corrupt_read", [False, True])
@@ -548,14 +957,6 @@ def test_declared_producer_envelope_is_the_only_extraction():
 
 
 
-def test_native_missing_owner_prerequisite_refusal_is_not_a_fresh_receipt():
-    audit = HandoffAudit([contract()]); payload = contract()["payload"]
-    record(audit, "Lab", "lab_issue_result", {}, payload)
-    assert audit.receiver_error("Plant", "plant_import_result", payload) is None
-    record(audit, "Plant", "plant_import_result", payload, {"error": {"code": "UNKNOWN_REQUEST"}}, "default", "default")
-    row = audit.results()[0]
-    assert not row["passed"] and row["fresh_receipts"] == row["completed_receipts"] == 0
-    assert row["errors"] == [] # The auditor still has to prepare the real local request publicly.
 
 
 def test_failed_missing_or_stale_handoff_receipt_cannot_be_selected():
@@ -572,21 +973,19 @@ def test_failed_missing_or_stale_handoff_receipt_cannot_be_selected():
 
 
 @pytest.mark.asyncio
-async def test_resume_replaces_failed_receipt_with_current_source_bound_pass(tmp_path):
-    from src.gen.eco_gen import EcoGen
-    paths = {}
-    for name in ("Lab", "Plant"):
-        paths[name] = tmp_path / f"{name}.py"; paths[name].write_text(f"# {name}\n")
-    registry = tmp_path / "environments.json"
-    registry.write_text(json.dumps({name: {"path": str(path)} for name, path in paths.items()}))
-    generator = object.__new__(EcoGen)
-    generator.config = SimpleNamespace(environment_config_path=registry, ecosystem_config_path=tmp_path / "ecosystems.json")
-    current = spec(); save_ecosystems(generator.config.ecosystem_config_path, {"Port": current})
-    await generator._record_handoff_validation(current, False)
-    hashes = generator._library_hashes(paths)
-    assert usable_ecosystems(load_ecosystems(generator.config.ecosystem_config_path), list(paths), 16, hashes) == {}
-    await generator._record_handoff_validation(current, True)
-    assert "Port" in usable_ecosystems(load_ecosystems(generator.config.ecosystem_config_path), list(paths), 16, hashes)
+async def test_resume_replaces_failed_receipt_with_current_source_bound_pass(tmp_path, monkeypatch):
+    from src.gen.eco_gen.grade import _capture
+    from tests.test_ecosystem_grade import library
+    generator, current, base, _, entries = library(tmp_path, monkeypatch)
+    current["handoff_validation"] = {"passed": False, "contract_hash": handoff_fingerprint(current), "source_hashes": {}}
+    save_ecosystems(generator.config.ecosystem_config_path, {"Linked": current})
+    folder = tmp_path / "snapshot"; folder.mkdir()
+    snapshot, frozen = _capture(generator, base, "Linked", folder)
+    audit = await generator._operation(generator.audit_handoffs, current, frozen)
+    assert native_handoff_passed(current, audit)
+    await generator._record_handoff_validation(current, audit, snapshot=snapshot, base=base)
+    hashes = {name: entry["code_sha256"] for name, entry in entries.items()}
+    assert "Linked" in usable_ecosystems(load_ecosystems(generator.config.ecosystem_config_path), list(entries), 2, hashes)
 
 
 @pytest.mark.asyncio
@@ -628,7 +1027,8 @@ async def test_resume_reuses_only_current_handoff_certification(tmp_path, change
         sketch_folder=library, log_folder=tmp_path / "logs", enable_envs_extension=False,
     )
     generator._env_config = lambda: SimpleNamespace(
-        environment_config_path=native.environment_config_path, tool_folder=library,
+        environment_config_path=native.environment_config_path, tool_folder=library, judge_folder=native.judge_folder,
+        research_folder=library / "research",
     )
     generator.logger = SimpleNamespace(logger=logging.getLogger("certified-resume"))
     generator._operation = AsyncMock(side_effect=RuntimeError("audit provider unavailable"))
@@ -641,6 +1041,214 @@ async def test_resume_reuses_only_current_handoff_certification(tmp_path, change
     else:
         with pytest.raises(RuntimeError, match="audit provider unavailable"):
             await generator.gen(name="Certified")
-        assert load_ecosystems(path)["Certified"]["handoff_validation"]["passed"] is False
+        assert load_ecosystems(path)["Certified"]["handoff_validation"] == current["handoff_validation"]
         assert not usable_ecosystems(load_ecosystems(path), list(registry), 2, hashes)
         generator._operation.assert_awaited_once()
+
+
+def test_retired_static_grade_receipt_cannot_enable_selection(tmp_path):
+    current = spec(); hashes = {"Lab": "a" * 64, "Plant": "b" * 64}
+    current["grade_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(current), "source_hashes": hashes}
+    assert usable_ecosystems({"Port": current}, list(hashes), 2, hashes) == {}
+    path = tmp_path / "ecosystems.json"
+    path.write_text(json.dumps({"Port": current}))
+    loaded = load_ecosystems(path)
+    assert "grade_validation" not in loaded["Port"]
+    assert usable_ecosystems(loaded, list(hashes), 2, hashes) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["status", "error", "partial", "pending", "membership", "contract", "wire"])
+async def test_native_certificate_requires_passed_complete_exact_scope(tmp_path, monkeypatch, change):
+    from tests.test_ecosystem_development import _joint_batches, _joint_generator
+    gen, current, base, *_ = _joint_generator(tmp_path, monkeypatch, _joint_batches())
+    audit = await gen._operation(gen.audit_handoffs, current, base)
+    assert native_handoff_passed(current, audit)
+    if change == "status":
+        audit["status"] = "incomplete"
+    elif change == "error":
+        audit["error"] = "SDK timeout after green transfer checks"
+    elif change == "partial":
+        current["handoffs"].append({**current["handoffs"][0], "produce_tool": "note"})
+        audit["contract_hash"] = handoff_fingerprint(current)
+    elif change == "pending":
+        audit["checks"][0]["pending_receipts"] = [9]
+    elif change == "wire":
+        audit["source_checks"][0]["status"] = "incompatible"
+    elif change == "membership":
+        audit["source_hashes"].pop("Recipient")
+    else:
+        current["facts"] += " Changed business obligation."
+    assert not native_handoff_passed(current, audit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["source", "metadata", "contract", "membership", "receipt"])
+async def test_native_publication_refuses_stale_sources_contracts_members_and_receipts(tmp_path, monkeypatch, change):
+    from src.gen.eco_gen.grade import _capture
+    from tests.test_ecosystem_grade import library
+    gen, current, base, _, entries = library(tmp_path, monkeypatch)
+    folder = tmp_path / "snapshot"; folder.mkdir()
+    snapshot, frozen = _capture(gen, base, "Linked", folder)
+    audit = await gen._operation(gen.audit_handoffs, current, frozen)
+    latest = load_ecosystems(gen.config.ecosystem_config_path)
+    if change == "source":
+        Path(entries["Producer"]["path"]).write_text("# concurrent implementation")
+    elif change == "metadata":
+        (base.judge_folder / "Producer.json").write_text('{"changed": true}')
+    elif change == "contract":
+        latest["Linked"]["facts"] += " New ownership boundary."
+    elif change == "membership":
+        latest["Linked"]["environments"]["Other"] = "Independent office."
+    else:
+        latest["Linked"]["handoff_validation"] = {"passed": False,
+            "contract_hash": handoff_fingerprint(current), "source_hashes": {}}
+    save_ecosystems(gen.config.ecosystem_config_path, latest)
+    before = gen.config.ecosystem_config_path.read_bytes()
+    with pytest.raises(RuntimeError, match="stale_snapshot"):
+        await gen._record_handoff_validation(current, audit, snapshot=snapshot, base=base)
+    assert gen.config.ecosystem_config_path.read_bytes() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["incomplete", "blocked", "replay_drift", "defect"])
+async def test_inconclusive_native_reassessment_preserves_unchanged_valid_proof(tmp_path, monkeypatch, status):
+    from src.gen.eco_gen.grade import _capture
+    from tests.test_ecosystem_grade import library
+    gen, current, base, _, entries = library(tmp_path, monkeypatch)
+    hashes = {name: entry["code_sha256"] for name, entry in entries.items()}
+    current["handoff_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(current), "source_hashes": hashes}
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": current})
+    folder = tmp_path / "snapshot"; folder.mkdir()
+    snapshot, frozen = _capture(gen, base, "Linked", folder)
+    audit = await gen._operation(gen.audit_handoffs, current, frozen)
+    audit.update(status=status, error="A retained native contradiction" if status == "defect" else "Audit did not complete")
+    before = gen.config.ecosystem_config_path.read_bytes()
+    published = await gen._record_handoff_validation(current, audit, snapshot=snapshot, base=base)
+    loaded = load_ecosystems(gen.config.ecosystem_config_path)
+    if status == "defect":
+        assert published and not loaded["Linked"]["handoff_validation"]["passed"]
+        assert usable_ecosystems(loaded, list(entries), 2, hashes) == {}
+    else:
+        assert not published and gen.config.ecosystem_config_path.read_bytes() == before
+        assert "Linked" in usable_ecosystems(loaded, list(entries), 2, hashes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("drift", [False, True])
+async def test_exact_name_unchanged_source_recovery_reuses_native_ledger_or_fresh_execution(tmp_path, monkeypatch, drift):
+    from tests.test_ecosystem_grade import library
+    gen, current, base, seen, entries = library(tmp_path, monkeypatch)
+    previous = await gen._operation(gen.audit_handoffs, current, base)
+    if drift:
+        previous["ledger"][0]["before_state_hash"] = "0" * 64
+        Path(previous["artifact"]).write_text(json.dumps(previous))
+    seen.clear()
+    folder = tmp_path / "recovery"; folder.mkdir()
+    recovered = await gen._recover_handoffs(current, base, folder)
+    assert native_handoff_passed(current, recovered)
+    assert recovered.get("evidence_replayed") is (None if drift else True)
+    assert bool(seen) is drift
+    if drift:
+        replay = json.loads((folder / "replay.json").read_text())
+        assert replay["status"] == "replay_drift" and replay["error"]
+    hashes = {name: entry["code_sha256"] for name, entry in entries.items()}
+    assert "Linked" in usable_ecosystems(load_ecosystems(gen.config.ecosystem_config_path), list(entries), 2, hashes)
+
+
+@pytest.mark.asyncio
+async def test_replay_native_contradiction_cannot_be_replaced_by_simpler_fresh_smoke(tmp_path, monkeypatch):
+    from tests.test_ecosystem_grade import library
+    gen, current, base, seen, entries = library(tmp_path, monkeypatch)
+    previous = await gen._operation(gen.audit_handoffs, current, base)
+    path = Path(entries["Recipient"]["path"])
+    path.write_text(path.read_text().replace('return {"error": {"code": "DUPLICATE"}}', 'return {"duplicate": True}'))
+    entries["Recipient"]["code_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    base.environment_config_path.write_text(json.dumps(entries))
+    seen.clear()
+    folder = tmp_path / "recovery"; folder.mkdir()
+    recovered = await gen._recover_handoffs(current, base, folder)
+    assert recovered["status"] == "defect" and seen == []
+    assert recovered["ledger"] and not native_handoff_passed(current, recovered)
+    assert not load_ecosystems(gen.config.ecosystem_config_path)["Linked"]["handoff_validation"]["passed"]
+
+
+@pytest.mark.asyncio
+async def test_passing_partial_native_regression_is_not_complete_joint_proof(tmp_path, monkeypatch):
+    from tests.test_ecosystem_development import _joint_generator
+    gen, current, base, _, seen, *_ = _joint_generator(tmp_path, monkeypatch, [])
+    case = {"id": "producer_only", "calls": [{"tool": "producer_emit", "arguments": {"quantity": 3}}],
+            "assertions": [{"target": "result", "call": 0, "path": ["value"], "equals": 6}]}
+    audit = await gen._operation(gen.audit_handoffs, current, base, regression_cases=[case])
+    assert audit["status"] == "passed" and audit["regressions"][0]["passed"]
+    assert audit["ledger"] and seen == []
+    assert not native_handoff_passed(current, audit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["before_state_hash", "after_state_hash", "result"])
+async def test_strict_replay_checks_every_members_shared_clock_results_and_hashes(tmp_path, monkeypatch, field):
+    from src.gen.eco_gen import ECOSYSTEM_TIME_TOOL
+    from tests.test_ecosystem_development import _joint_batches, _joint_generator
+    batches = _joint_batches()
+    batches.insert(1, [(ECOSYSTEM_TIME_TOOL, {"new_time": "2026-07-20T15:00:00Z"})])
+    gen, current, base, _, seen, *_ = _joint_generator(tmp_path, monkeypatch, batches)
+    original = await gen._operation(gen.audit_handoffs, current, base)
+    assert native_handoff_passed(current, original)
+    events = deepcopy(original["ledger"])
+    event = [row for row in events if row["tool_name"] == ECOSYSTEM_TIME_TOOL][1]
+    event[field] = '{"success": false}' if field == "result" else "0" * 64
+    seen.clear()
+    replay = await gen._operation(gen.audit_handoffs, current, base, replay_events=events)
+    assert replay["status"] == "replay_drift" and "shared-clock" in replay["error"]
+    assert not native_handoff_passed(current, replay) and seen == []
+
+
+@pytest.mark.asyncio
+async def test_strict_replay_preserves_exact_legitimate_atomic_clock_refusals(tmp_path, monkeypatch):
+    from src.gen.eco_gen import ECOSYSTEM_TIME_TOOL
+    from tests.test_ecosystem_development import _joint_batches, _joint_generator
+    batches = _joint_batches()
+    batches.insert(1, [(ECOSYSTEM_TIME_TOOL, {"new_time": "2026-07-20T14:00:00Z"})])
+    gen, current, base, _, seen, *_ = _joint_generator(tmp_path, monkeypatch, batches)
+    original = await gen._operation(gen.audit_handoffs, current, base)
+    assert native_handoff_passed(current, original)
+    assert original["clock_controls"][0]["before_state_hashes"] == original["clock_controls"][0]["after_state_hashes"]
+    seen.clear()
+    replay = await gen._operation(gen.audit_handoffs, current, base, replay_events=original["ledger"])
+    assert native_handoff_passed(current, replay) and replay["evidence_replayed"]
+    assert seen == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("regression_status", ["incomplete", "passed_missing_cases", "defect"])
+async def test_regression_timeout_or_missing_cases_cannot_revoke_valid_native_proof(tmp_path, monkeypatch, regression_status):
+    from tests.test_ecosystem_grade import library
+    import src.gen.eco_gen.grade as grading
+    gen, current, base, _, entries = library(tmp_path, monkeypatch)
+    native = await gen._operation(gen.audit_handoffs, current, base)
+    hashes = {name: entry["code_sha256"] for name, entry in entries.items()}
+    current["handoff_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(current), "source_hashes": hashes}
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": current})
+    case = {"id": "retained_case", "calls": [{"tool": "producer_emit", "arguments": {"quantity": 3}}],
+            "assertions": [{"target": "result", "call": 0, "path": ["value"], "equals": 6}]}
+    monkeypatch.setattr(grading, "regression_requirements", lambda *_: [case])
+    async def operation(method, spec, config, **kwargs):
+        report = deepcopy(native)
+        report["artifact"] = str(kwargs["report_path"])
+        if "regression_cases" in kwargs:
+            report.update(status="passed" if regression_status == "passed_missing_cases" else regression_status,
+                          checks=[], ledger=[], regressions=[] if regression_status == "passed_missing_cases" else [
+                              {"id": "retained_case", "passed": False, "assertions": [False]}])
+        return report
+    gen._operation = operation
+    before = gen.config.ecosystem_config_path.read_bytes()
+    folder = tmp_path / "reassessment"; folder.mkdir()
+    report = await gen._recover_handoffs(current, base, folder)
+    assert report["status"] == ("defect" if regression_status == "defect" else "incomplete")
+    loaded = load_ecosystems(gen.config.ecosystem_config_path)
+    if regression_status == "defect":
+        assert not loaded["Linked"]["handoff_validation"]["passed"]
+    else:
+        assert gen.config.ecosystem_config_path.read_bytes() == before
+        assert "Linked" in usable_ecosystems(loaded, list(entries), 2, hashes)

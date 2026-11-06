@@ -318,7 +318,7 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig, args) -> E
     merge_run_metadata(folder, evolution=record)
     if matching_error:
         return matching_error
-    return RuntimeError(result.reason or "Environment evolution failed") if result.outcome == "failed" else None
+    return RuntimeError(result.reason or "Environment evolution failed") if result.outcome in {"failed", "incomplete"} else None
 
 
 def _check_registry_paths(registry_path) -> None:
