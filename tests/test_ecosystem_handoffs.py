@@ -224,6 +224,40 @@ def test_readback_equality_respects_json_types(expected, actual, equal):
     assert contains_wire_payload({"response": {"value": actual}}, {"value": expected}) is equal
 
 
+@pytest.mark.parametrize("corrupt", [None, "missing", "changed", "reordered", "short", "extra", "boolean"])
+def test_nested_readback_metadata_keeps_wire_fields_and_list_identity(corrupt):
+    wire = {"id": "PKG-1", "entries": [{"entry_id": "E1", "hours": 1}, {"entry_id": "E2", "hours": 2}]}
+    view = {"id": "PKG-1", "entries": [
+        {"entry_id": "E1", "hours": 1, "billing_status": "unbilled", "draft_id": None},
+        {"entry_id": "E2", "hours": 2, "billing_status": "unbilled", "invoice_id": None}]}
+    if corrupt == "missing":
+        view["entries"][0].pop("hours")
+    elif corrupt == "changed":
+        view["entries"][0]["hours"] = 3
+    elif corrupt == "reordered":
+        view["entries"].reverse()
+    elif corrupt == "short":
+        view["entries"].pop()
+    elif corrupt == "extra":
+        view["entries"].append({"entry_id": "E3", "hours": 3})
+    elif corrupt == "boolean":
+        view["entries"][0]["hours"] = True
+    ledger = receipt_ledger(wire)
+    ledger[2]["result"] = json.dumps({"packages": [view]})
+    witnesses, violations = scan_handoff_receipts(ledger, "plant_import_result", set(wire), {})
+    assert [(row["receipt"], row["read"], row["duplicate"]) for row in witnesses] == ([(0, 2, 1)] if corrupt is None else [])
+    assert violations == []
+
+
+def test_nested_readback_metadata_does_not_relax_exact_duplicate_arguments():
+    wire = {"id": "PKG-1", "entries": [{"entry_id": "E1", "hours": 1}]}
+    view = {"id": "PKG-1", "entries": [{"entry_id": "E1", "hours": 1, "billing_status": "unbilled"}]}
+    ledger = receipt_ledger(wire)
+    ledger[1]["arguments"] = json.dumps(view)
+    ledger[2]["result"] = json.dumps({"packages": [view]})
+    assert scan_handoff_receipts(ledger, "plant_import_result", set(wire), {}) == ([], [])
+
+
 @pytest.mark.parametrize("value,schema,conflict", [
     (None, {"type": "string"}, True),
     (None, {"type": "string", "nullable": True}, False),

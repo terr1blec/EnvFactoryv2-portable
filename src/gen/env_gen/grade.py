@@ -2,7 +2,7 @@
 
 import asyncio
 from copy import copy, deepcopy
-from dataclasses import asdict, replace
+from dataclasses import replace
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +13,7 @@ from agents import Agent
 from src.gen.artifacts import operation_folder
 from src.gen.evidence import last_payload
 from src.gen.rubrics import GRADE_VERSION, judge
-from src.gen.env_gen.evolve import _witness_problem, parse_decision, prior_publications
+from src.gen.env_gen.evolve import EvolutionDecision, _witness_problem, parse_decision, prior_publications
 from src.gen.env_gen.library import atomic_bytes, json_bytes, library_lock, pending_receipt, settle_commit, sha256_bytes
 from src.gen.env_gen.validation import _definitions, witness_spec
 from src.gen.env_gen.consumers import _locks
@@ -78,12 +78,13 @@ def reusable_grade(report, source_hash, expected_contract):
 
 
 @retry("critique_agent")
-async def _plan(generator, context, folder, name, source, sketch, diagnosis, *, sub_id, environment=None):
+async def _plan(generator, context, folder, name, source, sketch, diagnosis, *, sub_id, environment=None,
+                previous=None, feedback=None):
     atomic_bytes(folder / "diagnosis.json", json_bytes(diagnosis))
     output = await generator._run_stage(generator.critique_agent, id=context.id, sub_id=sub_id, context=context,
         tags=("repair",), bare_json_tag="repair", build_prompt=lambda: json.dumps({
             "environment": name, "source": source.decode(), "sketch": sketch, "grade": diagnosis,
-            **(environment or {}),
+            **(environment or {}), **({"validation_feedback": feedback} if feedback else {}),
             "tool_prefix": f"{name.lower()}_", "bindings": sorted(_definitions(source))}, ensure_ascii=False))
     plan = last_payload(output.get("repair"))
     if isinstance(plan, str):
@@ -99,20 +100,19 @@ async def _plan(generator, context, folder, name, source, sketch, diagnosis, *, 
     try:
         if not isinstance(plan, dict):
             raise ValueError("Repair plan must be an object")
-        required = {f["id"] for f in diagnosis["findings"] if f["status"] == "failed"}
-        if "finding_ids" in plan and set(plan["finding_ids"]) != required:
-            raise ValueError("Repair must address every failed rubric finding")
+        failed = [f["message"] for f in diagnosis["findings"] if f["status"] == "failed"]
         regression = {**plan["regression"], "scope": plan["scope"]}
         decision = parse_decision({
             "action": "repair", "environment": name, "reason": plan["reason"],
             "evidence": [{"path": "diagnosis.json", "detail": "Frozen failed rubric findings"}],
-            "required_behavior": [f["message"] for f in diagnosis["findings"] if f["status"] == "failed"],
+            "required_behavior": failed,
             "preserve": ["Preserve the original interface, authoring permissions, fixtures and all unrelated behavior."],
-            "regression": regression}, folder, {name: source}, ("repair",))
-        witness_spec(regression, members=[name])
-        if not any(item.get("preserve") for item in regression["assertions"]):
+            "regression": regression}, folder, {name: source}, ("repair",), previous=previous,
+            scope_may_grow=((feedback or {}).get("validation") or {}).get("failure_stage") == "review")
+        witness_spec(decision.regression, members=[name])
+        if not any(item.get("preserve") for item in decision.regression["assertions"]):
             raise ValueError("Repair witness needs normal behavior preservation assertions")
-        if problem := await settle_commit(_witness_problem, folder, name, source, regression, "repair"):
+        if problem := await asyncio.to_thread(_witness_problem, folder, name, source, decision.regression, "repair"):
             raise ValueError(problem)
         return decision
     except (ValueError, TypeError, KeyError) as exc:
@@ -219,7 +219,8 @@ async def repair(generator, name, *, dry_run=False):
     shared = {}
     entry, files, source, sketch, guidelines = await settle_commit(
         _capture, generator, name, shared=shared, for_repair=True)
-    folder = operation_folder(generator.config, "environments", name, uuid4().hex)
+    # The evolver compares resolved artifact paths (e.g. /home symlinked to /data00/home).
+    folder = operation_folder(generator.config, "environments", name, uuid4().hex).resolve()
     folder.mkdir(parents=True)
     report = {"environment": name, "artifact": str(folder / "repair.json"), "status": "incomplete",
               "outcome": "incomplete", "published": False, "started_at": utc_now()}
@@ -230,13 +231,17 @@ async def repair(generator, name, *, dry_run=False):
                        "research": research, "guidelines": guidelines,
                        "publications": prior_publications(files[generator._evolution_path(name).resolve()])}
         environment["shared_contracts"] = shared
+        digest, expected = sha256_bytes(source), contract_hash(sketch, guidelines, research)
         diagnosis = latest_grades(generator.config, [name]).get(name)
-        if (not diagnosis or diagnosis.get("source_hash") != sha256_bytes(source)
-                or diagnosis.get("contract_hash") != contract_hash(sketch, guidelines, research)):
+        if not reusable_grade(diagnosis, digest, expected):
             diagnosis = await grade_source(generator, name, source, sketch, guidelines, research=research)
         report["baseline_grade"] = diagnosis["artifact"]
+        if diagnosis["status"] == "passed":
+            report.update(status="passed", outcome="unchanged")
+            return report
+        # Concrete failed findings are the repair obligations; unassessed rubrics carry none.
         if diagnosis["status"] != "failed":
-            report.update(status=diagnosis["status"], outcome="unchanged" if diagnosis["status"] == "passed" else "incomplete")
+            report["reason"] = "No concrete failed rubric finding to repair; the judgment is incomplete"
             return report
         # Frozen bindings let the normal evolver validate public witnesses without an artificial task.
         saved = folder / "envs" / f"{name}.py"
@@ -244,34 +249,37 @@ async def repair(generator, name, *, dry_run=False):
         atomic_bytes(folder / "run.json", json_bytes({"environment_bindings": {
             name: {"path": f"envs/{name}.py", "source_path": str(Path(entry["path"]).resolve()),
                    "sha256": sha256_bytes(source)}}}))
-        # Private role/config changes preserve the shared evolver's settings and retry mechanism.
+        # A private worker reuses evolution's correction loop, validation, mandatory review and publication.
         worker = copy(generator)
-        worker.config = replace(generator.config, evolve_mode="dry_run" if dry_run else "publish")
+        worker.config = replace(generator.config, evolve_mode="dry_run" if dry_run else "publish",
+                                evolve_review=True, max_evolve_actions=1)
         worker.critique_agent = Agent(name="EnvironmentRepairPlanAgent", model=generator.critique_model,
                                      model_settings=generator.agent_model_settings("critique"), instructions=REPAIR_PROMPT)
         context = SimpleNamespace(id=folder.name)
+        planning = {key: environment[key] for key in ("research", "guidelines", "publications", "shared_contracts")}
         decision = await _plan(worker, context, folder, name, source, sketch, diagnosis,
-                               sub_id=worker.critique_agent.name, environment={
-                                   key: environment[key] for key in ("research", "guidelines", "publications", "shared_contracts")})
-        atomic_bytes(folder / "decision.json", json_bytes(asdict(decision)))
-        feedback, attempts = None, []
-        for attempt in range(worker.config.max_evolve_repairs + 1):
-            logs = folder / "attempts" / f"{attempt:03d}"
-            logs.mkdir(parents=True)
-            result = await worker._revise_and_validate(folder, logs, decision,
-                {name: environment}, {name: entry}, {name: files}, packet={"diagnosis.json": diagnosis},
-                require_review=True, validation_feedback=feedback, attempts=attempts)
-            attempts.append({"artifact_path": str(logs), "outcome": result.outcome, "reason": result.reason})
-            validation = json.loads((logs / "validation.json").read_text())
-            if (result.outcome != "rejected" or validation.get("passed") is not False
-                    or validation.get("review", {}).get("owner") == "critique"):
-                break
-            feedback = validation
-        report["attempts"] = attempts
-        report.update(status=("passed" if result.outcome in {"published", "would_publish"} else
-                              "incomplete" if result.outcome in {"incomplete", "error"} else "failed"),
-                      outcome="dry_run" if result.outcome == "would_publish" else result.outcome,
-                      published=result.outcome == "published", evolution=result.to_dict())
+                               sub_id=worker.critique_agent.name, environment=planning)
+
+        async def correct(feedback, previous):
+            try:
+                return [await _plan(worker, context, folder, name, source, sketch, diagnosis,
+                                    sub_id=worker.critique_agent.name, environment=planning,
+                                    previous=previous, feedback=feedback)]
+            except RepairBlocked as exc:
+                return [EvolutionDecision("unchanged", reason=str(exc))]
+
+        records = []
+        await worker._run_action(0, decision, folder, folder / "action", {"diagnosis.json": diagnosis},
+                                 {name: environment}, {name: entry}, {name: files}, ("repair",), "defects",
+                                 records, correct=correct)
+        [record] = records
+        outcome = record["outcome"]
+        report.update(status=("passed" if outcome in {"published", "would_publish"} else
+                              "incomplete" if outcome == "incomplete" else "failed"),
+                      outcome="dry_run" if outcome == "would_publish" else outcome,
+                      published=outcome == "published", reason=record["reason"],
+                      evolution=record, attempts=[{**row, "artifact_path": str(folder / row["artifact_path"])}
+                                                  for row in record["attempts"]])
         return report
     except asyncio.CancelledError:
         report.update(outcome="cancelled")

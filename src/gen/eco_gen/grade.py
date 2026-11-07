@@ -133,15 +133,20 @@ def _handoff_reports(generator, base, name):
     return paths
 
 
-def _known_blockers(generator, base, snapshot, report):
+def _known_blockers(generator, base, snapshot, report, *, exclude=()):
     """Never erase an earlier source-bound business blocker with a simpler smoke.
 
     Legacy reports lack a contract fingerprint, so these are pending regression
     requirements, not proof that current code is defective. Evidence replay/repair
     can later discharge them with an executable business recovery witness.
+    ``exclude`` holds the caller's own operation folders, whose fresh baseline is
+    current evidence rather than history.
     """
+    excluded = [Path(folder).resolve() for folder in exclude]
     blockers, seen = [], set()
     for path in sorted(_handoff_reports(generator, base, snapshot.spec["name"])):
+        if any(path.resolve().is_relative_to(folder) for folder in excluded):
+            continue
         try:
             old = json.loads(path.read_text())
         except (OSError, ValueError):

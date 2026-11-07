@@ -226,9 +226,12 @@ async def test_grade_cli_returns_status_code(tmp_path, monkeypatch, status, exit
     report = {"ecosystem": "A", "artifact": str(tmp_path / "grade.json"), "status": status}
     grade = AsyncMock(return_value=report)
     record = {}
-    monkeypatch.setattr(run_ecogen, "load_settings", lambda _: object())
+    monkeypatch.setattr(run_ecogen, "load_settings", lambda _: SimpleNamespace(ecosystem_config_path=None))
     monkeypatch.setattr(run_ecogen, "recorded", lambda *a, **kw: nullcontext(record))
-    monkeypatch.setattr(run_ecogen, "EcoGen", lambda _: SimpleNamespace(grade=grade))
+    monkeypatch.setattr(run_ecogen, "load_ecosystems", lambda _: {"A": {"environments": ["M"]}})
+    cached = {"M": {"status": "passed"}}
+    monkeypatch.setattr(run_ecogen, "latest_grades", lambda _base, members: cached if members == ["M"] else {})
+    monkeypatch.setattr(run_ecogen, "EcoGen", lambda _: SimpleNamespace(grade=grade, _env_config=lambda: None))
     call = run_ecogen.main(run_ecogen.parser().parse_args(["--ecosystem", "A", "--grade"]))
     if exit_code:
         with pytest.raises(SystemExit) as caught:
@@ -236,3 +239,28 @@ async def test_grade_cli_returns_status_code(tmp_path, monkeypatch, status, exit
         assert caught.value.code == exit_code
     else:
         await call
+    assert grade.await_args.kwargs == {"name": "A", "member_grades": cached}
+
+
+@pytest.mark.parametrize("level", ["environment", "ecosystem"])
+@pytest.mark.parametrize("status,expected", [("passed", "passed"), ("unassessed", "incomplete")])
+def test_empty_findings_may_be_omitted_without_losing_rubric_coverage(level, status, expected):
+    rows = [{"id": key, "status": status, "reason": "Source assessed" if status == "passed" else "Evidence unavailable"}
+            for key in RUBRICS[level]]
+    report = parse_grade({"rubrics": rows}, level, ["Counter"])
+    assert report["status"] == expected
+    assert "errors" not in report and report["findings"] == []
+    assert {row["id"]: row["status"] for row in report["rubrics"]} == {key: status for key in RUBRICS[level]}
+    assert all("findings" not in row for row in rows)
+
+
+@pytest.mark.parametrize("status,findings,present", [("passed", None, True), ("passed", {}, True), ("failed", None, False)])
+def test_omitted_empty_findings_does_not_accept_malformed_or_unsupported_verdicts(status, findings, present):
+    from src.utils.decorator import ModelOutputValidationError
+
+    rows = [{"id": key, "status": "passed", "reason": "Source assessed"} for key in RUBRICS["environment"]]
+    rows[0]["status"] = status
+    if present:
+        rows[0]["findings"] = findings
+    with pytest.raises(ModelOutputValidationError):
+        parse_grade({"rubrics": rows}, "environment", ["Counter"])

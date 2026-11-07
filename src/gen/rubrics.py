@@ -44,7 +44,7 @@ Return only one JSON object (no prose):
 "findings":[{"message":"root cause and expected behavior","members":["ExactMember"],
 "scope":["Class.method"],"evidence":["Member binding/lines and the concrete contradiction"]}]}]}.
 Return each requested rubric once. Passed rubrics have no findings; failed rubrics require findings
-with nonempty members, scope and evidence. Unassessed rubrics may have no findings.
+with nonempty members, scope and evidence. Passed/unassessed rubrics may omit empty findings or use [].
 members contains supplied environment names only; put Class.method bindings in scope.
 A single evidence string is also accepted; the host stores it as a one-item list.
 """
@@ -68,7 +68,7 @@ def parse_grade(raw, level, members, *, partial=False):
         try:
             if row.get("status") not in ("passed", "failed", "unassessed") or not isinstance(row.get("reason"), str) or not row["reason"].strip():
                 raise ModelOutputValidationError("Each rubric needs a status and concrete reason")
-            issues = row.get("findings")
+            issues = row.get("findings", [])
             if not isinstance(issues, list) or (row["status"] == "passed" and issues) or (row["status"] == "failed" and not issues):
                 raise ModelOutputValidationError("Passed rubrics have no findings; failed rubrics require findings")
             normalized = []
@@ -125,8 +125,7 @@ async def judge(generator, level, packet):
                 agent.model_settings = generator._load_model_setting(
                     effort="low" if effort in {"medium", "high", "xhigh"} else effort,
                     max_tokens=min(agent.model_settings.max_tokens or 32768, 32768))
-            requested = {key: value for key, value in RUBRICS[level].items()
-                         if key not in accepted or "packet" in errors}
+            requested = {key: value for key, value in RUBRICS[level].items() if key not in accepted}
             prompt = json.dumps({"rubrics": requested, **packet,
                 **({"output_errors": errors} if errors else {})}, ensure_ascii=False)
             try:
@@ -139,7 +138,7 @@ async def judge(generator, level, packet):
                     if row["id"] in requested and row["id"] not in errors and row["id"] not in accepted:
                         accepted[row["id"]] = {**row, "findings": [
                             finding for finding in parsed["findings"] if finding["id"] in row["findings"]]}
-                if len(accepted) == len(RUBRICS[level]) and "packet" not in errors:
+                if len(accepted) == len(RUBRICS[level]):
                     break
             except (ModelOutputValidationError, AssertionError, ValueError, TypeError) as exc:
                 errors = {"packet": str(exc)}
@@ -148,12 +147,11 @@ async def judge(generator, level, packet):
                     raise
                 errors = {"packet": "Judgment interrupted; retained rubrics are partial evidence"}
                 break
+        # Missing rubrics stay unassessed with their last concrete error; accepted rows are never discarded.
         result = parse_grade({"rubrics": list(accepted.values())}, level, packet["members"], partial=True)
-        unresolved = {key: value for key, value in errors.items() if key not in accepted}
-        if unresolved:
-            result.setdefault("errors", {}).update(unresolved)
-            if result["status"] == "passed":
-                result["status"] = "incomplete"
+        if "errors" in result:
+            result["errors"] = {key: errors.get(key) or errors.get("packet") or message
+                                for key, message in result["errors"].items()}
         return result
     finally:
         try:

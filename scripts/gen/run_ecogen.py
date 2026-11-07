@@ -84,7 +84,10 @@ async def main(args):
                 raise SystemExit(2 if report["status"] == "incomplete" else 1)
             return
         if args.grade:
-            report = await EcoGen(config).grade(name=args.ecosystem)
+            generator = EcoGen(config)
+            members = load_ecosystems(config.ecosystem_config_path).get(args.ecosystem, {}).get("environments", [])
+            report = await generator.grade(name=args.ecosystem,
+                                           member_grades=latest_grades(generator._env_config(), members))
             record.update(grade=report["artifact"], outcome=report["status"])
             print(f"Ecosystem grade: {report['ecosystem']} — {report['status']} ({report['artifact']})")
             if report["status"] != "passed":

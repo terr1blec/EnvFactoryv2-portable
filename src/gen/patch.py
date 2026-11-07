@@ -58,8 +58,8 @@ def apply_delta(original, delta):
             key = path[-1]
             if isinstance(parent, dict) and isinstance(key, str):
                 present = key in parent
-            elif isinstance(parent, list) and type(key) is int and key < len(parent):
-                present = True
+            elif isinstance(parent, list) and type(key) is int and key <= len(parent):
+                present = key < len(parent)
                 if not edit["after_present"]:
                     raise ValueError("List deletion is not a leaf change")
             else:
@@ -68,7 +68,10 @@ def apply_delta(original, delta):
                 raise ValueError(f"Delta baseline does not match at {path}")
             if edit["after_present"]:
                 json.dumps(edit["after"], allow_nan=False)
-                parent[key] = deepcopy(edit["after"])
+                if isinstance(parent, list) and key == len(parent):
+                    parent.append(deepcopy(edit["after"]))
+                else:
+                    parent[key] = deepcopy(edit["after"])
             elif present:
                 del parent[key]
         except (KeyError, IndexError, TypeError) as exc:

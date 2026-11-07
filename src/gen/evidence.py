@@ -110,16 +110,19 @@ def _wire_instant(value):
     return whole, (match[2] or "").rstrip("0")
 
 
-def wire_values_equal(actual, expected, schema=None):
+def wire_values_equal(actual, expected, schema=None, *, allow_extra_fields=False):
     """Keep JSON identity exact; declared date-time readbacks may normalize an instant."""
     schema = schema or {}
     if isinstance(expected, dict):
-        return (isinstance(actual, dict) and actual.keys() == expected.keys()
-                and all(wire_values_equal(actual[key], value, schema.get("properties", {}).get(key))
+        return (isinstance(actual, dict)
+                and (expected.keys() <= actual.keys() if allow_extra_fields else actual.keys() == expected.keys())
+                and all(wire_values_equal(actual[key], value, schema.get("properties", {}).get(key),
+                                          allow_extra_fields=allow_extra_fields)
                         for key, value in expected.items()))
     if isinstance(expected, list):
         return (isinstance(actual, list) and len(actual) == len(expected)
-                and all(wire_values_equal(a, b, schema.get("items")) for a, b in zip(actual, expected)))
+                and all(wire_values_equal(a, b, schema.get("items"), allow_extra_fields=allow_extra_fields)
+                        for a, b in zip(actual, expected)))
     if type(expected) in (int, float):
         return type(actual) in (int, float) and actual == expected
     if schema.get("format") == "date-time" and isinstance(actual, str) and isinstance(expected, str):
@@ -159,7 +162,7 @@ def wire_type_conflict(value, schema):
 def contains_wire_payload(value, payload, schema=None):
     """Find retained wire values under any public response envelope or world table."""
     if isinstance(value, dict):
-        if payload.keys() <= value.keys() and wire_values_equal({key: value[key] for key in payload}, payload, schema):
+        if wire_values_equal(value, payload, schema, allow_extra_fields=True):
             return True
         return any(contains_wire_payload(child, payload, schema) for child in value.values())
     if isinstance(value, list):

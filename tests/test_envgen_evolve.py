@@ -497,6 +497,52 @@ def test_stale_history_is_not_overwritten(fixture, monkeypatch, existing):
     assert json.loads(history_path.read_text()) == concurrent
     assert fixture.source_path.read_text() == SOURCE
 
+def test_withdrawn_correction_ends_the_action(fixture, monkeypatch):
+    unchanged = CandidateRevision("Counter", SOURCE.encode(), fixture.sketch, {"admitted": True})
+    gen = _generator(fixture, monkeypatch, candidate=unchanged)
+    gen.config = replace(gen.config, max_evolve_repairs=3)
+    first, contexts = gen._critique, []
+
+    async def critique(context, *args, **kwargs):
+        contexts.append(context)
+        if context.previous_decision is None:
+            return await first()
+        return [EvolutionDecision("unchanged", reason="The witness cannot be corrected")]
+
+    gen._critique = critique
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "rejected" and len(contexts) == 2
+    assert fixture.source_path.read_text() == SOURCE
+
+
+def test_stale_dry_run_is_not_sent_back_for_correction(fixture, monkeypatch):
+    gen = _generator(fixture, monkeypatch)
+    gen.config = replace(gen.config, evolve_mode="dry_run", max_evolve_repairs=1)
+    first, revise, critiques = gen._critique, gen.revise, []
+
+    async def critique(*args, **kwargs):
+        critiques.append(args)
+        return await first()
+
+    async def change_during_revision(**kwargs):
+        candidate = await revise(**kwargs)
+        fixture.source_path.write_text(SOURCE + "\n# other change\n")
+        return candidate
+
+    gen._critique, gen.revise = critique, change_during_revision
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "rejected" and len(critiques) == 1
+
+
+def test_repair_scope_may_name_an_optional_new_helper(fixture):
+    decision = replace(fixture.decision, regression={**fixture.decision.regression,
+                                                     "scope": ["Counter.add", "Counter._increment"]})
+    staging = fixture.tmp / "optional-helper"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), fixture.candidate, decision, staging, [])
+    assert report["passed"], json.dumps(report, indent=2)
+
+
 
 @pytest.mark.parametrize("location", ["evolution", "judges"])
 def test_decompose_guard_reads_publication_history_and_legacy_judges(fixture, location):
@@ -1945,8 +1991,8 @@ def test_witness_arguments_are_still_probed_on_other_saved_worlds(fixture):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("configured, required, reviews", [(False, False, 0), (False, True, 1), (True, False, 1)])
-async def test_revision_review_is_independent_and_only_required_when_requested(fixture, monkeypatch, configured, required, reviews):
+@pytest.mark.parametrize("configured, reviews", [(False, 0), (True, 1)])
+async def test_revision_review_follows_configuration(fixture, monkeypatch, configured, reviews):
     gen = _generator(fixture, monkeypatch)
     gen.config = replace(gen.config, evolve_review=configured)
     seen = []
@@ -1959,7 +2005,7 @@ async def test_revision_review_is_independent_and_only_required_when_requested(f
     environments, entries, baselines = gen._shared_environments(fixture.folder)
     logs = fixture.folder / "reports/revision-review"
     result = await gen._revise_and_validate(fixture.folder, logs, fixture.decision,
-        environments, entries, baselines, require_review=required)
+        environments, entries, baselines)
     assert result.outcome == "published", result
     assert len(seen) == reviews
     if seen:
@@ -1969,9 +2015,9 @@ async def test_revision_review_is_independent_and_only_required_when_requested(f
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verdict, outcome", [("reject", "rejected"), ("failure", "incomplete")])
-async def test_required_review_blocks_without_whole_source_candidate_grade(fixture, monkeypatch, verdict, outcome):
+async def test_review_blocks_without_whole_source_candidate_grade(fixture, monkeypatch, verdict, outcome):
     gen = _generator(fixture, monkeypatch)
-    assert gen.config.evolve_review is False
+    gen.config = replace(gen.config, evolve_review=True)
     calls = []
 
     async def review(context, packet, **kwargs):
@@ -1989,7 +2035,7 @@ async def test_required_review_blocks_without_whole_source_candidate_grade(fixtu
     environments, entries, baselines = gen._shared_environments(fixture.folder)
     logs = fixture.folder / "reports/revision-review"
     result = await gen._revise_and_validate(fixture.folder, logs, fixture.decision,
-        environments, entries, baselines, require_review=True)
+        environments, entries, baselines)
     assert result.outcome == outcome and len(calls) == 1
     assert fixture.source_path.read_text() == SOURCE
     validation = json.loads((logs / "validation.json").read_text())

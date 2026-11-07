@@ -60,6 +60,7 @@ def offline(fixture, monkeypatch):
         return parse_grade(verdict(failed="amount + 1" in packet["source"]), level, ["Counter"])
     monkeypatch.setattr(grading, "judge", judge)
     async def stage(*_args, **_kwargs):
+        diagnosis = json.loads(_kwargs["build_prompt"]())["grade"]
         regression = deepcopy(fixture.decision.regression)
         regression["calls"].append({"tool": "counter_get", "arguments": {}})
         regression["assertions"].append({"target": "result", "call": 1, "path": ["value"], "equals": 2, "preserve": False})
@@ -68,7 +69,8 @@ def offline(fixture, monkeypatch):
             if item["target"] == "result":
                 item["call"] += 1
         regression["assertions"].append({"target": "result", "call": 0, "path": ["value"], "equals": 0, "preserve": True})
-        return {"repair": {"reason": fixture.decision.reason, "finding_ids": ["F1"],
+        return {"repair": {"reason": fixture.decision.reason,
+            "finding_ids": [item["id"] for item in diagnosis["findings"] if item["status"] == "failed"],
             "scope": ["Counter.add"], "required_behavior": fixture.decision.required_behavior,
             "preserve": fixture.decision.preserve, "regression": regression}}
     async def review(*args, **kwargs):
@@ -230,18 +232,63 @@ async def test_candidate_correction_keeps_frozen_witness(fixture, monkeypatch):
     assert len(result["attempts"]) == 2
 
 
+def related_failures():
+    packet = verdict(failed=True)
+    packet["rubrics"][2].update(status="failed", findings=[{
+        "message": "Readback must retain the exact sum of accepted increments",
+        "members": ["Counter"], "scope": ["Counter.add", "Counter.get"],
+        "evidence": ["Counter.add stores amount + 1, which Counter.get exposes"]}])
+    return packet
+
+
+def assert_public_counter(fixture, folder, expected):
+    from src.gen.env_gen.validation import _manager, _witness, regression_opening
+    folder.mkdir(parents=True)
+    manager = _manager(fixture.folder, "Counter", fixture.source_path, folder, "finding-coverage")
+    try:
+        regression = {"calls": [{"tool": "counter_add", "arguments": {"amount": 2}},
+                                {"tool": "counter_get", "arguments": {}}],
+                      "assertions": [{"target": "result", "call": 1, "path": ["value"], "equals": expected}]}
+        assert _witness(manager, regression, regression_opening(manager, regression))["passed"]
+    finally:
+        manager.shutdown()
+
+
 @pytest.mark.asyncio
-async def test_plan_cannot_omit_a_failed_finding(fixture, monkeypatch):
-    gen, _ = offline(fixture, monkeypatch)
-    original = gen._run_stage
+async def test_related_findings_share_revision_and_reach_code_and_review(fixture, monkeypatch):
+    gen, calls = offline(fixture, monkeypatch)
+    plans, revisions, reviews = [], [], []
+    original_stage, original_revise = gen._run_stage, gen.revise
+
+    async def judge(_gen, level, packet):
+        calls.append(packet)
+        return parse_grade(related_failures(), level, ["Counter"])
+
     async def stage(*args, **kwargs):
-        result = await original(*args, **kwargs)
-        result["repair"]["finding_ids"] = []
-        return result
-    gen._run_stage = stage
+        plans.append(json.loads(kwargs["build_prompt"]()))
+        return await original_stage(*args, **kwargs)
+
+    async def revise(**kwargs):
+        revisions.append(kwargs)
+        return await original_revise(**kwargs)
+
+    async def review(context, packet, **kwargs):
+        reviews.append(packet)
+        return {"verdict": "approve", "findings": [], "reason": "Both obligations corrected"}
+
+    monkeypatch.setattr(grading, "judge", judge)
+    gen._run_stage, gen.revise, gen._review = stage, revise, review
     report = await gen.repair(name="Counter")
-    assert report["outcome"] == "incomplete" and "every failed" in report["reason"]
-    assert fixture.source_path.read_text() == SOURCE
+    assert report["outcome"] == "published", report
+    assert len(calls) == len(plans) == len(revisions) == len(reviews) == 1
+    failed = plans[0]["grade"]["findings"]
+    assert {item["id"] for item in failed} == {"F1", "F2"}
+    for item in failed:
+        assert item["message"] in revisions[0]["feedback"]
+        assert item["message"] in reviews[0]["decision"]["required_behavior"]
+        assert item["message"] in reviews[0]["evidence"]["diagnosis.json"]
+    assert_public_counter(fixture, fixture.tmp / "repaired-consumer", 2)
+    assert len(json.loads((fixture.shared / "evolution/Counter.json").read_text())["revisions"]) == 1
 
 
 @pytest.mark.asyncio
@@ -343,6 +390,64 @@ async def test_failed_grade_with_unassessed_rubric_is_not_reused(fixture, monkey
     if baseline:
         assert result["baseline_grade"] == baseline["artifact"]
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["unassessed", "missing", "provider"])
+async def test_incomplete_judgment_without_failed_findings_cannot_start_repair(fixture, monkeypatch, failure):
+    gen, calls = offline(fixture, monkeypatch)
+
+    async def judge(_gen, level, packet):
+        calls.append(packet)
+        if failure == "provider":
+            raise ModelOutputError("Provider output unavailable")
+        raw = verdict()
+        if failure == "unassessed":
+            raw["rubrics"][1].update(status="unassessed", reason="Workflow evidence unresolved")
+        else:
+            raw["rubrics"].pop()
+        return parse_grade(raw, level, ["Counter"], partial=True)
+
+    async def no_stage(*args, **kwargs):
+        pytest.fail("An incomplete source judgment cannot reach planning or Code")
+
+    monkeypatch.setattr(grading, "judge", judge)
+    gen._run_stage, gen.revise = no_stage, no_stage
+    report = await gen.repair(name="Counter")
+    assert report["status"] == report["outcome"] == "incomplete"
+    assert "No concrete failed rubric finding" in report["reason"]
+    assert len(calls) == 1 and "attempts" not in report
+    assert fixture.source_path.read_text() == SOURCE
+    assert not (fixture.shared / "evolution/Counter.json").exists()
+    assert_public_counter(fixture, fixture.tmp / "incomplete-grade-consumer", 3)
+
+
+@pytest.mark.asyncio
+async def test_failed_finding_is_repaired_despite_another_unassessed_rubric(fixture, monkeypatch):
+    gen, calls = offline(fixture, monkeypatch)
+
+    async def judge(_gen, level, packet):
+        calls.append(packet)
+        raw = verdict(failed=True)
+        raw["rubrics"][-1].update(status="unassessed", reason="Usability evidence unresolved")
+        return parse_grade(raw, level, ["Counter"], partial=True)
+
+    monkeypatch.setattr(grading, "judge", judge)
+    report = await gen.repair(name="Counter")
+    assert report["outcome"] == "published", report
+    assert len(calls) == 1
+    assert_public_counter(fixture, fixture.tmp / "partial-grade-consumer", 2)
+
+@pytest.mark.asyncio
+async def test_repair_publishes_through_a_symlinked_report_root(fixture, monkeypatch):
+    gen, _ = offline(fixture, monkeypatch)
+    real, link = fixture.shared / "real-reports", fixture.shared / "linked-reports"
+    real.mkdir()
+    link.symlink_to(real, target_is_directory=True)
+    gen.config = replace(gen.config, report_folder=link)
+    report = await gen.repair(name="Counter")
+    assert report["outcome"] == "published", report
+    assert_public_counter(fixture, fixture.tmp / "symlinked-consumer", 2)
 
 
 @pytest.mark.asyncio
@@ -960,6 +1065,27 @@ class TestGradeRefinement:
         assert report["status"] == "failed" and report["errors"]
         assert len(report["findings"]) == 1 and report["rubrics"][-1]["status"] == "unassessed"
 
+    @pytest.mark.asyncio
+    async def test_complete_rubrics_survive_a_foreign_row_without_a_second_request(self):
+        first = verdict()
+        first["rubrics"].append({"id": "extra", "status": "passed", "reason": "Not a supplied rubric"})
+        calls = []
+
+        async def stage(*args, **kwargs):
+            calls.append(kwargs)
+            if len(calls) > 1:
+                raise RuntimeError("Provider unavailable")
+            return {"grade": first}
+
+        async def dump(*args):
+            pass
+
+        gen = SimpleNamespace(config=SimpleNamespace(model_alias=lambda alias: "test"),
+            _load_model=lambda *args, **kwargs: "test", agent_model_settings=lambda alias: {},
+            _run_stage=stage, dump_log=dump, context_manager=SimpleNamespace(close_session=lambda _: None))
+        report = await judge(gen, "environment", {"name": "Counter", "members": ["Counter"]})
+        assert report["status"] == "passed" and "errors" not in report and len(calls) == 1
+
     @pytest.mark.parametrize("mutation", ["duplicate", "foreign", "missing"])
     def test_partial_parsing_never_certifies_invalid_envelope(self, mutation):
         raw = verdict()
@@ -1039,7 +1165,7 @@ class TestGradeRefinement:
 
         async def simplified(*args, **kwargs):
             output = await stage(*args, **kwargs)
-            for key in ("finding_ids", "required_behavior", "preserve"):
+            for key in ("required_behavior", "preserve"):
                 output["repair"].pop(key)
             return output
 
@@ -1086,7 +1212,7 @@ class TestGradeRefinement:
         assert seen[0]["shared_contracts"]["Linked"]["facts"] == "Do not accept negative increments"
 
     @pytest.mark.asyncio
-    async def test_repair_does_not_rewrite_after_critique_owned_review_rejection(self, fixture, monkeypatch):
+    async def test_critique_owned_review_rejection_replans_within_the_bounded_loop(self, fixture, monkeypatch):
         gen, _ = offline(fixture, monkeypatch)
         gen.config = replace(gen.config, evolve_review=True, max_evolve_repairs=1)
         calls = []
@@ -1098,7 +1224,8 @@ class TestGradeRefinement:
 
         gen._review = review
         result = await gen.repair(name="Counter")
-        assert result["outcome"] == "rejected" and len(result["attempts"]) == len(calls) == 1
+        assert result["outcome"] == "rejected" and len(result["attempts"]) == len(calls) == 2
+        assert fixture.source_path.read_text() == SOURCE
 
     @pytest.mark.asyncio
     async def test_published_local_witness_blocks_later_collateral_regression(self, fixture, monkeypatch):

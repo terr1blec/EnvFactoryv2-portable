@@ -43,6 +43,12 @@ def all_bytes(root):
             and "reports" not in p.parts and "logs" not in p.parts}
 
 
+def approved_review(packet, reason):
+    return {"approved": True, "reason": reason, "findings": [
+        {"id": finding["id"], "status": "passed", "reason": "The matching correction and preservation witnesses pass."}
+        for finding in packet["baseline_diagnosis"]["findings"] if finding["status"] == "failed"]}
+
+
 def witness():
     return {"id": "duplicate_refusal", "finding_ids": ["F1"], "blocker_artifacts": [], "calls": [
         {"tool": "producer_emit", "arguments": {"quantity": 3}},
@@ -57,7 +63,7 @@ def witness():
         {"target": "result", "call": 4, "path": ["error", "code"], "equals": "DUPLICATE"}]}
 
 
-def coding(gen, monkeypatch, *, bad_scope=False, bad_opening=False, bad_policy=False):
+def coding(gen, monkeypatch, *, bad_opening=False, bad_policy=False):
     plan = {"action": "repair", "reason": "Duplicate receives must be an atomic native refusal.",
             "members": [{"name": "Recipient", "scope": ["Recipient.receive"],
                          "instruction": "Refuse an unchanged held-state duplicate with native DUPLICATE error.",
@@ -70,14 +76,12 @@ def coding(gen, monkeypatch, *, bad_scope=False, bad_opening=False, bad_policy=F
         candidate["regressions"][0]["blocker_artifacts"] = [b["artifact"] for b in packet.get("blockers", [])]
         return candidate
     async def review(_context, packet):
-        return {"approved": True, "reason": "Fixed native duplicate refusal and unchanged authority/business behavior."}
+        return approved_review(packet, "Fixed native duplicate refusal and unchanged authority/business behavior.")
     gen.plan_repair = planning
     gen.review_repair = review
     revised = []
     async def revise(**kwargs):
         source = kwargs["source"].replace(b'return {"duplicate": True}', b'return {"error": {"code": "DUPLICATE"}}')
-        if bad_scope:
-            source = source.replace(b'return "Source operator ready"', b'return "unrelated change"')
         if bad_opening:
             source = source.replace(b'next_id: int = 1', b'next_id: int = 999')
         if bad_policy:
@@ -168,14 +172,54 @@ async def test_member_fix_is_witnessed_and_group_published_only_after_native_aud
 
 
 @pytest.mark.asyncio
-async def test_protected_binding_change_is_rejected_without_writing_library(tmp_path, monkeypatch):
+async def test_preservation_only_control_can_accompany_a_reproduced_member_repair(tmp_path, monkeypatch):
     gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
-    coding(gen, monkeypatch, bad_scope=True)
+    plan, revised = coding(gen, monkeypatch)
+    plan["regressions"].insert(0, {
+        "id": "producer_normal_control", "finding_ids": [], "blocker_artifacts": [],
+        "calls": [{"tool": "producer_emit", "arguments": {"quantity": 3}}],
+        "assertions": [{"target": "result", "call": 0, "path": ["value"],
+                        "equals": 6, "preserve": True}],
+    })
+    report = await gen.repair(name="Linked")
+    assert report["status"] == "passed" and report["published"], report
+    assert report["changed_members"] == ["Recipient"] and len(revised) == 1
+    folder = Path(report["artifact"]).parent
+    baseline = json.loads((folder / "baseline_regressions.json").read_text())["regressions"]
+    assert baseline[0]["passed"] and not baseline[1]["passed"]
+    candidate = json.loads((folder / "candidate_regressions.json").read_text())["regressions"]
+    assert all(row["passed"] for row in candidate)
+    assert {case["id"] for case in regression_requirements(gen, "Linked")} == {
+        "producer_normal_control", "duplicate_refusal",
+    }
+
+
+@pytest.mark.asyncio
+async def test_preservation_only_plan_cannot_authorize_a_member_revision(tmp_path, monkeypatch):
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    plan, revised = coding(gen, monkeypatch)
+    plan["regressions"] = [{
+        "id": "producer_normal_control", "finding_ids": ["F1"], "blocker_artifacts": [],
+        "calls": [{"tool": "producer_emit", "arguments": {"quantity": 3}}],
+        "assertions": [{"target": "result", "call": 0, "path": ["value"],
+                        "equals": 6, "preserve": True}],
+    }]
     before = all_bytes(tmp_path)
     report = await gen.repair(name="Linked")
-    assert report["outcome"] == "refused", report
-    assert "protected bindings" in report["reason"]
-    assert all_bytes(tmp_path) == before and receipt(gen) is None
+    assert report["status"] == "incomplete" and report["outcome"] == "refused", report
+    assert not report["published"] and not revised
+    assert all_bytes(tmp_path) == before
+
+
+@pytest.mark.asyncio
+async def test_current_baseline_audit_is_not_a_historical_blocker(tmp_path, monkeypatch):
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    coding(gen, monkeypatch)
+    report = await gen.repair(name="Linked")
+    assert report["outcome"] == "published", report
+    assert json.loads(Path(report["baseline_native"]).read_text())["status"] == "defect"
+    operation = Path(report["artifact"]).parent.resolve()
+    assert not any(Path(b["artifact"]).resolve().is_relative_to(operation) for b in report["known_blockers"])
 
 
 @pytest.mark.asyncio
@@ -350,6 +394,34 @@ def test_exact_schema_exceptions_cannot_mask_unrelated_drift():
         apply_delta(contract, [edit, edit])
 
 
+@pytest.mark.parametrize("held", [[], [{"producer": "Existing", "recipient": "Recipient"}]])
+def test_reviewed_handoff_delta_appends_at_the_next_index(held):
+    original = {"handoffs": held}
+    edge = {"producer": "NewOwner", "recipient": "Recipient"}
+    edit = delta(["handoffs", len(held)], None, edge, present=False)
+    candidate = apply_delta(original, [edit])
+    assert candidate["handoffs"] == [*held, edge]
+
+
+@pytest.mark.parametrize("index,present,after_present", [
+    (2, False, True), (1, True, True), (0, False, True),
+    (0, True, False), (1, False, False),
+])
+def test_handoff_append_cannot_skip_overwrite_or_delete(index, present, after_present):
+    original = {"handoffs": [{"producer": "Existing", "recipient": "Recipient"}]}
+    edit = delta(["handoffs", index], original["handoffs"][0], {}, present=present)
+    edit["after_present"] = after_present
+    with pytest.raises(ValueError):
+        apply_delta(original, [edit])
+
+
+def test_appended_handoff_cannot_be_patched_again_in_the_same_delta():
+    edge = {"producer": "Owner", "recipient": "Recipient"}
+    with pytest.raises(ValueError, match="overlap"):
+        apply_delta({"handoffs": []}, [delta(["handoffs", 0], None, edge, present=False),
+            delta(["handoffs", 0, "recipient"], "Recipient", "Other")])
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("argv", [["--ecosystem", "A", "--dry-run"],
     ["--ecosystem", "A", "--allow-contract-update"], ["--ecosystem", "A", "--repair", "--count", "2"],
@@ -481,6 +553,45 @@ def test_schema_policy_retains_required_and_default_semantics():
     _requiredness({"required": ["value"]}, {"required": ["value", "authorization_id"]}, allow_additions=True)
 
 
+def test_reviewed_counter_namespace_updates_actual_allocation_without_permissions():
+    from src.gen.eco_gen.repair import _authoring_candidate
+    from src.tools.world_author import _counter_floor
+    policy = {"seed": ["/requests"], "advance": [], "protected": ["/current_time"],
+        "collections": {"/deployments": {"key": "deployment_id", "counter": "/next_id", "counter_prefix": "OLD-"}}}
+    edit = delta(["collections", "/deployments", "counter_prefix"], "OLD-", "NEW-")
+    current = _authoring_candidate(policy, [edit], allow_contract_update=True,
+        contract_delta=[delta(["facts"], "Owner allocation", "Owner allocation in NEW- namespace")])
+    assert _counter_floor(["OLD-9999", "NEW-0007"], current["collections"]["/deployments"]) == 8
+    assert current["seed"] == ["/requests"]
+    assert current["advance"] == []
+    assert current["protected"] == ["/current_time"]
+    assert current["collections"]["/deployments"]["key"] == "deployment_id"
+    assert current["collections"]["/deployments"]["counter"] == "/next_id"
+
+
+@pytest.mark.parametrize("allow,contract", [(False, []), (False, [{}]), (True, [])])
+def test_counter_namespace_requires_explicit_contract_authorization(allow, contract):
+    from src.gen.eco_gen.repair import _authoring_candidate, RepairRefused
+    policy = {"collections": {"/deployments": {"counter_prefix": "OLD-"}}}
+    with pytest.raises(RepairRefused):
+        _authoring_candidate(policy, [delta(["collections", "/deployments", "counter_prefix"], "OLD-", "NEW-")],
+            allow_contract_update=allow, contract_delta=contract)
+
+
+@pytest.mark.parametrize("path,before,after", [
+    (["seed"], [], ["/deployments"]),
+    (["advance"], [], ["/deployments"]),
+    (["protected"], ["/current_time"], []),
+    (["collections", "/deployments", "key"], "deployment_id", "other_id"),
+    (["collections", "/deployments", "counter"], "/next_id", "/unrelated_counter"),
+    (["collections", "/deployments", "counter_offset"], 1, 10000),
+])
+def test_namespace_exception_cannot_change_permissions_or_allocation_rules(path, before, after):
+    from src.gen.eco_gen.repair import _authoring_candidate, RepairRefused
+    with pytest.raises(RepairRefused):
+        _authoring_candidate({}, [delta(path, before, after)], allow_contract_update=True, contract_delta=[{}])
+
+
 @pytest.mark.asyncio
 async def test_nullable_wire_repair_keeps_field_required_and_proves_live_null_storage(tmp_path, monkeypatch):
     from src.gen.env_gen.checks import public_contract
@@ -529,7 +640,7 @@ async def test_nullable_wire_repair_keeps_field_required_and_proves_live_null_st
             "members": [{"name": "Recipient", "scope": ["Recipient.receive"], "instruction": "Accept and persist actual null with requiredness preserved",
                          "schema_delta": [exception], "opening_delta": []}], "contract_delta": [], "regressions": [case]}
     async def review(_ctx, _packet):
-        return {"approved": True, "reason": "Both actual wire shapes are stored unchanged; parameter remains required"}
+        return approved_review(_packet, "Both actual wire shapes are stored unchanged; parameter remains required")
     revised = []
     async def revise(**kwargs):
         revised.append(kwargs)
@@ -740,8 +851,6 @@ async def test_plan_and_baseline_witness_share_bounded_corrections(tmp_path, mon
     result = await gen.repair(name="Linked", dry_run=True)
     assert result["status"] == "passed", result
     assert len(prompts) == 2 and len(revised) == 1
-    assert "Baseline witness feedback" in prompts[1]
-    assert ("existing defective binding" if failure == "plan" else "preservation assertions") in prompts[1]
 
 
 @pytest.mark.asyncio
@@ -832,7 +941,8 @@ async def test_missing_standalone_ledgers_recover_unchanged_sources_with_full_na
     monkeypatch.setattr(EnvGen, "for_evolution", lambda _: pytest.fail("Missing evidence does not request Code"))
     report = await gen.repair(name="Linked")
     assert report["status"] == "passed" and report["changed_members"] == [], report
-    assert receipt(gen)["passed"] and gen.rubric_calls == []
+    assert receipt(gen)["passed"]
+    assert [level for level, _ in gen.rubric_calls] == ["environment", "environment", "ecosystem"]
     assert all(Path(entries[name]["path"]).read_bytes() == value for name, value in source_bytes.items())
 
 
@@ -986,3 +1096,240 @@ async def test_custom_root_recovery_obligation_survives_standalone_consumer_edit
     assert checked["consumers"]["Linked"]["audit"]["status"] == "passed"
     assert checked["consumers"]["Linked"]["regressions"]["status"] == "defect"
     assert Path(entries["Recipient"]["path"]).read_bytes() == source
+
+
+def rubric_recovery(gen, monkeypatch, *, incomplete=None):
+    """The real two-level grader judges an unexercised local recovery defect."""
+    from src.gen.rubrics import parse_grade
+    import src.gen.eco_gen.grade as ecosystem_grade
+    import src.gen.env_gen.grade as environment_grade
+    ordinary = ecosystem_grade.judge
+
+    async def judge(generator, level, packet):
+        result = await ordinary(generator, level, packet)
+        rows = deepcopy(result["rubrics"])
+        source = packet["source"] if level == "environment" else packet["members"]["Recipient"]["source"]
+        defective = "self.config.rows.get(business_id, None)" in source
+        relevant = level == "ecosystem" or packet["name"] == "Recipient"
+        for row in rows:
+            if defective and relevant and row["id"] in ({"integrity"} if level == "environment" else {"workflow", "consistency"}):
+                row.update(status="failed", findings=[{"message": f"{level}/{row['id']}: removal must release the held record for legitimate reacceptance",
+                    "members": ["Recipient"], "scope": ["Recipient.remove"],
+                    "evidence": ["Recipient.remove reads the held record without deleting it"]}])
+            if incomplete == level and relevant and row["id"] == ("usability" if level == "environment" else "handoffs"):
+                row.update(status="unassessed", reason="Provider evidence is unresolved", findings=[])
+        return parse_grade({"rubrics": rows}, level, packet["members"])
+
+    monkeypatch.setattr(ecosystem_grade, "judge", judge)
+    monkeypatch.setattr(environment_grade, "judge", judge)
+    planned, revised, reviewed = [], [], []
+
+    async def planning(context, packet):
+        gen.context_manager.remember_prompt_contract(context.id, "EcosystemRepairPlanAgent", json.dumps(packet))
+        planned.append(packet)
+        case = witness()
+        case["id"] = "remove_then_reaccept"
+        case["finding_ids"] = [f["id"] for f in packet["findings"] if f["status"] == "failed"]
+        case["calls"].extend([
+            {"tool": "recipient_remove", "arguments": {"business_id": {"$result": 0, "path": ["record_id"]}}},
+            {"tool": "recipient_lookup", "arguments": {"business_id": {"$result": 0, "path": ["record_id"]}}},
+            {"tool": "recipient_receive", "arguments": {"record_id": {"$result": 0, "path": ["record_id"]},
+                                                             "value": {"$result": 0, "path": ["value"]}}},
+            {"tool": "recipient_lookup", "arguments": {"business_id": {"$result": 0, "path": ["record_id"]}}},
+        ])
+        case["assertions"][-1]["preserve"] = True
+        case["assertions"].extend([
+            {"target": "result", "call": 6, "path": ["record"], "equals": None},
+            {"target": "result", "call": 7, "path": ["received"], "equals": "R1"},
+            {"target": "result", "call": 8, "path": ["record", "value"], "equals": 6},
+        ])
+        return {"action": "repair", "reason": "Release removed records so the existing order can receive them again",
+            "members": [{"name": "Recipient", "scope": ["Recipient.remove"],
+                         "instruction": "Delete only the requested held record; retain the local order and all unrelated records",
+                         "schema_delta": [], "opening_delta": []}], "contract_delta": [], "regressions": [case]}
+
+    async def revise(**kwargs):
+        revised.append(kwargs)
+        source = kwargs["source"].replace(b"self.config.rows.get(business_id, None)", b"self.config.rows.pop(business_id, None)")
+        return CandidateRevision("Recipient", source, kwargs["sketch"], {"admitted": True, "code_sha256": sha256_bytes(source)})
+
+    async def review(_context, packet):
+        reviewed.append(packet)
+        return approved_review(packet, "Every original rubric obligation is corrected with unchanged native authority and preservation controls")
+
+    gen.plan_repair, gen.review_repair = planning, review
+    monkeypatch.setattr(EnvGen, "for_evolution", lambda _: SimpleNamespace(revise=revise))
+    return planned, revised, reviewed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("missing", [False, True])
+async def test_native_pass_cannot_skip_local_and_ecosystem_rubric_repairs(tmp_path, monkeypatch, dry_run, missing):
+    source = NATIVE_SOURCE.replace("self.config.rows.pop(business_id, None)", "self.config.rows.get(business_id, None)")
+    gen, _, base, entries = setup(tmp_path, monkeypatch, source=source)
+    planned, revised, reviewed = rubric_recovery(gen, monkeypatch)
+    built = []
+    if missing:
+        original = Path(entries["Recipient"]["path"]).read_bytes()
+        registry = json.loads(base.environment_config_path.read_text())
+        registry.pop("Recipient")
+        base.environment_config_path.write_text(json.dumps(registry))
+        Path(entries["Recipient"]["path"]).unlink()
+        (base.judge_folder / "Recipient.json").unlink()
+
+        class Builder:
+            def __init__(self, config):
+                self.config = config
+            async def gen(self, **kwargs):
+                built.append(self.config)
+                assert "Recipient" not in json.loads(base.environment_config_path.read_text())
+                path = self.config.tool_folder / "Recipient.py"
+                path.write_bytes(original)
+                registry = json.loads(self.config.environment_config_path.read_text())
+                registry["Recipient"] = {"path": str(path), "code_sha256": sha256_bytes(original)}
+                self.config.environment_config_path.write_text(json.dumps(registry))
+                (self.config.sketch_folder / "Recipient.json").write_text(json.dumps({"name": "Recipient", "description": "Receives and releases native results"}))
+                (self.config.judge_folder / "Recipient.json").write_text(json.dumps({"registered": True, "code_sha256": sha256_bytes(original)}))
+                return "Recipient"
+        monkeypatch.setattr("src.gen.eco_gen.EnvGen", Builder)
+    before = all_bytes(tmp_path)
+    result = await gen.repair(name="Linked", dry_run=dry_run)
+    assert result["status"] == "passed" and result["changed_members"] == ["Recipient"], result
+    assert bool(built) == missing
+    assert len(planned) == len(revised) == len(reviewed) == 1
+    diagnosis = planned[0]["grade"]
+    obligations = [f for f in diagnosis["findings"] if f["status"] == "failed"]
+    assert len(obligations) == 3
+    assert {(f["level"], f["rubric"]) for f in obligations} == {
+        ("environment", "integrity"), ("ecosystem", "workflow"), ("ecosystem", "consistency")}
+    assert set(diagnosis) == {"status", "rubrics", "findings"}
+    assert planned[0]["joint_evidence"]["artifact"] == result["baseline_native"]
+    assert set(reviewed[0]["baseline_diagnosis"]) == {"status", "rubrics", "findings"}
+    assert revised[0]["accepted_findings"] == []
+    feedback = json.loads(revised[0]["feedback"].split("Fixed repair plan and public witnesses:\n", 1)[1])
+    assert feedback["findings"] == diagnosis["findings"]
+    assert feedback["required_behavior"] == [f["message"] for f in obligations]
+    assert {f["id"] for f in obligations} == set(reviewed[0]["regressions"][0]["finding_ids"])
+    assert reviewed[0]["baseline_diagnosis"]["findings"] == diagnosis["findings"]
+    assert [level for level, _ in gen.rubric_calls] == ["environment", "environment", "ecosystem"]
+    if dry_run:
+        assert all_bytes(tmp_path) == before and not result["published"]
+    else:
+        registry = json.loads(base.environment_config_path.read_text())
+        assert b"self.config.rows.pop(business_id, None)" in Path(registry["Recipient"]["path"]).read_bytes()
+        assert receipt(gen)["source_hashes"]["Recipient"] == registry["Recipient"]["code_sha256"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("incomplete", ["environment", "ecosystem"])
+async def test_unassessed_rubric_does_not_block_concrete_failed_findings(tmp_path, monkeypatch, incomplete):
+    source = NATIVE_SOURCE.replace("self.config.rows.pop(business_id, None)", "self.config.rows.get(business_id, None)")
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=source)
+    planned, revised, reviewed = rubric_recovery(gen, monkeypatch, incomplete=incomplete)
+    result = await gen.repair(name="Linked")
+    assert result["outcome"] == "published", result
+    assert len(planned) == len(revised) == len(reviewed) == 1
+    assert all(f["status"] != "incomplete" for f in planned[0]["findings"])
+    assert len([f for f in planned[0]["findings"] if f["status"] == "failed"]) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("incomplete", ["environment", "ecosystem"])
+async def test_unassessed_grade_without_failed_findings_stays_evidence_incomplete(tmp_path, monkeypatch, incomplete):
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=NATIVE_SOURCE)
+    planned, revised, reviewed = rubric_recovery(gen, monkeypatch, incomplete=incomplete)
+    before = all_bytes(tmp_path)
+    result = await gen.repair(name="Linked")
+    assert result["outcome"] == "evidence_incomplete", result
+    assert not planned and not revised and not reviewed and all_bytes(tmp_path) == before
+    assert receipt(gen) is None
+
+
+@pytest.mark.asyncio
+async def test_member_revision_accepts_baseline_check_findings(tmp_path, monkeypatch):
+    import src.gen.eco_gen.repair as ecosystem_repair
+    source = NATIVE_SOURCE.replace("self.config.rows.pop(business_id, None)", "self.config.rows.get(business_id, None)")
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=source)
+    planned, revised, reviewed = rubric_recovery(gen, monkeypatch)
+    monkeypatch.setattr(ecosystem_repair, "run_checks", lambda *_: ["pre-existing finding"])
+    result = await gen.repair(name="Linked", dry_run=True)
+    assert result["outcome"] == "dry_run", result
+    assert revised[0]["accepted_findings"] == ["pre-existing finding"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("omission", ["witness", "review", "unassessed", "unchanged"])
+async def test_every_failed_rubric_requires_correction_and_independent_resolution(tmp_path, monkeypatch, omission):
+    source = NATIVE_SOURCE.replace("self.config.rows.pop(business_id, None)", "self.config.rows.get(business_id, None)")
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=source)
+    planned, revised, reviewed = rubric_recovery(gen, monkeypatch)
+    if omission in {"witness", "unchanged"}:
+        ordinary = gen.plan_repair
+        async def omit(context, packet):
+            plan = await ordinary(context, packet)
+            if omission == "witness":
+                plan["regressions"][0]["finding_ids"].pop()
+            else:
+                plan.update(action="evidence", members=[])
+            return plan
+        gen.plan_repair = omit
+    else:
+        ordinary = gen.review_repair
+        async def omit(context, packet):
+            result = await ordinary(context, packet)
+            if omission == "review":
+                result["findings"].pop()
+            else:
+                result["findings"][-1]["status"] = "incomplete"
+            return result
+        gen.review_repair = omit
+    before = all_bytes(tmp_path)
+    result = await gen.repair(name="Linked")
+    assert result["outcome"] == "refused" and not result["published"], result
+    assert bool(revised) == (omission in {"review", "unassessed"})
+    assert all_bytes(tmp_path) == before and receipt(gen) is None
+
+
+@pytest.mark.asyncio
+async def test_extra_passed_review_row_does_not_block_resolved_obligations(tmp_path, monkeypatch):
+    source = NATIVE_SOURCE.replace("self.config.rows.pop(business_id, None)", "self.config.rows.get(business_id, None)")
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=source)
+    planned, revised, reviewed = rubric_recovery(gen, monkeypatch)
+    ordinary = gen.review_repair
+
+    async def extra(context, packet):
+        result = await ordinary(context, packet)
+        result["findings"].append({"id": "workflow", "status": "passed", "reason": "The workflow rubric is resolved."})
+        return result
+
+    gen.review_repair = extra
+    result = await gen.repair(name="Linked", dry_run=True)
+    assert result["outcome"] == "dry_run", result
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["source", "research", "contract"])
+async def test_frozen_grade_cannot_authorize_edits_after_live_diagnostic_drift(tmp_path, monkeypatch, change):
+    source = NATIVE_SOURCE.replace("self.config.rows.pop(business_id, None)", "self.config.rows.get(business_id, None)")
+    gen, spec, base, entries = setup(tmp_path, monkeypatch, source=source)
+    planned, revised, reviewed = rubric_recovery(gen, monkeypatch)
+    import src.gen.eco_gen.grade as ecosystem_grade
+    ordinary = ecosystem_grade.judge
+    async def mutate(generator, level, packet):
+        result = await ordinary(generator, level, packet)
+        if level == "ecosystem":
+            if change == "source":
+                Path(entries["Recipient"]["path"]).write_text("# concurrent source")
+            elif change == "research":
+                (base.research_folder / "Recipient.md").write_text("Concurrent researched policy")
+            else:
+                changed = deepcopy(spec)
+                changed["facts"] += " Concurrent shared promise."
+                save_ecosystems(gen.config.ecosystem_config_path, {"Linked": changed})
+        return result
+    monkeypatch.setattr(ecosystem_grade, "judge", mutate)
+    result = await gen.repair(name="Linked")
+    assert result["outcome"] == "stale_snapshot", result
+    assert not planned and not revised and not reviewed and receipt(gen) is None

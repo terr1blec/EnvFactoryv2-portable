@@ -814,8 +814,7 @@ class EnvEvolution:
     async def _revise_and_validate(self, folder: Path, logs: Path, decision: EvolutionDecision, environments: dict,
                                    entries: dict, baseline_metadata: dict, *, previous: list[dict] = (),
                                    attempts: list[dict] = (), validation_feedback: dict | None = None,
-                                   packet: dict | None = None,
-                                   require_review: bool = False) -> EvolutionResult:
+                                   packet: dict | None = None) -> EvolutionResult:
         env = decision.environment
         before = _baseline(folder, environments, env)
         artifact = _artifact_path(folder, logs)
@@ -839,7 +838,9 @@ class EnvEvolution:
                          "do not weaken the witness or preserved contracts.\n"
                          + json.dumps(validation_feedback, ensure_ascii=False))
         history_path = self._evolution_path(env).resolve()
-        history = json.loads(baseline_files.get(history_path) or b"{}")
+        # Unmigrated libraries still keep published witnesses in the admission record.
+        history = (json.loads(baseline_files.get(history_path) or b"null")
+                   or {"revisions": prior_admission.get("revisions", [])})
         # Decomposition reconstructs intentionally changed read results through its own reference checks.
         regressions = ([] if decision.action == "decompose" else
                        [row["regression"] for row in history.get("revisions", []) if row.get("regression")])
@@ -847,7 +848,7 @@ class EnvEvolution:
         contracts = environments[env].get("shared_contracts")
         if contracts is not None and consumer_snapshot.dependencies != contracts:
             reason = f"Stale edit: {env}'s shared business contract changed before consumer capture"
-            validation = {"passed": False, "failure_stage": "consumers", "reason": reason}
+            validation = {"passed": False, "failure_stage": "stale", "reason": reason}
             atomic_bytes(logs / "validation.json", json_bytes(validation))
             return EvolutionResult("rejected", reason, decision.action,
                                    validation=_validation_summary(validation, f"{artifact}/validation.json"))
@@ -855,7 +856,7 @@ class EnvEvolution:
         if (consumer_snapshot.entries.get(env) != entries[env] or consumer_snapshot.files.get(source_path) != before
                 or any(consumer_snapshot.files.get(path) != content for path, content in baseline_files.items())):
             reason = f"Stale edit: {env} changed before consumer capture"
-            validation = {"passed": False, "failure_stage": "consumers", "reason": reason}
+            validation = {"passed": False, "failure_stage": "stale", "reason": reason}
             atomic_bytes(logs / "validation.json", json_bytes(validation))
             return EvolutionResult("rejected", reason, decision.action,
                                    validation=_validation_summary(validation, f"{artifact}/validation.json"))
@@ -892,7 +893,7 @@ class EnvEvolution:
             if not consumer_validation["passed"]:
                 validation.update(passed=False, failure_stage="consumers", reason=consumer_validation["reason"],
                                   incomplete=consumer_validation.get("incomplete", False))
-        review_required = validation["passed"] and (require_review or self.config.evolve_review)
+        review_required = validation["passed"] and self.config.evolve_review
         if review_required:
             validation.update(passed=False, failure_stage="review", reason="Review did not finish")
         # Persist the candidate evidence before a model/provider failure can discard the private runtime.
@@ -934,7 +935,7 @@ class EnvEvolution:
                     return merge_consumer_receipts(self.config, consumer_snapshot, consumer_validation, proposed)
 
             if refusal := await asyncio.to_thread(current):
-                validation.update(passed=False, failure_stage="consumers", reason=refusal)
+                validation.update(passed=False, failure_stage="stale", reason=refusal)
                 atomic_bytes(logs / "validation.json", json_bytes(validation))
                 return EvolutionResult("rejected", refusal, decision.action,
                     validation=_validation_summary(validation, f"{artifact}/validation.json"), source_hashes=source_hashes)
@@ -978,8 +979,10 @@ class EnvEvolution:
 
     async def _run_action(self, index: int, decision: EvolutionDecision, folder: Path, logs: Path, packet: dict,
                           environments: dict, entries: dict, baseline_metadata: dict, actions: tuple[str, ...],
-                          mode: str, records: list[dict]) -> None:
-        """Run one decision with bounded corrections of its failed validation."""
+                          mode: str, records: list[dict], *, correct=None) -> None:
+        """Run one decision with bounded corrections of its failed validation.
+
+        ``correct(feedback, decision)`` returns the corrected decision; by default the critique answers."""
         action_logs = logs if self.config.max_evolve_actions == 1 else logs / "actions" / f"{index:03d}"
         artifact = _artifact_path(folder, action_logs)
         attempts, feedback, current = [], None, None
@@ -990,8 +993,9 @@ class EnvEvolution:
             outcome = None
             if attempt: # The critique may correct the witness; its target stays fixed (parse_decision)
                 try:
-                    [corrected] = await self._critique(EvolveContext(folder.name, feedback, decision), folder, packet,
-                                                       environments, actions, mode, sub_id=f"CritiqueAgent-{index}")
+                    [corrected] = await (correct(feedback, decision) if correct else self._critique(
+                        EvolveContext(folder.name, feedback, decision), folder, packet,
+                        environments, actions, mode, sub_id=f"CritiqueAgent-{index}"))
                 except (ModelOutputError, ModelOutputValidationError) as exc:
                     outcome = EvolutionResult("incomplete", f"The correction produced no valid decision: {exc}"[:500],
                                               decision.action)
@@ -1023,8 +1027,10 @@ class EnvEvolution:
             attempts.append({"artifact_path": _artifact_path(folder, attempt_logs),
                              "outcome": outcome.outcome, "reason": outcome.reason})
             _save_result(attempt_logs, outcome.to_dict())
-            # Only a failed validation can be corrected; stale publications and failed builds cannot.
-            if (current.outcome != "rejected" or current.validation.get("passed") is not False
+            # Only a failed validation can be corrected; withdrawals, stale snapshots and failed builds cannot.
+            if (outcome is not current or current.outcome != "rejected"
+                    or current.validation.get("passed") is not False
+                    or current.validation.get("failure_stage") == "stale"
                     or attempt == self.config.max_evolve_repairs):
                 break
             prior = asdict(decision)

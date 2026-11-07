@@ -549,6 +549,7 @@ class EcoGen(Gen):
         from src.gen.eco_gen.repair_prompts import REPAIR_PLAN_PROMPT
         agent = Agent(name="EcosystemRepairPlanAgent", model=self.model,
                       model_settings=self.agent_model_settings("ecosystem"), instructions=REPAIR_PLAN_PROMPT)
+        packet = {**packet, "controller_tools": [ECOSYSTEM_TIME_SCHEMA]}
         output = await self._run_stage(agent, id=context.id, sub_id=agent.name, context=context,
             tags=("repair",), bare_json_tag="repair", build_prompt=lambda: json.dumps(packet, ensure_ascii=False))
         return last_payload(output["repair"])

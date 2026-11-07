@@ -546,6 +546,37 @@ TOOL_CLASS = ClaimsDesk'''), encoding="utf-8")
     assert "added claimsdesk_close_claim" in finding and "changed parameters of claimsdesk_get_claim" in finding
 
 
+@pytest.mark.parametrize("name", ["title", "description", "examples"])
+def test_public_contract_retains_metadata_named_business_fields(tmp_path, name):
+    from src.gen.env_gen.checks import public_contract
+    source = (DEFECTIVE.replace("{body}", GOOD_BODY).replace("{extra_field}", "")
+              .replace("{{", "{").replace("}}", "}").replace("claim_id", name))
+    path = tmp_path / "ClaimsDesk.py"
+    path.write_text(source, encoding="utf-8")
+    manager = ToolManager(builtin_config_path="", check_determinism=False)
+    try:
+        assert manager.register_server("ClaimsDesk", str(path))
+        contract = public_contract(manager, "ClaimsDesk")
+        parameter = contract["tools"]["claimsdesk_get_claim"]
+        assert parameter["properties"][name] == {"type": "string"}
+        assert name in parameter["required"]
+        assert contract["state"][0]["properties"][name] == {"type": "string"}
+        assert contract["state"][1]["$defs"]["Claim"]["properties"][name] == {"type": "string"}
+    finally:
+        manager.shutdown()
+
+
+def test_public_contract_keeps_business_values_in_literal_defaults(tmp_path):
+    from src.gen.env_gen.checks import public_contract
+    value = {"title": "Claim review", "description": "Evidence pending", "examples": ["clm_1"]}
+    manager = _manager(tmp_path, GOOD_BODY, f'template: dict = Field(default={value!r}, description="Template")')
+    try:
+        contract = public_contract(manager, "ClaimsDesk")
+        assert contract["state"][1]["properties"]["template"]["default"] == value
+    finally:
+        manager.shutdown()
+
+
 @pytest.mark.parametrize("name,spec,expected", [
     ("lot_code", {"type": "string", "description": "Omit for LOT-{YYYY-MM-DD}; an opaque identifier."}, False),
     ("notes", {"type": "string", "description": "ISO 8601 date of the previous review may be mentioned."}, False),

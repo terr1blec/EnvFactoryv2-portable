@@ -986,10 +986,11 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                 raise ValueError(f"Repair changed definitions outside regression.scope: {', '.join(outside[:5])}")
             raise ValueError(f"{decision.action} changed existing behavior it may not touch: {', '.join(outside[:5])}")
         if decision.action == "repair":
-            candidate_definitions = _definitions(candidate.source)
-            added_definitions = sorted(candidate_definitions.keys() - _definitions(baseline).keys())
-            if missing := sorted(scope - candidate_definitions.keys()):
-                raise ValueError(f"Repair scope names missing candidate definitions: {', '.join(missing[:5])}")
+            candidate_definitions, baseline_definitions = _definitions(candidate.source), _definitions(baseline)
+            added_definitions = sorted(candidate_definitions.keys() - baseline_definitions.keys())
+            # Scoped new private helpers are optional; only an existing scoped definition may not disappear.
+            if missing := sorted((scope & baseline_definitions.keys()) - candidate_definitions.keys()):
+                raise ValueError(f"Repair removed scoped definitions: {', '.join(missing[:5])}")
             report["repair_scope"] = sorted(scope)
             report["changed_definitions"] = sorted(set(changed_definitions(baseline, candidate.source)) | set(added_definitions))
         report["checks"]["interface"] = "passed"

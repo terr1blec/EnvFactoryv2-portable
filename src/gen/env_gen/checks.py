@@ -718,7 +718,17 @@ def public_contract(manager, env: str) -> dict:
     """Tool parameter schemas by name and the state schema, without descriptive text."""
     def strip(value):
         if isinstance(value, dict):
-            return {key: strip(item) for key, item in value.items() if key not in {"description", "title", "examples"}}
+            result = {}
+            for key, item in value.items():
+                if key in {"description", "title", "examples"}:
+                    continue
+                if key in {"properties", "$defs", "definitions", "patternProperties", "dependentSchemas"} and isinstance(item, dict):
+                    result[key] = {name: strip(schema) for name, schema in item.items()}
+                elif key in {"default", "const", "enum"}:
+                    result[key] = copy.deepcopy(item)
+                else:
+                    result[key] = strip(item)
+            return result
         if isinstance(value, list):
             return [strip(item) for item in value]
         return value

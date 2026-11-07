@@ -406,26 +406,55 @@ Grade and repair are mutually exclusive and never run Design/extension. Without
 that ecosystem. `--dry-run` and `--allow-contract-update` are repair-only flags.
 Use the existing configuration; no additional launch YAML is needed.
 
-Repair first captures a private source/metadata snapshot and obtains native evidence.
-Source-bound business blockers and observed wire conflicts diagnose repairs directly;
-missing evidence triggers strict replay or fresh joint execution, not speculative Code
-or a blanket member regrade. Historical business blockers still require explicit public
-recovery regressions. Evidence-only repairs preserve source bytes. Metadata, provider
-and budget failures do not authorize implementation changes.
+Repair captures a private source/metadata/research snapshot and runs the normal two-level
+grade: each member's fixed local rubrics, then the ecosystem composition rubrics. Missing
+members first use ordinary private EnvGen construction; their admitted source becomes an
+authoritative private revision baseline, never a revision of nonexistent live source.
+Every failed local and ecosystem finding remains an original repair obligation, with its
+rubric ID, finding ID, scope and evidence carried into planning, affected EnvGen revision
+feedback, executable witnesses and independent final review. Related findings may share
+one root-cause revision and witness, but every failed finding must be covered. A passing
+native smoke cannot make a rubric-failing ecosystem ready unchanged.
+Source-bound native business blockers and observed wire conflicts supplement the rubric
+diagnosis; historical business blockers still require explicit public recovery regressions.
+Missing native evidence triggers strict replay or fresh joint execution, not speculative
+Code. Evidence-only repairs preserve source bytes. Unassessed rubrics and incomplete rubric
+findings are recorded in the diagnosis but are never obligations: repair proceeds on the
+concrete failed findings. A grade that is neither passed nor failed, or that has no failed
+finding and no complete ecosystem rubric verdict, authorizes neither source edits nor
+publication. This run's own baseline audit never counts as a historical blocker. Captured
+source, research and contract changes invalidate the diagnosis right after grading and at
+final guarded publication.
 
 For implementation defects, a planner proposes exact AST bindings and baseline-bound
 JSON schema exceptions. Plan validation and baseline public-witness feedback share the
 existing bounded output-correction loop before Code runs. Planner context contains exact
 defect bindings rather than an arbitrary source prefix, alongside signatures, schema,
-opening and relevant research.
-Intended assertions must fail on baseline; normal preservation
-assertions must already pass. Requiredness/defaults stay fixed for nullable repairs.
+opening and relevant research. Every failed finding needs a witnessed correction; an
+evidence-only/no-change plan cannot discharge failed source-rubric obligations.
+Intended correction assertions must fail on baseline; normal preservation assertions
+must already pass. Separate preservation-only control cases are allowed and must pass
+native execution completely; controls alone cannot authorize a source change. Planner
+context includes the actual audit clock schema: `advance_ecosystem_time` takes an
+absolute timezone-aware `new_time`, not a duration in seconds. Requiredness/defaults
+stay fixed for nullable repairs.
 Existing opening facts stay fixed except explicitly reviewed authoritative reference
 ID alignment; an approved contract addition may introduce empty state, never fabricated
-operational events. Code candidates receive deterministic, authoring, schema and
-opening checks, complete native joint verification, required correction/preservation
-regressions, and one independently blocking final diff/dependency review. Partial
-regression success cannot certify the full promised scope; no whole-file candidate grade is required.
+operational events. Code candidates receive EnvGen's exact-scope, deterministic, authoring,
+schema and admission checks (pre-existing baseline check findings do not block a scoped
+revision), host authoring/opening checks, required correction/preservation regressions
+before complete native joint verification, and one independently blocking final diff/dependency review. That review
+must return an evidence-bound passed resolution for every original failed finding ID;
+an omitted, failed or uncertain resolution blocks publication even when native execution
+passes. Partial regression success cannot certify the full promised scope. The final
+review assesses the actual diff against the original obligations, not a redundant blind
+whole-file candidate grade. Review context includes current resolved native calls and
+assertion observations, not just earlier plan commentary. Static `needs_evidence` source
+checks do not override complete current-source producer/receipt/readback/duplicate proof;
+neither they nor a source grade replace the full native and recovery gates.
+Public readbacks may carry nested local view metadata. Certification still requires
+every original wire field/value, exact array length/order, nonmutation and held-state
+duplicate refusal; producer wires and duplicate call identities remain exact.
 The plan and witnesses are not rewritten in response to a failing candidate.
 Changed members also replay every persisted member-local witness from their captured
 `evolution/<Member>.json` history through the standard environment preservation validator,
@@ -435,10 +464,21 @@ Missing members use normal EnvGen admission entirely in the private library, reu
 saved research when available. Prior `contract_conflict` attempts receive focused
 triage; local handoff endpoints are not a local-tool allowlist. A genuine shared
 contract change produces `contract_update_required` with `plan.json` unless
-`--allow-contract-update` was supplied. Such changes are limited to facts/handoffs,
-retain members, responsibilities, clocks, existing edges and wire fields, and require
-preservation review and whole-group verification. Missing members and changed existing
-members are published together, never one at a time to the live library.
+`--allow-contract-update` was supplied. Such changes are limited to facts/handoffs and
+retain members, responsibilities, clocks, existing edges and wire fields. Missing-member
+triage may only return such a contract delta. Preservation review and whole-group verification remain
+mandatory. Missing members and changed existing members are published together, never
+one at a time to the live library.
+
+Exact JSON deltas may append one list entry at its current length with
+`before_present: false`; skipped indices, deletion and overlapping paths remain refused.
+Public-contract normalization strips schema metadata, not business property names or
+literal default/const/enum values; fields named `title`, `description` or `examples`
+remain part of the protected interface.
+An explicit contract repair may include a member's `authoring_delta` to replace only
+an existing `collections/<path>/counter_prefix`. Seed/Advance/protected paths, collection
+identity, counter ownership and every other allocation rule remain unchanged. The exact
+prefix delta is validated before Code and again against the loaded candidate policy.
 
 Publication checks all captured bytes/registry entries under library→ecosystem locks.
 Source, sketches, current admissions, standard evolver `repair` revision history, ecosystem contract/receipt,

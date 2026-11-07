@@ -46,24 +46,26 @@ python scripts/gen/run_envgen.py --config configs/gen/env_gen_new.yaml --repair 
 four fixed LLM rubrics: contract, workflow, integrity and usability. Each rubric has
 its own verdict and findings; judges do not execute tools. Valid rubric evidence survives
 malformed neighboring output. A single citation string is normalized to a one-item
-evidence list without another model call. One bounded correction requests unresolved rubrics only,
+evidence list without another model call. One bounded correction requests unaccepted rubrics only,
 using at most low reasoning effort and 32,768 completion tokens without raising a lower
-configured budget. Missing rubrics remain unassessed; partial evidence is never a complete grade.
+configured budget. Accepted rubrics are never re-requested or discarded; missing rubrics remain
+unassessed, and partial evidence is never a complete (reusable) grade.
 
 `await gen.repair(name=..., dry_run=False)` plans from failed findings and requires a public
-witness that fails on baseline and preserves normal behavior. Plans contain only a reason,
-exact scope and regression; intended behavior comes from the frozen findings. It reuses a completed
-grade only when its version, source, sketch/guidelines and saved research match. Invalid plans receive baseline
-feedback through the evolver's bounded output retries. It uses the evolver's
-`revise`, deterministic validation, review and publication path, with bounded candidate
-corrections under `max_evolve_repairs`. Native correction/preservation must pass, followed
-by one independently blocking diff/dependency review even when ordinary evolution review is disabled.
+witness that fails on baseline and preserves normal behavior. Plans contain a reason, exact scope
+and regression; intended behavior comes from every frozen failed finding, so related findings may
+share a revision and witness but all remain obligations for Code and the independent review.
+It reuses a completed grade only when its version, source, sketch/guidelines and saved research match.
+Concrete failed findings authorize repair even when another rubric is unassessed; a judgment with no
+failed finding (incomplete or passed) never reaches planning. Static source grading is not admission or
+execution readiness. Repair runs the evolver's own action loop (`_run_action`): `revise`, deterministic
+validation, a mandatory independent review, publication, and up to `max_evolve_repairs` corrections in
+which the repair planner may correct its witness under the evolver's correction rules (including a
+review rejection owned by the plan). Withdrawn corrections and stale snapshots are not retried.
 Successful publication appends a standard `repair` revision to `evolution/<Env>.json`; rejected
 candidates and dry runs retain private evidence. Code and review receive frozen research,
-guidelines, shared contracts and diagnosis. Incomplete candidate reviews never
-trigger another implementation rewrite. A review rejecting the diagnosis also stops Code.
-Published local witnesses stay in evolution history and replay on later revisions without
-model calls; no new reviewer stage is added.
+guidelines, shared contracts and diagnosis. Published local witnesses stay in evolution history
+(or, for unmigrated libraries, the admission record) and replay on later revisions without model calls.
 Ecosystem repair replays the same published member-local witnesses before group publication.
 
 Currently native-verified structured consumers are captured before Code and validated

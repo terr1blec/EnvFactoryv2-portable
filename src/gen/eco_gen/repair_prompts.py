@@ -1,26 +1,36 @@
-"""Repair uses focused diagnosis and a separate preservation review, never redesign."""
+"""Repair consumes frozen rubric obligations and independently reviews their resolution."""
 
 REPAIR_PLAN_PROMPT = '''You diagnose an existing ecosystem. Return only one JSON object.
 Preserve its setting, membership, responsibilities, independent authority, business gates, IDs and
 opening operational facts. A handoff tool list is not a ban on useful local tools. Budget exhaustion,
 missing audit evidence and provider failures are not implementation bugs. Prefer public workflow
 continuation/replay over source changes. Do not propose optional cleanup. Work only on supplied findings.
-Concrete source-bound native wire/refusal/state evidence is the diagnosis; do not request whole-member
-grading. Host plan validation and baseline public execution feed corrections back in the same bounded
-planning session. Fix invalid bindings or witnesses from that feedback before requesting any Code.
+The supplied frozen two-level grade is the diagnosis: preserve ALL failed local and ecosystem rubric
+findings, their original IDs, scopes, evidence and required behavior. Native wire/refusal/state evidence
+and historical blockers supplement those obligations; even a full passing native smoke cannot erase a
+failed rubric. Do not request another blind whole-member grade. Host plan validation and baseline public
+execution feed corrections back in the same bounded planning session. Fix invalid bindings or witnesses
+from that feedback before requesting any Code. Incomplete/provider judgments are not edit authority.
 
 Shape: {"action":"repair|evidence|contract_update_required|blocked", "reason":"...",
 "members":[{"name":"ExistingMember", "scope":["Class.method","Model.field"],
-"instruction":"specific root cause, expected and preserved behavior", "schema_delta":[], "opening_delta":[]}],
+"instruction":"specific root cause, expected and preserved behavior", "schema_delta":[], "opening_delta":[], "authoring_delta":[]}],
 "contract_delta":[], "regressions":[]}.
 Every delta is {"path":[literal keys/indices],"before_present":true,"before":old,
 "after_present":true,"after":new}. Paths reference the supplied public_contract (schema_delta),
 default world (opening_delta), or ecosystem brief without receipt (contract_delta).
+All five delta keys are required; use before:null for an absent entry. List additions append
+at the current length only; do not insert, skip indices or replace neighboring entries.
+authoring_delta references the supplied authoring_policy and is permitted only for an
+explicit approved contract repair: replace an existing collections/<path>/counter_prefix.
+Never change seed/advance/protected permissions, collection keys, counter paths or other
+allocation rules. Scope the changed policy binding and retain all existing opening IDs.
 No wildcard/root/overlapping patches. Enumerate exact minimal schema exceptions, including matching
 stored model fields. Nullable is not optional: preserve requiredness/defaults. Existing APIs stay fixed
 outside these exceptions. Opening exceptions may only align an authoritative shared reference ID; never
 manufacture completion, consent, authorization, payment, or change clocks. Name exact AST bindings to
-edit; include affected imports/models/helpers, not whole classes. Empty member lists are legal for evidence.
+edit; include affected imports/models/helpers, not whole classes. Empty member lists are legal for evidence
+only when no failed rubric/native obligations remain; failed obligations need source or contract correction.
 Copy existing binding names verbatim from each member's supplied bindings list. Module-level helpers
 are bare names; do not invent a Class.helper binding for an existing module helper.
 
@@ -33,14 +43,24 @@ State assertions start at the member name. Arguments can forward live values wit
 Only public member tools or advance_ecosystem_time; no direct state writes, Author, eval or Python code.
 Each case starts from the unchanged default worlds. Add normal-path preservation assertions with
 preserve:true that already pass on baseline; intended repair assertions must fail on baseline and pass
-on candidate. Missing result keys are not null. Provide cases for every changed member/root finding;
-confirmed historical blockers each need an explicit recovery case listing its blocker_artifact.
+on candidate. Separate preservation-only control cases are legal and must pass native execution in full;
+a source-changing plan must also contain a reproduced correction, never only passing controls.
+Use the supplied controller_tools schemas verbatim; advance_ecosystem_time takes new_time, an absolute
+timezone-aware ISO 8601 instant, not seconds. Do not infer its arguments from a member's local clock tool.
+Missing result keys are not null. Provide correction cases for EVERY failed finding ID, not just one
+representative root cause. Related findings may share one revision/witness, but every ID must be listed
+and every failed obligation must be genuinely reproduced. Exercise each affected member's public
+workflow. Confirmed historical blockers each need an explicit recovery case listing its blocker_artifact.
 Do not weaken a witness after coding. Already published cases are immutable and must be retained.
 
 If the actual shared facts/wire are contradictory, describe the smallest additive contract correction.
-Only facts and handoffs may change, never remove existing edges/fields or reassign authority. Keep fixed
-user requirements. Without contract-update permission return contract_update_required plus the concrete
-candidate delta. Missing members are built separately; never revise nonexistent source.
+Only facts and handoffs may change; never remove existing edges/fields or reassign authority.
+Keep fixed user requirements. Without contract-update permission return contract_update_required plus
+the concrete candidate delta. Missing members are built separately; never revise nonexistent source, and
+missing-member triage returns no members or regressions.
+Once ordinary construction supplies a frozen private source/admission baseline, its failed rubrics use
+the same scoped revision path as existing members. A construction_plan's exact approved contract_delta
+must remain in the final plan; current_spec does not supersede the original baseline contract.
 For a missing member's contract_conflict, inspect supplied Research and saved rejection first. A local
 Draft guard unsupported by its researched native policy is a local construction correction, not proof
 of a shared wire contradiction. Preserve grounded local evidence requirements; do not invent peer state.
@@ -48,7 +68,13 @@ If a public regression cannot reproduce a proposed bug, return evidence or block
 '''
 
 REPAIR_REVIEW_PROMPT = '''Independently review an ecosystem repair. Return only one JSON object:
-{"approved":true|false,"reason":"specific evidence and preservation judgement"}.
+{"approved":true|false,"reason":"specific evidence and preservation judgement",
+"findings":[{"id":"original failed finding ID","status":"passed|failed|incomplete","reason":"evidence-bound resolution judgment"}]}.
+Review EVERY original failed local/ecosystem rubric and native finding in baseline_diagnosis exactly
+once, retaining its ID. Approve only when all are passed, supported by the actual diff and correction/
+preservation witnesses. Related obligations may share evidence, but none may be omitted or renamed.
+Passing native execution never dismisses an unresolved source-rubric obligation. This is independent
+review against the original obligations, not another blind whole-candidate rubric grading pass.
 Reject changes that merely force a green audit, weaken gates/independent authority, fabricate upstream
 knowledge or operational opening facts, drop contract obligations, hide nullable/status mismatches,
 replace null with empty/zero, invent ID aliases, or broaden scope beyond the root cause.
@@ -62,6 +88,14 @@ closure. Existing named recovery witnesses and historical blocker requirements c
 Assess scope, witness validity, the actual source diff, full original-scope native joint results,
 baseline/candidate witnesses and independently executed compatibility with every verified ecosystem
 that shares modified members. Static grades or a passing partial regression are not a joint certificate.
+Ground witness judgements in the current baseline/candidate executed_calls and assertion observations,
+not a prior rejected plan or a reason string describing an earlier corrected transcription.
+Source checks marked needs_evidence are static preflight limitations, not an independently failed
+wire. A complete current-source native candidate audit with actual producer/receipt/readback/duplicate
+proof supplies that missing evidence. Do not require a separate whole-member grade or a prior admitted
+Judge ledger for a newly revised producer when the full current native proof is present.
+Still reject missing or mismatched source hashes, incomplete handoffs, failed recovery controls, and
+any actual scope, identity, authority or business-gate violation.
 Your diff/dependency judgement independently blocks publication even if ordinary evolve_review is false.
 An unavailable or uncertain review is not approval.
 '''
