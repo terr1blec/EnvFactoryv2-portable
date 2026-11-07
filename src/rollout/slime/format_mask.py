@@ -5,6 +5,7 @@ from functools import lru_cache
 import json
 
 from src.tools.tool_parser import Qwen35ToolParser, _assistant_action_bounds, _tool_call_blocks
+from src.rollout.slime.repetition import canonical_json
 
 
 def _json_schema_with_nullable(schema):
@@ -126,6 +127,47 @@ def locate_malformed_token_spans(
         )]
     if not spans:
         return []
+    return align_token_spans(tokenizer, gen_ids, gen_text, spans)
+
+
+def locate_tool_call_token_spans(parser, tokenizer, gen_ids, gen_text, tools, calls, selected):
+    """Align selected executed calls individually, including mixed parallel batches."""
+    if not selected:
+        return []
+    eos = getattr(tokenizer, "eos_token", None)
+    content = gen_text.removesuffix(eos) if isinstance(eos, str) and eos else gen_text
+    fragments = []
+    bounds = _assistant_action_bounds(content, parser.tool_call_start_token, parser.tool_call_end_token)
+    for start, end, body_start, body_end in _tool_call_blocks(
+        content, parser.tool_call_start_token, parser.tool_call_end_token
+    ):
+        if not bounds[0] <= start < end <= bounds[1]:
+            continue
+        if isinstance(parser, Qwen35ToolParser):
+            for function in parser.function_regex.finditer(content, body_start, body_end):
+                parsed = parser.extract_tool_calls("<tool_call>" + function.group() + "</tool_call>", tools)
+                if parsed:
+                    fragments.append((function.span(), parsed))
+        else:
+            parsed = parser.extract_tool_calls(content[start:end], tools)
+            if parsed:
+                fragments.append(((start, end), parsed))
+    flattened = [call for _, parsed in fragments for call in parsed]
+    expected = [(call.name, canonical_json(json.loads(call.arguments))) for call in calls]
+    actual = [(call.name, canonical_json(json.loads(call.arguments))) for call in flattened]
+    if actual != expected or any(len(parsed) != 1 for _, parsed in fragments):
+        raise ValueError("Cannot align repetition feedback to individual executed tool calls.")
+    if any(isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(calls) for index in selected):
+        raise ValueError("Repetition call index is outside the executed batch.")
+    return align_token_spans(tokenizer, gen_ids, gen_text, [fragments[index][0] for index in sorted(selected)])
+
+
+def align_token_spans(tokenizer, gen_ids, gen_text, spans):
+    """Map character ranges to the original sampled IDs, trimming shared BPE tokens."""
+    eos = getattr(tokenizer, "eos_token", None)
+
+    def strip_eos(text):
+        return text.removesuffix(eos) if isinstance(eos, str) and eos else text
 
     def decode(ids):
         try:

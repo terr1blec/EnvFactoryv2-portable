@@ -244,3 +244,56 @@ def test_nested_nullable_unions_preserve_enum_const_and_default_literal_data():
     compiled = _schema_validator(json.dumps(schema, sort_keys=True))
     assert compiled.schema["properties"]["payload"]["properties"]["literal"]["default"] == literal
     assert tools == original
+
+
+def test_repetition_alignment_selects_only_executed_function_in_mixed_parallel_batch():
+    from src.rollout.slime.format_mask import locate_tool_call_token_spans
+
+    parser = get_tool_parser("qwen3_coder")
+    first = "<function=lookup><parameter=id>first</parameter></function>"
+    second = "<function=lookup><parameter=id>第二个 🧪</parameter></function>"
+    text = "<think>reason</think><tool_call>" + first + second + "</tool_call>"
+    calls = parser.extract_tool_calls(text, SCHEMAS)
+    spans = locate_tool_call_token_spans(parser, ByteTokenizer(), list(text.encode()), text, SCHEMAS, calls, [1])
+    assert [bytes(text.encode()[start:end]).decode() for start, end in spans] == [second]
+
+
+def test_repetition_alignment_trims_bpe_shared_with_good_call():
+    from src.rollout.slime.format_mask import locate_tool_call_token_spans
+
+    pieces = ["<tool_call>", "<function=good></function", "><", "function=bad></function>", "</tool_call>"]
+
+    class Tokenizer:
+        eos_token = None
+
+        def decode(self, ids, **kwargs):
+            return "".join(pieces[index] for index in ids)
+
+    text = "".join(pieces)
+    parser = get_tool_parser("qwen3_coder")
+    calls = parser.extract_tool_calls(text)
+    assert locate_tool_call_token_spans(parser, Tokenizer(), list(range(5)), text, None, calls, [1]) == [(3, 4)]
+
+
+def test_repetition_alignment_is_explicit_on_unmatched_execution_or_token_ids():
+    from src.rollout.slime.format_mask import locate_tool_call_token_spans
+
+    text = "<tool_call><function=lookup><parameter=id>x</parameter></function></tool_call>"
+    parser = get_tool_parser("qwen3_coder")
+    calls = parser.extract_tool_calls(text, SCHEMAS)
+    with pytest.raises(ValueError, match="executed"):
+        locate_tool_call_token_spans(parser, ByteTokenizer(), list(text.encode()), text, SCHEMAS, [], [0])
+    with pytest.raises(ValueError, match="decoded text differs"):
+        locate_tool_call_token_spans(parser, ByteTokenizer(), list(b"other"), text, SCHEMAS, calls, [0])
+
+
+@pytest.mark.parametrize("generated, executed", [("true", "1"), ("1", "1.0")])
+def test_repetition_alignment_preserves_executed_argument_types(generated, executed):
+    from types import SimpleNamespace
+    from src.rollout.slime.format_mask import locate_tool_call_token_spans
+
+    text = f'<tool_call>{{"name":"lookup","arguments":{{"id":{generated}}}}}</tool_call>'
+    parser = get_tool_parser("qwen3")
+    calls = [SimpleNamespace(name="lookup", arguments=f'{{"id":{executed}}}')]
+    with pytest.raises(ValueError, match="executed"):
+        locate_tool_call_token_spans(parser, ByteTokenizer(), list(text.encode()), text, None, calls, [0])

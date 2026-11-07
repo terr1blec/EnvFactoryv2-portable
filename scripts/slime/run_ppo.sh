@@ -244,7 +244,7 @@ MISC_ARGS=(
    --attention-backend flash
 )
 
-export TENSORBOARD_DIR="$PROJECT_DIR/tensorboard_log/${project_name}/${experiment_name}"
+export TENSORBOARD_DIR="${TENSORBOARD_DIR:-$PROJECT_DIR/tensorboard_log/${project_name}/${experiment_name}}"
 TENSORBOARD_ARGS=(
    --use-tensorboard
    --tb-project-name "${project_name}"
@@ -293,18 +293,9 @@ TRAIN_ARGS=(
    "$@"
 )
 
-RUNTIME_ENV_JSON=$(make_runtime_env ppo)
-
 ############################ config dump ############################
 printf '%s\n' "${TRAIN_ARGS[@]}" > "${config_dump_dir}/train_args.txt"
 echo "Training arguments dumped to ${config_dump_dir}/train_args.txt"
 ########################### end config dump ###########################
 
-"$PYTHON_BIN" -m ray.scripts.scripts start --head --node-ip-address "${MASTER_ADDR}" \
-    --num-gpus "${NGPUS_PER_NODE}" --disable-usage-stats \
-    --dashboard-host=0.0.0.0 --dashboard-port=8265
-
-"$PYTHON_BIN" -m ray.scripts.scripts job submit --address="http://127.0.0.1:8265" \
-   --runtime-env-json="${RUNTIME_ENV_JSON}" \
-   -- "$PYTHON_BIN" "${SLIME_DIR}/train.py" \
-   "${TRAIN_ARGS[@]}"
+launch_training ppo

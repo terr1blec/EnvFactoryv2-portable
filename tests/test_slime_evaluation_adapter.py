@@ -661,7 +661,10 @@ def test_malformed_spans_after_tool_observations_use_response_token_offsets(adap
     assert not any(sample.loss_mask[len(good):sample.response.index("<think>")])
 
 
-def test_uncertain_format_alignment_excludes_the_sample(adapter, monkeypatch):
+@pytest.mark.parametrize("disabled_control", [
+    None, "reward_format_penalty_per_call", "reward_format_penalty_max", "reward_format_token_weight_max",
+])
+def test_uncertain_format_alignment_excludes_only_when_feedback_enabled(adapter, monkeypatch, disabled_control):
     from src.tools.tool_parser import get_tool_parser
 
     text = "<tool_call>bad</tool_call>"
@@ -673,10 +676,36 @@ def test_uncertain_format_alignment_excludes_the_sample(adapter, monkeypatch):
                 "output_token_logprobs": [(-.1, ord(c), None) for c in "different sampled text"]}}
 
     monkeypatch.setattr(adapter, "post", post)
-    sample = asyncio.run(adapter.generate(args(False), Sample(row()), {}))
-    assert sample.status == Sample.Status.FAILED and sample.remove_sample
-    assert not any(sample.loss_mask)
-    assert "decoded text differs" in sample.metadata["format_alignment_error"]
+    settings = args(False)
+    if disabled_control:
+        setattr(settings, disabled_control, 0)
+    sample = asyncio.run(adapter.generate(settings, Sample(row()), {}))
+    if disabled_control:
+        assert sample.status == Sample.Status.COMPLETED and not sample.remove_sample
+        assert sample.train_metadata["malformed_tool_call_spans"] == []
+        assert "format_alignment_error" not in sample.metadata
+    else:
+        assert sample.status == Sample.Status.FAILED and sample.remove_sample
+        assert not any(sample.loss_mask)
+        assert "decoded text differs" in sample.metadata["format_alignment_error"]
+
+
+@pytest.mark.parametrize("disabled_control", [
+    "reward_format_penalty_per_call", "reward_format_penalty_max", "reward_format_token_weight_max",
+])
+def test_disabled_format_feedback_reports_zero_nominal_budget(adapter, monkeypatch, disabled_control):
+    spec = importlib.util.spec_from_file_location("disabled_format_reward", ROOT / "src/rollout/slime/reward.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "compute_tool_reward_fcn", lambda *args, **kwargs: {"score": .6, "success": 0})
+    sample = Sample({"rollout_state": {"Test": {"value": 1}}})
+    sample.response = ""
+    sample.train_metadata = {"malformed_tool_call_spans": [(0, 1)]}
+    settings = args(False)
+    setattr(settings, disabled_control, 0)
+    result = asyncio.run(module.reward(settings, sample))
+    assert result["penalty_format"] == 0
+    assert result["score"] == .6
 
 
 def test_format_only_groups_are_kept_even_when_task_rewards_are_equal(adapter, monkeypatch):
@@ -892,3 +921,112 @@ def evaluate(trajectory, initial_state, final_state):
     assert result["raw_score"] == pytest.approx(1.3)
     assert result["score"] == pytest.approx(.95) and result["success"] == 0
     assert result["penalty_format"] == pytest.approx(.05)
+
+
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_repeated_failed_calls_have_local_spans_without_changing_scalar_reward(adapter, monkeypatch, batch_size):
+    from src.tools.tool_parser import get_tool_parser
+
+    class StalledManager(Manager):
+        def get_config(self, cid):
+            return copy.deepcopy(self.clients[cid])
+
+        def call_tool(self, cid, name, arguments):
+            return '{"error": {"code": "PREDECESSOR_MISMATCH", "message": "v1 requires null"}}'
+
+    manager = StalledManager()
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    monkeypatch.setattr(adapter, "get_tool_parser", get_tool_parser)
+    functions = ["<function=test_add><parameter=amount>" + str(i + 1) + "</parameter></function>"
+                 for i in range(batch_size)]
+    call = "<tool_call>" + "".join(functions) + "</tool_call>"
+    outputs = iter([call, call, call, "done"])
+
+    async def post(*unused, **kwargs):
+        text = next(outputs)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    settings = args(False)
+    settings.rollout_max_response_len = 2048
+    settings.max_interaction_turns = 5
+    settings.reward_repetition_penalty_per_call = .02
+    sample = asyncio.run(adapter.generate(settings, Sample(row()), {}))
+    assert sample.status == Sample.Status.COMPLETED and not sample.remove_sample
+    assert sample.train_metadata["malformed_tool_call_spans"] == []
+    spans = sample.train_metadata["repetition_tool_call_spans"]
+    assert len(spans) == batch_size
+    response_ids = sample.tokens[-sample.response_length:]
+    assert ["".join(chr(token) for token in response_ids[start:end]) for start, end in spans] == functions
+    assert all(start >= sample.response.find(call) + len(call) * 2 for start, end in spans)
+    assert all(all(sample.loss_mask[start:end]) for start, end in spans)
+    key = "num_repetition_single_calls" if batch_size == 1 else "num_repetition_cycle_calls"
+    assert sample.metadata["rollout_stats"][key] == batch_size
+    assert len(sample.metadata["executed_trajectory"]) == 6
+    assert not manager.clients
+
+    spec = importlib.util.spec_from_file_location("repetition_reward_under_test", ROOT / "src/rollout/slime/reward.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "compute_tool_reward_fcn", lambda *a, **k: {"score": .5, "success": 0, "graded": 1})
+    result = asyncio.run(module.reward(settings, sample))
+    assert result["penalty_repetition"] == pytest.approx(.02 * batch_size)
+    assert result["score"] == .5 and result["task_score"] == .5 and result["penalty"] == 0
+
+
+def test_repetition_never_labels_unexecuted_final_budget_call(adapter, monkeypatch):
+    from src.tools.tool_parser import get_tool_parser
+
+    class StalledManager(Manager):
+        def get_config(self, cid):
+            return copy.deepcopy(self.clients[cid])
+
+        def call_tool(self, cid, name, arguments):
+            return '{"error": {"code": "INVALID_ARGUMENT"}}'
+
+    manager = StalledManager()
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    monkeypatch.setattr(adapter, "get_tool_parser", get_tool_parser)
+    call = "<tool_call><function=test_add><parameter=amount>1</parameter></function></tool_call>"
+
+    async def post(*unused, **kwargs):
+        return {"text": call, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in call]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    settings = args(False)
+    settings.max_interaction_turns = 3
+    settings.rollout_max_response_len = 1024
+    settings.reward_repetition_penalty_per_call = .02
+    sample = asyncio.run(adapter.generate(settings, Sample(row()), {}))
+    assert sample.status == Sample.Status.TRUNCATED
+    assert sample.metadata["termination_reason"] == "turn_budget"
+    assert len(sample.metadata["executed_trajectory"]) == 4
+    assert sample.train_metadata["repetition_tool_call_spans"] == []
+
+
+def test_eval_with_repetition_enabled_does_not_snapshot_or_label_tools(adapter, monkeypatch):
+    from src.eval import backend
+    from src.tools.tool_parser import get_tool_parser
+
+    call = "<tool_call><function=test_add><parameter=amount>1</parameter></function></tool_call>"
+    outputs = iter([call, call, call, "done"])
+    manager = SimpleNamespace(tool_schemas=[], tools={"test_add"}, take_user_turn=lambda metadata: None,
+                              call_tools=lambda *args: ['{"error": {"code": "INVALID_ARGUMENT"}}'],
+                              close_all=lambda: {"Test": {"value": 0}})
+    monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
+    monkeypatch.setattr(adapter, "get_tool_parser", get_tool_parser)
+
+    async def post(*unused, **kwargs):
+        text = next(outputs)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    settings = args(False)
+    settings.reward_repetition_penalty_per_call = .02
+    settings.eval_max_response_len = 2048
+    sample = asyncio.run(adapter.generate(settings, Sample({"envs": ["Test"]}), {}, evaluation=True))
+    assert sample.status == Sample.Status.COMPLETED
+    assert sample.train_metadata["repetition_tool_call_spans"] == []

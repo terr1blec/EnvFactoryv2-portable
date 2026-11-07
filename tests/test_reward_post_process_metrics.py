@@ -44,7 +44,7 @@ def test_rollout_behaviour_counters_are_logged_as_means(monkeypatch):
 
     def grouped(group, score, success, length, spans=(), removed=False, reason="completed"):
         return Sample(
-            group_index=group, remove_sample=removed, effective_response_length=length,
+            group_index=group, remove_sample=removed, response_length=length, effective_response_length=length,
             reward={"score": score, "success": success}, train_metadata={"malformed_tool_call_spans": spans},
             metadata={"termination_reason": reason},
         )
@@ -62,6 +62,7 @@ def test_rollout_behaviour_counters_are_logged_as_means(monkeypatch):
     assert logged["rollout/uniform_zero_groups"] == 1
     assert logged["rollout/mixed_success_groups"] == 1
     assert logged["rollout/format_only_groups"] == 1
+
     assert logged["rollout/removed_fraction"] == .2
     assert logged["rollout/generated_tokens_p99"] == 32768
     assert logged["rollout/format_token_weight_max"] == 1.0
@@ -97,3 +98,34 @@ def test_rollout_behaviour_counters_are_logged_as_means(monkeypatch):
     assert reward_post_process.check_reward_nonzero_std(settings, same_task).keep
     assert logged["rollout/task_active_groups"] == 0
     assert logged["rollout/format_only_groups"] == 1
+
+    # Equal zero task rewards remain trainable when only repetition feedback
+    # exists. It must not change their centered scalar rewards.
+    settings.reward_format_token_weight_max = 0
+    settings.reward_repetition_penalty_per_call = .02
+    settings.reward_key = "score"
+    zero_group = [grouped(0, 0, 0, 100), grouped(0, 0, 0, 100)]
+    zero_group[0].train_metadata["repetition_tool_call_spans"] = [(10, 20)]
+    logged.clear()
+    reward_post_process.log_reward_components(8, settings, zero_group, {}, 0.)
+    assert reward_post_process.check_reward_nonzero_std(settings, zero_group).keep
+    assert logged["rollout/repetition_only_groups"] == 1
+    assert logged["rollout/repetition_call_count"] == .5
+    assert logged["rollout/repetition_token_weight_max"] == pytest.approx(.2)
+    settings.advantage_estimator = "grpo"
+    settings.rewards_normalization = True
+    settings.grpo_std_normalization = False
+    settings.n_samples_per_prompt = 2
+    assert reward_post_process.post_process_rewards(settings, zero_group) == ([0, 0], [0., 0.])
+    settings.reward_repetition_token_weight_max = 0
+    assert not reward_post_process.check_reward_nonzero_std(settings, zero_group).keep
+
+    # Response offsets include observations; normalization counts only actions.
+    # A valid call can therefore lie beyond effective_response_length.
+    settings.reward_repetition_token_weight_max = 1
+    outcome = grouped(0, 0, 0, 100)
+    outcome.response_length = 200
+    outcome.train_metadata["repetition_tool_call_spans"] = [(150, 160)]
+    logged.clear()
+    reward_post_process.log_reward_components(9, settings, [outcome], {}, 0.)
+    assert logged["rollout/repetition_token_weight_max"] == pytest.approx(.2)

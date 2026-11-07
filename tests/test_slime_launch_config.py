@@ -48,7 +48,7 @@ make_runtime_env "$2"
     assert runtime["env_vars"]["AUTOMATIONBENCH_ROOT"] == str(project.parent / "AutomationBench")
     assert runtime["env_vars"]["TOOLAGENT_EVAL_PYTHON"] == str(project.parent / "AutomationBench/.venv/bin/python")
     assert {"/task", "/tasks", "/data_v*", "/artifacts", "/data", "/envs", "/benchmarks",
-            "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_new"} <= set(runtime["excludes"])
+            "/tasks_*", "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_new"} <= set(runtime["excludes"])
     assert runtime["env_vars"]["PYTHONPATH"] == f"{project}:{project}/slime:{project}/megatron"
     assert ("SGLANG_ENABLE_LOGITS_PROCESSER_CHUNK" in runtime["env_vars"]) == (mode == "ppo")
     assert not (project / "cache").exists()
@@ -62,6 +62,19 @@ def test_explicit_shared_bundle_root_is_preserved(launch_env, tmp_path):
                              "config-test", str(COMMON)], env=env, capture_output=True, text=True, check=True)
     assert result.stdout == str(tmp_path)
 
+
+def test_default_training_dataset_is_portable_bundle(launch_env):
+    env, project = launch_env
+    env.pop("TRAIN_FILE")
+    dataset = project / "data/slime_rl/train.jsonl"
+    dataset.parent.mkdir(parents=True)
+    dataset.touch()
+    result = subprocess.run(
+        ["bash", "-c", 'set -eu; source "$1"; printf "%s\\n%s" "$train_files" "$TOOLAGENT_ROOT"',
+         "config-test", str(COMMON)],
+        env=env, capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.splitlines() == [str(dataset), str(dataset.parent)]
 
 def test_missing_bundle_fails_before_any_setup(launch_env):
     env, project = launch_env
@@ -204,6 +217,19 @@ def test_complete_launch_uses_effective_lengths_shared_paths_and_gpu_count(fake_
         assert roles["megatron"][1]["overrides"]["load"] == actor_save + "/critic"
     else:
         assert _option(args, "--dynamic-sampling-filter-path") == "src.rollout.slime.reward_post_process.check_reward_nonzero_std"
+
+
+@pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])
+def test_launch_preserves_experiment_agent_port_submission_and_tensorboard(fake_ray_launch, name):
+    launch, env, project = fake_ray_launch
+    env.update(TOOLAGENT_RAY_AGENT_PORT="60397", TOOLAGENT_RAY_SUBMISSION_ID="test-restart",
+               TENSORBOARD_DIR=str(project / "experiment/tensorboard"))
+    result, calls = launch(name)
+    assert result.returncode == 0, result.stderr
+    assert _option(calls[0], "--dashboard-agent-listen-port") == "60397"
+    assert _option(calls[1], "--submission-id") == "test-restart"
+    runtime = json.loads(_option(calls[1], "--runtime-env-json"))
+    assert runtime["env_vars"]["TENSORBOARD_DIR"] == env["TENSORBOARD_DIR"]
 
 
 

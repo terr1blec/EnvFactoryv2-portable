@@ -21,7 +21,9 @@ from slime.utils.types import Sample
 from src.tools.tool_manager import get_snapshot_tool_manager
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
-from src.rollout.slime.format_mask import locate_malformed_token_spans
+from src.rollout.slime.format_mask import locate_malformed_token_spans, locate_tool_call_token_spans
+from src.rollout.slime.local_feedback import feedback_enabled
+from src.rollout.slime.repetition import RepetitionTracker, state_digest
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -34,7 +36,8 @@ DEFAULT_TOOL_MANAGER_IN_THREAD = True
 DEFAULT_TOOL_MAX_WORKERS = 64
 DEFAULT_STOP_ON_MALFORMED_TOOL_CALLS = True
 DEFAULT_REWARD = {"score": 0.0, "task_score": 0.0, "success": 0.0, "penalty": 0.0,
-                  "penalty_length": 0.0, "penalty_format": 0.0, "graded": 0.0, "grader_error": 0.0}
+                  "penalty_length": 0.0, "penalty_format": 0.0, "penalty_repetition": 0.0,
+                  "graded": 0.0, "grader_error": 0.0}
 DEFAULT_STRIP_REASONING = None
 TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
 
@@ -248,17 +251,24 @@ def call_tools(
     client_ids: dict[str, str],
     initial_state: dict,
     session_id: str,
+    repetition_tracker=None,
 ) -> list[str]:
     """Execute tool calls sequentially."""
     results = []
-    for tool_call in tool_calls:
+    if repetition_tracker is not None:
+        repetition_tracker.start_batch()
+    for index, tool_call in enumerate(tool_calls):
         name = tool_call.name
         if name not in tools:
+            if repetition_tracker is not None:
+                repetition_tracker.reset()
             results.append(f"Unknown function '{name}'. Available tools: {sorted(tools)}")
             continue
         try:
             arguments = json.loads(tool_call.arguments)
         except (json.JSONDecodeError, TypeError) as e:
+            if repetition_tracker is not None:
+                repetition_tracker.reset()
             results.append(f"Invalid JSON in arguments for '{name}': {e}")
             continue
         # ToolManager returns policy-caused invocation errors as observations.
@@ -269,13 +279,18 @@ def call_tools(
             client_id = f"{env}-{session_id}"
             tool_manager.get_or_create_client(client_id, initial_state.get(env, {}))
             client_ids[env] = client_id
-        results.append(tool_manager.call_tool(client_id, name, arguments))
+        before = state_digest(tool_manager.get_config(client_id)) if repetition_tracker is not None else None
+        result = tool_manager.call_tool(client_id, name, arguments)
+        results.append(result)
+        if repetition_tracker is not None:
+            after = state_digest(tool_manager.get_config(client_id))
+            repetition_tracker.observe(index, name, arguments, result, before, after)
     return results
 
 
 async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool = False) -> Sample:
     """Run one multi-turn tool-agent rollout and return the trainable sample."""
-    sample.train_metadata = {"malformed_tool_call_spans": []}
+    sample.train_metadata = {"malformed_tool_call_spans": [], "repetition_tool_call_spans": []}
     eval_manager = None
     try:
         if evaluation:
@@ -337,7 +352,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Only the host appends executed calls and their real, untruncated results.
     # Never reconstruct reward evidence from assistant-written tool markup.
     metadata["executed_trajectory"] = []
-    for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error", "termination_reason"):
+    for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error",
+                 "repetition_alignment_error", "termination_reason"):
         metadata.pop(name, None)
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
     tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
@@ -394,6 +410,10 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     eos = tokenizer.eos_token
     assert eos, "❌ The tokenizer must define an EOS token."
     tool_parser = get_tool_parser(_cfg(args, "tool_format", DEFAULT_TOOL_FORMAT))
+    repetition_tracker = (
+        RepetitionTracker(_cfg(args, "reward_repetition_min_repeats", 3))
+        if not evaluation and feedback_enabled(args, "repetition") else None
+    )
 
     max_turns = int(_cfg(args, "max_interaction_turns", DEFAULT_MAX_INTERACTION_TURNS))
     max_tool_response_length = int(_cfg(args, "max_tool_response_length", DEFAULT_MAX_TOOL_RESPONSE_LENGTH))
@@ -459,6 +479,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         "num_parse_failures": 0,
         "num_content_after_tool_call": 0,
         "num_hallucinated_tool_responses": 0,
+        "num_repetition_single_calls": 0,
+        "num_repetition_cycle_calls": 0,
     }
     # A benchmark may cap executed steps per user turn; exceeding it ends the rollout (BFCL's force_quit).
     step_limit = getattr(eval_manager, "max_steps_per_user_turn", None)
@@ -539,7 +561,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             # Local policy supervision never changes benchmark parsing/grading.
             # Completed bad calls retain feedback even when later text hits a
             # budget; an unfinished call at the cut is not a format violation.
-            if not evaluation:
+            if not evaluation and feedback_enabled(args, "format"):
                 try:
                     bad_spans = locate_malformed_token_spans(
                         tool_parser, tokenizer, gen_ids, gen_text, tool_schemas,
@@ -586,6 +608,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     args, sample, turn_metadata, messages, eval_manager, tool_schemas,
                     tokenizer, eos, tool_manager_in_thread, tool_max_workers, max_context_len,
                 ):
+                    if repetition_tracker is not None:
+                        repetition_tracker.reset()
                     user_turn_steps = 0
                     if len(sample.tokens) >= max_context_len or turn == max_turns - 1:
                         metadata["termination_reason"] = (
@@ -607,6 +631,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
             # Execute tool calls
             if malformed:
+                if repetition_tracker is not None:
+                    repetition_tracker.reset()
                 results = [TOOL_PARSE_ERROR]
             else:
                 tool_call_start = time.perf_counter()
@@ -621,6 +647,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                         call_tools,
                         tool_manager, tool_calls, tools,
                         client_ids, initial_state, session_id,
+                        repetition_tracker,
                     )
                 sample.non_generation_time += time.perf_counter() - tool_call_start
                 all_tool_calls[-1] = attempted_tool_calls[-1]
@@ -632,6 +659,20 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                             for call, result in zip(tool_calls, results, strict=True)
                         ]},
                     ])
+                if repetition_tracker is not None:
+                    selected = repetition_tracker.finish_batch()
+                    try:
+                        repeat_spans = locate_tool_call_token_spans(
+                            tool_parser, tokenizer, gen_ids, gen_text, tool_schemas, tool_calls, selected,
+                        )
+                    except ValueError as error:
+                        metadata["repetition_alignment_error"] = str(error)
+                        raise
+                    sample.train_metadata["repetition_tool_call_spans"].extend(
+                        (response_start + start, response_start + end) for start, end in repeat_spans
+                    )
+                    for kind in selected.values():
+                        stats[f"num_repetition_{kind}_calls"] += 1
                 user_turn_steps += 1
             results = [_truncate(r, max_tool_response_length, truncate_side) or "" for r in results]
 

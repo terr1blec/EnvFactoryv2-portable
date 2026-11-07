@@ -5,17 +5,15 @@ import logging
 import math
 
 from slime.utils.types import Sample
+from src.rollout.slime.local_feedback import FEEDBACK_SPANS, call_feedback_weights, feedback_enabled, feedback_settings
 
 logger = logging.getLogger(__name__)
 
 
-def _has_format_feedback(args, samples):
-    return (
-        float(getattr(args, "reward_format_penalty_per_call", 0.05)) > 0
-        and float(getattr(args, "reward_format_penalty_max", 0.1)) > 0
-        and float(getattr(args, "reward_format_token_weight_max", 1.0)) > 0
-        and any((getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans")
-                for sample in samples if not sample.remove_sample)
+def _has_local_feedback(args, samples, kind):
+    return feedback_enabled(args, kind) and any(
+        (getattr(sample, "train_metadata", None) or {}).get(FEEDBACK_SPANS[kind])
+        for sample in samples if not sample.remove_sample
     )
 
 
@@ -28,7 +26,7 @@ def check_reward_nonzero_std(args, samples: list[Sample], **kwargs):
     from slime.rollout.filter_hub.base_types import DynamicFilterOutput
 
     rewards = [sample.get_reward_value(args) for sample in samples if not sample.remove_sample]
-    keep = _has_reward_variance(rewards) or _has_format_feedback(args, samples)
+    keep = _has_reward_variance(rewards) or any(_has_local_feedback(args, samples, kind) for kind in FEEDBACK_SPANS)
     return DynamicFilterOutput(
         keep=keep, reason=None if keep else "no_valid_reward_variance",
         keep_when_insufficient=True,
@@ -74,7 +72,7 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
     if not samples:
         return False
     keys = ("score", "task_score", "success", "raw_score", "raw_partial", "raw_success",
-            "penalty", "penalty_length", "penalty_format", "penalty_truncation", "graded", "grader_error")
+            "penalty", "penalty_length", "penalty_format", "penalty_repetition", "penalty_truncation", "graded", "grader_error")
     valid_samples = [sample for sample in samples if not sample.remove_sample]
     metrics = {}
     for key in keys:
@@ -88,6 +86,10 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         len((getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans", []))
         for sample in samples
     )
+    metrics["rollout/repetition_call_count"] = statistics.fmean(
+        len((getattr(sample, "train_metadata", None) or {}).get("repetition_tool_call_spans", []))
+        for sample in valid_samples
+    ) if valid_samples else 0.0
     groups = {}
     for index, sample in enumerate(samples):
         if sample.remove_sample:
@@ -96,7 +98,7 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         if group is None:
             group = index // getattr(args, "n_samples_per_prompt", 8)
         groups.setdefault(group, []).append(sample)
-    active = uniform_zero = uniform_positive = mixed_success = format_only = 0
+    active = uniform_zero = uniform_positive = mixed_success = format_only = repetition_only = 0
     spreads = []
     for group in groups.values():
         values = [sample.get_reward_value(args) for sample in group]
@@ -107,7 +109,8 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         active += informative
         uniform_zero += not informative and high == 0
         uniform_positive += not informative and high > 0
-        format_only += not informative and _has_format_feedback(args, group)
+        format_only += not informative and _has_local_feedback(args, group, "format")
+        repetition_only += not informative and _has_local_feedback(args, group, "repetition")
         successes = [float((sample.reward or {}).get("success", 0)) for sample in group]
         mixed_success += min(successes) != max(successes)
     metrics.update({
@@ -118,6 +121,7 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         "rollout/uniform_positive_groups": uniform_positive,
         "rollout/mixed_success_groups": mixed_success,
         "rollout/format_only_groups": format_only,
+        "rollout/repetition_only_groups": repetition_only,
         "rollout/reward_spread": statistics.fmean(spreads) if spreads else 0,
         "rollout/removed_fraction": statistics.fmean(float(getattr(s, "remove_sample", False)) for s in samples),
     })
@@ -134,26 +138,28 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         ordered = sorted(lengths)
         for quantile in (50, 90, 99):
             metrics[f"rollout/generated_tokens_p{quantile}"] = ordered[max(0, math.ceil(len(ordered) * quantile / 100) - 1)]
-    max_weight, capped = 0, 0
-    for sample in samples:
-        if not hasattr(sample, "effective_response_length") or not _has_format_feedback(args, [sample]):
-            continue
-        spans = (getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans", [])
-        per_call = min(getattr(args, "reward_format_penalty_per_call", .05),
-                       getattr(args, "reward_format_penalty_max", .1) / len(spans))
-        token_cap = getattr(args, "reward_format_token_weight_max", 1.0)
-        for start, end in spans:
-            weight = per_call * sample.effective_response_length / (end - start)
-            capped += weight > token_cap
-            max_weight = max(max_weight, min(weight, token_cap))
-    metrics["rollout/format_token_weight_max"] = max_weight
-    metrics["rollout/format_capped_spans"] = capped
+    for kind, field in FEEDBACK_SPANS.items():
+        max_weight, capped = 0, 0
+        settings = feedback_settings(args, kind)
+        for sample in valid_samples:
+            if not hasattr(sample, "effective_response_length"):
+                continue
+            spans = (getattr(sample, "train_metadata", None) or {}).get(field, [])
+            for _, _, weight, cap_hit in call_feedback_weights(
+                settings, spans, sample.response_length, sample.effective_response_length,
+            ):
+                capped += cap_hit
+                max_weight = max(max_weight, weight)
+        metrics[f"rollout/{kind}_token_weight_max"] = max_weight
+        metrics[f"rollout/{kind}_capped_spans"] = capped
     stats = [s for sample in samples
              if isinstance(sample.metadata, dict) and isinstance(s := sample.metadata.get("rollout_stats"), dict)]
     for counter, name in (("num_turns", "turns"), ("num_tool_calls", "tool_calls"),
                           ("num_parse_failures", "parse_failures"),
                           ("num_content_after_tool_call", "content_after_call"),
-                          ("num_hallucinated_tool_responses", "hallucinated_responses")):
+                          ("num_hallucinated_tool_responses", "hallucinated_responses"),
+                          ("num_repetition_single_calls", "repetition_single_calls"),
+                          ("num_repetition_cycle_calls", "repetition_cycle_calls")):
         if stats:
             metrics[f"rollout/{name}"] = statistics.fmean(float(s.get(counter, 0)) for s in stats)
     metrics["rollout/step"] = compute_rollout_step(args, rollout_id)

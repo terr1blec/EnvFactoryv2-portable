@@ -15,6 +15,7 @@ from src.rewards.penalty import calculate_penalty_components
 from src.rewards.tool_reward_fcn import compute_tool_reward_fcn
 from src.eval.backend import grade_eval_sample
 from src.utils.parser import to_JSON
+from src.rollout.slime.local_feedback import feedback_budget
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -27,6 +28,7 @@ DEFAULT_SUCCESS_BONUS = 0.3
 DEFAULT_LENGTH_TOLERANCE_RATIO = 0.0
 
 _ZERO_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "penalty_length": 0.0, "penalty_format": 0.0,
+                "penalty_repetition": 0.0,
                 "task_score": 0.0, "graded": 0.0, "grader_error": 0.0}
 
 
@@ -124,21 +126,22 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
 
     ground_truth = to_JSON(_ground_truth(sample))
     stats = extra_info.get("rollout_stats") or {}
-    spans = (getattr(sample, "train_metadata", None) or {}).get("malformed_tool_call_spans", [])
-    length_penalty, format_penalty = calculate_penalty_components(
-        stats.get("num_tool_calls", 0), len(ground_truth) if isinstance(ground_truth, list) else 0, len(spans),
+    train_metadata = getattr(sample, "train_metadata", None) or {}
+    length_penalty, _ = calculate_penalty_components(
+        stats.get("num_tool_calls", 0), len(ground_truth) if isinstance(ground_truth, list) else 0, 0,
         float(_cfg(args, "reward_length_tolerance_ratio", DEFAULT_LENGTH_TOLERANCE_RATIO)),
         length_penalty_per_call=float(_cfg(args, "reward_length_penalty_per_call", 0.0)),
         length_penalty_max=float(_cfg(args, "reward_length_penalty_max", 0.1)),
-        format_penalty_per_call=float(_cfg(args, "reward_format_penalty_per_call", 0.05)),
-        format_penalty_max=float(_cfg(args, "reward_format_penalty_max", 0.1)),
+        format_penalty_per_call=0.0,
     )
     result.update(
         raw_score=result["score"],
         raw_success=result["success"],
         raw_partial=max(0.0, result["score"] - reward_kwargs["success_bonus"] * result["success"]),
         task_score=result["score"], penalty=length_penalty,
-        penalty_length=length_penalty, penalty_format=format_penalty,
+        penalty_length=length_penalty,
+        penalty_format=feedback_budget(args, "format", len(train_metadata.get("malformed_tool_call_spans", []))),
+        penalty_repetition=feedback_budget(args, "repetition", len(train_metadata.get("repetition_tool_call_spans", []))),
         penalty_truncation=0.0,
         score=max(0.0, result["score"] - length_penalty),
     )

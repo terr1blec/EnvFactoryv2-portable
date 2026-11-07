@@ -163,7 +163,7 @@ MISC_ARGS=(
    --attention-backend flash
 )
 
-export TENSORBOARD_DIR="$PROJECT_DIR/tensorboard_log/${project_name}/${experiment_name}"
+export TENSORBOARD_DIR="${TENSORBOARD_DIR:-$PROJECT_DIR/tensorboard_log/${project_name}/${experiment_name}}"
 TENSORBOARD_ARGS=(
    --use-tensorboard
    --tb-project-name "${project_name}"
@@ -180,33 +180,25 @@ CUSTOM_ARGS=(
    --reward-key score
 )
 
-RUNTIME_ENV_JSON=$(make_runtime_env)
-
-"$PYTHON_BIN" -m ray.scripts.scripts start --head \
-   --node-ip-address "${MASTER_ADDR}" \
-   --num-gpus "${NGPUS_PER_NODE}" \
-   --disable-usage-stats \
-   --dashboard-host=0.0.0.0 \
-   --dashboard-port=8265
-
-"$PYTHON_BIN" -m ray.scripts.scripts job submit --address="http://127.0.0.1:8265" \
-   --runtime-env-json="${RUNTIME_ENV_JSON}" \
-   -- "$PYTHON_BIN" "${SLIME_DIR}/train.py" \
-   --actor-num-nodes ${NNODES} \
-   --actor-num-gpus-per-node ${NGPUS_PER_NODE} \
-   --num-gpus-per-node ${NGPUS_PER_NODE} \
-   --colocate \
-   "${MODEL_ARGS[@]}" \
-   "${CKPT_ARGS[@]}" \
-   "${ROLLOUT_ARGS[@]}" \
-   "${EVAL_ARGS[@]}" \
-   "${PERF_ARGS[@]}" \
-   ${OFFLOAD_ARGS[@]+"${OFFLOAD_ARGS[@]}"} \
-   "${GRPO_ARGS[@]}" \
-   "${OPTIMIZER_ARGS[@]}" \
-   "${SGLANG_ARGS[@]}" \
-   "${MISC_ARGS[@]}" \
-   "${TENSORBOARD_ARGS[@]}" \
-   "${CUSTOM_ARGS[@]}" \
-   ${DUMP_ARGS[@]+"${DUMP_ARGS[@]}"} \
+TRAIN_ARGS=(
+   --actor-num-nodes ${NNODES}
+   --actor-num-gpus-per-node ${NGPUS_PER_NODE}
+   --num-gpus-per-node ${NGPUS_PER_NODE}
+   --colocate
+   "${MODEL_ARGS[@]}"
+   "${CKPT_ARGS[@]}"
+   "${ROLLOUT_ARGS[@]}"
+   "${EVAL_ARGS[@]}"
+   "${PERF_ARGS[@]}"
+   ${OFFLOAD_ARGS[@]+"${OFFLOAD_ARGS[@]}"}
+   "${GRPO_ARGS[@]}"
+   "${OPTIMIZER_ARGS[@]}"
+   "${SGLANG_ARGS[@]}"
+   "${MISC_ARGS[@]}"
+   "${TENSORBOARD_ARGS[@]}"
+   "${CUSTOM_ARGS[@]}"
+   ${DUMP_ARGS[@]+"${DUMP_ARGS[@]}"}
    "$@"
+)
+
+launch_training grpo

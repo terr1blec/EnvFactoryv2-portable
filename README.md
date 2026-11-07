@@ -85,9 +85,9 @@ success rates over the final exported RL JSONL dataset. See [ToolAgent Evaluatio
 for terminal input/trajectory visualization, offline replay, resumable runs, separate judging and server-side Qwen/SGLang configuration.
 
 ```bash
-TOOLAGENT_ROOT="$PWD/data/rl" python -m src.eval.toolagent --input data/rl/toolagent_slime_train.jsonl
+TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent --input data/slime_rl/train.jsonl
 # Existing local model service (QWEN_CHECKPOINT and QWEN_ENDPOINT must be set):
-TOOLAGENT_ROOT="$PWD/data/rl" python -m src.eval.toolagent --input data/rl/toolagent_slime_train.jsonl --backend sglang
+TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent --input data/slime_rl/train.jsonl --backend sglang
 ```
 
 These runs measure performance on the exported training tasks.
@@ -102,21 +102,41 @@ result = await evaluate(exported_rl_path, backend="api", samples=4)
 
 ## Prepare Data
 
+Keep raw task bundles in `tasks/` or `tasks_recovered/`, not in `data/`.
+Recovered historical variants live in `tasks_recovered/_history/`; their supporting
+evidence and migration receipts live in `tasks_recovered/_artifacts/`.
+These task roots are excluded from source/runtime packages. Export them explicitly
+when preparing RL/SFT data; relocation alone does not add them to training datasets.
+
 ```bash
-bash scripts/process_data.sh
-# Export multiple input roots together:
-bash scripts/process_data.sh tasks/ tasks_2/
+python -m src.data.process_data \
+  --raw_data_folder tasks/ tasks_2/ \
+  --slime_output_train_path data/slime_rl/train.jsonl \
+  --bundle_envs \
+  --train_val_split_ratio 1.0 \
+  --seed 42 \
+  --shuffle
 ```
 
-The script exports all eligible phases from `tasks/` into
-`data/rl/toolagent_slime_train.jsonl` and bundles their frozen Python files.
+The command exports all eligible phases from the specified task roots into
+`data/slime_rl/train.jsonl` and bundles their frozen Python files:
+
+```text
+data/slime_rl/
+  train.jsonl
+  manifest.json
+  envs/
+    <EnvName>_<source_sha256>.py
+```
+
+Set `--slime_output_train_path` to choose a different dataset path.
 All exported rows are training data; no validation split is created. Each RL row
 contains only its phase's active environments:
 
 ```json
 "envs": {
   "ExampleDesk": {
-    "path": "envs/<source_sha256>.py",
+    "path": "envs/ExampleDesk_<source_sha256>.py",
     "sha256": "<SHA-256 of the frozen source>"
   }
 }
@@ -145,8 +165,8 @@ RL export requires recorded frozen-source hashes and checks task-local `envs/`
 containment before importing environment code. Absolute/traversal bindings and
 symlinks escaping that boundary are rejected; builtin tools remain forbidden in
 rows and history. Bundling likewise cannot redirect writes outside the dataset
-through an `envs/` symlink, and keeps one `envs/<sha256>.py` file per distinct source
-version. Move the
+through an `envs/` symlink, and keeps one `envs/<EnvName>_<sha256>.py` file per
+environment name and source version. Move the
 training JSONL and its bundled `envs/` directory together. For training, existing
 datasets with environment-name lists must be re-exported from their saved task folders;
 ToolAgent Evaluation still evaluates them through their recorded registry.
@@ -157,13 +177,14 @@ each task's `envs/` remains frozen.
 
 RL training uses the pinned `slime` submodule with plain GRPO or PPO. Self-refinement
 has been removed. Set `MODEL_PATH`, `MEGATRON_LM_DIR`, and `REF_LOAD` for your cluster;
-`TRAIN_FILE` defaults to `data/rl/toolagent_slime_train.jsonl`. The launchers set
+`TRAIN_FILE` defaults to `data/slime_rl/train.jsonl`. The launchers set
 `TOOLAGENT_ROOT` to the dataset's directory unless explicitly supplied. Set
 `EXPERIMENT_NAME` to resume a particular run; the default creates a new run name.
 Project, Slime, Megatron, model, checkpoint, and dataset paths must be accessible
 on every Ray node. Set `NNODES` and `NGPUS_PER_NODE` in the environment; pass
 training options such as learning rate, context length, and batch size through
-CLI flags. Keep `CUSTOM_CONFIG` YAML for adapter, reward, and evaluation settings:
+CLI flags. `configs/slime/slime_config.yaml` is the default configuration;
+set `CUSTOM_CONFIG` to override adapter, reward, and evaluation settings:
 Slime applies it after checking its core training arguments, so core training
 settings belong in the launcher environment or CLI. Training retains full tool
 observations within the total token context budget, avoiding character cuts that
@@ -179,20 +200,34 @@ or grader infrastructure failures are excluded from prompt-group baselines and
 token losses. Malformed calls receive negative advantages only on their original
 sampled assistant tokens; reasoning, observations, EOS, and critic targets retain
 the task objective. Format weights have per-call, per-sample, and per-token caps,
-without weakening stronger negative task advantages. Optional
-`reward_validate_tool_schema` adds advertised-schema feedback without changing
+without weakening stronger negative task advantages.
+`reward_validate_tool_schema` enables advertised-schema feedback by default without changing
 execution parsing; OpenAPI `nullable` inputs and nested JSON Schema unions retain
 their advertised null semantics. Completed malformed calls still receive feedback if later
 text exhausts a budget; unfinished fragments at the cut are not format errors.
 An observation closing tag inside unfinished arguments does not complete that call.
-By default truncation earns zero training reward. With
-`reward_preserve_truncated_partial: true`, known response/context/turn/step budget
-stops keep graded partial credit minus length and `reward_truncation_penalty`
-costs, never the completion bonus. Benchmark parsing/grading does not consume
+The default YAML preserves host-graded partial credit at known
+response/context/turn/step budget stops, deducts a single 0.05 truncation cost,
+and removes the completion bonus. Set `reward_preserve_truncated_partial: false`
+to zero truncated rewards; unrecognized termination reasons always receive zero.
+Benchmark parsing/grading does not consume
 training format spans or these shaping options. Reward component means exclude
 removed outcomes; grader health, termination rates, and generated-token counts
 still describe all requests. Group activity uses the configured reward key, and
 format-only groups count only enabled local feedback.
+
+The default Slime YAML also enables local repetition feedback: unchanged failed
+single-call retries, short cycles of up to four calls, and consecutive identical
+tool-call batches receive feedback from the third occurrence onward. Detection
+uses canonical arguments, actual results and environment-state hashes; successful
+state changes and new user turns break the stall segment. Only reviewed,
+nonretryable input/version errors are eligible. `penalty_repetition` reports a
+nominal auxiliary budget and is not deducted from scalar task reward. See
+[Slime configuration](configs/slime/slime_config.yaml) for the feedback settings.
+
+GRPO and PPO share Ray startup, native-argument preflight, and experiment overrides
+(`TOOLAGENT_RAY_AGENT_PORT`, `TOOLAGENT_RAY_SUBMISSION_ID`, `TENSORBOARD_DIR`).
+Set `TOOLAGENT_PREFLIGHT_ONLY=1` to validate native Slime arguments without starting Ray.
 
 GRPO also supports `MODEL_SIZE=2B`. Its default CP2 layout uses 49,152 tokens
 per GPU, a 98,304-token context and a 32,768-token response budget; forwarded

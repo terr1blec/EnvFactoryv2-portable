@@ -23,7 +23,7 @@ MEGATRON_LM_DIR=${MEGATRON_LM_DIR:-/data/user/mxubh/slime_build_v2/Megatron-LM}
 MODEL_SIZE=${MODEL_SIZE:-4B}
 MODEL_PATH=${MODEL_PATH:-/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}}
 REF_LOAD=${REF_LOAD:-${MODEL_PATH}_torch_dist}
-train_files=${TRAIN_FILE:-$PROJECT_DIR/data/rl/toolagent_slime_train.jsonl}
+train_files=${TRAIN_FILE:-$PROJECT_DIR/data/slime_rl/train.jsonl}
 custom_config=${CUSTOM_CONFIG:-$PROJECT_DIR/configs/slime/slime_config.yaml}
 ckpt_dir=${CKPT_DIR:-$PROJECT_DIR/slime_checkpoints}
 PYTHON_BIN=${PYTHON_BIN:-python3}
@@ -156,10 +156,52 @@ for name in ("CUDA_HOME", "LD_LIBRARY_PATH", "CPATH", "SSL_CERT_FILE", "TORCH_CU
 if mode == "ppo":
     env.update(SGLANG_ENABLE_LOGITS_PROCESSER_CHUNK="1", SGLANG_LOGITS_PROCESSER_CHUNK_SIZE="1024")
 print(json.dumps({"working_dir": root, "excludes": [
-    "/.git", "/slime", "/verl", "/data", "/data_v*", "/task", "/tasks", "/tasks-minimal", "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_new", "/artifacts", "/sites",
+    "/.git", "/slime", "/verl", "/data", "/data_v*", "/task", "/tasks", "/tasks_*", "/tasks_recovered", "/tasks-minimal", "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_new", "/artifacts", "/sites",
     "/checkpoints", "/checkpoints_slime", "/slime_checkpoints", "/sft_checkpoints",
     "/tensorboard_log", "/log", "/logs", "/log_rollout", "/log_validation", "/outputs", "/wandb",
     "**/__pycache__", "*.log", "/envs", "/benchmarks",
 ], "env_vars": env}))
 PY
+}
+
+launch_training() {
+    local runtime_env_json
+    runtime_env_json=$(make_runtime_env "${1:-grpo}")
+    if [ "${TOOLAGENT_PREFLIGHT_ONLY:-0}" = "1" ]; then
+        "$PYTHON_BIN" -c '
+import json
+import os
+import sys
+os.environ.update(json.loads(sys.argv.pop(1))["env_vars"])
+from slime.utils.arguments import parse_args
+from slime.ray.training_recovery import training_recovery_enabled
+args = parse_args()
+keys = ("load", "prompt_data", "actor_num_gpus_per_node", "tensor_model_parallel_size",
+        "context_parallel_size", "rollout_batch_size", "n_samples_per_prompt",
+        "global_batch_size", "num_steps_per_rollout", "num_rollout",
+        "rollout_max_context_len", "rollout_max_response_len",
+        "max_interaction_turns", "reward_format_penalty_per_call",
+        "reward_length_penalty_per_call", "reward_repetition_penalty_per_call",
+        "reward_repetition_min_repeats", "reward_validate_tool_schema", "no_save_optim")
+values = {key: getattr(args, key, None) for key in keys}
+values["training_recovery_enabled"] = training_recovery_enabled(args)
+print("SLIME_PREFLIGHT " + json.dumps(values))
+' "$runtime_env_json" "${TRAIN_ARGS[@]}"
+        return
+    fi
+
+    local head_args=() job_args=()
+    if [ -n "${TOOLAGENT_RAY_AGENT_PORT:-}" ]; then
+        head_args=(--dashboard-agent-listen-port "$TOOLAGENT_RAY_AGENT_PORT")
+    fi
+    if [ -n "${TOOLAGENT_RAY_SUBMISSION_ID:-}" ]; then
+        job_args=(--submission-id "$TOOLAGENT_RAY_SUBMISSION_ID")
+    fi
+    "$PYTHON_BIN" -m ray.scripts.scripts start --head \
+        --node-ip-address "$MASTER_ADDR" --num-gpus "$NGPUS_PER_NODE" \
+        --disable-usage-stats --dashboard-host=0.0.0.0 --dashboard-port=8265 \
+        ${head_args[@]+"${head_args[@]}"}
+    "$PYTHON_BIN" -m ray.scripts.scripts job submit --address="http://127.0.0.1:8265" \
+        ${job_args[@]+"${job_args[@]}"} --runtime-env-json="$runtime_env_json" \
+        -- "$PYTHON_BIN" "$SLIME_DIR/train.py" "${TRAIN_ARGS[@]}"
 }

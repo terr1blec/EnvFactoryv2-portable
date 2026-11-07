@@ -31,16 +31,16 @@ with `api_key_env` in YAML.
 
 ```bash
 # API preset: RL JSONL with its bundled envs/ directory.
-TOOLAGENT_ROOT="$PWD/data/rl" python -m src.eval.toolagent \
-  --input data/rl/toolagent_slime_train.jsonl
+TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent \
+  --input data/slime_rl/train.jsonl
 
 # Existing SGLang service; set QWEN_CHECKPOINT and QWEN_ENDPOINT.
-TOOLAGENT_ROOT="$PWD/data/rl" python -m src.eval.toolagent \
-  --input data/rl/toolagent_slime_train.jsonl --backend sglang
+TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent \
+  --input data/slime_rl/train.jsonl --backend sglang
 
 # Custom configuration.
 python -m src.eval.toolagent --config configs/eval/rl_openai.yaml \
-  --input data/rl/toolagent_slime_train.jsonl --samples 4
+  --input data/slime_rl/train.jsonl --samples 4
 
 # QueryGen checkpoint: committed phase openings, LLM Judge by default.
 python -m src.eval.toolagent --query-json path/to/query_checkpoint.json
@@ -77,7 +77,7 @@ private grading inputs, attempts, judgments, environment source and implementati
 snapshots. Snapshots include both `src/eval/toolagent/` and `configs/eval/`.
 
 ```bash
-python -m src.eval.toolagent prepare --input data/rl/toolagent_slime_train.jsonl \
+python -m src.eval.toolagent prepare --input data/slime_rl/train.jsonl \
   --run-dir outputs/eval/runs/check
 python -m src.eval.toolagent --run-dir outputs/eval/runs/check
 python -m src.eval.toolagent inspect --run-dir outputs/eval/runs/check

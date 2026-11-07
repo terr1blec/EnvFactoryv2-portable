@@ -682,7 +682,7 @@ def _source_runs(samples: list) -> list:
 
 
 def bundle_environments(rows: list, destination) -> int:
-    """Bundle each source version once, then point rows at ``envs/<sha256>.py``."""
+    """Bundle each named source version once at ``envs/<EnvName>_<sha256>.py``."""
     destination = Path(destination)
     sources, paths, bindings = {}, {}, []
     # Verify every path and hash before copying any file.
@@ -690,24 +690,27 @@ def bundle_environments(rows: list, destination) -> int:
         envs = row["metadata"]["envs"]
         if not isinstance(envs, dict) or not envs:
             raise ValueError("Bundling requires per-sample environment paths")
-        for binding in envs.values():
+        for name, binding in envs.items():
+            if not isinstance(name, str) or not ENVIRONMENT_NAME.fullmatch(name):
+                raise ValueError(f"Invalid bundled environment name: {name!r}")
             relative = binding["path"]
             if ".." in Path(relative).parts:
                 raise ValueError(f"{relative} traverses outside the data root and cannot be bundled")
             if relative not in paths:
                 source = Path(resolve_data_path(relative)).read_bytes()
                 digest = hashlib.sha256(source).hexdigest()
-                sources[digest] = source
-                paths[relative] = digest
-            digest = paths[relative]
+                paths[relative] = digest, source
+            digest, source = paths[relative]
             if digest != str(binding["sha256"]).lower():
                 raise ValueError(f"Frozen environment hash mismatch: {relative}")
-            bindings.append((binding, f"envs/{digest}.py"))
+            filename = f"{name}_{digest}.py"
+            sources[filename] = source
+            bindings.append((binding, f"envs/{filename}"))
     snapshots = destination.resolve() / "envs"
     if sources and (destination / "envs").resolve() != snapshots:
         raise ValueError("Bundle destination envs/ must not be a symlink outside the dataset")
-    for digest, source in sources.items():
-        atomic_write(destination / "envs" / f"{digest}.py", source)
+    for filename, source in sources.items():
+        atomic_write(destination / "envs" / filename, source)
     # Shared rows/bindings remain valid if validation or a file write fails.
     for binding, relative in bindings:
         binding["path"] = relative

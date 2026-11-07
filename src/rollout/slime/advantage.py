@@ -5,9 +5,9 @@ uniform critic bias from every action token, including EOS. Context-parallel
 ranks reduce masked statistics together even when a rank has no action tokens.
 """
 
-import math
-
 import torch
+
+from src.rollout.slime.local_feedback import FEEDBACK_SPANS, call_feedback_weights, feedback_settings
 
 
 def _cp_local_mask_chunks(loss_masks, total_lengths, response_lengths, cp_size, device):
@@ -120,7 +120,7 @@ def compute_decoupled_gae(args, rollout_data):
 
 
 def compute_advantages(args, rollout_data):
-    """Compute task advantages, then apply local format feedback to bad calls.
+    """Compute task advantages, then apply local format/repetition feedback.
 
     Returns/critic targets retain the task objective. The existing binary loss
     mask remains unchanged; separate response-token spans select negative policy
@@ -147,12 +147,9 @@ def compute_advantages(args, rollout_data):
     else:
         raise ValueError(f"Local format feedback does not support {args.advantage_estimator!r}.")
 
-    per_call = float(getattr(args, "reward_format_penalty_per_call", 0.05))
-    ceiling = float(getattr(args, "reward_format_penalty_max", 0.1))
-    token_ceiling = float(getattr(args, "reward_format_token_weight_max", 1.0))
-    if not all(math.isfinite(v) and v >= 0 for v in (per_call, ceiling, token_ceiling)):
-        raise ValueError("Format penalty scale and ceiling must be finite and nonnegative.")
-    if not per_call or not ceiling or not token_ceiling:
+    settings = {kind: feedback_settings(args, kind) for kind in FEEDBACK_SPANS}
+    enabled = {kind: values for kind, values in settings.items() if all(values)}
+    if not enabled:
         return
 
     advantages = rollout_data["advantages"]
@@ -163,32 +160,35 @@ def compute_advantages(args, rollout_data):
     for index, (advantage, meta, loss_mask, response_length) in enumerate(zip(
         advantages, metadata, rollout_data["loss_masks"], rollout_data["response_lengths"], strict=True
     )):
-        if not isinstance(meta, dict) or "malformed_tool_call_spans" not in meta:
-            raise ValueError("Missing malformed_tool_call_spans; use the tool-agent rollout generator.")
-        spans = meta["malformed_tool_call_spans"]
-        if not spans:
+        missing = [FEEDBACK_SPANS[kind] for kind in enabled
+                   if not isinstance(meta, dict) or FEEDBACK_SPANS[kind] not in meta]
+        if missing:
+            if not torch.any(loss_mask):
+                continue
+            raise ValueError(f"Missing {missing[0]}; use the tool-agent rollout generator.")
+        if not any(meta[FEEDBACK_SPANS[kind]] for kind in enabled):
             continue
         weights = torch.zeros(response_length, device=advantage.device, dtype=advantage.dtype)
         action_mask = loss_mask.to(device=advantage.device, dtype=advantage.dtype)
-        action_count = action_mask.sum()
-        if action_count.item() == 0:
+        action_count = action_mask.sum().item()
+        if action_count == 0:
             # Infrastructure failures are excluded by BatchBuilder even if the
             # generator recorded a malformed call before the failure occurred.
             continue
-        call_weight = min(per_call, ceiling / len(spans))
-        previous_end = 0
-        for start, end in spans:
-            if not (isinstance(start, int) and isinstance(end, int) and previous_end <= start < end <= response_length):
-                raise ValueError(f"Invalid or overlapping malformed-call span: {(start, end)}.")
-            if not torch.all(action_mask[start:end] == 1):
-                raise ValueError("Malformed-call spans must contain only generated assistant tokens.")
-            weights[start:end] = torch.clamp(call_weight * action_count / (end - start), max=token_ceiling)
-            previous_end = end
+        for kind, settings in enabled.items():
+            for start, end, weight, _ in call_feedback_weights(
+                settings, meta[FEEDBACK_SPANS[kind]], response_length, action_count,
+            ):
+                if not torch.all(action_mask[start:end] == 1):
+                    raise ValueError(f"{kind.title()} call spans must contain only generated assistant tokens.")
+                # A call with multiple labels gets the stronger local weight,
+                # not a sum of format and repetition penalties.
+                weights[start:end].clamp_min_(weight)
         local_weights = _cp_local_mask_chunks(
             [weights], [rollout_data["total_lengths"][index]], [response_length], cp_size, advantage.device
         )[0]
         if local_weights.shape != advantage.shape:
-            raise ValueError("Malformed-call spans do not match the context-parallel advantage layout.")
+            raise ValueError("Local call spans do not match the context-parallel advantage layout.")
         # Keep stronger negative task feedback; never reward a rejected call.
         advantages[index] = torch.where(
             local_weights > 0, torch.minimum(advantage, -local_weights), advantage

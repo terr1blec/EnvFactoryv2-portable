@@ -509,7 +509,7 @@ def test_bundled_rows_resolve_to_their_own_env_snapshots(tmp_path, monkeypatch):
     binding = {"path": "task/b_0000/envs/Env.py", "sha256": hashlib.sha256(b"old snapshot").hexdigest()}
     rows = [{"metadata": {"envs": {"Env": binding}}}] * 2
     assert bundle_environments(rows, tmp_path / "out") == 1
-    relative = f"envs/{binding['sha256']}.py"
+    relative = f"envs/Env_{binding['sha256']}.py"
     assert (tmp_path / "out" / relative).read_text() == "old snapshot"
     assert binding["path"] == relative
     assert not (tmp_path / "out" / "task").exists()
@@ -537,6 +537,7 @@ def test_bundling_deduplicates_identical_sources_and_keeps_distinct_versions(tmp
     assert process_data.bundle_environments(rows, destination) == 2
     bindings = [row["metadata"]["envs"]["Env"] for row in rows]
     assert bindings[0]["path"] == bindings[1]["path"] != bindings[2]["path"]
+    assert all(binding["path"] == f"envs/Env_{binding['sha256']}.py" for binding in bindings)
     for original, after, binding in zip(original_rows, rows, bindings):
         before = deepcopy(original)
         assert (destination / binding["path"]).read_bytes() == originals[root / before["metadata"]["envs"]["Env"]["path"]]
@@ -546,6 +547,34 @@ def test_bundling_deduplicates_identical_sources_and_keeps_distinct_versions(tmp
     assert process_data.bundle_environments(original_rows, destination) == 2
     assert original_rows == rows
     assert len(list(destination.rglob("*.py"))) == 2
+
+
+def test_bundling_keeps_environment_names_for_identical_source_bytes(tmp_path, monkeypatch):
+    source = tmp_path / "source.py"
+    source.write_bytes(b"shared source")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    rows = [{"metadata": {"envs": {
+        name: {"path": "source.py", "sha256": digest} for name in ("Desk", "Warehouse")
+    }}}]
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path))
+    destination = tmp_path / "out"
+    assert process_data.bundle_environments(rows, destination) == 2
+    for name, binding in rows[0]["metadata"]["envs"].items():
+        assert binding["path"] == f"envs/{name}_{digest}.py"
+        assert (destination / binding["path"]).read_bytes() == b"shared source"
+
+
+@pytest.mark.parametrize("name", ["../Desk", "/Desk", "Desk/Other", "Desk_Other", ""])
+def test_bundling_rejects_invalid_environment_filenames(tmp_path, monkeypatch, name):
+    source = tmp_path / "source.py"
+    source.write_bytes(b"source")
+    rows = [{"metadata": {"envs": {
+        name: {"path": "source.py", "sha256": hashlib.sha256(b"source").hexdigest()}
+    }}}]
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path))
+    with pytest.raises(ValueError, match="Invalid bundled environment name"):
+        process_data.bundle_environments(rows, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
 
 
 def test_bundle_destination_cannot_redirect_writes_outside_dataset(tmp_path, qualified_task):
@@ -608,7 +637,7 @@ def test_bundling_accepts_frozen_tasks_outside_the_data_root(tmp_path, monkeypat
     destination = tmp_path / "bundle"
     assert process_data.bundle_environments(rows, destination) == 1
     binding = rows[0]["metadata"]["envs"]["Counter"]
-    assert binding["path"] == f"envs/{binding['sha256']}.py"
+    assert binding["path"] == f"envs/Counter_{binding['sha256']}.py"
     assert (destination / binding["path"]).read_bytes() == (qualified_task / "envs" / "Counter.py").read_bytes()
 
 

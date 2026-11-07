@@ -251,3 +251,81 @@ def test_cp4_odd_length_feedback_uses_causal_token_ownership_not_padded_chunks(g
         torch.testing.assert_close(data["advantages"][0], expected[positions])
         torch.testing.assert_close(data["returns"][0], torch.full((len(positions),), .6))
         assert data["loss_masks"][0] is mask
+
+
+def _repetition_args(**overrides):
+    return _format_args(reward_repetition_penalty_per_call=.02,
+                        reward_repetition_penalty_max=.1, reward_repetition_token_weight_max=1,
+                        **overrides)
+
+
+@pytest.mark.parametrize("task_advantage", [0, .8, -.8])
+def test_repetition_feedback_is_local_even_for_zero_or_positive_task_advantage(gae, task_advantage):
+    module, _, _, _ = gae
+    mask = torch.tensor([1, 1, 0, 0, 1, 1])
+    data = {"rewards": [task_advantage], "kl": [torch.zeros(6)], "total_lengths": [8],
+            "response_lengths": [6], "loss_masks": [mask],
+            "metadata": [{"malformed_tool_call_spans": [], "repetition_tool_call_spans": [(4, 6)]}]}
+    module.compute_advantages(_repetition_args(), data)
+    torch.testing.assert_close(
+        data["advantages"][0], torch.tensor([task_advantage] * 4 + [min(task_advantage, -.04)] * 2),
+    )
+    torch.testing.assert_close(data["returns"][0], torch.full((6,), float(task_advantage)))
+    assert data["loss_masks"][0] is mask
+
+
+def test_overlapping_format_and_repetition_use_maximum_not_sum(gae):
+    module, _, _, _ = gae
+    data = {"rewards": [0.], "kl": [torch.zeros(10)], "total_lengths": [12],
+            "response_lengths": [10], "loss_masks": [torch.ones(10)],
+            "metadata": [{"malformed_tool_call_spans": [(2, 4)], "repetition_tool_call_spans": [(2, 4), (6, 8)]}]}
+    module.compute_advantages(_repetition_args(), data)
+    torch.testing.assert_close(data["advantages"][0][2:4], torch.full((2,), -.25))
+    torch.testing.assert_close(data["advantages"][0][6:8], torch.full((2,), -.1))
+
+
+def test_repetition_budget_caps_many_calls_and_handles_empty_cp_ranks(gae):
+    module, _, rank, _ = gae
+    rank.size = 4
+    mask = torch.ones(11)
+    spans = [(0, 1), (1, 2), (2, 3), (5, 6), (6, 7), (10, 11)]
+    expected = torch.zeros(11)
+    for start, end in spans:
+        expected[start:end] = -.1 / len(spans) * 11
+    for rank.index in range(4):
+        local = module._cp_local_mask_chunks([expected], [17], [11], 4, torch.device("cpu"))[0]
+        data = {"rewards": [0.], "kl": [torch.zeros_like(local)], "total_lengths": [17],
+                "response_lengths": [11], "loss_masks": [mask],
+                "metadata": [{"malformed_tool_call_spans": [], "repetition_tool_call_spans": spans}]}
+        module.compute_advantages(_repetition_args(), data)
+        torch.testing.assert_close(data["advantages"][0], local)
+    assert -expected.mean().item() == pytest.approx(.1)
+
+
+def test_repetition_rejects_missing_spans_bad_config_and_observation_tokens(gae):
+    module, _, _, _ = gae
+    data = {"rewards": [0.], "kl": [torch.zeros(3)], "total_lengths": [5],
+            "response_lengths": [3], "loss_masks": [torch.tensor([1, 0, 1])],
+            "metadata": [{"malformed_tool_call_spans": []}]}
+    with pytest.raises(ValueError, match="repetition_tool_call_spans"):
+        module.compute_advantages(_repetition_args(), data)
+    data["metadata"][0]["repetition_tool_call_spans"] = [(1, 2)]
+    with pytest.raises(ValueError, match="assistant tokens"):
+        module.compute_advantages(_repetition_args(), data)
+    with pytest.raises(ValueError, match="finite"):
+        module.compute_advantages(_format_args(reward_repetition_penalty_per_call=float("nan")), data)
+
+
+def test_repetition_policy_gradient_lowers_only_repeated_call_probability(gae):
+    module, ppo, _, _ = gae
+    mask = torch.tensor([1, 1, 0, 0, 1, 1])
+    data = {"rewards": [0.], "kl": [torch.zeros(6)], "total_lengths": [8], "response_lengths": [6],
+            "loss_masks": [mask], "metadata": [{"malformed_tool_call_spans": [],
+                                              "repetition_tool_call_spans": [(4, 6)]}]}
+    module.compute_advantages(_repetition_args(), data)
+    logits = torch.randn(6, 8, requires_grad=True)
+    logp = logits.log_softmax(-1)[:, 0]
+    loss, _ = ppo.compute_policy_loss(logp.detach()-logp, data["advantages"][0], .2, .2)
+    ((loss * mask).sum() / mask.sum()).backward()
+    assert torch.all(logits.grad[4:, 0] > 0)
+    assert torch.all(logits.grad[:4] == 0)
