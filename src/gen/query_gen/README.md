@@ -5,6 +5,11 @@ QueryGen constructs one task for each lifecycle phase. Design owns difficulty: i
 Review checks request/check coverage, public authority, supported alternatives and difficulty leaks.
 Backward Judge labels the executed outcomes; Forward Judge checks that material calls and arguments
 follow from public evidence, including selection among discovered records.
+Review and Forward run together first. Backward verifies the reference only if Forward passes
+and Review accepts or reports only lever leaks. A skipped Backward is recorded as `status: skipped`
+with no verdict or check labels, never as a proposal defect; accepted and leaks-only candidates
+still receive full reference and no-op judging. Provider failure kinds and cancellation propagate
+without being recast as backward findings.
 
 Once these leave only lever leaks or no findings, Backward also labels a do-nothing attempt.
 Already-satisfied subgoals become preservation constraints when other work remains; if every
@@ -26,23 +31,37 @@ The construction contracts share the same Design check IDs:
 
 - **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-6 checks of kind `state` or `preservation` (the final reply is not graded; stored `report` checks load but are not gradable), at least one state check and at most two preservation checks (an evolved child may keep a parent's noop-relabeled ones), and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
 - **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?, binding: {assertions, allowed_variation}}}}`. Each entry needs a request quote, a public basis, or both, plus a binding. `task_description` quotes `request` (whitespace and case ignored; `...` may join ordered spans); `basis` identifies public authority. Bindings freeze the scope, sources, fields, comparison and supported variation before Review. Stored packets with `tool_calls_proof` still load for regrading. Tool arguments may refer to earlier results with `$from`.
-- **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], clauses: [{sentence, kind, checks, why, problem, violation}]}`, one entry per check, lever and numbered request sentence. Leak quotes must be exact request spans. The host derives acceptance and routed feedback. A leaked lever makes a task easier, not wrong: it gets a Propose repair, and once repairs run out a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
-- **Backward Judge:** `<decision>`, `<evidence>`, `<check_results>` containing one Boolean for every Design check ID, and `<request_satisfied>` (with `<request_gap>` when every check passes but the request does not). A rejected reference goes back to Propose. The Judge prompt includes the frozen evidence bindings.
+- **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], clauses: [{sentence, kind, assertions, mandatory_fields, why, problem, violation}]}`, one entry per check, lever and numbered request sentence. `assertions` maps check IDs to `{frozen_assertion_id: [compared_fields]}`; `mandatory_fields` maps material `Env.collection.field` paths to `[check_id, assertion_id, compared_field]`, or `[]` for an uncovered requirement. The host validates projections and blocks declared mandatory/unbound conflicts across checks, including nested paths. It checks declared consistency, not natural-language entailment. The redundant clause check list is removed; old authored Review shapes are rejected. Material gaps block without a supplied wrong attempt. Leak quotes remain exact request spans. Once repairs run out, a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
+- **Backward Judge:** `<decision>`, `<evidence>`, `<check_results>` containing one Boolean for every Design check ID, and `<request_satisfied>` (with `<request_gap>` when every check passes but the request does not). A rejected reference goes back to Propose; a check-passing unknown whole-request verdict is unverified infrastructure, not success or an added retry. The Judge sees frozen bindings but separately checks the entire request.
 - **Forward Judge:** `<decision>` and `<evidence>` for whether material calls and arguments are derivable from public information.
 
 The host requires every Design check to appear in Propose evidence and Backward Judge results, with the Backward decision equal to the conjunction of those results. Review and both Judges must accept before GradeGen begins. The task request remains authoritative: neither Design nor evidence mapping can add a hidden requirement, and a successful final state does not erase an explicit ordering violation.
 
-Propose executes and replays the reference while validating field disposition, retaining a
-successful attempt for construction. Rejected output retries start from the same opening world;
+Propose validates opening source/preservation paths before executing and replaying the reference
+for field disposition, retaining a successful attempt for construction. Path failures report all
+bad stored keys together within the existing output retry. Rejected output retries start from the same opening world;
 failed plans still follow the ordinary execution-diagnostic repair path. Review may leave a
-prohibition's check list empty only when its explanation grounds full coverage in the host's
-closed-world protection and it reports no gap or passing violation. Requested outcomes still
-need assertions; host exemptions and undone intermediate actions are not such protection.
+prohibition's assertion and mandatory-field maps empty only when its explanation grounds full
+coverage in the host's closed-world protection and it reports no gap or passing violation.
+Requested outcomes still need assertions; host exemptions and undone intermediate actions are not such protection.
+Field-disposition checks cannot establish semantic entailment. Review must identify actual fields
+or independently derived event/join facts for mandatory meaning, source restrictions, order and
+complete relationships; `unbound_fields` cannot waive them. Exact signatures and copied payloads
+stay exact. Supported splits, fresh drafts, current-version recovery and declared unordered
+stable-ID collections remain valid without reference-layout or allocated-ordinal pins.
+
+For an evolving child, Review sees which parent bindings the host preserves. A repair requiring
+changes to their scopes, comparisons, authority or waivers is a Design rejection and retains
+the parent. Request wording and stale request quotes may still be repaired; mixed clauses may
+gain missing coverage through the operator's changed checks. Review owns this semantic routing;
+the host does not infer it from error text or weaken inherited bindings.
+
 
 An output that breaks its contract is retried by `@retry`. Producers (Design, Propose, Grade) keep their session, so the rejected output and its error stay in their context; a Propose retry is also told its disposable world was reset. A Contrast case whose judged labels miss its target, or that never finishes, is repaired once the same way. Judges and auditors (Review, both Judges, Audit) restart in a fresh session with the error and the full task, so a verdict is formed again rather than anchored on the rejected one.
 
 After acceptance, GradeGen constructs executed near-misses and permitted variations, then audits a grader.
-A request-grounded `contract_defect` owned by QueryGen returns to Propose for at most `max_repairs`
+Grade's `unsupported_contract` and Audit's `contract_finding` both use a validated request quote and
+concrete problem, preserving QueryGen-owned `contract_defect` feedback for at most `max_repairs`
 binding repairs. The host keeps the request, reference reply and reference calls exactly fixed.
 Each changed binding must pass Review, both Judges and the no-op gate again before fresh Contrast
 and GradeGen qualification. The original candidate and audit findings remain in construction
@@ -51,13 +70,22 @@ the same budget; saved rejections also inform a later resume. Infrastructure fai
 implementation defects do not trigger binding repairs.
 Infrastructure failures during a binding repair stop that repair attempt; provider failure kinds
 remain attached to the selected task rather than spending another proposal or triggering evolution fallback.
-Explicit before/after requirements can bind decision facts from recorded tool events in execution
-order, even when environment timestamps are frozen. Rejected repairs retain the model's reason.
+Explicit before/after and no-touch requirements can bind actual violation rows from ordered
+tool events, including relevant failed calls; equal final state or restoration does not prove
+compliance. Dynamic source/recipient joins likewise expose actual mismatches, rather than
+invented success flags. Supported complete Contrast alternatives rejected by frozen checks
+retain their real labels and reach the same bounded binding repair, without counting as
+negative coverage or requiring another case. Rejected repairs retain the model's reason.
 QueryGen commits the judged reference's final state whether grading qualifies or fails, recording
 any remaining grading failure as diagnostic evidence. Advance then materializes the next phase's
 external event; when every existing environment's Advance policy covers only clocks the runtime
 already moves, no Advance agent runs. The reference is also the gold tool trajectory used by data
 export; there is no separate Solve stage.
+
+Design, Propose and Backward share the boundary's target phase, effective time and materialization
+summary. This is private provenance, not solver evidence or permission: materialized records and
+public readback resolve differences from the planned event. Empty author edits remain valid when
+the boundary needs no additional event writes; there is no blanket no-op Advance rejection.
 
 ## Saved tasks
 
@@ -96,7 +124,7 @@ bindings to `envs/`, so a copied task replays, regrades and trains on the code i
 with. ToolManager captures source bytes and the original source path at registration, so the
 input-identity check still detects a changed implementation. Saving refuses to overwrite a
 snapshot whose code changed within a lifecycle. Optional EnvGen evolution runs between batches,
-publishing validated edits to the shared `envs/` library. The next batch reloads it, while
+publishing validated edits to the configured shared library. The next batch reloads it, while
 evaluation and resume of an old task continue using that task's own frozen files.
 
 `load_query_sample()` reads a task folder (the whole lifecycle), a phase folder (the lifecycle
@@ -142,10 +170,14 @@ round that keeps its parent ends evolution:
    `depth` adds a check whose write needs a value the parent's work produced; `breadth` widens a
    parent check to more records, one needing different handling. The host keeps every parent
    check and rejects changes outside the named checks.
-3. `construct_task(spec=..., start_plan=...)` builds the child like a parent (same repairs, same
-   leak acceptance) but with no Design call, and a failure returns `None` instead of discarding the turn.
-   Before replay, unnamed checks must retain their frozen assertions, scope, allowed variation and
-   source authority. Only request-source quote text may refresh to cite the child request.
+3. `construct_task(spec=..., start_plan=..., preserved_evidence=...)` builds the child like a parent
+   (same repairs and leak acceptance), but with no Design call; failure returns `None` instead of
+   discarding the turn. Before proposal parsing, reference execution, Review or judging, the host
+   deep-copies unnamed checks' evidence, basis, assertions, scope, targets, allowed variation and
+   source authority from the parent. Stale task/request-source quotes must be refreshed to actual
+   child request spans, preserving assertion IDs and request-source order; Review still vets their
+   authority. Named changes receive ordinary validation and judging. Reauthored unnamed prose or
+   semantics cannot override the parent, and no late `unchanged_binding_drift` prose gate remains.
 4. Witness, cheapest first: W3 more work (more writes or write values, or at least two more calls: a
    derived value can rewrite an existing write after new reads, but one extra read is no harder task);
    W2 the parent's own calls, executed once under the child request, pass every unnamed check and fail

@@ -159,7 +159,9 @@ async def test_seed_builds_complete_first_phase_states_without_audit(tmp_path):
     generator.context_manager = SimpleNamespace(
         clear_prompt_contract=lambda *_args: None,
     )
+    prompts = []
     async def stage(_agent, **kwargs):
+        prompts.append(kwargs["build_prompt"]())
         return {
             "seed": {
                 "Workspace": {
@@ -177,7 +179,9 @@ async def test_seed_builds_complete_first_phase_states_without_audit(tmp_path):
             scheduled_at="2026-08-22T09:00:00",
             situation="Two records arrived; one lacks its approval.",
         ), envs=["Workspace"]),
-        Phase(id="phase_2", event=_event("2026-08-23T09:00:00"), envs=["Workspace", "Mail"]),
+        Phase(id="phase_2", event=Event(description="A later correction arrives.",
+            scheduled_at="2026-08-23T09:00:00", situation="Correction depends on the seeded stable reference."),
+            envs=["Workspace", "Mail"]),
     ]
     scenario = Scenario(
         narrative="Opening",
@@ -198,6 +202,11 @@ async def test_seed_builds_complete_first_phase_states_without_audit(tmp_path):
     assert scenario.seed_receipt["status"] == "seeded"
     assert scenario.seed_receipt["envs"] == ["Workspace"]
     assert scenario.seed_receipt["state_sha256"]
+    assert "Full Lifecycle Requirements" in prompts[0]
+    assert "A later correction arrives." in prompts[0]
+    assert "Correction depends on the seeded stable reference." in prompts[0]
+    assert "Mail" in prompts[0]
+    assert "not evidence that an unknown earlier user action happened" in chain.world_prompt
 
 
 @pytest.mark.asyncio
@@ -564,3 +573,21 @@ def test_fail_records_the_stage_failure(tmp_path):
     assert "ValueError: boom" in chain.error
     status = json.loads((tmp_path / "status.json").read_text())
     assert status["stage"] == "seed" and status["reason_code"] == "seeding_failed"
+
+
+def test_planner_distinguishes_replace_from_declared_keyed_upsert():
+    generator = object.__new__(ScenGen)
+    generator.tool_manager = SimpleNamespace(authoring_policy=lambda _env: {
+        "advance": ["/profile", "/faults", "/cases/*/status", "/workspace"],
+        "collections": {"/faults": {"key": "id"}, "/workspace/messages": {"key": "id"},
+                        "/private": {"key": "id"}},
+        "protected": ["/profile/owner"],
+    })
+    notes = generator._planning_notes(["Desk"])["Desk"]
+    assert "/profile: replace existing non-collection paths/subtrees; no keyed upsert here" in notes
+    assert "/faults: keyed upsert of complete new or existing records" in notes
+    assert "/workspace/messages: declared keyed upsert" in notes
+    assert "/cases/*/status: replace existing matching paths/subtrees only" in notes
+    assert "/private" not in notes
+    assert "protected paths ['/profile/owner']" in notes
+    assert "Do not assume an earlier task created records" in notes

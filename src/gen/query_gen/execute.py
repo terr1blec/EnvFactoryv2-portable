@@ -66,11 +66,17 @@ def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
 
 
 def _parse_request_verdict(output: dict, request: str, checks_pass: bool) -> Tuple[Optional[bool], Dict[str, str]]:
-    """The Judge's whole-request verdict and gap; a malformed answer is recorded as unknown, never retried."""
+    """Keep whole-request completion independent; unknown evidence never triggers another retry."""
     raw = last_payload(output.get("request_satisfied"))
-    text = str(raw).strip().lower() if raw is not None else ""
-    satisfied = raw if isinstance(raw, bool) else {"true": True, "false": False}.get(text)
+    satisfied = raw if isinstance(raw, bool) else (
+        {"true": True, "false": False}.get(raw.strip().lower()) if isinstance(raw, str) else None
+    )
     gap: Dict[str, str] = {}
+    if satisfied is None and checks_pass:
+        gap = {
+            "quote": "",
+            "problem": "Whole-request completion is unverified: request_satisfied is missing, unknown or malformed.",
+        }
     if satisfied is False and checks_pass:
         value = last_payload(output.get("request_gap"))
         try:
@@ -804,11 +810,13 @@ async def judge_backward(
             ),
             0,
         )
+        from src.gen.lifecycle.runtime import render_materialized_boundary
         prompt = JUDGE_AGENT_USER_PROMPT.format(
             clock=context.current_time or "unspecified",
             history=render_evidence_history(gen, context.turns),
             query=task.query,
             phase_event=scenario.phases[phase_index].event.description,
+            boundary=render_materialized_boundary(context, scenario.phases[phase_index].id),
             future_events=", ".join(
                 f"{phase.event.scheduled_at}: {phase.event.description}"
                 for phase in scenario.phases[phase_index + 1:]
@@ -973,7 +981,7 @@ async def judge_candidate(
     context: QueryGenContext,
     task: Task,
 ) -> dict:
-    """Run Review and both Judges in parallel, then the no-op labelling for a candidate they pass.
+    """Run Review/Forward first; only an otherwise viable candidate pays for Backward and no-op labels.
 
     A subgoal that doing nothing already satisfies rewards no work: it becomes a preservation constraint,
     or, when no other subgoal is left, the design is routed back to Design.
@@ -998,27 +1006,33 @@ async def judge_candidate(
         task,
         sub_id=f"{gen.review_agent.name}:{prefix}",
     )
-    backward_job = judge_backward(
-        gen,
-        context,
-        sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
-        task=task,
-        attempt=task.reference,
-    )
     forward_job = judge_forward(
         gen,
         context,
         task,
         sub_id=f"{gen.forward_judge_agent.name}:{prefix}",
     )
-    review_result, backward_error, forward = await asyncio.gather(
-        review_job,
-        backward_job,
-        forward_job,
-        return_exceptions=True,
+    review_result, forward = await asyncio.gather(
+        review_job, forward_job, return_exceptions=True,
     )
-    for result in (review_result, backward_error, forward):
+    for result in (review_result, forward):
         _raise_unless_unverified(result)
+    backward_error = None
+    backward_ran = (
+        isinstance(review_result, dict)
+        and (review_result["accepted"] or bool(review_result["feedback"])
+             and all("lever" in item for item in review_result["feedback"]))
+        and isinstance(forward, dict) and forward["decision"]
+    )
+    if backward_ran:
+        try:
+            await judge_backward(
+                gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
+                task=task, attempt=task.reference,
+            )
+        except BaseException as exc:
+            _raise_unless_unverified(exc)
+            backward_error = exc
 
     review_error = review_result if isinstance(review_result, Exception) else None
     if review_error is not None:
@@ -1031,10 +1045,12 @@ async def judge_candidate(
             }],
         }
     backward = {
-        "decision": task.reference.judge.decision,
-        "evidence": task.reference.judge.evidence,
-        "check_results": dict(task.reference.judge.check_results),
-        "request_satisfied": task.reference.judge.request_satisfied,
+        "status": "unverified" if backward_error else "judged" if backward_ran else "skipped",
+        "decision": task.reference.judge.decision if backward_ran else None,
+        "evidence": task.reference.judge.evidence if backward_ran else "",
+        "check_results": dict(task.reference.judge.check_results) if backward_ran else {},
+        "request_satisfied": task.reference.judge.request_satisfied if backward_ran else None,
+        "request_gap": dict(task.reference.judge.request_gap) if backward_ran else {},
     }
     if isinstance(backward_error, Exception):
         backward["decision"] = False
@@ -1072,6 +1088,12 @@ async def judge_candidate(
             "judge": "backward", "owner": "infrastructure", "check_id": "",
             "evidence": f"{type(backward_error).__name__}: {backward_error}",
         })
+    elif backward["decision"] and not isinstance(task.reference.judge.request_satisfied, bool):
+        findings.append({
+            "judge": "backward", "owner": "infrastructure", "check_id": "task",
+            "evidence": (task.reference.judge.request_gap or {}).get("problem")
+                        or "Whole-request completion is unverified despite every frozen check passing.",
+        })
     elif backward["decision"] and task.reference.judge.request_satisfied is False:
         gap = task.reference.judge.request_gap or {}
         findings.append({
@@ -1083,7 +1105,7 @@ async def judge_candidate(
                   "so a solver who skips it fails."
             ),
         })
-    elif not backward["decision"]:
+    elif backward_ran and not backward["decision"]:
         failed_checks = sorted(
             check_id
             for check_id, passed in backward["check_results"].items()
@@ -1162,11 +1184,10 @@ async def judge_candidate(
         "reason": "unverified" if route == "infrastructure" else "defect" if findings else "",
         "feedback": findings,
     }
-    if route == "infrastructure":
-        for error in (review_error, backward_error, forward_error, noop):
-            if failure_kind := provider_failure_kind(error):
-                result["failure_kind"] = failure_kind
-                break
+    for error in (review_error, backward_error, forward_error, noop):
+        if failure_kind := provider_failure_kind(error):
+            result["failure_kind"] = failure_kind
+            break
     task.construction["review"] = result
     return result
 

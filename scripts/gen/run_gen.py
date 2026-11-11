@@ -1,4 +1,4 @@
-"""Generate n flat task folders from a rolling pool of batches; EnvGen evolution may update envs/ after each lifecycle."""
+"""Generate flat task folders; optional EnvGen evolution updates the configured shared library."""
 import argparse
 import asyncio
 import contextlib

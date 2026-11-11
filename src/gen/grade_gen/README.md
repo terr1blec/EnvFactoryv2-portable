@@ -12,7 +12,15 @@ Review. The small strict contract has three operations: `rows_equal` (exact unor
 multiset), `rows_include` (required rows, extras allowed), and `unchanged` (complete protected
 object/collection, optionally selected by relationship equality). Expected rows include complete
 identity/value components and cite request spans, publicly exposed opening facts, or tool rules.
-Review owns source authority, full clause coverage, exactness and supported alternatives.
+Review owns source authority, full clause coverage, exactness and supported alternatives. Its
+clause ledger links each covered check to real frozen assertion IDs; a material coverage problem
+blocks acceptance even without an invented counterexample. Context that determines the outcome
+must retain its meaning, not be waived as an arbitrary field.
+Malformed ledger containers remain output errors. Duplicate field listings are deduplicated;
+missing/misowned projections, ignored mandatory fields and scope mismatches become blocking
+Propose repair findings, not infrastructure aborts. Common namespace/index spelling cannot waive
+coverage or cause a paid Review retry loop.
+
 
 For bound tasks GradeAgent defines
 `observe(check_id, assertion_id, trajectory, initial_state, final_state) -> list[dict]`.
@@ -23,21 +31,29 @@ captures and malformed producer containers are evaluator errors; missing busines
 No derivation interface, rule language, extra agent or additional case allowance is introduced.
 Selectors and derived decision facts remain generated Python and require semantic challenges.
 Every observed row about a stored record carries that record's `"@record"` claim
-(`table()` rows carry it). Text fields compare without regard to case, spacing or punctuation.
-Each binding may declare `unbound_fields` (`"Env.collection.field": reason`): Propose must either
-compare or declare every value its reference calls set on a record (an argument supplied it by
-name or as the same text), checked inside Propose's own output retry. A frozen alias value
-counts as compared only with JSON-aware equality: Boolean values are not numbers. The successful
-execution and replay are retained as the reference rather than repeated by construction.
+(`table()` rows carry it). Selected values compare with exact JSON equality: strings keep case,
+spacing and punctuation, Boolean values are not numbers, and equal finite numeric representations
+are equivalent. Normalize only explicitly supported representations in the observer. Flatten a
+declared unordered stable-ID collection into complete child rows; ordered wire payloads stay ordered.
+Each binding may declare optional `unbound_fields` (`"Env.collection.field": reason`). Propose's
+field-disposition lint includes supplied identities, nulls and nested business values. Review
+must relate each required value to its actual subject, projection or independently derived
+predicate; an unrelated field comparison or waiver cannot establish semantic coverage.
+Runtime does not infer field coverage from observed output: correct dynamic mismatch predicates
+return no rows, and such inference wrongly rejected valid generated-ID/version/time joins.
+Generated unchosen fields are not automatic obligations; required values cannot be waived.
 
 1. **ContrastAgent** writes one development near-miss per check as an edit of the reference's
    call plan (keep, drop, change or add calls, plus the reply that follows), all in one response,
    executed by the host's plan executor (`execute_calls`). An edit that fails to execute, misses
    its target or is missing is redone once in a second edit response that names each failure; a
    check still without a near-miss is left to Audit. The same response writes up to three
-   variation edits, each realizing a route a check's `allowed_variation` permits; an admitted
-   variation is an executed positive, and one the world refuses or the Judge rejects is kept in
-   `variation_rejections`, never repaired. Every case replays and receives complete Boolean check
+   variation edits, each realizing a route a check's `allowed_variation` permits. A verified
+   complete alternative is retained even when frozen checks reject it: its true false-check
+   labels and actual failing targets reach the existing QueryGen contract-gap repair, rather
+   than disappearing into `variation_rejections`. It supplies no legitimate negative coverage.
+   Incomplete, unverified, refused or duplicate alternatives remain rejected, without another
+   model call or case allowance. Every case replays and receives complete Boolean check
    labels from the Backward Judge, which sees the checks without `mistake`s and the frozen
    evidence bindings; an intended negative must fail overall and on its target check.
    ContrastAgent runs and is logged on QueryGen; its implementation is in GradeGen.
@@ -45,6 +61,9 @@ execution and replay are retained as the reference rather than repeated by const
    `contrast_edit` overrides the edit-packet settings; its model defaults to Contrast's.
    Older packets may also hold a paraphrase and a heldout negative; Contrast no longer builds
    them. Every case is visible: older packets' `heldout_*` cases count as visible evidence.
+   An independently valid/check-negative case stops qualification before Grade authoring;
+   the existing validated contract feedback goes to QueryGen without generating a module or
+   spending Audit cases for an already established binding contradiction.
 2. **GradeAgent** writes Python implementing the requested outcomes. It sees the checks, the
    request quote and public basis per check, the reference, the variations and the near-misses (tool use and
    state only). Graders read structured values only: final state and the tool calls. The
@@ -71,8 +90,8 @@ execution and replay are retained as the reference rather than repeated by const
    automatic adjudication is not added. The judged reference must pass the closed-world check:
    a module whose observed rows leave a reference change unclaimed is an output-contract retry.
    A Judge-accepted case the closed world rejects is a `collateral_mismatch` for repair.
-   The no-progress guard compares the unclaimed records too: reducing that set is progress,
-   while identical remaining disagreements still stop further repair.
+   Repairs remain bounded by `max_repairs`; a repeated Boolean disagreement alone is not proof
+   of no progress, so it no longer ends repair before that cap.
 4. **AuditAgent** checks the contract and proposes executable tests. Once the code agrees
    with all visible evidence, it reads the implementation (without the injected helpers) and
    proposes executable challenges, each with `expect: fail` (a realistic wrong solution the code
@@ -83,12 +102,23 @@ execution and replay are retained as the reference rather than repeated by const
    without a near-miss (replacing the old rollout fallback). Audit is told which checks still lack
    an executed negative and covers those first; it is asked again until an admitted case has tested
    the current implementation and every check has an executed negative, or the budget is spent. Empty answers
-   without this evidence are output-contract retries. Contrast executes the cases,
-   and replay and the Judge label them; the Judge labels decide each case's role. A case without
-   complete labels, or one duplicating a development case, is recorded in `audit_rejections` and
-   spends budget. The host records the bound grader hash in each Audit case. Old cases remain
+   without this evidence are output-contract retries. Audit may supply a direct reference-plan
+   edit using kept call IDs, changed public calls and `$from` dependencies. The existing executor
+   runs and replays it before independent Judge labels; no extra edit-author model runs. The whole
+   edit packet is checked for public tools, canonical plan IDs, argument shape and ordered result
+   dependencies before any case executes. Malformed packets use the existing output retry and
+   spend no execution attempts; omitting all calls remains a valid negative edit. Omit the edit
+   for an adaptive rollout. Executed invalid or refused cases spend budget without coverage.
+   If a direct plan fails before judging and exhausts the allowance without testing the current
+   bound implementation, it may receive one replacement for that implementation. The rejected
+   attempt remains counted; repeated failures cannot add replacements. Replay failures,
+   duplicates and missed negative targets receive none. A case without complete labels, or duplicating the actual events/state of
+   an earlier case, is recorded in `audit_rejections`. Transport IDs and final replies cannot make
+   duplicate evidence fresh; exact JSON comparison keeps Boolean and numeric mutations distinct.
+   The host records the bound grader hash in each Audit case. Old cases remain
    regression evidence after repair. Every permitted implementation repair retains at least
-   one remaining fresh Audit opportunity, including the final repair; `max_repairs` bounds growth.
+   one remaining fresh Audit opportunity, including the final repair; `max_repairs` and the single
+   pre-Judge replacement per bound implementation bound growth.
    Evidence for an identical bound source can be reused without another Audit call.
 5. **Final qualification** requires full per-check agreement, an executed Judge-labeled negative
    aimed at every check, and an admitted Audit case against the final bound grader hash.
@@ -100,9 +130,47 @@ execution and replay are retained as the reference rather than repeated by const
 The configured implementation repair budget is three. Output-contract retries
 are a separate mechanism: producers keep their session, while auditors and judges
 restart with the task and rejection feedback.
+Grade's unsupported exit is `<grade>{"unsupported_contract": {"quote": "actual request words",
+"problem": "concrete frozen-binding defect and public evidence"}}</grade>`. Audit uses the same
+quote/problem under `contract_finding`. Both preserve QueryGen-owned structured feedback; neither
+changes the request/reference or grants negative coverage. Syntax/observer defects and corrupt
+world/reference data are not binding repairs.
+
 
 Tool events reach graders normalized as `{call_id, name, arguments, result, ok}`, with the final
 reply removed; `ok` is the host's success verdict (`src/utils/tool_result.is_tool_error`), the same at generation and RL time.
+
+## Reliability boundaries
+
+### Why did validation let problematic graders survive?
+
+Compilation, hashes and one negative per check established agreement with a frozen contract,
+not that the contract covered every requested dimension. Propose could mark required meaning
+unbound, Review could accept a broad check title or downgrade its own missing-predicate finding,
+and Audit could test an already-covered dimension. A replay can also reproduce corrupt gold.
+Assertion-linked Review, blocking material findings and independent whole-request verdicts now
+address those gaps; Audit targets untested fields, joins, source/order and valid alternatives.
+
+### Why were the implemented graders unreliable?
+
+Host text folding weakened exact signatures/identities and copies. Ordered nested-list equality
+could penalize valid stable-ID permutations. Generated selectors and derived predicates can still
+omit a required subject, source or order even when the module compiles. Exact value semantics and
+child-row observations address comparison errors; authentic positive/negative cases challenge the
+generated predicate. QueryGen reviews contract gaps when a grader accepts an unmet request or
+frozen check labels exclude an independently whole-request-correct route. Ordinary per-check
+code/label disagreements remain implementation or label repairs.
+
+The retained gates are execution/replay, no-op labels, full Boolean vectors, aimed negatives,
+collateral protection and final-source Audit. Finite passing evidence is not universal fidelity
+certification. No runtime NLP, predicate DSL, extra agent or expanded case/repair budget is added.
+
+Qualification also checks repeated existing inputs, reference → negative → reference, and
+one fresh compilation against complete vectors, scalar reward and collateral outcome. Healthy
+qualification uses at most `4N + 3` evaluations for `N` existing no-op/admitted inputs, including
+their baseline evaluations; it stops at the first replay defect. This is offline CPU work,
+not additional model cases or rollout workers. `verdict()` requires literal Boolean flags.
+
 
 ## Evidence and integration
 
@@ -115,25 +183,40 @@ Error-returning calls retain their environment state in the fixed evidence scope
 must be complete; changed state outside that scope is rejected rather than silently removed.
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
-Bound qualifications use `policy_version: 9`; legacy unbound regeneration uses version 4.
-Version 9 adds two checks outside the frozen checks:
+Bound qualifications use `policy_version: 11`; unbound regeneration retains version 4.
+Version 11 retains reproducibility, exact comparisons, semantic case uniqueness, field-linked
+Review and independently verified whole-request verdicts.
+Existing embedded helpers and receipts are not retagged or silently repaired:
 - **Closed world.** Any record an attempt adds, changes or removes must be claimed by an observed
   row of some `rows_*` assertion (its `"@record"`); otherwise it fails the attempt like a violated
   constraint (`GradeReport.collateral`). Bookkeeping fields, append-only logs and `_gg_drift`, what
   the environments change merely on opening, are exempt. List collections without unique IDs are
   keyed by position. Version 8 instead learned an allowlist from accepted cases and let new records
   through in any collection an accepted case also added to.
+- **Chosen fields.** The authoring lint includes call-supplied nulls, identities and nested
+  values, but field ownership and dynamic source predicates still require semantic Review and
+  native challenges. No heuristic runtime field-inference gate or automatic draft/history
+  exemption is introduced. Supported alternatives must fit the actual binding.
+
 - **Whole-request gaps.** The Backward Judge returns `request_satisfied` beside the check vector. A
-  reference with a gap goes back to Propose; an admitted case that passes every check and the
-  collateral check while the request is unmet is a `contract_gap`, which stops qualification for
-  QueryGen contract review.
-RL export uses the saved `best_task.grade_trustworthy: true` in each phase's
-`task.json`, with a nonempty saved grader and a reference object. Policy versions
-in `construction.json` are generation provenance only, not export eligibility.
-Export does not recheck qualification hashes/identities, specification bindings,
-Audit evidence, reference/no-op replay, validity/judge status, or later assessments.
-Frozen environment path/hash verification and builtin-tool safety remain enforced.
-The generation-time qualification, binding, replay, and Audit checks above are unchanged.
+  reference with a gap goes back to Propose; a check-passing reference/case with a missing or malformed
+  whole-request verdict is unverified. An admitted case whose actual grader succeeds while the request
+  is unmet is a `contract_gap`, which stops qualification for QueryGen contract review.
+  An independently whole-request-correct case rejected by the frozen check vector is also a
+  `contract_gap`, even if the grader agrees with that vector. Qualification stops before further
+  Audit or implementation repair; QueryGen reviews scope and allowed variation within the existing
+  binding-repair cap.
+
+RL export requires the literal trusted flag, valid judged reference and matching source,
+contract, grade specification, evidence and input receipts. Frozen candidate inputs are
+recomputed once per selected eligible turn after environment path/hash verification. Current
+or ambiguous material negative assessments block admission; an unbound or stale review cannot
+certify a replacement source. Policy versions are provenance, not a version whitelist.
+A hash-valid receipt cannot certify checks that reject an admitted whole-request-correct case
+(`overrestrictive_contract`). Both Contrast and Audit evidence are checked offline; this adds no
+reward-time inference or policy-version whitelist.
+Pass `--source_exclusions_path` to consume a source-bound quarantine report; original task and
+reward files remain unchanged. Exported metadata and the manifest preserve identity and curation.
 
 Standalone callers must provide `GradeGenContext.audit_case_runner` using a verified
 public execution path. QueryGen supplies that runner while building fresh Contrast
@@ -141,9 +224,9 @@ evidence and qualifying each task; contract binding repairs repeat candidate jud
 and the full qualification path.
 
 [QueryGen](../query_gen/README.md) commits the accepted reference state even if grading
-fails, preserving a diagnostic task. Trusted RL export requires the saved GradeGen
-qualification boolean, not matching evidence identities at export time. Keep task
-validity, grader qualification, and demonstrated reward fidelity separate when reporting results.
+fails, preserving a diagnostic task. Export verifies saved qualification identity without
+rerunning model qualification. Keep validity, qualification and independently demonstrated
+reward fidelity separate; identity checks alone cannot establish semantic correctness.
 
 ## Files
 

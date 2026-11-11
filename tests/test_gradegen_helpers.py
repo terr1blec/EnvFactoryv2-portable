@@ -13,7 +13,7 @@ from src.gen.grade_gen.grade import (
     compile_grade_fcn,
 )
 from src.gen.grade_gen.helpers import (
-    _gg_claims, _gg_touched, _gg_unclaimed, calls, day, delta, same_records, table,
+    _gg_claims, _gg_touched, _gg_unclaimed, calls, day, delta, table,
 )
 from src.gen.grade_gen.state import factor_attempts, render_json
 from src.gen.query_gen.execute import _call_public_tool
@@ -95,6 +95,31 @@ def test_helpers_accept_list_pairs_and_missing_state():
     assert report.subgoals[0]["passed"] is False and report.constraints[0]["passed"] is True
 
 
+@pytest.mark.parametrize("value", [0, 1, 1.0, None, "true", [], {"truth": True}])
+@pytest.mark.parametrize("paired", [False, True])
+def test_verdict_does_not_coerce_non_boolean_result_flags(value, paired):
+    outcome = (value, {}) if paired else value
+    code = bind_grade_spec(_spec(), f'''
+def evaluate(t, i, f):
+    return verdict({{"finish": {outcome!r}, "keep": True}})
+''')
+    report = compile_grade_fcn(code).evaluate([], {}, {})
+    assert "passed must be boolean" in report.error
+    assert not report.success and report.reward == 0.0
+    assert report.subgoals == [] and not report.timed_out
+
+
+@pytest.mark.parametrize("value", [0, 1, 1.0, None, "true", []])
+def test_runtime_rejects_non_boolean_raw_result_flags(value):
+    code = bind_grade_spec(_spec(), f'''
+def evaluate(t, i, f):
+    return {{"constraints": [{{"id": "keep", "passed": True}}],
+            "subgoals": [{{"id": "finish", "passed": {value!r}}}]}}
+''')
+    report = compile_grade_fcn(code).evaluate([], {}, {})
+    assert report.error and not report.success and report.reward == 0.0
+
+
 def test_moment_compares_zulu_offset_and_naive_times():
     from src.gen.grade_gen.helpers import moment
     assert moment("2026-08-05T06:00:00Z") == moment("2026-08-05T08:00:00+02:00") == moment("2026-08-05T06:00:00")
@@ -134,6 +159,8 @@ def test_factoring_keeps_boolean_numeric_and_null_events_distinct():
     packet = factor_attempts(attempts)
     assert len(packet["events"]) == len(events)
     assert json.dumps(_expand(packet)) == json.dumps(attempts)
+
+
 
 
 OPENING = {"Env": {
@@ -192,12 +219,6 @@ def test_list_collections_without_unique_ids_are_keyed_by_position():
     assert _gg_claims(list(rows.values())) == {("Env", "orders", "0"), ("Env", "orders", "1")}
     with pytest.raises(ValueError, match="@record"):
         _gg_claims([{"@record": "orders/1"}])
-
-
-def test_text_compares_without_case_spacing_or_punctuation():
-    assert same_records([{"name": "Dr. Whitfield ", "n": 2}], [{"name": "dr whitfield", "n": 2.0}], ["name", "n"])
-    assert not same_records([{"t": "-5"}], [{"t": "5"}], ["t"])
-    assert not same_records([{"name": "Whitfield"}], [{"name": "Whitford"}], ["name"])
 
 
 def _collateral_spec():
@@ -296,4 +317,3 @@ def test_a_failed_client_open_is_not_registered():
     result = _call_public_tool(manager, clients, {"Env": {}}, {"Env"}, "p", "Env_get", "{}")
     assert result.startswith("Error calling Env_get") and "invalid state" in result
     assert clients == {}
-

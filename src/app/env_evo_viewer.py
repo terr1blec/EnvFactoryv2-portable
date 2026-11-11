@@ -114,12 +114,31 @@ def _status(value):
     return "unknown"
 
 
+def _library_dir(root: Path, registry: Path) -> Path:
+    """Registry source paths own the library location; older metadata uses filename conventions."""
+    suffix = registry.stem.removeprefix("environment_config") if registry.stem.startswith("environment_config") else ""
+    fallback = root / ("envs" + suffix)
+    try:
+        data = _read_json(registry)
+    except (OSError, ValueError):
+        return fallback
+    if not isinstance(data, dict):
+        return fallback
+    paths = [Path(entry["path"]) for entry in data.values()
+             if isinstance(entry, dict) and isinstance(entry.get("path"), str) and entry["path"]]
+    if paths and all(path.parent.name == "tools" for path in paths):
+        libraries = {(path if path.is_absolute() else root / path).parent.parent.resolve() for path in paths}
+        if len(libraries) == 1:
+            return libraries.pop()
+    return fallback
+
+
 def _paths():
     root = Path(current_app.config.get("ENV_EVO_ROOT", ROOT)).resolve()
+    registry = Path(current_app.config.get("ENV_EVO_REGISTRY", root / "configs/environment_config.json"))
     return (
-        root,
-        Path(current_app.config.get("ENV_EVO_REGISTRY", root / "configs/environment_config.json")),
-        Path(current_app.config.get("ENV_EVO_HISTORY_DIR", root / "envs/evolution")),
+        root, registry,
+        Path(current_app.config.get("ENV_EVO_HISTORY_DIR", _library_dir(root, registry) / "evolution")),
     )
 
 
@@ -128,10 +147,13 @@ def _project_sources():
     root, registry, history_dir = _paths()
     sources = []
     for path in sorted((root / "configs").glob("environment_config*.json")):
-        suffix = path.stem.removeprefix("environment_config")
-        name = "envs" + suffix
+        library = _library_dir(root, path)
+        name = library.name if path.name == "environment_config.json" else (
+            "envs" + path.stem.removeprefix("environment_config"))
+        if any(source["id"] == name for source in sources):
+            name += ":" + path.stem
         sources.append({"id": name, "label": name, "registry": str(path.resolve()),
-                        "history_dir": str((root / name / "evolution").resolve())})
+                        "history_dir": str((library / "evolution").resolve())})
     default = next((s for s in sources if Path(s["registry"]) == registry.resolve()
                     and Path(s["history_dir"]) == history_dir.resolve()), None)
     if default is None:

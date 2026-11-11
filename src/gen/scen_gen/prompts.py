@@ -151,6 +151,11 @@ do not describe edits, and do not preserve or patch a default fixture.
    concrete field values the public tools can reach, and the work it says remains undone stays
    unfinished. Reference or configuration rows a tool requires for that work (a supported pair,
    type or code) exist. Do not materialize a later phase event.
+   Read the full phase ladder for stable prerequisite identities, reference data and dependencies
+   that must be available before later external events. Seed those foundations now when they
+   belong to these entering environments, not the later events or their downstream user work.
+   A planned later phase is not evidence that an unknown earlier user action happened; for newly
+   entering environments, ground links and statuses in the supplied existing lifecycle state.
 4. Keep identities, keys, foreign keys, counters, dates, histories, derived records, and
    cross-system references internally consistent. Every actor a record names (author,
    moderator, assignee, owner) exists in the same environment with the role that action needs.
@@ -223,6 +228,9 @@ Unix epoch seconds now: {epoch}
 
 # Current Phase Situation (private author context)
 {situation}
+# Full Lifecycle Requirements (future events are not current facts)
+{ladder}
+
 
 # Environments to initialize
 {envs}

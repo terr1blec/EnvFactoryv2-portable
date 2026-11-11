@@ -685,13 +685,22 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
         baseline_hashes = {n: e["code_sha256"] for n, e in json.loads(validated[config.environment_config_path.resolve()]).items()}
         diagnostic_sources = {Path(entry["path"]).resolve(): validated[Path(entry["path"]).resolve()]
                               for entry in json.loads(validated[config.environment_config_path.resolve()]).values()}
-        diagnosis = await grade(isolated, name)
+        native = await _native_audit(isolated, candidate_spec, config, baseline,
+            replay_from=(generator, base) if not missing and candidate_spec == snapshot.spec else None)
+        report["baseline_native"] = native["artifact"]
+        if native["status"] in {"defect", "invalid_sources"}:
+            # Concrete current native failures already authorize witnessed repair. Static
+            # member/ecosystem rubrics add no prerequisite to fixing this exact blocker.
+            diagnosis = {"status": "failed", "rubrics": [], "findings": [], "usage": None,
+                         "artifact": native["artifact"], "intake": "native"}
+        else:
+            diagnosis = await grade(isolated, name)
+            report["baseline_grade"] = diagnosis["artifact"]
         await settle_commit(_check_diagnosis, generator, base, snapshot, validated)
-        report["baseline_grade"] = diagnosis["artifact"]
         diagnosis = deepcopy(diagnosis)
         diagnosis["artifact"] = str(baseline / "diagnosis.json")
         report["baseline_diagnosis"] = diagnosis["artifact"]
-        if not _actionable_grade(diagnosis):
+        if diagnosis.get("intake") != "native" and not _actionable_grade(diagnosis):
             write_ecosystem_json(Path(diagnosis["artifact"]), diagnosis)
             report.update(outcome="evidence_incomplete", reason="Two-level rubric grading has no complete verdict or "
                           "concrete failed finding; no source edits or publication authorized")
@@ -704,9 +713,6 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
             finding_id = f"F{len(diagnosis['findings']) + len(diagnosis['unassessed']) + 1}"
             diagnosis["findings"].append({"id": finding_id, **item})
 
-        native = await _native_audit(isolated, candidate_spec, config, baseline,
-            replay_from=(generator, base) if not missing and candidate_spec == snapshot.spec else None)
-        report["baseline_native"] = native["artifact"]
         if not native_handoff_passed(candidate_spec, native):
             concrete = native["status"] in {"defect", "invalid_sources"}
             if diagnosis["status"] != "failed":

@@ -9,12 +9,11 @@ import pytest
 from src.utils import agent_tools
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("tool,arguments,prefix", [
     (agent_tools.search, {"query": "tutorial"}, ""),
     (agent_tools.batch_search, {"queries": [{"query": "tutorial"}]}, "## Query 1: tutorial\n\n"),
 ])
-async def test_numbered_page_sections_do_not_become_separate_search_results(monkeypatch, tool, arguments, prefix):
+def test_numbered_page_sections_do_not_become_separate_search_results(monkeypatch, tool, arguments, prefix):
     page = "".join(
         f"### {section}. Tutorial step {section}\n" + "instruction " * 300 + "\n"
         for section in range(1, 21)
@@ -25,13 +24,7 @@ async def test_numbered_page_sections_do_not_become_separate_search_results(monk
         + "\n### 2. Follow-up\n\n- **URL**: https://example.com/follow-up\nA short independent source.\n"
     )
 
-    async def call_api(*_args, **_kwargs):
-        return raw
-
-    monkeypatch.setattr(agent_tools, "_call_api", call_api)
-    encoded = json.dumps(arguments)
-    context = ToolContext(context=None, tool_name=tool.name, tool_call_id="search-excerpt", tool_arguments=encoded)
-    result = await tool.on_invoke_tool(context, encoded)
+    result = _invoke_web_tool(monkeypatch, tool, raw, arguments)
 
     assert "https://example.com/tutorial" in result
     assert "https://example.com/follow-up" in result

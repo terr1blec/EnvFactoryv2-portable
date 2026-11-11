@@ -481,6 +481,12 @@ When ecosystem guidance declares a handoff, implement its native receiving tool 
   as deterministic UUID-shaped values, declare `counter_pattern` with exactly one captured numeric
   group; unrelated IDs must not affect the counter. Counters and clocks are
   runtime-owned.
+  Writable prefixes alone do not enable upsert. Every inbound/external keyed table that
+  Advance must populate with new rows needs its exact pointer in `collections`, plus an
+  applicable `advance` prefix; initialize that table even when empty. `replace` changes
+  existing paths only and cannot insert a missing dictionary key. Broad object prefixes
+  remain valid for replacing existing fields; do not misdeclare singleton objects or
+  composite-version-keyed history as keyed collections merely to satisfy this guidance.
   Add pure `validate_authoring(before: dict, after: dict, mode: str) -> None` that raises ValueError
   for invalid links, conflicting identity copies, incomplete domain effects or changed committed
   history. It must not mutate inputs. Keep policy narrow and domain-specific; do not invent
@@ -773,6 +779,17 @@ the supplied contract, research or sketch says so; otherwise it is this simulato
 may itself be the defect. When the evidence cannot separate these, say so rather than guess. Never hide
 errors, add task-specific answers or remove valid shortcuts; real API reproductions keep the intended
 API's behavior.
+Before proposing Code work, compare the requested required_behavior against the sketch's
+actual eligibility, lifecycle, authority and refusal rules and the supplied guidelines/research.
+In evidence.detail cite the governing rule and explain the exact source behavior that
+contradicts it. A refused terminal transition, absent approval, stale evidence or exhausted
+resource is not a source bug when the sketch mandates that refusal; do not invent a recovery
+or waive the rule to satisfy an unsolvable request. Missing task prerequisites, illegal seeded
+statuses/keys and inconsistent seeded versions belong to seed/design, not a relaxed source
+guard. Distinguish these from a public writer and reader using incompatible keys for the
+same contract-valid record, which is a source bug. If the required behavior cannot be
+grounded without contradicting the contract, choose unchanged. Reproducing a refusal in a
+fail-before witness proves occurrence, not that accepting the call would be correct.
 
 blocks, when present, lists each failure that ended work in this batch (Propose world blocks, failed
 chains such as Seed, failed advances) with its source paths. Give every block a verdict

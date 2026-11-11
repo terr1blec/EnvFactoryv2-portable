@@ -560,6 +560,15 @@ class WorldAuthor:
         result = {"env": env, "path": path, "value": deepcopy(value), "total": total,
                   "next_offset": offset + (4000 if isinstance(value, str) else limit)
                   if offset + (4000 if isinstance(value, str) else limit) < total else None}
+        if not path and env in self.policies:
+            policy = self.policies[env]
+            result["authoring"] = {
+                "mode": self.mode, "writable_prefixes": policy.get(self.mode, []),
+                "keyed_collections": policy.get("collections", {}),
+                "replace": "Existing paths only; cannot insert a missing dictionary key or replace a declared collection.",
+                "upsert": "Requires an exact declared keyed collection path and matching row ID; permissions and protected fields still apply.",
+            }
+            result["authoring"] = deepcopy(result["authoring"])
         if len(json.dumps(result)) > 20000:
             return {"env": env, "path": path, "error": "Page too large; inspect child paths or use limit=1.",
                     "keys": list(value)[:50] if isinstance(value, dict) else [], "total": total}
@@ -589,7 +598,11 @@ class WorldAuthor:
             elif op == "upsert":
                 spec = collections.get(path)
                 if not spec:
-                    raise ValueError(f"No keyed collection declared at {path}")
+                    raise ValueError(
+                        f"No keyed collection declared at {path}; upsert requires an exact collections entry. "
+                        "replace can change existing paths only, subject to protected fields; "
+                        "a writable prefix alone does not authorize inserting a new keyed row."
+                    )
                 key, row = str(edit["key"]), deepcopy(edit["value"])
                 if not isinstance(row, dict) or str(row.get(spec["key"])) != key:
                     raise ValueError(f"Row {spec['key']} must match the upsert key")

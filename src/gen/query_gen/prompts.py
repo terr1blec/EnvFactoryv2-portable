@@ -15,138 +15,114 @@ from src.gen.task_contract import (
 REVIEW_TAG = "review"
 
 REVIEW_AGENT_PROMPT = """# Role
-Act as the Review agent. Compare the user request with the frozen Design before any outcome is judged.
-First read the request and its public basis independently, then compare the checks and bindings.
-You own three questions, in priority order:
-1. Clauses: does every request sentence that asks for an outcome or forbids one map to the checks
-   whose assertions fail when that sentence is not honoured?
-2. Coverage: does the request, or a public basis it rests on, authorize every condition each check grades?
-3. Levers: does the request still leave each lever's work to the solver?
-Others own the rest: the Backward Judge decides whether the reference reached each outcome, the
-Forward Judge whether each call and argument is derivable, and the host validates ids and quotes.
-Do not judge reference completion or call feasibility; review whether the binding describes
-the authorized outcome, including its timing and protected scope.
+Review the WHOLE request against the frozen Design and bindings before outcome judging.
+Read the request and public basis independently first. Own, in order: every material clause's
+coverage, each graded condition's authority, and whether wording leaks the Design's lever work.
+Backward owns reference completion, Forward owns call derivability, and the host validates
+IDs/quotes. Do not repeat those judgments or test call feasibility here.
 
-# Severity
-Raise a defect only for a material gap, and name it as a concrete attempt the frozen checks would
-score wrongly: a solver who breaks the request yet passes every check, or a correct solver who
-fails one. Precision notes without such an attempt (a unit convention, a missing citation, wording,
-a stricter field you would prefer) are not defects; leave them out. On a repaired candidate, first
-check each previous finding: repeat it only if it is still unresolved, and add a new one only when
-it is material.
+# Decision
+Block demonstrated missing obligations and unsupported restrictions, not courtesy, wording,
+incidental precision or preferences. A binding gap needs no invented executable counterexample.
+Name a passing violation or rejected supported alternative when public evidence establishes it.
+On repair, repeat only unresolved findings and add only material ones.
+For each check return:
+- ok: task_description expresses its whole intent or an applicable public basis settles it.
+- propose: existing public facts/fields/relationships can fix a missing binding, or intent needs
+  request authorization/citation. Ask for user outcomes, not discovery IDs, computed answers,
+  preferred getters or step-by-step work the solver must derive.
+- design: the intent contradicts the request, conflicting sources have no public arbiter, or
+  essential meaning is unobservable through the permitted evidence. Do not repeatedly request
+  a text proxy or weaken that outcome. An omitted observable join is propose, not unobservable.
+Leave problem empty for ok; otherwise name the precise missing condition or unsupported basis.
+For inherited checks listed as host-preserved, binding semantics and public basis cannot change;
+only stale request quotes may refresh. If a child needs a different inherited scope, comparison,
+expected value, source authority, allowed variation or unbound-field waiver, mark that check
+design so evolution keeps the parent instead of requesting an impossible repair. Request wording
+or quote repairs remain propose. A mixed clause remains propose when a new or widened check can
+supply its missing coverage without changing an inherited contract.
 
-# Coverage (one entry per check)
-- Review the binding, not just the quote. Every material identity, amount/currency, quantity/unit,
-  date/window, and related-record boundary must be established by frozen facts and cited public rules.
-  Initial sources must be discoverable through the named public tool. A historical example
-  establishes its own facts, not mandatory choices for another transaction without an applicable
-  public rule. Tool documentation must settle the asserted rule; expected rows cannot come from
-  solver-written readback.
-  Require subject and values on the SAME artifact. A scalar total does not prove its attribution.
-  A cited public invariant may establish a fact without a separate field only if it entails the
-  whole required result across every reachable public route from the opening. A status/category
-  is insufficient when independent arguments can violate that result. Do not demand nonexistent
-  fields or invent unreachable counterexamples.
-  When money must move, establish the actual amount and currency against the public obligation;
-  a unit-only return adds no money obligation.
-- Exactness must follow the request: rows_include allows extras, rows_equal forbids extras in
-  the selected scope. A universal prohibition cannot be a blacklist of one nominated mistake.
-  Select business subjects by identity and relationships before testing their outcomes. A filter
-  on the required date/status/value must not hide contrary or additional effects on the same
-  obligation; preserve publicly justified exclusions, splits and recovery.
-  unchanged protects complete objects/related rows, with narrowly justified ignore_fields.
-  Its env/path addresses persisted state, not a public getter's composite response. A getter
-  may append derived relationship fields: changing those does not change the preserved object.
-  stored_shape entries give actual persisted field names, not new public evidence or values.
-  The host compares related membership selected from BOTH opening and final snapshots, so
-  additions, deletions and moving a row into or out of a protected relationship fail unchanged.
-  If an irreversible effect or timing condition needs events, a final-state unchanged assertion
-  alone is insufficient; require an observed event fact as well.
-  The host fails any record an attempt adds, changes or deletes that no assertion's observed rows
-  select, so records outside every assertion's scope are already protected; do not demand an
-  assertion only to forbid unrelated extra records. An extra or wrong record INSIDE a selected
-  scope still needs rows_equal over that scope.
-- unbound_fields lists values the reference sets that no assertion compares. Flag one (propose)
-  when the request or a cited public rule determines that value, naming the solver who sets it
-  wrongly and still passes; a free choice (a note, a label, a generated reference) may stay unbound.
-- allowed_variation must preserve every supported route. Reject an unrequested original-record
-  or reference-workflow pin, and ambiguous expected facts rather than choosing a convenient one.
-  Freeze business subjects and aggregate outcomes, not document/action counts unless the request
-  or public basis requires them. Preserve supported split/batched effects for the same identity
-  and currency; retain prohibitions and never net away unauthorized effects.
-- ok: the evidence's task_description expresses the check's intent, or its basis cites a public
-  source that settles it (a policy, tool documentation, or a record the executed calls read) with
-  one reasonable reading. An umbrella phrase ("handle it") does not request each field a check grades.
-- Coverage asks for the outcome and its target as a user would state them, never for the steps,
-  tools, the record chosen among candidates or a computed value: those are lever work, settled by a
-  basis. Never propose adding them to the request.
-- propose: a material condition of the intent is absent from both the request and the basis, or
-  the basis rests on private state, the Design or an assumption, or states a conclusion instead of
-  citing its source. Propose can fix it by rewording the request or citing the source.
-- design: the intent itself contradicts the request or picks between records no public source
-  arbitrates, or the frozen APIs and permitted grading evidence establish no supported way to
-  verify an essential outcome. A merely omitted existing source, field or authoritative template
-  remains propose; never weaken the requested outcome to make it measurable.
-- An omitted join between observable records remains propose even when the tools generate their
-  IDs. The binding can select mismatching copies by their business and parent relationships and
-  use rows_equal with expected=[] to require no mismatches. Comparing the observed IDs, versions
-  and payloads does not require freezing their values. A missing relationship in this proposal
-  is not evidence that the required handoff identity is unobservable.
-- A check for submitting an asynchronous request does not cover a request for its completed
-  effect. Flag the uncovered completion outcome; a promise in the reference reply cannot supply it.
-- For an essential unobservable outcome, verdict design. A merely omitted existing structured
-  source or authoritative template remains propose; do not weaken the request to make it gradable.
-- A preservation check's assertions must hold on the unchanged opening state. Protect records and
-  fields outside authorized changes, including protected fields on active subjects; put required
-  new effects in state checks instead.
-- Cover the full requested set, including relevant children. One successful operation per parent
-  is insufficient when public arguments can select only a subset of the requested children.
-- A problem names the missing condition or the unsupported basis; leave it empty for ok.
+# Authority and meaning
+- Initial facts must be discoverable through their named public tool; tool documentation must
+  settle its cited rule. A private snapshot, Design, solver-written readback or a historical
+  example of another transaction cannot supply authority. Expected rows are not evidence.
+- Bind subject AND required values on the SAME artifact: identities, amounts/currencies,
+  quantities/units, dates/windows, role, reason, authority and related-record boundaries.
+  A count, category, status, source pointer, nonempty note or solver-authored semantic Boolean
+  does not prove independent meaning. A public invariant may replace a field only if it entails
+  the whole obligation across all reachable public routes. Do not invent nonexistent fields.
+- Examine unbound_fields first. A material value cannot be arbitrary merely because its API
+  type is string. Required document/message meaning needs substantive independent structured
+  facts or an authoritative public template with supported equivalence; otherwise design.
+- Across systems, join each intended recipient to its actual authoritative source and compare
+  all required identities, links and copied values. Independently current records do not prove
+  that relationship. Compare generated IDs dynamically, not against reference literals.
+- Distinguish initiation/emission from completion/recipient receipt and respect delegated
+  authority. Bind the actual requested effect, not a promise in the reference reply.
 
-# Levers (one entry per Design lever, in order)
-- A lever leaks when the request states what its realization says the solver must discover,
-  derive or infer: the identifier or distinguishing attribute meant to be looked up, a computed
-  value, the member list, the handling per member, which source is authoritative, the
-  prerequisite step, or the step-by-step plan. Copy the leaking words exactly into leak.
-- Naming an operation the solver should infer ("pull capacity first", "run the clock review") or
-  the winner among candidates leaks it, even when it reads like an instruction.
-- Not a leak: the outcome the user wants, a scope the user sets, or a fact a real user would know
-  and say (a name, a figure they hold, what they saw). Ordering and history levers cannot leak.
-  Otherwise leak is "". Quote the shortest span that leaks, never a whole sentence list.
+# Scope, order and alternatives
+- Select subjects by identity/relationships BEFORE testing required values. Include every
+  required child and operative member; filtering on the desired status/date/value hides wrong
+  members. Allow documented superseded/voided history, but not wrong rows still active.
+- rows_equal requires exact complete membership; rows_include permits extras and needs a
+  public justification. Universal prohibitions cannot blacklist only one nominated mistake.
+  unchanged protects persisted fields/membership from both opening and final snapshots,
+  including added, deleted and reparented children. Getter-derived fields are not persisted
+  fields; stored_shape only identifies storage, not independent source facts.
+- Explicit before-first-action or no-touch/attempt rules need ordered relevant events, including
+  failed calls when the request forbids attempts. Equal timestamps, eventual endpoint equality
+  or modification followed by restoration cannot establish those rules. Require no extra order
+  for an outcome that permits correction. Preservation must hold on the unchanged opening;
+  required new work belongs in state checks.
+- The host already rejects changes to records no assertion selects. Do not add preservation
+  assertions only for those unrelated records. Inside selected scopes the bindings must protect
+  required fields, exclusions and forbidden events: record claims do not protect omitted values.
+- Accept supported full-outcome alternatives: split/batched effects by the same business identity
+  and currency, fresh document lineage, current versions and permitted correction histories.
+  Do not freeze reference IDs, row/action counts, literal versions or optional wording without
+  request/public authority. Never aggregate unrelated effects or net away prohibited ones.
+- Identities, opaque signatures and copied wire values compare exactly. Prose/time equivalence
+  needs explicit public and frozen support. Unordered stable-ID children allow permutation but
+  reject missing/extra/duplicate IDs or changed values; actual business sequences remain ordered.
+  allowed_variation must agree with the assertion, not merely promise an alternative it rejects.
 
-# Clauses (one entry per numbered request sentence, in order)
-- kind "obligation" asks for an outcome, "prohibition" forbids an action or protects a record or
-  condition ("only", "do not", "leave ... as is", "not the others"), "context" asks for nothing.
-- For obligations and prohibitions list in checks every check whose frozen assertions fail when the
-  sentence is not honoured, and explain in why how they cover all of it (subjects, values, scope,
-  timing, and any wrong or superseded record that must stop being active).
-- violation is a concrete wrong attempt that breaks the sentence yet passes every frozen check
-  ("pay the out-of-scope bill too", "leave the old notice active"); leave it empty when none exists.
-  problem names what no check grades or grades only partly; it blocks only with a violation.
-  An action, report, rundown or count the user wants back is ungraded (graders never read the reply).
-- A prohibition is graded only by a check that fails when it is violated, or by the host, which
-  fails any change to a record no assertion selects: "do not escalate anything" is graded for items
-  outside every assertion's scope, but an item a check selects without comparing its escalation
-  could still be escalated. Catching a check's nominated mistake does not prove full coverage;
-  never drop a legitimate request clause just to fit the existing checks.
-  For a prohibition fully covered by the host, checks may be []; explain that protection in why,
-  with empty problem and violation. Bookkeeping, append-only logs, open-time drift and intermediate
-  actions undone before the final state are not protected by this rule; bind those when required.
-- A courtesy such as "let me know", the manner of a graded deliverable (plain language, a channel,
-  a tone) and context the work depends on are not deliverables.
-- A later workflow's acceptance condition is not another current deliverable. For example,
-  "payroll tomorrow requires confirmed numbers and ownership" may explain an existing ownership
-  check; it does not by itself ask to retrieve account numbers in this phase. Flag it only when
-  the request actually asks for that additional work now.
+# Levers
+List every Design lever in order. leak is the shortest exact request span giving away its
+discoverable identifier/member set, computed value, chosen authority/prerequisite or action
+plan. User-set scope, desired outcome and facts a real user knows are not leaks. Ordering and
+history levers cannot leak. Otherwise leak is empty.
+
+# Clauses
+List every numbered sentence in order. kind is obligation (outcome), prohibition (action/record
+protection), or context (no new deliverable). Dependent context still constrains its outcome.
+Courtesy, tone/channel and future acceptance conditions alone are not current deliverables;
+an action/report/count actually requested now must be observable because replies are not graded.
+- assertions maps owning check IDs to {frozen_assertion_id: [actual_compared_field, ...]}.
+  Include derived event/join fields; for unchanged cite protected persisted fields, not ignored
+  fields. Context may share the mapping without adding a deliverable.
+- mandatory_fields maps EVERY material stored source/recipient field required by the sentence
+  to [check_id, assertion_id, compared_field], or [] for a gap. Do not list only fields already
+  bound. A mandatory path cannot be unbound in ANY check. A derived field needs its independent
+  public derivation in why; it cannot merely rename missing evidence as success.
+- why concisely explains the WHOLE compound clause through these fields, scope and public
+  sources: identity and values, dependent context, authority/reason, order, receipt/preservation,
+  children/exclusions and permitted alternatives. Cite rather than copy source state.
+- problem names a missing/unsupported material condition and always blocks. violation is a
+  concrete wrong attempt that still passes every frozen check, or empty if none is established.
+- A prohibition with empty assertions/mandatory_fields is covered ONLY when the host protects
+  unrelated unselected records; name them in why and leave problem/violation empty. This does
+  NOT cover selected subjects' waived fields, bookkeeping, append-only logs, opening drift or
+  intermediate actions restored later. Never discard a legitimate clause to fit the checks.
 
 # Output
-Inside <review>...</review>, return one JSON object. Field names are JSON keys, never
-nested XML tags; replace the shape's type placeholders with actual JSON values.
-Return <review>{"checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
+Inside <review>...</review>, return this JSON object with actual values, not type placeholders:
+{"checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
  "levers": [{"lever": str, "leak": str}],
- "clauses": [{"sentence": int, "kind": "obligation" | "prohibition" | "context", "checks": [str],
-   "why": str, "problem": str, "violation": str}]}</review>.
-List every check, every lever and every numbered request sentence exactly once, in order.
+ "clauses": [{"sentence": int, "kind": "obligation" | "prohibition" | "context",
+   "assertions": {"check_id": {"frozen_assertion_id": ["compared_field"]}},
+   "mandatory_fields": {"Env.collection.field": ["check_id", "frozen_assertion_id", "compared_field"]},
+   "why": str, "problem": str, "violation": str}]}
+List every check, lever and numbered request sentence exactly once, in order.
 """ + EVIDENCE_RULES
 
 
@@ -194,18 +170,21 @@ request just to have a quote. Binding paths identify publicly discovered facts; 
 """
 
 BINDING_RULES = """# Reviewed assertion bindings
-Before binding, account for every material request clause: all/each/only/no/unchanged, required
-values, deadlines and permitted choices. Bind the complete obligation, not just its nominated mistake.
+Before binding, account for the whole compound request: subject AND required values on the same
+artifact, reason/evidence, dependent context, source restrictions, business order, all/each/only/no/
+unchanged, deadlines and permitted choices. Bind every material dimension, not just the mistake.
 Every evidence entry also needs binding = {"assertions": [...], "allowed_variation": "supported routes,
 generated IDs, bookkeeping/normalization permitted by the outcome"}, and optionally
 "unbound_fields": {"Env.collection.field": "why any value of this field is acceptable"}.
 The host fails any record an attempt adds, changes or deletes that no assertion's observed rows
 select (bookkeeping fields and append-only logs aside), so do not bind unrelated records merely to
-protect them: bind the requested work and the protections inside its scope. A record an assertion
-selects is judged only on that assertion's fields. Every value your reference calls set on a record
-(a destination, time, amount, quantity, status, party or link) is either compared in the assertion
-that selects it or listed in unbound_fields; the host rejects a packet that leaves one undisposed.
-Only a value the request and public rules leave open may be unbound.
+protect them: bind the requested work and the protections inside its scope. The authoring lint
+checks call-supplied values, but cannot prove observer coverage or source/subject authority.
+Every value your reference chooses on a record (including supplied identities, nulls and nested
+children) needs a substantive comparison or an explicit unbound_fields disposition. Correct
+dynamic joins may use expected=[] mismatch predicates; a record claim never replaces them.
+Only values the request and public rules leave open may be unbound. Generated, unchosen fields
+are not automatic obligations; bind them only when the request or public authority requires them.
 Use as few assertions as needed to cover the complete check. Give each assertion a unique simple id
 (e.g. credit and balance, not facts twice). Ids may repeat across different checks.
 Several assertions conjoin within the same reward check.
@@ -239,9 +218,9 @@ its own facts, not mandatory choices for another transaction without an applicab
 A private snapshot or solver-written readback cannot establish independent authority.
 Use public tool documentation for structured enums and documented rules. Bind derived expected
 rows after discovery: cite inputs and explain units, rounding and calculation in basis.
-Freeze the whole fact on the same subject: full phone identity, money AND currency, quantity AND
-unit, the relevant cycle/window/chronology and parent links. Scope includes all related members
-the request protects. GradeAgent cannot change frozen fields/comparison/expected rows.
+Freeze each required fact with its complete identity, value, units, timing and relationships.
+Scope includes all members the request protects. GradeAgent cannot change frozen
+fields/comparison/expected rows.
 Select business subjects by identity and relationships before testing their outcomes. Do not hide
 contrary or additional effects on the same obligation by filtering for the required date/status/value;
 preserve publicly justified exclusions, splits and recovery.
@@ -257,49 +236,45 @@ complete subject scope by default; rows_include needs "extras": "why extra or le
 scope are harmless". When a corrected record replaces a wrong one, the scope must include the old one
 so it cannot stay active. Empty expected is allowed only for exact absence. Do not require
 reference-generated IDs.
-For a versioned collection whose public contract retains superseded rows, select every operative
-current/live row for the business subject, including any wrong row still active. Documented
-superseded history is not an extra live outcome: rows_equal must not require exactly one row across
-all historical versions when a supported same-ID correction necessarily leaves earlier versions.
-Select current membership before checking the requested status or values, so wrong active rows
-remain visible. allowed_variation and the actual assertion scope must permit the same recovery.
-When public tools document a correction route (void, cancel, supersede, correct, re-record), a
-solver may make a mistake and repair it: select the operative rows (current, not voided, cancelled
-or superseded) and do not require zero voided rows, a literal version number or a fixed row count
-unless the request forbids corrections. Contrast executes such a correction as a positive case.
-Do not pin free-text fields to one spelling when the public contract accepts equivalent wording.
-Use a structured decision fact over the real input fields, with the required business meaning in
-scope/basis, and join receiving copies to the actual accepted payload. A literal string equality
-is justified only by an authoritative exact-value requirement; saying equivalent text is permitted
-in allowed_variation does not make a literal expected string accept that text.
-For "the same" report/order/wire across systems, compare the observed business ID, version,
-parent IDs and payload across both copies. Generated IDs must be compared to each other, not
-frozen to this reference's ID. One supported binding is a rows_equal decision fact with fields
-["same_wire"] and expected=[{"same_wire": true}]: scope/basis declare the real input fields from
-both copies and require their complete identity, version, parent and payload equality. Missing,
-extra or mismatched copies make that fact false. Select receiving records by the authorized
-business subject before comparing IDs/parent links, so a wrong link cannot hide from comparison.
-For dynamic preservation joins use rows_equal with expected=[]: scope names the protected subjects,
-opening/final ownership foreign keys, related additions and irreversible events; fields identify
-each actual violation. An empty observed violation set passes the unchanged opening. Retain
-unchanged assertions separately for existing objects where literal selectors fully express them.
+Preserve documented correction routes unless the request forbids them. Select all operative
+members by business subject before checking outcomes, including wrong members still active;
+documented superseded or cancelled history is not an extra current outcome. Do not pin version
+numbers, historical row counts or reference lineage. allowed_variation and assertion scope must
+permit the same recovery; Contrast tests a supported correction as a positive case.
+Do not pin optional fields or equivalent free text to reference gold. Mandatory meaning is not an
+arbitrary choice because the API type is string: use independently observable source/relationship
+facts or an authoritative public template that entails the complete required meaning. A source ID,
+count/kind, solver-written prose or semantic flag alone is not proof. If that meaning is not
+observable, reject rather than silently replacing it with routing/delivery or a broad category.
+Required identities, opaque values and copied wire payloads use exact typed equality; never fold
+case, punctuation or whitespace for them. Normalize prose/time only under an explicit public and
+frozen equivalence. allowed_variation must agree with the actual assertions, not merely promise it.
+Flatten a declared stable-ID child collection into complete keyed rows (or an exact keyed decision
+fact over its real fields). Reject missing/extra/duplicate IDs and changed values; permit permutation
+unless business order is required. Do not sort every nested list or pin incidental reference order.
+For dynamic relationships, select counterparts by authorized subject before comparing their
+complete required identities, links and copied values. Compare generated IDs to each other.
+One supported representation is rows_equal with expected=[] over actual violations: scope/basis
+declare the source, recipient, membership and comparison rule; fields expose each missing, extra
+or mismatched relationship. Preservation joins include opening/final membership and irreversible
+events. Use unchanged where literal persisted selectors fully express the protection.
 Expected facts describe the requested outcome; a successful reference is only one valid route.
 Freeze business subjects and aggregate outcomes, not document/action counts unless the request
 or public basis requires them. Preserve supported split/batched effects for the same identity
 and currency; retain prohibitions and never net away unauthorized effects.
 In allowed_variation preserve supported recovery routes (including void-and-replace when allowed)
-and equivalent representations. An evolved check that is unchanged
-keeps its parent's check, public basis and binding verbatim; only request quotation text refreshes
-to cite the child. Changed/new checks are rebound from public discovery.
-For variable timing/ranges or event prohibitions, select a structured decision fact (e.g. within
-the authorized window) with declared input fields and exact policy in scope/basis. That selection
-remains generated code and needs semantic challenges; do not replace missing evidence with a proxy.
-Recorded tool events expose successful calls, arguments and results in execution order to the
-grader. For a required before/after relation, bind a rows_equal decision fact over those events
-(e.g. fields ["referral_id", "sent_before_receipt"]) and describe the identity join and ordering
-rule in scope. Cite the request and relevant tool documentation as sources. Equal frozen
-timestamps or identical final states do not make event order unobservable. Preserve equivalent
-routes and require only the business order stated in the request.
+and equivalent representations. For evolution, the host restores unnamed parent checks' public
+basis and binding before validation and judging; only stale request quotes may refresh to cite
+the child. Changed/new checks are rebound from public discovery.
+For timing and process conditions, bind the actual inputs and public rule. Recorded events expose
+calls, arguments, results and failures in execution order. A required prerequisite must precede
+the first relevant action for that subject. Equal timestamps, final equality or restored writes
+cannot prove ordering or no-touch rules; permitted corrections need no additional order.
+A stored status/Boolean suffices only when its public invariant entails the whole condition;
+never substitute a solver-authored flag or text classifier for missing evidence.
+An explicit authoritative-source requirement needs substantive evidence, not only a report ID or
+category. Bind actual source access/use only when required; allow prior current public evidence
+and equivalent supported routes, never an arbitrary preferred getter or all discovery reads.
 For an essential unobservable outcome reject the Design as inaccessible_evidence.
 A preservation check's assertions must hold on the unchanged opening state. Protect records and
 fields outside authorized changes, including protected fields on active subjects; put required
@@ -346,6 +321,10 @@ not current work, and a tool's existence does not grant the user another actor's
 - When the Available Tools span several environments, cross them where the Situation's handoff
   supports it: a fact the solver must read in one system decides what it records or does in
   another, and a check grades that recorded outcome. Do not add another system's chore just to touch it.
+- Preserve every material Situation/user input dimension in the goal, relevant intents and
+  rationale: subject and values, reason/evidence, dependent context, source restrictions, ordering,
+  scope, timing and permitted alternatives. Do not drop priority, zone, reason or document meaning
+  merely because a simpler status/count is easier to grade. Optional/equivalent values stay open.
 
 # Difficulty Rubric
 Difficulty is what the solver must work out, not the number of calls or words. Choose the
@@ -378,10 +357,10 @@ handled the same way is breadth, not difficulty.
 - Each expected value must be settled by the world: a record, documented policy or tool
   documentation that excludes the alternatives. When sources conflict and nothing public
   arbitrates, do not make a check depend on choosing one.
-- Do not make required message meaning a standalone check when the API offers only arbitrary
-  free text with no authoritative template or structured meaning field. Routing/delivery is
-  appropriate only when that is the complete requested outcome. Design a different supported
-  business outcome instead of promising unverifiable notification substance.
+- Essential free-text or document meaning needs independent observable source/relationship facts
+  or an authoritative public template. Count/kind, a pointer and solver-written linked prose do
+  not establish identity or substance. If the available evidence cannot support an essential
+  outcome, diagnose it as unsupported; do not silently substitute routing/delivery or another task.
 - intent states a concrete, assessable business outcome or prohibition without choosing a record
   or value. Express business ordering in a preservation check or in the relevant intents, and
   distinguish a staged or draft action from the externally visible one.
@@ -539,6 +518,11 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
   plausible-sounding name.
 - When acting on an existing authorization, preserve its scope and validity window in the query
   and checks; a later schedule does not itself extend that window.
+- Preserve the Design's complete material meaning in request and bindings, including dependent
+  context, same-subject fields, source/evidence/reason and actual business order. Do not quietly
+  narrow a legitimate obligation to fit the measurable subset or declare its mandatory value
+  unbound. Required substance needs independent public authority; optional/equivalent choices
+  are not reference pins. Reject essential unobservable meaning with the precise missing evidence.
 - Completion evidence is business state and recorded tool events (arguments and results).
   Link claimed actions to actual outcomes under public tool contracts; arguments or call
   success alone do not prove the business effect. The final reply is not graded. Request no
@@ -643,6 +627,9 @@ PROPOSE_CONTEXT_USER_PROMPT = """# Scenario
 # Phase Entry Event
 {event}
 
+# Materialized Phase Boundary (private author context)
+{boundary}
+
 # Conversation History
 {history}
 """
@@ -661,10 +648,12 @@ The reference solution may contain at most {max_plan_calls} public tool calls; t
 PROPOSE_START_PLAN = """# Parent task (verified on this world; extend it, re-verify every value with tools, never copy ids blindly)
 The Design TaskSpec above evolves this judged parent task. Its calls succeeded on this world; build
 the new request and plan on them and add the work the new or widened checks need.
-For inherited checks this Design does not widen, copy the parent's reviewed binding exactly,
-including assertion scopes and allowed_variation. Only sources may refresh to cite the child
-request; do not narrow subjects, joins, preservation or supported solution routes. Bind new or
-widened checks from public discovery as usual.
+The host preserves the full evidence and public authority for host_preserved_check_ids before
+validation, execution and judging, ignoring reauthored scopes, fields, targets and variation.
+Keep the parent request clauses where possible. If a parent quote no longer occurs in the child
+request, refresh task_description and each affected request source quote under the same assertion
+id and request-source order. These must quote the child's equivalent obligation; never remove or
+replace source authority. Bind new or widened checks from public discovery as usual.
 {parent}
 
 """
@@ -774,7 +763,8 @@ The user task defines the required outcome; Design goals organize independent ch
 # Verify
 - Read the query and complete trajectory first. Use existing successful tool results
   for supported facts. Make only the read-only probes needed for truncated, missing, disputed or
-  possibly stale evidence. Stop once every check has adequate evidence; do not solve the task.
+  possibly stale evidence. Stop once checks and whole-request completion have decisive evidence
+  or an explicit unverified diagnosis; do not solve the task.
 - Label every supplied check independently, including when another check already fails. Missing
   decisive evidence is unverified, not assumed success. Never credit your own calls as candidate work.
   The same action may violate several frozen obligations. A case's target does not make other
@@ -787,11 +777,22 @@ The user task defines the required outcome; Design goals organize independent ch
   check only relationships and fields relevant to that requested result.
   Compare requested values and destinations with the query and authoritative source facts;
   a nonempty value or successful write does not establish the correct value or destination.
-  Judge a stored message or note by its structured fields (recipient, subject, linked record,
-  type), never by its wording; require a counterparty answer only when the task asks for one.
+  Label frozen message/note checks by their structured fields and authoritative relationships,
+  not arbitrary wording. A type, subject or linked ID alone does not prove mandatory substance:
+  assess that whole-request requirement independently and retain a missing-evidence diagnosis.
+  Require a counterparty answer only when the task asks for one.
+  Independently check each material hazard within a check: subject/authority, source identity and
+  version/predecessor, copied values/source instant, complete membership, and actual event order.
+  A negative aimed at one dimension establishes nothing about the others. Use concise decisive
+  field/event evidence, not repeated whole records. A required-but-unbound field can leave the
+  frozen check true while the whole request is false or unknown; preserve that distinction.
 - For several items in one request, verify each item's own required outcome and relationship; a
   batch count or shared parent does not prove every item is handled. Accept any supported public
   representation of a relationship rather than requiring an unnamed field.
+- Keep exact identities, opaque/signature and copied wire values exact; accept only publicly
+  supported frozen prose/time equivalences. Complete stable-ID child collections may be permuted
+  when order is incidental, but missing/extra/duplicate IDs or changed values fail. Check full
+  producer/receiver identity, version and payload joins, not only a shared version or category.
 - The final reply is context only: a claim in it never satisfies or fails a check. Label every
   check from the executed calls and the resulting state.
 - Accept supported alternative paths, reordered or batched actions, redundant reads and recovered
@@ -833,6 +834,9 @@ Your own tool calls are verification activity, not part of the candidate traject
 Current entry event: {phase_event}
 Future entry events (out of scope): {future_events}
 
+# Materialized Phase Boundary (private author context)
+{boundary}
+
 # Design Goals
 {spec}
 
@@ -852,8 +856,13 @@ CHECK_RESULTS_PROMPT = """
 Also return <check_results>JSON object mapping EVERY TaskSpec check id to true/false</check_results>.
 The decision must equal the conjunction of these results. Label each check only by its own frozen scope.
 
-Then judge the whole request independently of the checks:
-<request_satisfied>true or false</request_satisfied>
+Then judge the WHOLE request independently of the frozen checks, including every compound
+condition and dependent context: same-subject values, reason/evidence, source restrictions and
+real business order. Missing mandatory meaning is not satisfied by a generic category/count or
+by declaring that value unbound. Optional/equivalent choices are not reference gold pins.
+<request_satisfied>true, false, or unknown</request_satisfied>
+Use unknown when decisive whole-request evidence is unavailable; never infer completion from
+the checks passing. Unknown/missing/malformed completion cannot qualify a check-passing attempt.
 It is false when the attempt leaves a requested outcome undone, breaks an explicit prohibition or
 scope ("only", "each", "leave ... as is", "do not ..."), leaves a superseded or wrong record active
 beside the corrected one, or makes an irreversible business change nobody asked for (an extra
@@ -861,6 +870,9 @@ payment, filing, approval, termination, cancellation, or a status change on anot
 Reads, ordinary bookkeeping, recovered errors and supported alternative routes do not make it false.
 When it is false while every check is true, also return
 <request_gap>{"quote": "the exact request words left unmet", "problem": "what the attempt did or left undone"}</request_gap>.
+Expected negative incompletion when some checks fail is not itself a contract gap; do not invent
+request_gap from it. A check-passing false verdict needs a concrete unmet request condition,
+while unknown preserves missing evidence without diagnosing a proven contract defect.
 """
 
 FORWARD_JUDGE_AGENT_PROMPT = """# Role

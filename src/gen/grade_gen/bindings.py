@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from src.gen.task_contract import quotes_request
 from src.utils.decorator import ModelOutputValidationError
+from src.gen.grade_gen.helpers import _gg_added, _gg_decode, _gg_records, _gg_same, _gg_stable, _gg_touched
 
 
 OPS = {"rows_equal", "rows_include", "unchanged"}
@@ -124,6 +125,76 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
     return deepcopy(value)
 
 
+def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: dict) -> list[str]:
+    """Validate Review's compact field ledger, not natural-language entailment.
+
+    A clause names existing assertion projections (including derived event facts). Mandatory
+    stored fields point to those projections; an empty disposition explicitly leaves a gap.
+    Declaring a field arbitrary anywhere cannot discharge its mandatory clause elsewhere.
+    """
+    _require(isinstance(assertions, dict), "Review clause assertions must map checks to assertions.")
+    problems, frozen_assertions = [], {}
+    for check_id, linked in assertions.items():
+        _require(isinstance(linked, dict), "Review clause assertions must map assertion ids to fields.")
+        frozen = {item["id"]: item for item in evidence.get(check_id, {}).get("binding", {}).get("assertions", [])}
+        frozen_assertions[check_id] = frozen
+        if not frozen or not linked:
+            problems.append(f"Review clause needs an existing check and nonempty assertion ids: {check_id}.")
+        for assertion_id, fields in linked.items():
+            _require(isinstance(fields, list) and all(isinstance(field, str) and field for field in fields),
+                     f"Review.{check_id}/{assertion_id}.fields must be field names.")
+            fields[:] = dict.fromkeys(fields)
+            assertion = frozen.get(assertion_id)
+            if assertion is None:
+                problems.append(f"Review must cite {check_id}'s frozen assertion ids, not {assertion_id}.")
+                continue
+            if not fields:
+                problems.append(f"Review.{check_id}/{assertion_id} compares no fields.")
+            elif assertion["op"] == "unchanged":
+                if set(fields) & set(assertion["ignore_fields"]):
+                    problems.append(f"Review.{check_id}/{assertion_id} cites ignored preservation fields.")
+            elif not set(fields) <= set(assertion["fields"]):
+                problems.append(f"Review.{check_id}/{assertion_id} cites fields absent from its frozen projection.")
+    _require(isinstance(mandatory_fields, dict), "Review.mandatory_fields must be a field-disposition object.")
+    unbound = {
+        field: check_id for check_id, entry in evidence.items()
+        for field in entry.get("binding", {}).get("unbound_fields", {})
+    }
+    environments = {source["env"] for entry in evidence.values()
+                    for assertion in entry.get("binding", {}).get("assertions", [])
+                    for source in [assertion, *assertion.get("sources", [])] if "env" in source}
+    for path, disposition in mandatory_fields.items():
+        _require(isinstance(path, str), "Review.mandatory_fields keys must be paths.")
+        # Review sometimes prefixes the placeholder namespace or indexes a keyed collection.
+        parts = path.split(".")
+        if len(parts) >= 4 and parts[0] == "Env" and parts[1] in environments:
+            parts = parts[1:]
+        if len(parts) < 3 or not all(parts):
+            problems.append(f"Review mandatory field {path} needs an Env.collection.field path.")
+            continue
+        parts[1] = parts[1].split("[", 1)[0]
+        canonical_path = ".".join(parts)
+        _require(isinstance(disposition, list) and (not disposition or len(disposition) == 3)
+                 and all(isinstance(part, str) and part for part in disposition),
+                 f"Review mandatory field {path} needs [check_id, assertion_id, compared_field] or [].")
+        if disposition:
+            check_id, assertion_id, field = disposition
+            assertion = frozen_assertions.get(check_id, {}).get(assertion_id)
+            if assertion is None or field not in assertions.get(check_id, {}).get(assertion_id, []):
+                problems.append(f"Review mandatory field {path} must point to a compared field in this clause's assertions.")
+            elif assertion["op"] == "unchanged":
+                if parts[:2] != [assertion["env"], str(assertion["path"][0])]:
+                    problems.append(f"Review mandatory field {path} points to a different preservation scope.")
+                if parts[2] in assertion["ignore_fields"]:
+                    problems.append(f"Mandatory field {path} is ignored by {check_id}/{assertion_id}.")
+        else:
+            problems.append(f"Mandatory field {path} has no compared-field disposition.")
+        for waived, check_id in unbound.items():
+            if canonical_path == waived or canonical_path.startswith(waived + ".") or waived.startswith(canonical_path + "."):
+                problems.append(f"Mandatory field {path} conflicts with {check_id}.unbound_fields[{waived!r}].")
+    return problems
+
+
 def validate_binding_paths(evidence: dict, initial: dict) -> None:
     """Resolve all opening paths and report the complete packet's defects before paid review."""
     errors = []
@@ -206,66 +277,74 @@ def resolved_binding_sources(evidence: dict, initial: dict) -> dict:
     return facts
 
 
-_ID_LIKE = ("id", "_id", "_key", "_ref", "_number", "_no")
+def _gg_leaves(value, path=""):
+    """Stored/call values as leaf paths; empty containers remain meaningful values."""
+    if isinstance(value, dict) and value:
+        for key, item in value.items():
+            yield from _gg_leaves(item, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list) and value:
+        for index, item in enumerate(value):
+            yield from _gg_leaves(item, f"{path}.{index}" if path else str(index))
+    else:
+        yield path, value
+
+
+def _gg_choices(initial, final, trajectory):
+    """Stable changed values supplied by public call arguments, not generated bookkeeping."""
+    arguments = [(path.rsplit(".", 1)[-1], value)
+                 for event in trajectory or []
+                 for path, value in _gg_leaves(_gg_decode(event.get("arguments")) or {})]
+    written = _gg_touched(initial, final)
+    for env, collections in _gg_added(initial, final).items():
+        records = _gg_records(final[env])
+        for name, keys in collections.items():
+            for key in keys:
+                written.setdefault(env, {}).setdefault(name, {})[key] = list(_gg_stable(records[name][key]))
+    for env, collections in written.items():
+        records = _gg_records((final or {}).get(env))
+        for name, keys in collections.items():
+            for key, fields in keys.items():
+                record = records.get(name, {}).get(key)
+                if record is None:
+                    continue
+                stable = _gg_stable(record)
+                for field in fields:
+                    if field not in stable:
+                        continue
+                    for path, value in _gg_leaves(stable[field], field):
+                        leaf = path.rsplit(".", 1)[-1]
+                        if any((arg == leaf or isinstance(value, str) and bool(value))
+                               and _gg_same(value, supplied) for arg, supplied in arguments):
+                            if isinstance(record, list):
+                                path = path.split(".", 1)[1] # Strip only an actual stored version index.
+                            yield env, name, key, path, value
 
 
 def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
     """Values the reference chose that no assertion compares and no binding declares unbound.
 
-    A choice is a stable field of a record the reference added or changed whose new value one of
-    its call arguments supplied under the same name, or as the same text. Generated ids, bookkeeping
-    and append-only logs are not choices.
+    Chosen identities, nulls and nested business values need disposition too. Generated values
+    not supplied by a call, bookkeeping and append-only additions are not choices. This is
+    an authoring lint, not runtime proof of observer coverage. Review and executable Audit
+    cases own source authority and semantic completeness.
     """
-    from src.gen.grade_gen.helpers import _gg_added, _gg_records, _gg_same, _gg_stable, _gg_text, _gg_touched
-    pairs, texts = [], set()
-
-    def leaves(value, key=None):
-        if isinstance(value, dict):
-            for name, item in value.items():
-                leaves(item, name)
-        elif isinstance(value, list):
-            for item in value:
-                leaves(item, key)
-        elif value is not None:
-            pairs.append((key, value))
-            if isinstance(value, str) and len(value.strip()) >= 4:
-                texts.add(_gg_text(value))
-
-    for step in trajectory:
-        for call in step.get("tools", []) if step.get("role") == "assistant" else []:
-            leaves(call.get("arguments"))
+    from src.gen.evidence import normalize_trajectory
     compared, expected, unbound = set(), [], set()
     for entry in evidence.values():
         binding = entry.get("binding") or {}
-        unbound |= set(binding.get("unbound_fields") or {})
+        unbound.update(binding.get("unbound_fields") or {})
         for assertion in binding.get("assertions", []):
-            compared |= set(assertion.get("fields") or ())
-            expected += [_gg_text(item) for row in assertion.get("expected") or () for item in row.values()]
-    written = {}
-    for env, collections in _gg_touched(initial, final).items():
-        for name, records in collections.items():
-            for key, fields in records.items():
-                written.setdefault((env, name, key), set()).update(field for field in fields if field != "*")
-    for env, collections in _gg_added(initial, final).items():
-        for name, keys in collections.items():
-            for key in keys:
-                written.setdefault((env, name, key), set()).update(
-                    _gg_stable(_gg_records(final[env])[name][key]))
+            compared.update(assertion.get("fields") or ())
+            expected.extend(value for row in assertion.get("expected") or ()
+                            for _, value in _gg_leaves(row))
     choices = []
-    for (env, name, key), fields in sorted(written.items()):
-        record = (_gg_records(final.get(env)).get(name) or {}).get(key)
-        if record is None: # A removed record holds no chosen value
+    for env, name, key, path, value in sorted(
+            _gg_choices(initial, final, normalize_trajectory(trajectory)), key=lambda row: row[:4]):
+        field = path
+        qualified = f"{env}.{name}.{field}"
+        if (field.split(".", 1)[0] in compared or field.rsplit(".", 1)[-1] in compared
+                or any(qualified == waived or qualified.startswith(waived + ".") for waived in unbound)
+                or any(_gg_same(value, item) for item in expected)):
             continue
-        values = _gg_stable(record) if isinstance(record, list) else record
-        for written_field in sorted(fields):
-            value = values.get(written_field)
-            field = written_field.split(".", 1)[1] if isinstance(record, list) else written_field
-            if (field in compared or f"{env}.{name}.{field}" in unbound or field.endswith(_ID_LIKE)
-                    or value is None or isinstance(value, (dict, list))):
-                continue
-            normalized = _gg_text(value)
-            chosen = any(arg == field and _gg_same(value, item) for arg, item in pairs) or (
-                isinstance(value, str) and normalized in texts)
-            if chosen and not any(_gg_same(normalized, item) for item in expected):
-                choices.append({"field": f"{env}.{name}.{field}", "record": key, "value": value})
+        choices.append({"field": qualified, "record": key, "value": value})
     return choices

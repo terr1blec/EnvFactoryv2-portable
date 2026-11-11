@@ -170,6 +170,32 @@ def test_authoring_compatibility_rejects_missing_static_writable_path():
         validate_authoring_compatibility(FakeManager(), "Example")
 
 
+def test_broad_object_policy_stays_valid_without_claiming_keyed_upsert():
+    state = {"current_time": "2026-07-20T14:00:00Z", "profile": {"id": "P1", "name": "Before"}, "faults": {}}
+    policy = {"seed": ["/profile"], "advance": ["/faults", "/profile"],
+              "protected": ["/profile/id"], "collections": {}}
+    manager = SimpleNamespace(default_world=lambda _env: deepcopy(state),
+        authoring_policy=lambda _env: deepcopy(policy),
+        canonicalize_config=lambda _env, value: deepcopy(value),
+        advance_state=lambda _env, value, clock: {**value, "current_time": clock},
+        validate_state=lambda *_args: None, validate_authoring=lambda *_args: None)
+    result = validate_authoring_compatibility(manager, "Example")
+    assert result["status"] == "compatible"
+    author = WorldAuthor(manager, {"Example": state}, ["Example"], "advance")
+    help_info = author.inspect("Example")["authoring"]
+    assert help_info["keyed_collections"] == {}
+    help_info["writable_prefixes"].clear()
+    author.apply([edit("/profile/name", "After", "Example")])
+    assert author.state["Example"]["profile"] == {"id": "P1", "name": "After"}
+    before = deepcopy(author.state)
+    with pytest.raises(ValueError, match="exact collections entry"):
+        author.apply([{"env": "Example", "op": "upsert", "path": "/faults", "key": "F1",
+                       "value": {"fault_id": "F1"}}])
+    with pytest.raises(ValueError, match="Protected"):
+        author.apply([edit("/profile", {"id": "P2", "name": "After"}, "Example")])
+    assert author.state == before
+
+
 def test_authoring_preflight_uses_same_type_strict_roundtrip_as_commit():
     manager = SimpleNamespace(
         default_world=lambda env: {"flag": 0},
@@ -572,3 +598,27 @@ def test_dangling_references_flag_missing_rows_of_a_known_id_pattern():
     assert dangling_references(state, policy) == ["/leases/Lease-1/unit_id = 'Unit-12' has no row in /units"]
     state["leases"]["Lease-1"]["unit_id"] = "Unit-2"
     assert dangling_references(state, policy) == []
+
+
+@pytest.mark.parametrize("invalid", ["counter", "domain_link"])
+def test_rejected_authoring_preserves_state_and_domain_error_chain(invalid):
+    state = {"message_seq": 0, "messages": {}, "parents": {"known": {"name": "Parent"}}}
+    failure = ValueError("Unknown message parent")
+
+    def validate(_env, _before, after, _mode):
+        if any(row["parent"] not in after["parents"] for row in after["messages"].values()):
+            raise failure
+
+    manager = SimpleNamespace(authoring_policy=lambda _env: {
+        "seed": ["/messages", "/message_seq"], "protected": [],
+        "collections": {"/messages": {"key": "id", "counter": "/message_seq", "counter_prefix": "M-"}},
+    }, canonicalize_config=lambda _env, value: deepcopy(value), validate_authoring=validate)
+    author = WorldAuthor(manager, {"Desk": state}, ["Desk"], "seed")
+    edits = ([{"env": "Desk", "op": "replace", "path": "/message_seq", "value": 999}]
+             if invalid == "counter" else [{"env": "Desk", "op": "upsert", "path": "/messages",
+                 "key": "M-1", "value": {"id": "M-1", "parent": "missing"}}])
+    with pytest.raises(ValueError, match="Protected change" if invalid == "counter" else "invariant check failed") as caught:
+        author.apply(edits)
+    if invalid == "domain_link":
+        assert caught.value.__cause__ is failure
+    assert author.state == {"Desk": state}

@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
-from src.gen.grade_gen.state import select_evidence_envs
+from src.gen.grade_gen.state import _resolve_edit, select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.hashing import sha256_json
 from src.gen.query_gen.query import Task, Attempt, render_ladder, render_turns
+from src.gen.lifecycle.runtime import render_materialized_boundary
 
 if TYPE_CHECKING:
     from src.gen.query_gen.run import QueryGenContext
@@ -51,6 +52,42 @@ def qualification_evidence_digest(task: Task | dict) -> str:
         "calibration_indices": value.get("grade_calibration_indices"),
         "heldout_indices": value.get("grade_heldout_indices"),
     })
+
+
+def qualification_problem(task: dict) -> str | None:
+    """Verify a saved receipt against its persisted grader, contract and evidence."""
+    construction = task.get("construction") or {}
+    receipt = construction.get("qualification") or {}
+    if receipt.get("status") != "qualified":
+        return "missing_qualification"
+    source = task.get("grade_fcn")
+    if not isinstance(source, str) or not source.strip():
+        return "missing_grade_fcn"
+    for name in ("spec", "grade_spec"):
+        if not isinstance(task.get(name), dict) or not task[name]:
+            return "missing_" + name
+    stored_input = construction.get("input_identity") or {}
+    if not isinstance(stored_input, dict) or not stored_input.get("digest"):
+        return "missing_input_identity"
+    if stored_input.get("algorithm") != "sha256" or stored_input.get("version", 1) not in (1, 2):
+        return "invalid_input_identity"
+    expected = {
+        "grade_fcn_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "contract_sha256": sha256_json(task["spec"]),
+        "grade_spec_sha256": sha256_json(task["grade_spec"]),
+        "evidence_sha256": qualification_evidence_digest(task),
+        "input_sha256": stored_input["digest"],
+    }
+    for name, digest in expected.items():
+        if not receipt.get(name):
+            return "missing_" + name
+        if receipt[name] != digest:
+            return "stale_" + name
+    for group in ("cases", "audit_cases"):
+        for trial in construction.get(group) or []:
+            if trial.get("request_satisfied") is True and trial.get("judge_decision") is False:
+                return "overrestrictive_contract"
+    return None
 
 
 def open_drift(tool_manager: ToolManager, opening: dict, envs: List[str], prefix: str) -> dict:
@@ -195,10 +232,17 @@ def evidence_schema(tool_manager, envs: List[str]) -> str:
 
 
 async def run_audit_case(gen, context, task, grade_context, challenge: dict, case_id: str) -> dict:
-    """Reuse Contrast's public rollout, replay and independent outcome labels."""
+    """Reuse Contrast's public edit/rollout execution, replay and independent labels."""
     from src.gen.grade_gen.contrast import execute_contrast_case
 
     passing = challenge["expect"] == "pass"
+    edit = None
+    if "edit" in challenge:
+        plan = task.construction["tool_calls"]
+        edit = _resolve_edit(
+            challenge["edit"], {step["id"]: step for step in plan}, plan,
+            {tool["function"]["name"] for tool in context.assistant_tools},
+        )
     # An Audit challenge varies the verified baseline
     case = await execute_contrast_case(
         gen, context, task, case_id=case_id,
@@ -214,6 +258,7 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
         baseline=grade_context.trials[0],
         contrast_against=[grade_context.trials[0], *grade_context.audit_trials],
         expected=passing,
+        edit=edit,
     )
     # Public execution captures the full opening world. Never discard a changed environment
     # merely because it was absent from the fixed GradeGen inputs: the Judge saw that state,
@@ -250,8 +295,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
     task = task or context.current_turn.current_task
     if task.reference is None or task.validity_status != "valid":
         raise ValueError("Contrast grading requires a verified reference.")
-    if task.construction.get("failed_case"):
-        raise ValueError("Contrast grading requires a complete packet without a failed case.")
     if input_identity(gen, context, task) != task.construction.get("input_identity"):
         raise ValueError("Task inputs changed after contrast evidence was constructed.")
     trials = [
@@ -286,7 +329,10 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         spec=task.spec,
         evidence=deepcopy(task.construction.get("evidence") or {}),
         history=render_turns(context.turns),
-        phase_scope=render_ladder(context.current_scenario),
+        phase_scope=render_ladder(context.current_scenario) + (
+            "\n\n# Materialized Boundary\n" + render_materialized_boundary(context, task.covered[0])
+            if task.covered else ""
+        ),
         initial_state=initial_state,
         evidence_schema=evidence_schema(gen.tool_manager, task_envs),
         trials=trials,
@@ -294,6 +340,8 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         noop_evidence=task.construction.get("noop_evidence", ""),
         input_identity=deepcopy(task.construction["input_identity"]),
         review={"accepted": task.validity_status == "valid"},
+        reference_plan=deepcopy(task.construction["tool_calls"]),
+        public_tool_names=[tool["function"]["name"] for tool in context.assistant_tools],
     )
     grade_context.audit_case_runner = partial(run_audit_case, gen, context, task, grade_context)
     grade_context.collateral_seed = open_drift(

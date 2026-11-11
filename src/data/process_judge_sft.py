@@ -1,7 +1,7 @@
 """Convert agent-as-judge trajectories into tool-use SFT JSONL.
 
 Two sources feed the same output schema ({"messages", "tools", "meta_info"}):
-- EnvGen: one final verdict per environment, read from envs/judges/<env_name>.json.
+- EnvGen: one final verdict per environment, read from the configured EnvGen judges folder.
 - QueryGen: one verdict per judged attempt, read from raw query sample .json files
   under one or more --data-dir directories.
 
@@ -12,6 +12,8 @@ import argparse
 import json
 from pathlib import Path
 from typing import List, Optional, Tuple
+
+import yaml
 
 from src.data.process_data import _write_jsonl, turns_with_phases, unlocked_envs
 from src.gen.env_gen.prompts import AGENT_JUDGE_PROMPT as ENVGEN_AGENT_JUDGE_PROMPT
@@ -24,6 +26,7 @@ from src.utils.query_sample import load_query_sample, query_sample_paths, select
 # =============================================================================
 
 GRADE_FULL_CREDIT_EPSILON = 1e-6
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _json_string(value: object) -> str:
@@ -90,7 +93,7 @@ def trajectory_to_sft_messages(system_prompt: str, trajectory: List[dict]) -> Li
 
 
 # =============================================================================
-# EnvGen (envs/judges/<env_name>.json)
+# EnvGen (<judge_folder>/<env_name>.json)
 # =============================================================================
 
 
@@ -359,25 +362,30 @@ def collect_querygen_rows(data_dirs: List[str], environment_config_path: Optiona
 # CLI
 # =============================================================================
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment-config-path", default="configs/environment_config.json")
-    parser.add_argument("--judges-dir", default="envs/judges", help="EnvGen agent-as-judge dir (envs/judges/<env_name>.json).")
+    parser.add_argument("--judges-dir", help="EnvGen verdict folder; defaults to judge_folder in configs/gen/env_gen.yaml.")
     parser.add_argument(
         "--data-dir", nargs="+", default=["tasks"],
         help="One or more QueryGen task roots or raw sample directories to process (default: tasks).",
     )
-    parser.add_argument("--output-path", default="data_v5/sft/judge_sft.jsonl")
-    return parser.parse_args()
+    parser.add_argument("--output-path", default="data/sft/judge_sft.jsonl")
+    return parser.parse_args(argv)
 
 
 def export_judge_sft(
     *,
     environment_config_path: Path | str = "configs/environment_config.json",
-    judges_dir: Path | str = "envs/judges",
+    judges_dir: Path | str | None = None,
     data_dirs: Optional[List[str]] = None,
-    output_path: Path | str = "data_v5/sft/judge_sft.jsonl",
+    output_path: Path | str = "data/sft/judge_sft.jsonl",
 ) -> dict:
+    if judges_dir is None:
+        config = yaml.safe_load((ROOT / "configs/gen/env_gen.yaml").read_text(encoding="utf-8"))
+        judges_dir = Path(config["judge_folder"])
+        if not judges_dir.is_absolute():
+            judges_dir = ROOT / judges_dir
     environment_config_path = Path(environment_config_path)
     judges_dir = Path(judges_dir)
     output_path = Path(output_path)

@@ -1,0 +1,1646 @@
+{
+  "name": "ApexLiftService",
+  "description": "ApexLiftService is the service coordinator console for a licensed elevator maintenance contractor in Kestrel City. It imports building service requests, opens and dispatches work orders, records repair completion, orders parts from the distributor, receives shipment confirmations, and exports reinspection requests. Times are ISO 8601 UTC; calendar dates use America/New_York; quantities are integer each.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ServiceRequest",
+      "role": "Inbound copy of a MorrowProperty service request; authorises a local work order and exposes later withdrawal or retirement.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_service_request; read by get_service_request; consumed by create_work_order. Currentness is the highest request_version. SUBMITTED may be corrected by a higher version; WITHDRAWN and RETIRED are terminal for the business ID and make an existing work order blocked for new work. Stored values are never edited locally.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Business ID in SR-YYYY-NNNN form; fixed across versions."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Positive integer version; highest stored version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior version, or null only on v1."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site ID; one of S-0187 or S-0204."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Shared unit ID paired with site_id; K-4412 for S-0187 or K-4501 for S-0204."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "UTC instant the building reported the issue; fixed across all versions of the business ID."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "One of LOW, NORMAL, HIGH, EMERGENCY."
+        },
+        {
+          "name": "symptom_code",
+          "type": "string",
+          "description": "One of DOOR_REVERSAL, LEVELING, CONTROLLER_FAULT, ENTRAPMENT, OTHER."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text problem description from the building."
+        },
+        {
+          "name": "access_contact",
+          "type": "string",
+          "description": "Building-side contact or role for mechanic access."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of SUBMITTED, WITHDRAWN, RETIRED; WITHDRAWN and RETIRED are terminal."
+        }
+      ]
+    },
+    {
+      "name": "WorkOrder",
+      "role": "Local ApexLift-owned coordination case for one received service request; the source of work_order_id used on part orders and inspection requests.",
+      "visibility": "direct",
+      "lifecycle": "create_work_order opens it from a current SUBMITTED service request; dispatch_mechanic assigns a mechanic; record_repair_completion moves it to REPAIR_COMPLETE; export_inspection_request moves it to REINSPECTION_REQUESTED and a withdrawal or retirement of that request returns it to REPAIR_COMPLETE; cancel_work_order makes it terminal CANCELLED. If the source service request is no longer SUBMITTED the work order stays readable but blocked for dispatch, part orders, repair completion and new inspection requests. Simulator-local ID allocation and status catalogue.",
+      "fields": [
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Local business ID in WO-YYYY-NNNN form."
+        },
+        {
+          "name": "source_request_id",
+          "type": "string",
+          "description": "Service request business ID that authorised the work order."
+        },
+        {
+          "name": "source_request_version",
+          "type": "integer",
+          "description": "Exact service request version used to open the work order."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Copied from the service request and fixed for the work order."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Copied from the service request and fixed for the work order."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Copied from the service request for local triage."
+        },
+        {
+          "name": "symptom_code",
+          "type": "string",
+          "description": "Copied from the service request for local triage."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of OPEN, ASSIGNED, REPAIR_COMPLETE, REINSPECTION_REQUESTED, CANCELLED."
+        },
+        {
+          "name": "assigned_mechanic_id",
+          "type": "string",
+          "description": "Mechanic selected by dispatch_mechanic, or null before dispatch."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the work order was created."
+        },
+        {
+          "name": "dispatched_at",
+          "type": "string",
+          "description": "UTC instant of the latest dispatch or reassignment, or null."
+        },
+        {
+          "name": "repair_completed_at",
+          "type": "string",
+          "description": "UTC instant attested by the repair record, or null before completion."
+        },
+        {
+          "name": "repair_evidence_stale",
+          "type": "boolean",
+          "description": "True when the repair record no longer covers every current ORDERED part order of the work order."
+        }
+      ]
+    },
+    {
+      "name": "RepairRecord",
+      "role": "Local auditable attestation that physical installation and functional testing are complete; gates export_inspection_request.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_repair_completion and replaced in place by correct_repair_completion. Status ACTIVE when every current ORDERED part order on the work order is covered by a current SHIPPED shipment for at least that order's quantity; set STALE by a later part-order version, cancellation, retirement or re-point, or by a later shipment version that removes that coverage. Contrast: WO-2026-0093 has PO-2026-0044 v2 ORDERED quantity 2 with SH-2026-0311 v1 quantity_shipped 2, so repair completion succeeds; correcting PO-2026-0044 to quantity 3 (v3) makes get_work_order show repair_evidence_stale true and export_inspection_request refuse SHIPMENT_COVERAGE_MISSING until a higher SH-2026-0311 version carries quantity_shipped 3, after which evidence returns ACTIVE and the export succeeds.",
+      "fields": [
+        {
+          "name": "repair_record_id",
+          "type": "string",
+          "description": "Local repair record identifier."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Work order this attestation belongs to."
+        },
+        {
+          "name": "mechanic_id",
+          "type": "string",
+          "description": "Mechanic asserting installation and functional test."
+        },
+        {
+          "name": "repair_completed_at",
+          "type": "string",
+          "description": "UTC instant of repair completion, carried into inspection requests."
+        },
+        {
+          "name": "functional_test_passed",
+          "type": "boolean",
+          "description": "Always true; a failed functional test is refused rather than recorded."
+        },
+        {
+          "name": "installed_shipments",
+          "type": "array",
+          "description": "One entry per current ORDERED part order covered at attestation: objects with order_id (string), shipment_id (string), shipment_version (integer) and quantity (integer each installed). Empty when the work order has no current ORDERED part order."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ACTIVE, STALE."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the repair record was first written."
+        },
+        {
+          "name": "corrected_at",
+          "type": "string",
+          "description": "UTC instant of the latest correction, or null."
+        }
+      ]
+    },
+    {
+      "name": "PartOrder",
+      "role": "Outbound ApexLift record sent to GearworksSupply for the shared part; the exported copy remains readable locally.",
+      "visibility": "direct",
+      "lifecycle": "export_part_order creates v1, corrects quantity, needed_by, ship_to or work_order_id by a higher version, cancels, or retires; get_part_order reads it. Currentness is highest order_version. CANCELLED and RETIRED are terminal. Simulator-local: at most one current ORDERED part order per work order, enforced on creation and on any work_order_id correction. Contrast: WO-2026-0093 holds PO-2026-0044 v2 ORDERED while PO-2026-0051 v1 ORDERED sits on WO-2026-0088 with the same site and unit; export_part_order(order_id PO-2026-0051, work_order_id WO-2026-0093, status ORDERED) is refused OPEN_PART_ORDER_EXISTS, whereas the same call against a work order holding no current ORDERED order returns PO-2026-0051 v2 ORDERED with the new work_order_id.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Business ID in PO-YYYY-NNNN form; fixed across versions."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Positive integer version; highest stored version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior version, or null only on v1."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "ApexLift work order this order supports; correctable only between work orders of the same site and unit."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Derived from the work order and fixed for the order."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Derived from the work order and fixed for the order."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Shared part code; only DR-4471 is valid."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Positive integer count of each; no fractional quantities."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal each."
+        },
+        {
+          "name": "needed_by",
+          "type": "string",
+          "description": "Calendar date in America/New_York; correctable on later versions."
+        },
+        {
+          "name": "ship_to",
+          "type": "string",
+          "description": "Delivery location text."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ORDERED, CANCELLED, RETIRED."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local UTC instant this version was exported; used for causal shipment validation."
+        },
+        {
+          "name": "order_version_mismatch",
+          "type": "boolean",
+          "description": "True when the shipment used against this order references an earlier order version; surfaced but not disqualifying when quantity covers the current order."
+        }
+      ]
+    },
+    {
+      "name": "Shipment",
+      "role": "Inbound copy of a GearworksSupply shipment confirmation; evidence of parts shipped, not installation or repair completion.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_shipment; read by get_shipment; consumed by record_repair_completion. Currentness is highest shipment_version. SHIPPED may be corrected by a higher version; RETIRED is terminal. Every part-order version and shipment import re-evaluates the work order's repair record across all current ORDERED part orders, setting it STALE when coverage no longer holds.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Business ID in SH-YYYY-NNNN form; fixed across versions."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Positive integer version; highest stored version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior version, or null only on v1."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Part order business ID this shipment fulfils; fixed across versions."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Part order version referenced by the shipment; correctable by a higher shipment version."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Shared part code; fixed across versions of the shipment."
+        },
+        {
+          "name": "quantity_shipped",
+          "type": "integer",
+          "description": "Positive integer count of each actually shipped."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal each; fixed across versions."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name from GearworksSupply."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier tracking reference."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "UTC instant of shipment; fixed across all versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of SHIPPED, RETIRED."
+        }
+      ]
+    },
+    {
+      "name": "InspectionRequest",
+      "role": "Outbound ApexLift record sent to KeystoneInspection after repair completion; the exported copy remains readable locally.",
+      "visibility": "direct",
+      "lifecycle": "export_inspection_request creates v1, corrects requested_date by a higher version, withdraws, or retires; get_inspection_request reads it. Currentness is highest inspection_request_version. WITHDRAWN and RETIRED are terminal. At most one current REQUESTED request per work order; requesting again after a withdrawal uses a new IR business ID at v1.",
+      "fields": [
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Business ID in IR-YYYY-NNNN form; fixed across versions."
+        },
+        {
+          "name": "inspection_request_version",
+          "type": "integer",
+          "description": "Positive integer version; highest stored version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior version, or null only on v1."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "ApexLift work order this request supports."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Derived from the work order and fixed for the request."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Derived from the work order and fixed for the request."
+        },
+        {
+          "name": "repair_completed_at",
+          "type": "string",
+          "description": "UTC instant copied from the repair record; fixed across versions."
+        },
+        {
+          "name": "requested_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York for the requested inspection; correctable on later versions."
+        },
+        {
+          "name": "inspection_type",
+          "type": "string",
+          "description": "One of REINSPECTION, ANNUAL."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of REQUESTED, WITHDRAWN, RETIRED."
+        }
+      ]
+    },
+    {
+      "name": "Mechanic",
+      "role": "Local licensed-mechanic roster used to authorise dispatch and repair attestation.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; listed by list_mechanics; consumed by dispatch_mechanic, record_repair_completion and correct_repair_completion. Not writable by public tools.",
+      "fields": [
+        {
+          "name": "mechanic_id",
+          "type": "string",
+          "description": "Local mechanic identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Mechanic display name."
+        },
+        {
+          "name": "license_number",
+          "type": "string",
+          "description": "Ohio mechanic licence reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ACTIVE, INACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "InboxEnvelope",
+      "role": "Local inbound routing envelope; preserves pending and processed peer payloads outside the business record.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with the unprocessed opening copy of SR-2026-0017 v1; import_service_request and import_shipment mark the matching envelope processed; list_inbox reads envelopes and their payloads.",
+      "fields": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Local envelope identifier."
+        },
+        {
+          "name": "record_type",
+          "type": "string",
+          "description": "One of SERVICE_REQUEST, SHIPMENT."
+        },
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "Peer business ID contained in the envelope."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Peer record version contained in the envelope."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "Exact received wire object with no added fields."
+        },
+        {
+          "name": "processed",
+          "type": "boolean",
+          "description": "True after the matching import succeeds."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local UTC instant the envelope was received."
+        }
+      ]
+    },
+    {
+      "name": "RetirementLink",
+      "role": "Local audit link from a retired ApexLift business ID to its replacement; never appears in wire payloads.",
+      "visibility": "internal",
+      "lifecycle": "Written when export_part_order or export_inspection_request retires an ID and when a replacement is created with the matching replaces_retired parameter; surfaced as local metadata by the corresponding get tool.",
+      "fields": [
+        {
+          "name": "record_type",
+          "type": "string",
+          "description": "One of PART_ORDER, INSPECTION_REQUEST."
+        },
+        {
+          "name": "old_business_id",
+          "type": "string",
+          "description": "Retired business ID."
+        },
+        {
+          "name": "old_last_version",
+          "type": "integer",
+          "description": "Final RETIRED version of the old business ID."
+        },
+        {
+          "name": "replacement_business_id",
+          "type": "string",
+          "description": "Replacement business ID, or null until a replacement is created."
+        },
+        {
+          "name": "cause",
+          "type": "string",
+          "description": "Retirement cause taken from the closed set supplied on the retiring call, such as WRONG_SITE_ID, WRONG_PART_NUMBER or WRONG_WORK_ORDER."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceData",
+      "role": "Fixed shared reference rows used to validate site/unit pairs and the shared part catalogue.",
+      "visibility": "internal",
+      "lifecycle": "Seeded reference data consumed by import and export validation; not writable by public tools.",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "One of SITE_UNIT, PART."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "S-0187 or S-0204 for SITE_UNIT rows."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Hollis Tower or Meridian Arcade."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Street address for the site."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "K-4412 or K-4501 for SITE_UNIT rows."
+        },
+        {
+          "name": "unit_description",
+          "type": "string",
+          "description": "Building unit description."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "DR-4471 for the PART row."
+        },
+        {
+          "name": "part_description",
+          "type": "string",
+          "description": "door-roller kit."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal each."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_work_order",
+      "goal": "Terminates a local work order when ApexLift abandons the case, after active part orders and inspection requests have been cleared, so the case is readable but no longer active.",
+      "behavior": "Requires an existing work order that is not already CANCELLED. Refuses while a current ORDERED part order exists for the work order or while a current REQUESTED inspection request exists; the operator must first cancel or retire the part order through export_part_order and withdraw or retire the inspection request through export_inspection_request. Sets work-order status CANCELLED and leaves all historical part orders, shipments, repair records and inspection requests readable. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Work order business ID.",
+          "name": "work_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-0093",
+            "status": "CANCELLED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_repair_completion",
+      "goal": "Corrects the local repair attestation, including a mistaken repair_completed_at, mechanic, installed shipment or installed quantity, before a new inspection request is exported.",
+      "behavior": "Requires an existing repair record and a work order not CANCELLED. Refuses while a current REQUESTED inspection request exists for the work order; the operator must first withdraw or retire it through export_inspection_request. Revalidates the same dispatch, per-order shipment coverage, quantity, functional-test and clock constraints as record_repair_completion, including coverage of every current ORDERED part order of the work order. Replaces the repair record values, sets corrected_at to current_time and status ACTIVE when evidence qualifies, and clears repair_evidence_stale. If the supplied evidence does not qualify, the correction is refused and existing state is unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Work order with an existing repair record.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE mechanic asserting the corrected attestation.",
+          "name": "mechanic_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected UTC ISO 8601 repair-completion instant.",
+          "name": "repair_completed_at",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be true.",
+          "name": "functional_test_passed",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per current ORDERED part order with keys order_id, shipment_id, shipment_version and quantity (integer each installed); omitted or empty only when the work order has no current ORDERED part order.",
+          "nullable": true,
+          "name": "installed_shipments",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Alternative single-order form: shipment business ID covering the one current ORDERED part order.",
+          "nullable": true,
+          "name": "installed_shipment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact current shipment version, supplied with installed_shipment_id.",
+          "nullable": true,
+          "name": "installed_shipment_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Integer 'each' installed, supplied with installed_shipment_id.",
+          "nullable": true,
+          "name": "installed_quantity",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-0093",
+            "repair_completed_at": "2026-07-22T18:25:00Z",
+            "repair_evidence_stale": false,
+            "repair_record": {
+              "repair_record_id": "RR-2026-0021",
+              "mechanic_id": "MECH-001",
+              "repair_completed_at": "2026-07-22T18:25:00Z",
+              "functional_test_passed": true,
+              "installed_shipments": [
+                {
+                  "order_id": "PO-2026-0044",
+                  "shipment_id": "SH-2026-0311",
+                  "shipment_version": 1,
+                  "quantity": 2
+                }
+              ],
+              "status": "ACTIVE",
+              "recorded_at": "2026-07-22T18:12:00Z",
+              "corrected_at": "2026-07-22T18:30:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_work_order",
+      "goal": "Opens a local work order from a current imported SUBMITTED service request so ApexLift can dispatch a mechanic and coordinate repair.",
+      "behavior": "Requires the supplied request_version to be the current stored version and its status to be SUBMITTED. Refuses when the request is WITHDRAWN or RETIRED, when the version is stale, or when a non-CANCELLED work order already exists for the same request_id and request_version. Allocates a simulator-local WO-YYYY-NNNN ID, copies site_id, unit_id, priority and symptom_code, sets status OPEN, created_at to current_time, and returns the local work-order summary. No peer payload is sent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current service request business ID.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current request version that authorises the work order.",
+          "name": "request_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-0093",
+            "status": "OPEN",
+            "source_request_id": "SR-2026-0017",
+            "source_request_version": 1,
+            "site_id": "S-0187",
+            "unit_id": "K-4412",
+            "priority": "HIGH",
+            "symptom_code": "DOOR_REVERSAL",
+            "created_at": "2026-07-20T14:00:00Z",
+            "assigned_mechanic_id": null,
+            "dispatched_at": null,
+            "repair_completed_at": null,
+            "repair_evidence_stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "dispatch_mechanic",
+      "goal": "Assigns or reassigns an active licensed mechanic to a work order so repair work can proceed.",
+      "behavior": "Requires an existing work order that is not CANCELLED, REPAIR_COMPLETE or REINSPECTION_REQUESTED, a current source service request status of SUBMITTED, and an ACTIVE mechanic_id from list_mechanics. Sets assigned_mechanic_id, status ASSIGNED and dispatched_at to current_time. Reassignment is allowed while the work order remains OPEN or ASSIGNED and updates the dispatch instant. Refusal leaves state unchanged and returns the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Work order business ID.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE mechanic_id from list_mechanics.",
+          "name": "mechanic_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-0093",
+            "status": "ASSIGNED",
+            "assigned_mechanic_id": "MECH-001",
+            "dispatched_at": "2026-07-20T14:05:00Z",
+            "blocked": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_inspection_request",
+      "goal": "Produces the flat KeystoneInspection inspection-request handoff after repair completion, including requested_date corrections, withdrawal and retirement.",
+      "behavior": "Omit inspection_request_id to create a new request: requires an existing non-CANCELLED work order whose source service request is current SUBMITTED, an ACTIVE repair record covering every current ORDERED part order of the work order (repair_evidence_stale false), no other current REQUESTED inspection request for that work order, inspection_type REINSPECTION or ANNUAL, and requested_date not before the current America/New_York date and not before the America/New_York calendar date of repair_completed_at. Allocates IR-YYYY-NNNN, sets inspection_request_version 1, supersedes_version null, status REQUESTED, copies repair_completed_at from the repair record and site_id/unit_id from the work order, sets work-order status REINSPECTION_REQUESTED, and returns exactly the wire object. Supply inspection_request_id to correct the current REQUESTED version: only requested_date may change; full current values are required and the new version has inspection_request_version current plus one and supersedes_version equal to the prior current version. inspection_type, work_order_id, site_id, unit_id and repair_completed_at are fixed for the business ID; changing one requires withdrawal or retirement and a new IR business ID. status WITHDRAWN or RETIRED creates a terminal higher version and sets the work order back to REPAIR_COMPLETE when no other current REQUESTED request exists. retirement_cause is accepted only with status RETIRED and must be exactly WRONG_SITE_ID, WRONG_UNIT_ID, WRONG_WORK_ORDER or WRONG_REPAIR_COMPLETED_AT; any other value, or a cause supplied with REQUESTED or WITHDRAWN, is refused INVALID_RETIREMENT_CAUSE with no write. replaces_retired_inspection_request_id may be supplied only when creating v1 after a stored RETIRED inspection request that has no replacement yet, and links the local retirement register. Refusal leaves state unchanged. Success returns exactly inspection_request_id, inspection_request_version, supersedes_version, work_order_id, site_id, unit_id, repair_completed_at, requested_date, inspection_type and status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ApexLift work order with an active repair record.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date in YYYY-MM-DD form.",
+          "name": "requested_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REINSPECTION or ANNUAL.",
+          "enum": [
+            "REINSPECTION",
+            "ANNUAL"
+          ],
+          "name": "inspection_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED for a new or corrected request, WITHDRAWN or RETIRED for termination.",
+          "enum": [
+            "REQUESTED",
+            "WITHDRAWN",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing IR business ID; omit to create a new request.",
+          "nullable": true,
+          "name": "inspection_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required with RETIRED: WRONG_SITE_ID, WRONG_UNIT_ID, WRONG_WORK_ORDER or WRONG_REPAIR_COMPLETED_AT.",
+          "enum": [
+            "WRONG_SITE_ID",
+            "WRONG_UNIT_ID",
+            "WRONG_PART_NUMBER",
+            "WRONG_WORK_ORDER",
+            "WRONG_REPAIR_COMPLETED_AT"
+          ],
+          "nullable": true,
+          "name": "retirement_cause",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional retired IR business ID when creating its replacement version 1.",
+          "nullable": true,
+          "name": "replaces_retired_inspection_request_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_request_id": "IR-2026-0068",
+            "inspection_request_version": 1,
+            "supersedes_version": null,
+            "work_order_id": "WO-2026-0093",
+            "site_id": "S-0187",
+            "unit_id": "K-4412",
+            "repair_completed_at": "2026-07-22T18:10:00Z",
+            "requested_date": "2026-07-23",
+            "inspection_type": "REINSPECTION",
+            "status": "REQUESTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_RETIREMENT_CAUSE",
+              "message": "retirement_cause must be one of WRONG_SITE_ID, WRONG_UNIT_ID, WRONG_WORK_ORDER or WRONG_REPAIR_COMPLETED_AT.",
+              "field": "retirement_cause"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_part_order",
+      "goal": "Produces the flat GearworksSupply part-order handoff for a work order, including later quantity, needed_by, ship_to or work-order corrections, cancellation and retirement.",
+      "behavior": "Omit order_id to create a new order: requires an existing non-CANCELLED work order whose source service request is current SUBMITTED, no current ORDERED part order already on that work order (OPEN_PART_ORDER_EXISTS), part_number DR-4471, positive integer quantity, unit each, non-empty ship_to, and needed_by not before the current America/New_York date. Allocates PO-YYYY-NNNN, sets order_version 1, supersedes_version null, status ORDERED, derives site_id and unit_id from the work order, records exported_at, and returns exactly the wire object. Supply order_id to correct or terminate the current version: full current values are required; the tool increments order_version by one and sets supersedes_version to the prior current version. quantity, needed_by and ship_to are correctable. work_order_id may be corrected only to a work order with the same site_id and unit_id that does not already hold a different current ORDERED part order, otherwise the call is refused OPEN_PART_ORDER_EXISTS and no version is written. part_number, site_id and unit_id are identity fields; a different part or a different site/unit requires status RETIRED with a retirement_cause and a new PO business ID at v1. status CANCELLED or RETIRED is terminal and cannot be corrected afterwards. retirement_cause is accepted only with status RETIRED and must be exactly WRONG_SITE_ID, WRONG_UNIT_ID, WRONG_PART_NUMBER or WRONG_WORK_ORDER; any other value, or a cause supplied with ORDERED or CANCELLED, is refused INVALID_RETIREMENT_CAUSE with no write. replaces_retired_order_id may be supplied only when creating v1 after a retirement of a stored RETIRED part order that has no replacement yet, and links the local retirement register. Every accepted version re-evaluates repair evidence for the affected work order or work orders across all their current ORDERED part orders and sets repair_evidence_stale when any is no longer covered. Refusal leaves state unchanged. Success returns exactly order_id, order_version, supersedes_version, work_order_id, site_id, unit_id, part_number, quantity, unit, needed_by, ship_to and status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ApexLift work order supporting the order.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared part code; only DR-4471 is accepted.",
+          "enum": [
+            "DR-4471"
+          ],
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer count of 'each'.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal each.",
+          "enum": [
+            "each"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date in YYYY-MM-DD form.",
+          "name": "needed_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty delivery location text.",
+          "name": "ship_to",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ORDERED for creation or correction, CANCELLED or RETIRED for terminal changes.",
+          "enum": [
+            "ORDERED",
+            "CANCELLED",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing PO business ID; omit to create a new order.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required with RETIRED: WRONG_SITE_ID, WRONG_UNIT_ID, WRONG_PART_NUMBER or WRONG_WORK_ORDER.",
+          "enum": [
+            "WRONG_SITE_ID",
+            "WRONG_UNIT_ID",
+            "WRONG_PART_NUMBER",
+            "WRONG_WORK_ORDER",
+            "WRONG_REPAIR_COMPLETED_AT"
+          ],
+          "nullable": true,
+          "name": "retirement_cause",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional retired PO business ID when creating its replacement version 1.",
+          "nullable": true,
+          "name": "replaces_retired_order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "PO-2026-0044",
+            "order_version": 2,
+            "supersedes_version": 1,
+            "work_order_id": "WO-2026-0093",
+            "site_id": "S-0187",
+            "unit_id": "K-4412",
+            "part_number": "DR-4471",
+            "quantity": 2,
+            "unit": "each",
+            "needed_by": "2026-07-22",
+            "ship_to": "Hollis Tower loading dock",
+            "status": "ORDERED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_RETIREMENT_CAUSE",
+              "message": "retirement_cause must be one of WRONG_SITE_ID, WRONG_UNIT_ID, WRONG_PART_NUMBER or WRONG_WORK_ORDER.",
+              "field": "retirement_cause"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_inspection_request",
+      "goal": "Reads a stored inspection request by business ID and optional version so the operator can audit which repair-completion instant was handed to KeystoneInspection.",
+      "behavior": "Returns the inspection_request object with every wire key unchanged, plus current_version, is_current, repair_evidence_stale, replaces_inspection_request_id, replaced_by_inspection_request_id and retirement_cause. If inspection_request_version is omitted, the highest stored version is returned. Unknown inspection_request_id or unheld version returns NOT_FOUND with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inspection request business ID.",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version; omission returns the highest stored version.",
+          "nullable": true,
+          "name": "inspection_request_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_request": {
+              "inspection_request_id": "IR-2026-0068",
+              "inspection_request_version": 1,
+              "supersedes_version": null,
+              "work_order_id": "WO-2026-0093",
+              "site_id": "S-0187",
+              "unit_id": "K-4412",
+              "repair_completed_at": "2026-07-22T18:10:00Z",
+              "requested_date": "2026-07-23",
+              "inspection_type": "REINSPECTION",
+              "status": "REQUESTED"
+            },
+            "current_version": 1,
+            "is_current": true,
+            "repair_evidence_stale": false,
+            "replaces_inspection_request_id": null,
+            "replaced_by_inspection_request_id": null,
+            "retirement_cause": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_part_order",
+      "goal": "Reads a stored part order by business ID and optional version so the operator can prove which order version and quantity were sent, whether the work order holds another current ORDERED order, and whether a qualifying shipment references an older version.",
+      "behavior": "Returns the part_order object with every wire key unchanged, plus current_version, is_current, order_version_mismatch, exported_at, shipment_ids, covers_repair_record, replaces_order_id, replaced_by_order_id and retirement_cause. If order_version is omitted, the highest stored version is returned. Unknown order_id or unheld version returns NOT_FOUND with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Part order business ID.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version; omission returns the highest stored (current) version.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "part_order": {
+              "order_id": "PO-2026-0044",
+              "order_version": 2,
+              "supersedes_version": 1,
+              "work_order_id": "WO-2026-0093",
+              "site_id": "S-0187",
+              "unit_id": "K-4412",
+              "part_number": "DR-4471",
+              "quantity": 2,
+              "unit": "each",
+              "needed_by": "2026-07-22",
+              "ship_to": "Hollis Tower loading dock",
+              "status": "ORDERED"
+            },
+            "current_version": 2,
+            "is_current": true,
+            "order_version_mismatch": false,
+            "exported_at": "2026-07-21T13:10:00Z",
+            "shipment_ids": [
+              "SH-2026-0311"
+            ],
+            "covers_repair_record": true,
+            "replaces_order_id": null,
+            "replaced_by_order_id": null,
+            "retirement_cause": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_service_request",
+      "goal": "Reads a stored inbound service request by business ID and optional version so the operator can cite the exact request_id and request_version that authorised a work order.",
+      "behavior": "Returns the stored service_request object with every wire key unchanged, plus current_version and is_current. If request_version is omitted, the highest stored version is returned. Unknown request_id or unheld version returns NOT_FOUND with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Service request business ID.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version; omission returns the highest stored (current) version.",
+          "nullable": true,
+          "name": "request_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_request": {
+              "request_id": "SR-2026-0017",
+              "request_version": 1,
+              "supersedes_version": null,
+              "site_id": "S-0187",
+              "unit_id": "K-4412",
+              "reported_at": "2026-07-20T13:40:00Z",
+              "priority": "HIGH",
+              "symptom_code": "DOOR_REVERSAL",
+              "description": "Car 2 door reverses repeatedly at the lobby landing.",
+              "access_contact": "Morrow Property building manager on duty",
+              "status": "SUBMITTED"
+            },
+            "current_version": 1,
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment",
+      "goal": "Reads a stored shipment confirmation by business ID and optional version so the operator can prove which shipment version and quantity backed a repair completion.",
+      "behavior": "Returns the shipment object with every wire key unchanged, plus current_version, is_current, order_version_is_current, qualifies_for_current_order and repair_evidence_stale for the affected work order. If shipment_version is omitted, the highest stored version is returned. Unknown shipment_id or unheld version returns NOT_FOUND with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment business ID.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version; omission returns the highest stored (current) version.",
+          "nullable": true,
+          "name": "shipment_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment": {
+              "shipment_id": "SH-2026-0311",
+              "shipment_version": 1,
+              "supersedes_version": null,
+              "order_id": "PO-2026-0044",
+              "order_version": 2,
+              "part_number": "DR-4471",
+              "quantity_shipped": 2,
+              "unit": "each",
+              "carrier": "Kestrel Freight",
+              "tracking_number": "KF-884201",
+              "shipped_at": "2026-07-21T15:30:00Z",
+              "status": "SHIPPED"
+            },
+            "current_version": 1,
+            "is_current": true,
+            "order_version_is_current": true,
+            "qualifies_for_current_order": true,
+            "repair_evidence_stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_work_order",
+      "goal": "Reads a work order with its source request, assignment, repair state and every related part-order, shipment and inspection-request ID so the operator can audit the whole case.",
+      "behavior": "Returns the local work-order record, the current source_request_current_status, a computed blocked flag that is true when the source service request is not SUBMITTED, the repair_evidence_stale flag, and arrays part_order_ids, shipment_ids and inspection_request_ids covering all stored versions. Includes the repair_record object with its installed_shipments array when one exists. Unknown work_order_id returns NOT_FOUND with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Work order business ID in WO-YYYY-NNNN form.",
+          "name": "work_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-0093",
+            "status": "REPAIR_COMPLETE",
+            "source_request_id": "SR-2026-0017",
+            "source_request_version": 1,
+            "source_request_current_status": "SUBMITTED",
+            "site_id": "S-0187",
+            "unit_id": "K-4412",
+            "priority": "HIGH",
+            "symptom_code": "DOOR_REVERSAL",
+            "assigned_mechanic_id": "MECH-001",
+            "created_at": "2026-07-20T14:00:00Z",
+            "dispatched_at": "2026-07-20T14:05:00Z",
+            "repair_completed_at": "2026-07-22T18:10:00Z",
+            "blocked": false,
+            "repair_evidence_stale": false,
+            "part_order_ids": [
+              "PO-2026-0044"
+            ],
+            "shipment_ids": [
+              "SH-2026-0311"
+            ],
+            "inspection_request_ids": [],
+            "repair_record": {
+              "repair_record_id": "RR-2026-0021",
+              "mechanic_id": "MECH-001",
+              "repair_completed_at": "2026-07-22T18:10:00Z",
+              "functional_test_passed": true,
+              "installed_shipments": [
+                {
+                  "order_id": "PO-2026-0044",
+                  "shipment_id": "SH-2026-0311",
+                  "shipment_version": 1,
+                  "quantity": 2
+                }
+              ],
+              "status": "ACTIVE",
+              "recorded_at": "2026-07-22T18:12:00Z",
+              "corrected_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_service_request",
+      "goal": "Receives a flat MorrowProperty service-request payload, stores the exact wire values, marks the matching inbox envelope processed, and makes the current SUBMITTED request available to create_work_order.",
+      "behavior": "Accepts exactly the eleven wire keys as top-level parameters; omitted keys are refused and no extra keys are accepted. request_id, request_version, reported_at, site_id and unit_id must be internally consistent. v1 requires supersedes_version null; version n requires supersedes_version n-1 and request_version equal to current stored version plus one. reported_at must not change across versions, must be a whole-second UTC instant at or before current_time, and a changed reported_at or changed site_id/unit_id requires a RETIRED version plus a new business ID rather than a same-ID correction. site_id/unit_id must be one of S-0187/K-4412 or S-0204/K-4501. priority must be LOW, NORMAL, HIGH or EMERGENCY; symptom_code must be DOOR_REVERSAL, LEVELING, CONTROLLER_FAULT, ENTRAPMENT or OTHER; status must be SUBMITTED, WITHDRAWN or RETIRED. A higher version may correct description, priority, symptom_code, access_contact and status while keeping the same business ID and reported_at. WITHDRAWN and RETIRED are terminal for the business ID. An exact duplicate of an already stored version returns DUPLICATE_IMPORT with no write. Any refusal leaves state unchanged. A successful import returns the stored service_request object with all wire keys, current_version and is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID in SR-YYYY-NNNN form.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest stored version is current.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version, or null only on version 1 (null accepted explicitly).",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared site ID, S-0187 or S-0204.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared unit ID paired with site_id, K-4412 or K-4501.",
+          "name": "unit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 whole-second instant the building reported the issue.",
+          "name": "reported_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LOW, NORMAL, HIGH or EMERGENCY.",
+          "enum": [
+            "LOW",
+            "NORMAL",
+            "HIGH",
+            "EMERGENCY"
+          ],
+          "name": "priority",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DOOR_REVERSAL, LEVELING, CONTROLLER_FAULT, ENTRAPMENT or OTHER.",
+          "enum": [
+            "DOOR_REVERSAL",
+            "LEVELING",
+            "CONTROLLER_FAULT",
+            "ENTRAPMENT",
+            "OTHER"
+          ],
+          "name": "symptom_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text problem description.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Building-side access contact or role.",
+          "name": "access_contact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, WITHDRAWN or RETIRED.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_request": {
+              "request_id": "SR-2026-0017",
+              "request_version": 1,
+              "supersedes_version": null,
+              "site_id": "S-0187",
+              "unit_id": "K-4412",
+              "reported_at": "2026-07-20T13:40:00Z",
+              "priority": "HIGH",
+              "symptom_code": "DOOR_REVERSAL",
+              "description": "Car 2 door reverses repeatedly at the lobby landing.",
+              "access_contact": "Morrow Property building manager on duty",
+              "status": "SUBMITTED"
+            },
+            "current_version": 1,
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This exact service request version has already been imported.",
+              "field": "request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_shipment",
+      "goal": "Receives a flat GearworksSupply shipment confirmation, stores the exact wire values, and makes the current shipment version available as repair-completion evidence.",
+      "behavior": "Accepts exactly the twelve wire keys as top-level parameters; omitted keys are refused and no extra keys are accepted. order_id must be a part order ApexLift previously exported. order_version must be between 1 and the current order version; an older version is accepted with order_version_is_current false, and a version newer than current is refused. v1 requires supersedes_version null; version n requires supersedes_version n-1 and shipment_version equal to current stored version plus one. order_id, part_number, unit and shipped_at must be unchanged across versions; changing one requires a RETIRED version plus a new SH business ID. carrier, tracking_number, quantity_shipped, order_version and status may be corrected by a higher version. quantity_shipped must be a positive integer, unit must be each, shipped_at must be a whole-second UTC instant at or before current_time and at or after the export time of the referenced order version, and status must be SHIPPED or RETIRED. A RETIRED shipment_id stays terminal. An exact duplicate returns DUPLICATE_IMPORT with no write. A successful import re-evaluates the repair record of the work order holding the referenced part order across every current ORDERED part order of that work order, setting it STALE when any current ORDERED order lacks a covering entry whose current shipment version is SHIPPED with quantity_shipped at least that order's quantity, and ACTIVE again when coverage is restored. Returns shipment with every wire key, current_version, is_current, order_version_is_current and qualifies_for_current_order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID in SH-YYYY-NNNN form.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest stored version is current.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version, or null only on version 1 (null accepted explicitly).",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Part order business ID this shipment fulfils.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Part order version referenced by this shipment version.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared part code; only DR-4471 is exchanged.",
+          "enum": [
+            "DR-4471"
+          ],
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer count of 'each' actually shipped.",
+          "name": "quantity_shipped",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal each.",
+          "enum": [
+            "each"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier name from GearworksSupply.",
+          "name": "carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier tracking reference from GearworksSupply.",
+          "name": "tracking_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 whole-second shipment instant, fixed across versions.",
+          "name": "shipped_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHIPPED or RETIRED.",
+          "enum": [
+            "SHIPPED",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment": {
+              "shipment_id": "SH-2026-0311",
+              "shipment_version": 1,
+              "supersedes_version": null,
+              "order_id": "PO-2026-0044",
+              "order_version": 2,
+              "part_number": "DR-4471",
+              "quantity_shipped": 2,
+              "unit": "each",
+              "carrier": "Kestrel Freight",
+              "tracking_number": "KF-884201",
+              "shipped_at": "2026-07-21T15:30:00Z",
+              "status": "SHIPPED"
+            },
+            "current_version": 1,
+            "is_current": true,
+            "order_version_is_current": true,
+            "qualifies_for_current_order": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inbox",
+      "goal": "Lists local inbound envelopes so the operator can discover the unprocessed opening service request and later shipment or service-request payloads before importing or reading them.",
+      "behavior": "Returns an unpaginated items array. Each item has envelope_id, record_type (SERVICE_REQUEST or SHIPMENT), business_id, version, processed, received_at and payload. The payload is the exact received wire object with its complete key set. If processed is omitted, both pending and processed envelopes are returned; if true, only processed; if false, only pending. No state is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "Optional filter; true returns only processed envelopes, false only pending ones, and omission returns both.",
+          "nullable": true,
+          "name": "processed",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "envelope_id": "ENV-2026-0001",
+                "record_type": "SERVICE_REQUEST",
+                "business_id": "SR-2026-0017",
+                "version": 1,
+                "processed": false,
+                "received_at": "2026-07-20T13:41:00Z",
+                "payload": {
+                  "request_id": "SR-2026-0017",
+                  "request_version": 1,
+                  "supersedes_version": null,
+                  "site_id": "S-0187",
+                  "unit_id": "K-4412",
+                  "reported_at": "2026-07-20T13:40:00Z",
+                  "priority": "HIGH",
+                  "symptom_code": "DOOR_REVERSAL",
+                  "description": "Car 2 door reverses repeatedly at the lobby landing.",
+                  "access_contact": "Morrow Property building manager on duty",
+                  "status": "SUBMITTED"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_mechanics",
+      "goal": "Lists the local licensed-mechanic roster so the operator can obtain a mechanic_id for dispatch and repair attestation.",
+      "behavior": "Returns an unpaginated items array with mechanic_id, name, license_number and status. active_only defaults to true and restricts results to ACTIVE mechanics; false returns all. No state is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "Default true returns only ACTIVE mechanics; false returns every roster row.",
+          "name": "active_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "mechanic_id": "MECH-001",
+                "name": "Jordan Ellis",
+                "license_number": "OH-EM-11427",
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_work_orders",
+      "goal": "Lists local work orders so the operator can discover work_order_id values and case status before dispatch, repair, ordering or inspection handoff.",
+      "behavior": "Returns an unpaginated items array. Each item has work_order_id, status, site_id, unit_id, source_request_id and source_request_version. If status is supplied, only work orders in that status are returned; valid values are OPEN, ASSIGNED, REPAIR_COMPLETE, REINSPECTION_REQUESTED and CANCELLED. No state is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter; OPEN, ASSIGNED, REPAIR_COMPLETE, REINSPECTION_REQUESTED or CANCELLED.",
+          "enum": [
+            "OPEN",
+            "ASSIGNED",
+            "REPAIR_COMPLETE",
+            "REINSPECTION_REQUESTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "work_order_id": "WO-2026-0093",
+                "status": "OPEN",
+                "site_id": "S-0187",
+                "unit_id": "K-4412",
+                "source_request_id": "SR-2026-0017",
+                "source_request_version": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_repair_completion",
+      "goal": "Records ApexLift's own attestation that a dispatched mechanic physically installed the required parts and passed a functional test, creating the repair_completed_at event that gates inspection requests.",
+      "behavior": "Requires an existing work order in ASSIGNED status, a current source service request status of SUBMITTED, an ACTIVE mechanic_id, functional_test_passed true, and repair_completed_at at or after dispatched_at and at or before current_time. Coverage is evaluated over every current ORDERED part order of the work order: if none exists, installed_shipments must be omitted or empty; otherwise installed_shipments must contain exactly one entry per current ORDERED order of that work order and no other order_id, each entry's shipment_version must be the current stored version of shipment_id with status SHIPPED, matching order_id and part_number, quantity_shipped at least that order's quantity, entry quantity at least that order's quantity and no greater than quantity_shipped, and repair_completed_at at or after that shipment's shipped_at. Entry shipment order_version earlier than the order version sets order_version_mismatch on the part order but still qualifies when quantity covers the order. Writes an ACTIVE RepairRecord, sets work_order.repair_completed_at and status REPAIR_COMPLETE, clears repair_evidence_stale, and returns the work-order and repair-record summary. Missing or partial coverage returns SHIPMENT_COVERAGE_MISSING naming the uncovered order_id; refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispatched work order being completed.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE mechanic asserting installation and functional test.",
+          "name": "mechanic_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 instant of repair completion; future instants are refused.",
+          "name": "repair_completed_at",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be true; false is refused as no repair completion.",
+          "name": "functional_test_passed",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per current ORDERED part order with keys order_id, shipment_id, shipment_version and quantity (integer each installed); omitted or empty only when the work order has no current ORDERED part order.",
+          "nullable": true,
+          "name": "installed_shipments",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Alternative single-order form: shipment business ID covering the one current ORDERED part order.",
+          "nullable": true,
+          "name": "installed_shipment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact current shipment version, supplied with installed_shipment_id.",
+          "nullable": true,
+          "name": "installed_shipment_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Integer 'each' installed, supplied with installed_shipment_id.",
+          "nullable": true,
+          "name": "installed_quantity",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-0093",
+            "status": "REPAIR_COMPLETE",
+            "repair_completed_at": "2026-07-22T18:10:00Z",
+            "repair_evidence_stale": false,
+            "repair_record": {
+              "repair_record_id": "RR-2026-0021",
+              "mechanic_id": "MECH-001",
+              "repair_completed_at": "2026-07-22T18:10:00Z",
+              "functional_test_passed": true,
+              "installed_shipments": [
+                {
+                  "order_id": "PO-2026-0044",
+                  "shipment_id": "SH-2026-0311",
+                  "shipment_version": 1,
+                  "quantity": 2
+                }
+              ],
+              "status": "ACTIVE",
+              "recorded_at": "2026-07-22T18:12:00Z",
+              "corrected_at": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -5,8 +5,10 @@ import random
 from collections import Counter
 from pathlib import Path
 
-from src.data.task_bundle import LIFECYCLE
+from src.data.task_bundle import LIFECYCLE, assessment_verdict
 from src.gen.evidence import current_time_note
+from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
+from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
@@ -144,7 +146,7 @@ def _task_and_attempts(
     require_trust: bool,
     reject=lambda reason: None,
 ) -> tuple[dict, list[dict]] | None:
-    """Use GradeGen's qualification flag for RL; retain judged-reference selection for SFT."""
+    """Require current qualification for RL; retain judged-reference selection for SFT."""
     task = turn.get("best_task")
     if not isinstance(task, dict):
         reject("no_task")
@@ -158,25 +160,47 @@ def _task_and_attempts(
             reject("missing_grade_fcn")
             return None
     reference = task.get("reference")
-    if not isinstance(reference, dict) or (not require_trust and (
+    if not isinstance(reference, dict) or (
         task.get("validity_status") != "valid"
         or not (reference.get("judge") or {}).get("decision")
-    )):
+    ):
         reject("invalid_reference")
         return None
+    if require_trust:
+        if problem := qualification_problem(task):
+            reject(problem)
+            return None
+        if (verdict := assessment_verdict(task.get("construction") or {})) in {"drop", "disputed"}:
+            reject(f"assessment_{verdict}")
+            return None
     return task, [reference]
 
 
 class ExportLog:
     """Filter counts and the dropped (task folder, phase, reason) of one export."""
 
-    def __init__(self):
+    def __init__(self, *, source_exclusions: set[str] | None = None):
         self.counts, self.excluded = Counter(), []
+        self.source_exclusions = frozenset(source_exclusions or ())
 
     def reject(self, sample: dict, turn: dict, reason: str) -> None:
         self.counts[f"rejected_{reason.partition(':')[0]}"] += 1
         covered = (turn.get("best_task") or {}).get("covered") or [None]
         self.excluded.append({"task": _task_folder(sample), "phase": covered[0], "reason": reason})
+
+    @classmethod
+    def from_source_exclusions(cls, path):
+        """Consume the existing source-bound quarantine report, never cohort IDs."""
+        if path is None:
+            return cls()
+        records = json.loads(Path(path).read_text(encoding="utf-8"))["sources"]
+        sources = set()
+        for record in records:
+            digest = record.get("grade_fcn_sha256")
+            if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                raise ValueError("Source exclusions require lowercase SHA256 identities")
+            sources.add(digest)
+        return cls(source_exclusions=sources)
 
 
 def _task_folder(sample: dict) -> str | None:
@@ -194,6 +218,11 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
         selected = selected_task_turn(sample, turn)
         reject = (lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None)
         admitted = _task_and_attempts(turn, require_trust=require_trust, reject=reject)
+        if admitted is not None and require_trust and log is not None:
+            source = admitted[0]["construction"]["qualification"]["grade_fcn_sha256"]
+            if source in log.source_exclusions:
+                reject("source_exclusion")
+                admitted = None
         task = turn.get("best_task") or {}
         reference = task.get("reference")
         reference = reference if isinstance(reference, dict) else {}
@@ -301,13 +330,18 @@ def _task_difficulty(task: dict, reference: dict) -> dict:
 
 
 def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
-    """Identify the phase, its saved opening clock and GradeGen qualification flag."""
+    """Persist the phase clock, verified qualification identity and curation decision."""
     phase_id = (task.get("covered") or [None])[0]
     return {
         "id": f"{sample.get('id')}:{phase_id}",
         "phase_id": phase_id,
         "start_time": turn.get("start_time", ""),
         "grade_trustworthy": task["grade_trustworthy"],
+        "qualification": dict(task["construction"]["qualification"]),
+        "input_identity": dict(task["construction"]["input_identity"]),
+        "grade_fcn_sha256": task["construction"]["qualification"]["grade_fcn_sha256"],
+        "assessment_verdict": assessment_verdict(task["construction"]),
+        "curation": {"decision": "admit", "reason": "current_qualification"},
     }
 
 
@@ -355,6 +389,37 @@ def _snapshot_paths(sample: dict, active_envs: list[str], tool_manager: ToolMana
 
 
 
+def _verified_export_turns(sample, training_turns, tool_manager, log):
+    """Recompute immutable candidate inputs once, after the frozen import boundary."""
+    verified = []
+    previous = []
+    for turn, phases, exportable in training_turns:
+        task = turn.get("best_task") or {}
+        if exportable:
+            construction = task["construction"]
+            stored = construction["input_identity"]
+            identity = candidate_input_identity(
+                tool_manager,
+                opening=turn.get("init_state") or {}, query=task.get("query", ""),
+                spec=task["spec"], evidence=construction.get("evidence") or {},
+                tool_calls=construction.get("tool_calls") or [], history=render_turns(previous),
+                opening_time=turn.get("start_time", ""),
+                active_envs=unlocked_envs(phases, turn, turn.get("init_state") or {}),
+                version=stored.get("version", 1),
+            )
+            if identity != stored:
+                if log is not None:
+                    log.reject(sample, turn, "stale_input_identity")
+                exportable = []
+        verified.append((turn, phases, exportable))
+        reference = task.get("reference")
+        previous.append(Turn(best_task=Task(
+            query=task.get("query", ""),
+            reference=Attempt(trajectory=reference.get("trajectory") or []) if isinstance(reference, dict) else None,
+        )))
+    return verified
+
+
 
 def _system_message(turn: dict) -> dict:
     """The assistant prompt with the clock the task was validated under."""
@@ -373,6 +438,7 @@ def convert_to_slime_format(
     if own_manager:
         tool_manager = _sample_tool_manager(sample, frozen=True)
     try:
+        training_turns = _verified_export_turns(sample, training_turns, tool_manager, log)
         return _slime_rows(sample, tool_manager, log, training_turns)
     finally:
         if own_manager:
@@ -732,6 +798,7 @@ def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
                   for kind, split, file, rows in outputs},
         "filters": {kind: dict(sorted(log.counts.items())) for kind, log in logs.items()},
         "excluded": first.excluded if first else [], # Every RL format applies the same filters
+        "source_exclusions": sorted(first.source_exclusions) if first else [],
     }
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -757,6 +824,8 @@ def parse_args():
                         help="Copy the frozen environment files named by RL rows next to the outputs.")
     parser.add_argument("--manifest_path", type=str, default=None,
                         help="Where to write manifest.json; default: next to the first output file.")
+    parser.add_argument("--source_exclusions_path", type=str, default=None,
+                        help="Source-bound quarantine JSON (sources[].grade_fcn_sha256) for RL only.")
     parser.add_argument("--train_val_split_ratio", type=float, default=1.0,
                         help="Fraction of lifecycles used for training; default: all training.")
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
@@ -793,7 +862,7 @@ def main():
     if args.slime_output_train_path:
         train, val = split_raw_data(samples, args.train_val_split_ratio)
         slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed}
-        logs["slime"] = slime_kwargs["log"] = ExportLog()
+        logs["slime"] = slime_kwargs["log"] = ExportLog.from_source_exclusions(args.source_exclusions_path)
         train_rows = convert_to_slime_data(train, None, **slime_kwargs)
         outputs.append(("slime", "train", args.slime_output_train_path, train_rows))
         print_stats(args.slime_output_train_path, train, train_rows)

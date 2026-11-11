@@ -552,6 +552,7 @@ class EnvEvolution:
             descriptions[env] = environment_context(env, environments[env]["source"], environments[env]["sketch"],
                                                     text, share, environments[env].get("research", ""))
             descriptions[env]["actions"] = list(environments[env].get("actions", actions))
+            descriptions[env]["guidelines"] = environments[env].get("guidelines") or environments[env]["sketch"].get("guidelines", [])
             descriptions[env]["shared_contracts"] = environments[env].get("shared_contracts", {})
             if changed := environments[env].get("changed_since_batch", False):
                 descriptions[env]["changed_since_batch"] = True
@@ -771,6 +772,8 @@ class EnvEvolution:
             environments[env] = {"source": current.decode("utf-8"), "baseline": current, "sketch": json.loads(sketch_bytes),
                                  "research": baseline[env][research.resolve()].decode() if baseline[env][research.resolve()] else "",
                                  "shared_contracts": shared_contracts(self.config, env),
+                                 "guidelines": (json.loads(baseline[env][judge]).get("guidelines", [])
+                                                if baseline[env][judge] else []),
                                  "publications": prior_publications(baseline[env][history]),
                                  **({"changed_since_batch": True} if current != snapshot.read_bytes() else {})}
         return environments, entries, baseline

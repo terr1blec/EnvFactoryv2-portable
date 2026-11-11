@@ -10,24 +10,26 @@ from typing import TYPE_CHECKING, List, Optional, Set
 from src.gen.grade_gen.grade import (
     GradeFCN,
     GradeReport,
+    compile_grade_fcn,
     implementation_digest,
 )
 from src.gen.grade_gen.prompts import AUDIT_TAG
 from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
-from src.gen.task_contract import parse_task_spec, quotes_request, validate_evidence
+from src.gen.task_contract import parse_task_spec, parse_tool_calls, quotes_request, validate_evidence
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
 
 
 # Definite code defects are repaired first; non-target label disputes need independent resolution.
-BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch", "collateral_mismatch"}
+BLOCKING_KINDS = {"evaluation_error", "reproducibility_mismatch", "check_mismatch", "noop_dispute",
+                  "noop_mismatch", "collateral_mismatch"}
 
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 4 # Realized negatives, resolved vectors, and admitted final-source Audit
-BOUND_POLICY_VERSION = 9 # Closed-world collateral claimed by observed rows; text compares normalized
+BOUND_POLICY_VERSION = 11 # Exact/keyed comparisons, full-request checks, bounded CPU reproducibility
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -53,7 +55,7 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
     covered = {
         check_id
         for trial in development_trials(context)
-        if trial.get("judge_decision") is False
+        if trial.get("judge_decision") is False and trial.get("request_satisfied") is not True
         for check_id in trial.get("target_check_ids") or []
         if trial.get("check_results", {}).get(check_id) is False
     }
@@ -190,6 +192,9 @@ def _resolve_edit(edit: object, by_id: dict, plan: List[dict], tools: Set[str]) 
         raise ValueError("needs a reply")
     calls = []
     for step in edit["tool_calls"]:
+        if isinstance(step, str) and step not in by_id:
+            raise ValueError(f"Unknown reference call ID {step!r}; use one of {list(by_id)}. "
+                             "call_id and trajectory_refs numbers are display indexes, not plan IDs.")
         call = deepcopy(by_id[step]) if isinstance(step, str) and step in by_id else step
         if not (
             isinstance(call, dict) and set(call) == {"id", "tool", "arguments"}
@@ -199,18 +204,19 @@ def _resolve_edit(edit: object, by_id: dict, plan: List[dict], tools: Set[str]) 
         calls.append(call)
     if len({call["id"] for call in calls}) != len(calls):
         raise ValueError("repeats a call id")
-    if calls == plan:
+    if json.dumps(calls, sort_keys=True) == json.dumps(plan, sort_keys=True):
         raise ValueError("does not change the reference calls; the reply is not graded")
     return {"tool_calls": calls, "reply": reply.strip()}
 
 
 def parse_audit(
     value: object, *, check_ids: List[str], remaining: int,
+    plan: List[dict] = (), tools: Set[str] = frozenset(),
 ) -> List[dict]:
     """Parse Audit's executable challenges."""
     tag = AUDIT_TAG
     payload = parse_json_object(value, f"<{tag}>")
-    challenges = payload.get("challenges", [])
+    challenges = deepcopy(payload.get("challenges", []))
     assert isinstance(challenges, list) and len(challenges) <= remaining, (
         f"Your <{tag}>.challenges must be a list of at most {remaining} cases."
     )
@@ -225,6 +231,20 @@ def parse_audit(
         assert challenge["check_id"] in check_ids, (
             f"Your <{tag}>.challenges must reference frozen check ids."
         )
+        if "edit" in challenge:
+            try:
+                challenge["edit"] = _resolve_edit(
+                    challenge["edit"], {step["id"]: step for step in plan}, plan, tools,
+                )
+                calls = challenge["edit"]["tool_calls"]
+                # Omitting every call is a valid negative. Nonempty edits share Propose's
+                # argument shape and ordered dependency validation, without another parser.
+                if calls:
+                    challenge["edit"]["tool_calls"] = parse_tool_calls(
+                        calls, tool_names=tools, max_steps=len(calls),
+                    )
+            except ValueError as exc:
+                raise AssertionError(f"Your <{tag}> edit for {challenge['check_id']}: {exc}") from exc
     return challenges
 
 
@@ -244,6 +264,16 @@ def parse_audit_contract_finding(value: object, *, request: str) -> Optional[dic
         "Report a contract_finding without challenges; QueryGen must review the contract first."
     )
     return {key: value.strip() for key, value in finding.items()}
+
+
+def record_contract_finding(context: "GradeGenContext", finding: dict) -> None:
+    """Retain a validated binding diagnosis for QueryGen without modifying frozen inputs."""
+    context.trustworthy = False
+    context.validation_findings.append({"kind": "contract_defect", **finding})
+    context.grade_feedback = {
+        "accepted": False,
+        "feedback": [{"kind": "contract_defect", "owner": "query_gen", **finding}],
+    }
 
 
 def result_value(report: GradeReport, section: str, check_id: str) -> Optional[bool]:
@@ -400,16 +430,83 @@ def render_outcomes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
     return "\n".join(lines)
 
 
+def _runtime_outcome(report: GradeReport) -> dict:
+    """Compare reward-bearing results, not incidental diagnostic text or cache contents."""
+    return {
+        "constraints": {item["id"]: item["passed"] for item in report.constraints},
+        "subgoals": {item["id"]: item["passed"] for item in report.subgoals},
+        "collateral": report.collateral.get("passed", True),
+        "reward": report.reward,
+        "success": report.success,
+    }
+
+
+def reproducibility_findings(
+    context: "GradeGenContext", grade_fcn: GradeFCN, attempts: list[dict],
+) -> list[dict]:
+    """Bounded offline probes on existing evidence; no rollout worker or new cases.
+
+    Repeat each admitted input, interleave reference/negative/reference, then replay
+    the same inputs in one fresh module. Keep the first reports as the label evidence.
+    """
+    findings = []
+    # A baseline crash/timeout already refuses qualification; do not rerun broken code.
+    if any(report.error for report in context.grade_reports.values()):
+        return findings
+
+    def compare(attempt: dict, module: GradeFCN, probe: str) -> None:
+        key = attempt["id"]
+        baseline = context.grade_reports[key]
+        report = module.evaluate(
+            attempt.get("trajectory", []), context.initial_state, attempt.get("final_state", {}),
+        )
+        if report.error:
+            findings.append({"kind": "evaluation_error", "trial_id": key, "probe": probe,
+                             "problem": report.error})
+        elif _runtime_outcome(report) != _runtime_outcome(baseline):
+            findings.append({
+                "kind": "reproducibility_mismatch", "trial_id": key, "probe": probe,
+                "expected": _runtime_outcome(baseline), "actual": _runtime_outcome(report),
+                "problem": f"{key}: reward vector changes under {probe}; observations must depend only on the input.",
+            })
+
+    for attempt in attempts:
+        for _ in range(2):
+            compare(attempt, grade_fcn, "repeated input")
+            if findings:
+                return findings
+    reference = next((attempt for attempt in attempts if attempt.get("provenance") == "reference"), None)
+    negative = next((attempt for attempt in attempts if attempt.get("judge_decision") is False
+                     and attempt["id"] != "noop"), attempts[0])
+    if reference:
+        for attempt in (reference, negative, reference):
+            compare(attempt, grade_fcn, "reference-negative-reference")
+            if findings:
+                return findings
+    try:
+        fresh = compile_grade_fcn(grade_fcn.source, execution_timeout=grade_fcn.execution_timeout)
+    except Exception as exc:
+        findings.append({"kind": "evaluation_error", "trial_id": "fresh_compile",
+                         "problem": f"Fresh compilation failed: {type(exc).__name__}: {exc}"})
+    else:
+        for attempt in attempts:
+            compare(attempt, fresh, "fresh compile parity")
+            if findings:
+                return findings
+    return findings
+
+
+
 def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
     """Score noop and calibration trials, deriving deterministic findings."""
     trials = development_trials(context)
+    attempts = [noop_trial(context), *trials]
     context.grade_reports = {
-        "noop": grade_fcn.evaluate([], context.initial_state, context.initial_state)
-    }
-    for index, trial in enumerate(trials):
-        context.grade_reports[trial_key(trial, index)] = grade_fcn.evaluate(
-            trial.get("trajectory", []), context.initial_state, trial.get("final_state", {})
+        attempt["id"]: grade_fcn.evaluate(
+            attempt.get("trajectory", []), context.initial_state, attempt.get("final_state", {}),
         )
+        for attempt in attempts
+    }
 
     # Deterministic defects: crashes and untouched-state subgoal outcomes
     findings = []
@@ -476,8 +573,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
                 ),
             })
         # Every check passes, the Judge says the request does not, and no host check catches it
-        if (judge and trial.get("request_satisfied") is False and not report.failed_constraint_ids
-                and report.collateral.get("passed", True)):
+        if judge and trial.get("request_satisfied") is False and report.success:
             gap = trial.get("request_gap") or {}
             findings.append({
                 "kind": "contract_gap", "trial_id": trial_key(trial, index),
@@ -487,7 +583,27 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
                     + f": {gap.get('problem') or trial.get('judge_evidence', '')[:400]}"
                 ),
             })
+    findings.extend(request_correct_route_gaps(context, trials))
+    findings.extend(reproducibility_findings(context, grade_fcn, attempts))
     context.validation_findings = findings
+
+
+def request_correct_route_gaps(context: "GradeGenContext", trials: list[dict]) -> list[dict]:
+    """Independently valid routes rejected by frozen checks need rebinding, not Python."""
+    findings = []
+    for index, trial in enumerate(trials):
+        if trial.get("judge_decision") is not False or trial.get("request_satisfied") is not True:
+            continue
+        rejected = [check_id for check_id, passed in trial["check_results"].items() if passed is False]
+        key = trial_key(trial, index)
+        findings.append({
+            "kind": "contract_gap", "trial_id": key, "check_ids": rejected, "quote": context.query,
+            "problem": (
+                f"{key} completes the request, but frozen checks {rejected} "
+                f"exclude its supported route: {trial.get('judge_evidence', '')[:400]}"
+            ),
+        })
+    return findings
 
 
 def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
@@ -535,14 +651,17 @@ def implementation_feedback(findings: List[dict]) -> dict:
 
 def validate_contrast_unique(trial: dict, comparisons) -> None:
     """A new case must differ from earlier ones in tool use or final state."""
+    from src.gen.grade_gen.helpers import _gg_same
+
     def tool_use(case: dict) -> list:
-        # Graders never see the reply, so a reply-only difference is no new evidence
-        return [event for event in normalize_trajectory(case["trajectory"]) if event["name"] != FINAL_REPLY]
+        # Transport call IDs and final replies do not change the executed business attempt.
+        return [{key: event[key] for key in ("name", "arguments", "result", "ok")}
+                for event in normalize_trajectory(case["trajectory"]) if event["name"] != FINAL_REPLY]
 
     trajectory = tool_use(trial)
     if any(
-        trajectory == tool_use(other)
-        and trial.get("final_state") == other.get("final_state")
+        _gg_same(trajectory, tool_use(other))
+        and _gg_same(trial.get("final_state"), other.get("final_state"))
         for other in comparisons
     ):
         raise ValueError(f"{trial['id']} duplicates a development case.")
@@ -559,6 +678,8 @@ def validate_contrast_labels(trial: dict, check_ids: set[str]) -> None:
         raise ValueError("Contrast cases require a boolean judge_decision.")
     if all(results.values()) is not trial["judge_decision"]:
         raise ValueError("Contrast decision must equal the conjunction of check_results.")
+    if trial["judge_decision"] is True and type(trial.get("request_satisfied")) is not bool:
+        raise ValueError("Check-passing cases require an independently verified whole-request verdict.")
     targets = trial.get("target_check_ids")
     if (
         not isinstance(targets, list)

@@ -366,6 +366,7 @@ class QueryGen(Gen):
 
     async def construct_task(
         self, context: QueryGenContext, *, spec: Optional[TaskSpec] = None, start_plan: str = "",
+        preserved_evidence: Optional[dict] = None,
     ) -> Optional[Task]:
         """Build a judged candidate without grading, committing, advancing or saving it.
 
@@ -410,7 +411,10 @@ class QueryGen(Gen):
                 covered=[pending[0].id],
                 spec=design_spec,
                 # Child rejections test the evolved spec, not the environment: EnvGen evidence skips them
-                construction={"evolution": {"role": "child"}} if fixed else {},
+                construction={"evolution": {
+                    "role": "child",
+                    **({"preserved_check_ids": sorted(preserved_evidence)} if preserved_evidence else {}),
+                }} if fixed else {},
             )
             if fixed and turn.best_task is not None:
                 task.construction["evolution"]["parent"] = turn.best_task.candidate_index
@@ -427,6 +431,7 @@ class QueryGen(Gen):
                     ),
                     feedback=feedback,
                     start_plan=start_plan,
+                    preserved_evidence=preserved_evidence,
                 )
             except ContextOverflowError as exc:
                 # One overlong exploration costs this candidate, never the lifecycle
@@ -681,7 +686,6 @@ class QueryGen(Gen):
                 **({"failure_kind": infrastructure} if infrastructure else {}),
                 "error": task.grade_error,
                 "stage": stage,
-                "case_id": task.construction.get("failed_case", {}).get("id"),
             }
             self.logger.logger.warning("⚠️ Grade function generation failed: %s", e)
         else:

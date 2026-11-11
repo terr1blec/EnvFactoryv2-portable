@@ -1,4 +1,8 @@
 import json
+import hashlib
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import copy
 
@@ -21,6 +25,63 @@ from src.gen.env_gen.checks import (
 )
 from src.tools.tool_manager import ToolManager
 from src.utils.tool_result import is_tool_error
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+ACTIVE_ENVIRONMENTS = json.loads((PROJECT_ROOT / "configs/environment_config.json").read_text())
+
+
+@pytest.fixture(scope="module")
+def active_library():
+    manager = ToolManager(builtin_config_path="", check_determinism=False)
+    for name, entry in ACTIVE_ENVIRONMENTS.items():
+        assert manager.register_server(name, str(PROJECT_ROOT / entry["path"]))
+    yield manager
+    manager.shutdown()
+
+
+@pytest.mark.parametrize("name", sorted(ACTIVE_ENVIRONMENTS))
+def test_active_library_opening_is_isolated_and_preserves_materialized_state(active_library, name):
+    opening = active_library.default_world(name)
+    expected_default = copy.deepcopy(opening)
+    independent = active_library.default_world(name)
+    opening.clear()
+    assert independent == expected_default
+    assert active_library.default_world(name) == expected_default
+    cls = active_library._servers[name]["tool_class"]
+    state_model = type(cls(copy.deepcopy(independent)).config)
+    variants = {"default": independent}
+    future = copy.deepcopy(independent)
+    for field in ("current_time", "today"):
+        value = future.get(field)
+        if isinstance(value, str) and re.match(r"\d{4}-\d{2}-\d{2}", value):
+            future[field] = (datetime.strptime(value[:10], "%Y-%m-%d") + timedelta(days=45)).strftime("%Y-%m-%d") + value[10:]
+            variants["later_clock"] = future
+            break
+    stale = copy.deepcopy(independent)
+    counters = [key for key, value in stale.items() if type(value) is int and re.search(r"seq|counter", key)]
+    if counters:
+        for key in counters:
+            stale[key] = 1
+        variants["stale_counters"] = stale
+    for label, state in variants.items():
+        try:
+            expected = state_model(**copy.deepcopy(state)).model_dump(mode="json")
+        except ValueError:
+            if label == "stale_counters": # A state-model invariant can forbid stale counters.
+                continue
+            raise
+        opened = cls(copy.deepcopy(state)).config.model_dump(mode="json")
+        assert opened == expected, (name, label)
+        assert cls(copy.deepcopy(opened)).config.model_dump(mode="json") == opened, (name, label)
+
+
+@pytest.mark.parametrize("filename", ["environment_config.json", "environment_builtin_config.json"])
+def test_registered_source_hashes_match_files(filename):
+    registry = json.loads((PROJECT_ROOT / "configs" / filename).read_text())
+    for name, entry in registry.items():
+        if isinstance(entry, dict) and entry.get("code_sha256"):
+            assert hashlib.sha256((PROJECT_ROOT / entry["path"]).read_bytes()).hexdigest() == entry["code_sha256"], name
+
 
 DEFECTIVE = '''
 from typing import Dict

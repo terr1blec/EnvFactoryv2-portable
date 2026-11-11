@@ -17,6 +17,9 @@ from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import leaves
 from src.gen.query_gen.query import Task, render_ladder, render_turns
+from src.gen.lifecycle.runtime import render_materialized_boundary
+
+
 from src.gen.query_gen.prompts import DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_USER_PROMPT
 
 if TYPE_CHECKING:
@@ -98,19 +101,13 @@ def _context_fields(gen, context: QueryGenContext, manifest: str) -> dict:
     active = gen._active_envs(context)
     opening_state = {env: turn.init_state[env] for env in active if env in turn.init_state}
     situation = pending[0].event.situation
-    advance = context.turns[-1].advance if context.turns else None
-    if advance and advance.summary:
-        situation += (
-            "\n\nBoundary author's note on what was actually materialized (authoritative "
-            f"where it differs from the situation):\n{advance.summary}"
-        )
     return dict(
         scenario=context.current_scenario.narrative,
         persona=context.persona,
         ladder=render_ladder(context.current_scenario),
         clock=context.current_time or "unspecified",
         event=pending[0].event.description,
-        situation=situation,
+        situation=situation + "\n\n" + render_materialized_boundary(context, pending[0].id),
         tools=render_tools(context.assistant_tools, mode="md"),
         history=render_turns(context.turns),
         difficulty="\n".join(

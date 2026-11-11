@@ -32,24 +32,19 @@ def _overflow(prompt_tokens: int) -> litellm.BadRequestError:
     )
 
 
-def test_a_prompt_with_no_room_left_is_a_context_overflow_not_a_provider_failure(monkeypatch):
+@pytest.mark.parametrize("error, tokens", [
+    (_overflow(130618), 130618),
+    (litellm.BadRequestError("The input (226491 tokens) is longer than the model's context length "
+                            "(131072 tokens).", model="m", llm_provider="openai"), 226491),
+])
+def test_context_overflow_formats_are_not_provider_failures(monkeypatch, error, tokens):
     async def reject(*args, **kwargs):
-        raise _overflow(130618)
+        raise error
 
     monkeypatch.setattr(LitellmModel, "_fetch_response", reject)
-    with pytest.raises(ContextOverflowError, match="130618 tokens of a 131072-token context") as caught:
+    with pytest.raises(ContextOverflowError, match=f"{tokens} tokens of a 131072-token context") as caught:
         asyncio.run(DegenGuardLitellmModel(model="m")._fetch_response(None, [], ModelSettings(max_tokens=65536)))
     assert provider_failure_kind(caught.value) == ""
-
-
-def test_an_input_longer_than_the_context_is_a_context_overflow(monkeypatch):
-    async def reject(*args, **kwargs):
-        raise litellm.BadRequestError("The input (226491 tokens) is longer than the model's context length "
-                                      "(131072 tokens).", model="m", llm_provider="openai")
-
-    monkeypatch.setattr(LitellmModel, "_fetch_response", reject)
-    with pytest.raises(ContextOverflowError, match="226491 tokens of a 131072-token context"):
-        asyncio.run(DegenGuardLitellmModel(model="m")._fetch_response(None, [], ModelSettings(max_tokens=65536)))
 
 
 def test_a_prompt_with_room_left_still_shrinks_the_completion(monkeypatch):

@@ -49,8 +49,8 @@ saved brief and optionally extends it according to
 `enable_envs_extension`. Registered members must be loadable, lifecycle-compatible and
 have readable capability sketches, using the same checks as binding. Broken members
 are reported rather than rebuilt. Missing members are built in parallel with
-`concurrency` from configuration. The canonical configuration uses member concurrency 5,
-a shared request cap of 5 and two additional full EnvGen retries, without guidance.
+`concurrency` from configuration. The canonical configuration uses member concurrency 2,
+a shared request cap of 4 and one additional full EnvGen retry, without guidance.
 
 `--enable-envs-extension` (configuration: `enable_envs_extension`, default true) lets
 the same Design agent assess the saved `--ecosystem NAME` before construction. It may
@@ -128,7 +128,7 @@ are not added to Draft/Code/Judge prompts.
 Pass a name and direction through the existing command; no direction-specific YAML is needed:
 
 ```bash
-python scripts/gen/run_ecogen.py --config configs/gen/eco_gen_new.yaml \
+python scripts/gen/run_ecogen.py \
   --ecosystem CedarSales \
   --ecosystem-guidance "Explore a concrete B2B sales and customer-operations setting. AutomationBench (https://github.com/zapier/AutomationBench) is one optional reference. Choose the institutions, members, workflows and sources that best fit; Research may independently search and compare other primary sources."
 ```
@@ -170,6 +170,13 @@ business ID/version and identify their holders. Private state may differ. Fresh 
 prefer a coherent minimal opening while preserving required workflows and fixed facts;
 only relevant stable references are seeded, and future business IDs do not become
 closed lookup catalogs merely because they appear in a wire example.
+Members count unique mandatory endpoint names and reserve six modest local tool slots
+beyond them when that exceeds their configured Draft ceiling. Producer lifecycle versions
+may exceed 1 at the first exported baseline; receivers preserve that source version and
+distinguish local predecessors from earlier exported wires. Conserved releases cover the
+remaining unreleased amount, and rejected emissions retain normal correction/re-emission.
+Only status-conditional fields declared nullable may carry null; required-value branches
+retain their business validation. These build rules do not certify every business branch.
 Wrong identity or time entries need correction
 or retirement/reissue; an unsent correction never requires dispatching known-wrong data.
 Facts distinguish each response's own version from the upstream record/version it
@@ -357,9 +364,9 @@ The binding command also accepts `--env-config`.
 | `ecosystem_guidance` | Short description of the desired shared setting |
 | `environment_guidance` | Short description applied to member construction; omitted values inherit EnvGen config |
 | `enable_envs_extension` | Let Design optionally add members to a saved named ecosystem; default true |
-| `max_env_retries` | Additional attempts per missing environment; shipped YAML: 2 |
-| `concurrency` | Parallel member builds; shipped YAML: 5 |
-| `max_concurrent_agent_runs` | Shared agent-run limit for EcoGen and its builders; shipped YAML: 5 |
+| `max_env_retries` | Additional attempts per missing environment; shipped YAML: 1 |
+| `concurrency` | Parallel member builds; shipped YAML: 2 |
+| `max_concurrent_agent_runs` | Shared agent-run limit for EcoGen and its builders; shared YAML: 4 |
 | `max_ecosystem_envs` | Maximum members per ecosystem; default 16 |
 | `catalog_paths` | Glob patterns of earlier ecosystem registries Design must not repeat; default none |
 | `environment_config_path` | Canonical environment registry |
@@ -396,8 +403,8 @@ python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair
 python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair --allow-contract-update
 
 # Grade or repair every ecosystem in envs_new, with three parallel workers.
-python scripts/gen/run_ecogen.py --config configs/gen/eco_gen_new.yaml --grade --concurrency 3
-python scripts/gen/run_ecogen.py --config configs/gen/eco_gen_new.yaml --repair --concurrency 3
+python scripts/gen/run_ecogen.py --grade --concurrency 3
+python scripts/gen/run_ecogen.py --repair --concurrency 3
 ```
 
 API: `await gen.repair(name="UniversityCommunity", dry_run=True, allow_contract_update=False)`.
@@ -406,17 +413,23 @@ Grade and repair are mutually exclusive and never run Design/extension. Without
 that ecosystem. `--dry-run` and `--allow-contract-update` are repair-only flags.
 Use the existing configuration; no additional launch YAML is needed.
 
-Repair captures a private source/metadata/research snapshot and runs the normal two-level
-grade: each member's fixed local rubrics, then the ecosystem composition rubrics. Missing
-members first use ordinary private EnvGen construction; their admitted source becomes an
-authoritative private revision baseline, never a revision of nonexistent live source.
+Repair captures a private source/metadata/research snapshot and obtains fresh source-bound
+native evidence first (strict replay where reusable, otherwise joint execution). An exact
+native business blocker or observed source/wire conflict is directly actionable without
+the N-member plus ecosystem static rubric calls. If native evidence is not actionable,
+repair retains the normal two-level grade as diagnostic fallback; `--grade` remains an
+independent explicit diagnostic. Missing members first use ordinary private EnvGen
+construction; their admitted source becomes an authoritative private revision baseline,
+never a revision of nonexistent live source.
 Every failed local and ecosystem finding remains an original repair obligation, with its
 rubric ID, finding ID, scope and evidence carried into planning, affected EnvGen revision
 feedback, executable witnesses and independent final review. Related findings may share
 one root-cause revision and witness, but every failed finding must be covered. A passing
 native smoke cannot make a rubric-failing ecosystem ready unchanged.
-Source-bound native business blockers and observed wire conflicts supplement the rubric
-diagnosis; historical business blockers still require explicit public recovery regressions.
+Native-first repair carries its concrete finding, source checks and native checks into the
+same witnessed planning/revision/review path. In the static fallback, source-bound native
+blockers supplement the rubric diagnosis. Historical business blockers still require
+explicit public recovery regressions.
 Missing native evidence triggers strict replay or fresh joint execution, not speculative
 Code. Evidence-only repairs preserve source bytes. Unassessed rubrics and incomplete rubric
 findings are recorded in the diagnosis but are never obligations: repair proceeds on the

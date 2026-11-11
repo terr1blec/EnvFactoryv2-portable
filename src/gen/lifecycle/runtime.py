@@ -9,6 +9,22 @@ from src.utils.parser import parse_iso_time
 from src.tools.world_author import WorldAuthor
 
 
+def render_materialized_boundary(context, phase_id: str) -> str:
+    """Private boundary provenance for the target phase, shared by task authors and outcome judges."""
+    scenario = context.current_scenario
+    for turn in reversed(scenario.turns):
+        advance = turn.advance
+        if advance is not None and advance.target_phase_id == phase_id:
+            return (
+                f"Boundary into {phase_id} at {advance.effective_at}.\n"
+                + (advance.summary or "No boundary author summary was recorded.")
+                + "\nThis is private author context, not solver evidence or new user authority. "
+                  "Use the materialized records and public readback to resolve differences from "
+                  "the planned event; do not repeat an unmaterialized name, value or prior outcome."
+            )
+    return "No earlier boundary for this phase; Seed materializes its opening."
+
+
 def replay_author_calls(manager, state, calls, *, mode, envs):
     """Replay the current scoped authoring records; reads are never persisted."""
     author = WorldAuthor(manager, state, envs, mode)

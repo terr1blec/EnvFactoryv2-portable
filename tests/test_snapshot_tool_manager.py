@@ -313,13 +313,13 @@ def test_shutdown_discards_unserializable_worlds_and_releases_modules(tmp_path, 
     assert module_name not in sys.modules
 
 
-def test_stray_tool_names_return_error_strings_not_exceptions():
-    manager = ToolManager("configs/environment_config.json", check_determinism=False)
-    client = "HRRecords-guard"
-    manager.get_or_create_client(client, manager.default_world("HRRecords"))
+def test_stray_tool_names_return_error_strings_not_exceptions(tmp_path):
+    manager = managers.get_snapshot_tool_manager({'Desk': binding(tmp_path / 'Desk.py')})
+    client = "Desk-guard"
+    manager.get_or_create_client(client, manager.default_world("Desk"))
     try:
         # A judge or solver that emits prose like "tool name ..." must get an error result, never a KeyError
-        assert manager.call_tool(client, "hrrecords_tool name", {}).startswith("Error calling")
+        assert manager.call_tool(client, "desk_tool name", {}).startswith("Error calling")
         assert manager.call_tool(client, "tool name", {}).startswith("Error calling")
     finally:
         manager.close_client(client)

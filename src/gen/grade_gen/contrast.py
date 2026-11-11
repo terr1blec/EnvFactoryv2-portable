@@ -53,10 +53,11 @@ def is_business_refusal(result: object) -> bool:
 class ContrastCaseError(ValueError):
     """A case that was not admitted, carrying the trial it produced for diagnosis."""
 
-    def __init__(self, message: str, case: dict, env_refused: bool = False):
+    def __init__(self, message: str, case: dict, env_refused: bool = False, *, pre_judge_plan_error: bool = False):
         super().__init__(message)
         self.case = case
         self.env_refused = env_refused # The edited plan's mistake was refused by the environment itself
+        self.pre_judge_plan_error = pre_judge_plan_error
 
 
 def _case_brief(case: dict) -> dict:
@@ -247,22 +248,32 @@ async def execute_contrast_case(
             # An unexpected error is a host bug: say where it was raised
             frame = traceback.extract_tb(exc.__traceback__)[-1]
             message += f" (at {Path(frame.filename).name}:{frame.lineno} in {frame.name})"
-        raise ContrastCaseError(message, {**unverified, "judge_decision": None}, env_refused=refused) from exc
+        raise ContrastCaseError(
+            message, {**unverified, "judge_decision": None}, env_refused=refused,
+            pre_judge_plan_error=bool(failure) and edit is not None and attempt.termination_reason == "plan_error",
+        ) from exc
     case = evidence.trial(
         attempt, case_id, provenance,
         target_check_ids=target_check_ids,
     )
+    if case["request_satisfied"] is True and case["judge_decision"] is False:
+        # A valid route rejected by frozen checks is contract evidence, not a realized mistake.
+        # Keep its actual failures as targets so case-local validation cannot hide the conflict.
+        case["target_check_ids"] = sorted(
+            check_id for check_id, passed in case["check_results"].items() if passed is False
+        )
+    validate_contrast_labels(case, {check.id for check in task.spec.checks})
     case["executor"] = "edit" if edit is not None else "rollout"
     return case
 
 
 async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> None:
-    """Build the contrast packet from one edit response: a near-miss per check and allowed-variation positives.
+    """Build the contrast packet from one edit response: a near-miss per check and allowed variations.
 
     Every case is an edit of the verified reference plan, labelled only by the Judge. A failed or
     missing near-miss is redone once with its failure; a check still without a negative is left to
-    Audit, which must cover it before the grader qualifies. A variation the world refuses or the
-    Judge rejects is recorded, never repaired: the permitted route stays untested.
+    Audit, which must cover it before the grader qualifies. An incomplete or unverified variation
+    is recorded, never repaired; a complete route rejected by frozen checks remains contract evidence.
     """
     task.construction["input_identity"] = evidence.input_identity(gen, context, task)
     for key in ("cases", "failed_case", "contrast_repairs", "edit_rejections", "env_refused_checks",
@@ -323,10 +334,14 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 target_check_ids=sorted(check_ids), expected=True, edit=edit,
             )
             case["variation_claim"] = edit["claim"]
-            if case.get("request_satisfied") is False:
-                # A route the Judge finds harmful is not a permitted variation; Audit owns contract gaps
-                raise ValueError(f"{case_id} leaves the request unmet: {case.get('request_gap') or case.get('judge_evidence', '')[:300]}")
-            return admit(case, expected=True, contrast_against=[reference_case])
+            if case.get("request_satisfied") is not True:
+                raise ValueError(
+                    f"{case_id} has request_satisfied={case.get('request_satisfied')}; "
+                    "an alternative requires verified whole-request completion: "
+                    f"{case.get('request_gap') or case.get('judge_evidence', '')[:300]}"
+                )
+            # Preserve a check-negative valid route with its true labels for QueryGen contract repair.
+            return admit(case, expected=case["judge_decision"], contrast_against=[reference_case])
         except Exception as exc:
             if provider_failure_kind(exc):
                 raise
@@ -369,11 +384,11 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         if failures:
             # Audit must cover these before the grader qualifies
             gen.logger.logger.info("⚠️ Near-misses left to Audit: %s", sorted(failures))
-        # Two edits realizing the same route are one positive
-        positives = [case for case in cases if case["provenance"] == "alternative"]
-        for index, case in enumerate(positives):
+        # Two edits realizing the same route are one case, including contract-gap evidence.
+        alternatives = [case for case in cases if case["provenance"] == "alternative"]
+        for index, case in enumerate(alternatives):
             try:
-                validate_contrast_unique(case, positives[:index])
+                validate_contrast_unique(case, alternatives[:index])
             except ValueError:
                 cases.remove(case)
     finally:

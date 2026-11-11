@@ -112,18 +112,6 @@ def _gg_same(left, right):
     return (left is None or type(left) in (bool, str)) and left == right
 
 
-def _gg_text(value):
-    """Comparison form of text: case, spacing and punctuation fold away; a sign or point before a digit stays."""
-    if isinstance(value, dict):
-        return {key: _gg_text(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_gg_text(item) for item in value]
-    if not isinstance(value, str):
-        return value
-    text = value.casefold()
-    kept = [char if char.isalnum() or char in "+-." and text[index + 1:index + 2].isdigit() else " "
-            for index, char in enumerate(text)]
-    return " ".join("".join(kept).split())
 
 
 def same_records(actual, expected, fields):
@@ -131,8 +119,8 @@ def same_records(actual, expected, fields):
 
     Pass lists/tuples of rows, already selected to the requested scope. Extra, missing and
     duplicate rows count; unlisted fields and row order do not. Every selected field must exist.
-    Text compares without regard to case, spacing or punctuation; other values compare exactly.
-    Business-specific filtering, normalization and range checks belong in the caller.
+    Selected values compare with exact JSON equality; only numeric representation may vary.
+    Business-specific filtering and explicitly permitted normalization belong in the caller.
     """
     if (not isinstance(fields, (list, tuple)) or not fields
             or any(not isinstance(field, str) or not field for field in fields)
@@ -142,17 +130,17 @@ def same_records(actual, expected, fields):
         return False
     if len(actual) != len(expected):
         return False
-    projected = []
     for rows in (actual, expected):
         if any(not isinstance(row, dict) or any(field not in row for field in fields) for row in rows):
             return False
-        projected.append([{field: _gg_text(row[field]) for field in fields} for row in rows])
-    remaining = projected[1]
-    for row in projected[0]:
-        match = next((index for index, candidate in enumerate(remaining) if _gg_same(row, candidate)), None)
+    matched = set()
+    for row in actual:
+        match = next((index for index, candidate in enumerate(expected)
+                      if index not in matched
+                      and all(_gg_same(row[field], candidate[field]) for field in fields)), None)
         if match is None:
             return False
-        remaining.pop(match)
+        matched.add(match)
     return True
 
 
@@ -436,8 +424,10 @@ def verdict(results):
         outcome = results.get(definition["id"], (False, {"missing": True}))
         pair = isinstance(outcome, (tuple, list)) and len(outcome) == 2
         passed, evidence = outcome if pair else (outcome, {})
+        if type(passed) is not bool:
+            raise ValueError(f"{definition['id']}: passed must be boolean")
         return {
-            "id": definition["id"], "passed": bool(passed),
+            "id": definition["id"], "passed": passed,
             "evidence": evidence if isinstance(evidence, dict) else {"value": evidence},
         }
     return {

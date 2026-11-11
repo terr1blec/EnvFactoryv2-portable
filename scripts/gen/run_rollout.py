@@ -69,7 +69,7 @@ async def run(args) -> int:
         args.scenario = sample["task_selection"]["scenario"]
         args.turn = sample["task_selection"]["turn"]
     run_id = uuid4().hex
-    output = args.output or ROOT / "data_v5" / "rollouts" / (
+    output = args.output or ROOT / "data" / "rollouts" / (
         f"{datetime.now():%Y%m%d_%H%M%S}_reference_{run_id[:8]}.json"
     )
     overrides = {"log_folder": output.parent / "logs", "save_folder": output.parent}

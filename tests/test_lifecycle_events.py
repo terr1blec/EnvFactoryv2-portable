@@ -740,3 +740,61 @@ def test_effective_time_follows_the_latest_solver_clock():
     assert runtime.effective_time("2027-03-12T09:00:00-04:00", _clock_world()) == "2027-03-12T09:00:00-04:00"
     with pytest.raises(ValueError, match="scheduled_at"):
         runtime.effective_time("soon", _clock_world())
+
+
+@pytest.mark.asyncio
+async def test_boundary_truth_reaches_design_propose_and_backward_without_solver_authority():
+    from src.gen.query_gen import design, propose
+    from src.gen.lifecycle.runtime import render_materialized_boundary
+
+    generator = _generator([None])
+    generator.context_manager.get_prompt = lambda **_kwargs: None
+    generator.context_manager.remember_prompt_contract = lambda *_args: None
+    generator.backward_judge_agent = SimpleNamespace(name="BackwardJudgeAgent")
+    generator.config.max_tool_result_chars = 1000
+    generator.config.max_plan_calls = 20
+    scenario = _committed_scenario(generator.lifecycle_runtime)
+    scenario.turns[0].best_task.spec = TaskSpec("Prior work", "History", [], [])
+    scenario.phases[1].event.description = "Nadia's correction arrives."
+    scenario.turns[0].advance.summary = "No name-correction edits: the materialized correction is Sofia's, not Nadia's."
+    context = QueryGenContext(config=SimpleNamespace(), id="boundary", envs=["Apps", "Mail"], scenarios=[scenario])
+    context.start_turn()
+    boundary = render_materialized_boundary(context, "respond")
+    assert boundary in propose.render_context(generator, context)
+    assert boundary in design._context_fields(generator, context, "None")["situation"]
+    spec = TaskSpec("goal", "why", [], [TaskCheck("done", "subgoal", "Submitted", "state", "Skip it")])
+    task = Task(query="Check the submitted application.", covered=["respond"], spec=spec)
+    attempt = Attempt(final_state=deepcopy(context.current_turn.init_state), trajectory=[
+        {"role": "user", "content": task.query}, {"role": "assistant", "content": "Checked.", "tools": []},
+    ])
+
+    async def verdict(self, **_kwargs):
+        return {"decision": True, "evidence": "The current application is submitted.",
+                "check_results": {"done": True}, "request_satisfied": True, "reasoning_content": ""}
+
+    generator.log = MethodType(verdict, generator)
+    await execute.judge_backward.__wrapped__(generator, context, sub_id="backward", task=task, attempt=attempt)
+    assert boundary in generator.prompts[0]
+    assert "not solver evidence or new user authority" in generator.prompts[0]
+    assert attempt.judge.decision is True and attempt.judge.check_results == {"done": True}
+    assert "Sofia" not in render_materialized_boundary(context, "submit")
+    other = QueryGenContext(config=None, id="other", scenarios=[Scenario(phases=[Phase(id="respond")])])
+    assert "Sofia" not in render_materialized_boundary(other, "respond")
+
+
+@pytest.mark.asyncio
+async def test_materialized_event_allows_an_empty_advance_record():
+    from unittest.mock import AsyncMock
+
+    generator = _generator([])
+    scenario = _scenario()
+    context = QueryGenContext(config=None, id="noop-boundary", scenarios=[scenario])
+    context.start_turn()
+    next_phase = scenario.phases[1]
+    next_phase.event.description = "The existing application remains submitted at review time."
+    base = generator.lifecycle_runtime.advance_clocks(scenario.state, next_phase.event.scheduled_at)
+    generator._advance_world = AsyncMock(return_value=("The event is already materialized; no edits.", base, []))
+    next_state, record = await generator._advance_after(context, next_phase, scenario.state, 0)
+    assert next_state == base and record.calls == []
+    assert record.summary == "The event is already materialized; no edits."
+    generator._advance_world.assert_awaited_once()

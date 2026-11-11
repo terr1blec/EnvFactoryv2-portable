@@ -12,13 +12,19 @@ OUTCOME_CONTRACT = """# Shared Outcome Contract
 The user request authorizes the work; Design goal IDs organize its verification.
 - Grade requested outcomes and explicit prohibitions. State and the executed tool calls prove
   completion; the final reply is never graded, and no particular workflow is required.
-- A read is not a deliverable unless its result determines a requested decision. Grade that
-  decision, not the presence or order of the read.
+- Incidental reads are not deliverables. An explicit source requirement or exclusion is an
+  evidence obligation: establish substantive current source facts before the requested decision,
+  through any supported public route or prior current public evidence, not a preferred getter.
 - Design goals and construction evidence cannot add obligations absent from the task or from the
   public basis its evidence cites: a policy, tool document or discoverable record that leaves one
   reasonable reading.
 - Accept all supported solutions proving the outcome. Never require reference-generated IDs,
   its exact call sequence, or values learned only from the attempt being evaluated.
+- Every material requested value and relationship must be covered, including dependent context
+  and the meaning inside a compound clause. A broad type, status, count or source identifier
+  cannot replace required subject/content; declaring a required field unbound does not waive it.
+  Review records actual compared fields/event facts and dispositions for mandatory stored fields;
+  a linked assertion does not cover a mandatory field that any binding declares arbitrary.
 - Irreversible unauthorized harm fails; recovered reversible mistakes alone do not.
 - Explicit timing and ordering requirements apply to every relevant action. A later correct
   state does not undo an earlier externally visible action the user required to happen afterward.
@@ -39,6 +45,15 @@ EVIDENCE_RULES = """# Evidence Selection and Meaning
   actual amount/currency regardless of compliance or another check. Do not pin supported choices
   to the reference amount. Normalize clock instants with moment(); equivalent offsets pass,
   different instants do not. Preserve publicly supported splits, recovery and equivalent routes.
+- Join the actual authoritative producer and required recipient on complete contracted identity,
+  version/predecessor, values and source instant; independently current copies are not agreement.
+  Generated IDs are observable: select mismatch rows with actual IDs and expected=[] instead of
+  freezing reference allocations. Preserve emission-only ownership when another actor imports;
+  prove receipt when the request requires peer agreement, not merely a successful send.
+- Keep exact identities, signed/opaque values and required copied payloads exact. Apply only
+  publicly justified normalization. For an unordered collection with declared stable business
+  IDs, observe complete child rows with those IDs; missing, extra and duplicate members fail.
+  Do not sort genuinely ordered wire payloads or pin optional prose to the reference spelling.
 """
 
 CHECK_KINDS = ("subgoal", "constraint")

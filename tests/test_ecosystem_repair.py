@@ -172,6 +172,25 @@ async def test_member_fix_is_witnessed_and_group_published_only_after_native_aud
 
 
 @pytest.mark.asyncio
+async def test_native_blocker_repairs_even_when_static_grading_is_unavailable(tmp_path, monkeypatch):
+    import src.gen.eco_gen.repair as ecosystem_repair
+    gen, _, base, _ = setup(tmp_path, monkeypatch, source=broken_source())
+    _, revised = coding(gen, monkeypatch)
+    async def unavailable(*_args, **_kwargs):
+        raise RuntimeError("Static rubric provider unavailable")
+    monkeypatch.setattr(ecosystem_repair, "grade", unavailable)
+    report = await gen.repair(name="Linked")
+    assert report["outcome"] == "published", report
+    assert report["changed_members"] == ["Recipient"] and len(revised) == 1
+    diagnosis = json.loads(Path(report["baseline_diagnosis"]).read_text())
+    assert diagnosis["intake"] == "native" and diagnosis["findings"][0]["code"] == "native_blocker"
+    assert receipt(gen)["passed"]
+    assert regression_requirements(gen, "Linked")[0]["id"] == "duplicate_refusal"
+    entry = json.loads(base.environment_config_path.read_text())["Recipient"]
+    assert receipt(gen)["source_hashes"]["Recipient"] == entry["code_sha256"]
+
+
+@pytest.mark.asyncio
 async def test_preservation_only_control_can_accompany_a_reproduced_member_repair(tmp_path, monkeypatch):
     gen, _, _, _ = setup(tmp_path, monkeypatch, source=broken_source())
     plan, revised = coding(gen, monkeypatch)

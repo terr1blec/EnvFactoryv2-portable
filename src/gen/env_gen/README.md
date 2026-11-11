@@ -7,11 +7,15 @@ EnvGen researches, drafts, implements, checks and judges one environment, then a
 it to the shared library. Settings live in
 [env_gen.yaml](../../../configs/gen/env_gen.yaml).
 
-Canonical generation settings use the configured DeepSeek Native model, request cap 5,
-Draft ceilings of 20 tools / 10 entities / 10 guidelines, and four Judge rounds with
+Canonical generation settings use the configured DeepSeek Native model, request cap 4,
+Draft ceilings of 20 tools / 10 entities / 6 guidelines, and four Judge rounds with
 80 interaction steps per round. Code does not reapply the Draft surface ceilings.
-The shared lifecycle configuration retains evolution; construction entrypoints disable
-it locally, while explicit evolution keeps its existing scope and publication checks.
+Ecosystem members reserve six local tool slots beyond their **unique** mandatory
+producer/receiver endpoint names: the effective Draft ceiling is
+`max(max_tools, unique_handoff_endpoints + 6)`. Reused endpoints count once; standalone
+environments retain their configured ceiling. Prompt and host validation use the same limit.
+The curated profile disables automatic evolution; `--evolve` enables it explicitly,
+with the existing scope and publication checks.
 
 ```bash
 python scripts/gen/run_envgen.py \
@@ -37,8 +41,8 @@ name = await EnvGen(config).gen()  # Admitted name, or None if construction fail
 ## Standalone grade and repair
 
 ```bash
-python scripts/gen/run_envgen.py --config configs/gen/env_gen_new.yaml --grade --concurrency 3
-python scripts/gen/run_envgen.py --config configs/gen/env_gen_new.yaml --repair --concurrency 3
+python scripts/gen/run_envgen.py --grade --concurrency 3
+python scripts/gen/run_envgen.py --repair --concurrency 3
 # Add --environments NAME [NAME ...] to select members, or --dry-run to inspect a repair.
 ```
 
@@ -81,6 +85,18 @@ only verified structured consumers require native joint execution. Published rec
 suites remain discoverable through their native receipt's artifact reference even when
 later maintenance uses a different report folder. Source and metadata destinations
 are frozen as well as their bytes; standalone repair cannot rewrite frozen task sources.
+The existing evolution critique receives the governing sketch, admission guidelines and
+research before proposing edits. It must identify a source contradiction, not treat a
+sketch-mandated refusal or missing/invalid Seed prerequisite as a bug. Witnessing a
+refusal alone does not justify loosening the rule; unsupported diagnoses choose unchanged.
+No extra model agent or pre-code gate is introduced.
+
+WorldAuthor consumer preflight preserves valid broad object prefixes. Root inspection
+explains writable prefixes and declared keyed collections: `replace` only targets existing
+paths, while new keyed rows require an exact
+`collections` declaration plus applicable permissions. Protected descendants still apply.
+Code instructions require declarations for externally populated inbound keyed tables,
+without misclassifying singleton objects or composite-keyed history.
 
 ## Research and Draft handoff
 
@@ -110,6 +126,12 @@ weakening a grounded rule to reproduce an impossible example. Wire structure, pr
 tags, units/enums, fixed references, meanings and identity/correction rules stay fixed;
 opening and actual transferred values remain unchanged. Material fixed-contract conflicts
 still stop the build.
+Producer lifecycle versions need not begin at 1 on the wire: a legal first received
+baseline retains its actual source version, and facts distinguish local predecessors
+from previously exported wires. Hold/reservation releases cover only the remaining
+unreleased amount; emission does not prove peer acceptance, so refused transfers retain
+the declared correction/re-emission path. Nullability follows declared producer status
+branches only, retaining value-required guards rather than making the whole wire nullable.
 Research identifies consequential source events and evidence, their applicability,
 and uncertainties in the existing sections.
 Structured ecosystem handoffs fix the operation names, wire keys, envelope extraction
@@ -252,9 +274,9 @@ Fresh admissions cannot replace an existing library entry; deliberate changes us
 Existing sketches remain readable; mechanical checks
 use legacy name/prose inference only when a `writes` declaration is absent.
 
-The EnvGen config also carries `ecosystem_config_path`. Versioned YAML files pair the
-registries explicitly, so `run_gen` inherits both from `ENV_GEN_CONFIG`; an explicit
-`ECOSYSTEM_CONFIG_PATH` still wins for scenario selection and evolution binding.
+The canonical EnvGen config carries both registry paths and the curated library folders.
+`run_gen --env-config PATH` can select a custom profile; `--environment-config` and
+`--ecosystem-config` explicitly override its registry paths across generation and binding.
 
 ## Budgets and checks
 

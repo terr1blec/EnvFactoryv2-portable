@@ -15,7 +15,9 @@ python src/app/env_evo_viewer.py --port 5003
 打开 `http://localhost:5003/env-evo/`。如果本机 Python 有 `PYTHONHOME`
 冲突，可使用 `env -u PYTHONHOME .venv/bin/python` 替代 `python`。
 
-默认读取项目的 `configs/environment_config.json` 和 `envs/evolution/*.json`。
+默认读取项目的 `configs/environment_config.json`，并根据注册表中源码的
+`<library>/tools/*.py` 路径读取对应的 `<library>/evolution/*.json`。
+当前标准注册表指向 `envs_new/tools`，因此默认历史目录是 `envs_new/evolution`。
 其他数据源可通过启动参数指定：
 
 ```bash
@@ -25,11 +27,11 @@ python src/app/env_evo_viewer.py \
 ```
 
 右上角的 **Project Data** 将 registry 与 history 配对切换。自动识别项目内的
-`configs/environment_config.json` + `envs/evolution`，以及
-`configs/environment_config_new.json` + `envs_new/evolution` 等同名后缀组合。
+注册表及其源码库，注册表文件名不决定历史目录。旧注册表若没有明确一致的源码路径，
+则回退到注册表与 `envs` 的同名后缀约定。
 启动参数指定的组合为默认项；其他自定义路径显示为 Custom。
 展开 **Registry & History** 可查看所选路径。URL 的 `source` 参数保留数据源，
-例如 `?source=envs_new&env=PelicanBiohazardTransport&step=1`。
+例如 `?source=envs_new&env=KestrelBuildings`。
 Refresh Project Data 重新读取当前组合；Import JSON 仅保存在当前页面，
 浏览器前进/后退可恢复导入的步骤，刷新整页不会保留导入数据。
 

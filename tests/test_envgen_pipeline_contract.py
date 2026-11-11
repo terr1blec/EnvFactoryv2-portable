@@ -238,6 +238,41 @@ def _draft_env(tmp_path, packet, guidelines):
     return env, context
 
 
+@pytest.mark.parametrize("unique_endpoints,repeats,local_tools,accepted", [
+    (20, 1, 6, True),
+    (20, 1, 7, False),
+    (1, 20, 20, False), # Reusing one endpoint on many edges does not inflate headroom.
+])
+def test_hub_draft_reserves_only_unique_endpoints_and_modest_local_headroom(
+    tmp_path, unique_endpoints, repeats, local_tools, accepted,
+):
+    packet = _draft_packet()
+    template = packet["tools"][0]
+    packet["tools"] = []
+    contracts = []
+    for index in range(unique_endpoints):
+        tool = deepcopy(template)
+        tool["name"] = f"export_lot_{index}"
+        packet["tools"].append(tool)
+        for recipient in range(repeats):
+            contracts.append({"producer": "Portal", "recipient": f"Peer{recipient}",
+                "produce_tool": tool["name"], "receive_tool": "receive_lot", "payload_path": [],
+                "payload": {"lot_code": "shared"}})
+    for index in range(local_tools):
+        tool = deepcopy(template)
+        tool["name"] = f"local_workflow_{index}"
+        packet["tools"].append(tool)
+    env, context = _draft_env(tmp_path, packet, {"guidelines": ["Lot identity remains stable."]})
+    env.config.handoff_contracts = tuple(contracts)
+    if accepted:
+        assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
+        assert len(context.sketch["tools"]) == 26
+    else:
+        with pytest.raises(AssertionError, match="Too many tools"):
+            asyncio.run(EnvGen.draft.__wrapped__(env, context))
+        assert context.sketch == {}
+
+
 @pytest.mark.parametrize("parameter_type,default,nullable,accepted", [
     ("integer", "abc", False, False),
     ("integer", True, False, False),

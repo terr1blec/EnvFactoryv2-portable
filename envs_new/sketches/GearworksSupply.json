@@ -1,0 +1,674 @@
+{
+  "name": "GearworksSupply",
+  "description": "Fulfillment desk for Gearworks Parts Supply in Kestrel City: a clerk receives versioned part orders from Apex Lift Service, issues shipment confirmations with carrier and tracking data, and corrects or retires them. The system keeps every received wire value, tracks current versions by highest version number, and exposes order and shipment history for audit and downstream repair work.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PartOrder",
+      "role": "A received ApexLiftService-authored part-order version stored by Gearworks; the highest order_version for an order_id is current and only a current ORDERED version can support a shipment.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_part_order, never edited locally. A higher same-ID version with a valid predecessor replaces currentness; a stale non-duplicate version may be stored as non-current history; a RETIRED current version is terminal. Read by list_part_orders, get_part_order, and export_shipment eligibility check. Contrast: PO-2026-0044 v1 ORDERED then v2 ORDERED makes v2 current; a later-arriving v1 is stored non-current while an exact duplicate v2 import is refused without a write.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Business identifier as sent, e.g. PO-2026-0044."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Positive version; currentness is the highest version held for the order_id, never an event timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior order_version, or null only on v1."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "ApexLiftService work-order reference as sent; preserved verbatim."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site reference as sent, e.g. S-0187; preserved verbatim without a closed site catalog."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit reference as sent, e.g. K-4412; preserved verbatim without a closed unit catalog."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Part number as sent, e.g. DR-4471; accepted without a closed parts catalog."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Positive integer count of unit."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always each."
+        },
+        {
+          "name": "needed_by",
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD read in America/New_York; requested date only, never a lateness constraint."
+        },
+        {
+          "name": "ship_to",
+          "type": "string",
+          "description": "Free-text destination as sent."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ORDERED, CANCELLED, or RETIRED; RETIRED is terminal."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local derived flag true only for the highest held order_version for this order_id; not a wire field."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Internal local receipt timestamp in ISO 8601 UTC, set by import_part_order and used only to reject a shipment whose shipped_at predates the referenced order version; not returned in wire or public read."
+        }
+      ]
+    },
+    {
+      "name": "Shipment",
+      "role": "A Gearworks-issued shipment confirmation version; it records parts dispatched against a specific received part-order version and never asserts installation, repair completion, or permit status.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_shipment v1 with status SHIPPED; corrected by export_shipment higher SHIPPED versions limited to quantity_shipped, carrier, and tracking_number; retired by export_shipment higher RETIRED version that preserves the old values and is terminal; read by list_shipments and get_shipment. Currentness is highest shipment_version, not shipped_at. Contrast: SH-2026-0311 v1 SHIPPED against PO-2026-0044 v2 may be corrected to v2 by changing carrier with shipped_at unchanged, but changing part_number or shipped_at in a SHIPPED v2 is refused; the legal route is v2 RETIRED with old values followed by new SH-2026-0320 v1 with correct part_number and shipped_at.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Business identifier supplied on first export, e.g. SH-2026-0311."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Positive version; currentness is the highest version held for shipment_id, never shipped_at."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior shipment_version, or null only on v1."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Received part-order business ID this shipment fulfills."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact current received order version at issuance; immutable across same-ID SHIPPED corrections."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Must equal the referenced order version part_number; immutable across same-ID SHIPPED corrections."
+        },
+        {
+          "name": "quantity_shipped",
+          "type": "integer",
+          "description": "Positive integer count of unit; may be less than, equal to, or greater than order quantity; no cumulative or backorder state is stored."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always each."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Clerk-entered descriptive text; no carrier whitelist."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Clerk-entered descriptive text; no tracking pattern."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "ISO 8601 UTC dispatch instant; fixed across same-ID SHIPPED corrections; must be not later than current_time and not earlier than the referenced order version received_at."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SHIPPED or RETIRED; RETIRED is terminal."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local derived flag true only for the highest shipment_version for this shipment_id; not a wire field."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentRetirementLink",
+      "role": "Local audit-only register linking a terminal RETIRED shipment version to the new shipment_id that replaces it; it never crosses business IDs on the wire.",
+      "visibility": "indirect",
+      "lifecycle": "Created by export_shipment when a new shipment v1 supplies the optional local replaces_shipment_id pointing to an existing RETIRED shipment; read by get_shipment and list_shipments as local replacement and replaces fields; never modified and never sent on the wire.",
+      "fields": [
+        {
+          "name": "retired_shipment_id",
+          "type": "string",
+          "description": "The terminal shipment_id being replaced."
+        },
+        {
+          "name": "retired_version",
+          "type": "integer",
+          "description": "The specific RETIRED shipment_version being replaced."
+        },
+        {
+          "name": "replacement_shipment_id",
+          "type": "string",
+          "description": "The new shipment_id v1 created as the replacement."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_shipment",
+      "goal": "Issue, correct, or retire one Gearworks shipment confirmation from an imported current ORDERED part-order version; this is the only tool that changes shipment records and the only producing edge for ApexLiftService.",
+      "behavior": "All eleven wire keys are required; status is SHIPPED or RETIRED. For a new shipment_id, shipment_version must be 1, supersedes_version null, and status SHIPPED. For an existing shipment_id, shipment_version must equal current_version plus 1 and supersedes_version must equal current_version; if the current status is RETIRED, any further version is refused. A SHIPPED version may correct only quantity_shipped, carrier, and tracking_number; order_id, order_version, part_number, shipped_at, and unit must equal the current version. A RETIRED version must preserve all current values except version fields and status; it is terminal. The referenced order_id and order_version must be the current imported part-order version with status ORDERED; a current CANCELLED or RETIRED version, a superseded version, or any order ID whose current version is RETIRED is refused. part_number must equal that order part_number; unit must be each; quantity_shipped must be a positive integer; carrier and tracking_number must be non-empty; shipped_at must be an ISO 8601 UTC instant not later than current_time and not earlier than the referenced order version received_at. needed_by is never checked for lateness. Multiple shipment IDs may reference the same current ORDERED order version; no cumulative or backorder state is added and quantity_shipped may be less than, equal to, or greater than order quantity. On success writes the shipment version, recomputes currentness by highest version, and returns exactly the eleven-key record. Optional local replaces_shipment_id may be supplied only when creating a new v1; it must point to an existing RETIRED shipment and writes a local retirement link without appearing in the eleven-key output. Invalid version, wrong order state, part mismatch, future or before-receipt shipped_at, immutable-field change, and terminal-retired shipment inputs leave all state unchanged and return the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business identifier supplied on first export, e.g. \"SH-2026-0311\".",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1 on first export, otherwise current version + 1.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior shipment_version, or None only on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Received part-order business ID being fulfilled.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current received part-order version being fulfilled.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the referenced part-order version part_number.",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer count of unit; partial or over-shipment allowed.",
+          "name": "quantity_shipped",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"each\".",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Descriptive carrier text, e.g. \"Kestrel Freight\".",
+          "name": "carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Descriptive tracking text, e.g. \"KF-884201\".",
+          "name": "tracking_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC dispatch instant, fixed across same-ID corrections.",
+          "name": "shipped_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"SHIPPED\" or \"RETIRED\"; RETIRED is terminal.",
+          "enum": [
+            "SHIPPED",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local audit link, only when creating a new version 1; must name an existing terminal RETIRED shipment. Not part of the wire record.",
+          "nullable": true,
+          "name": "replaces_shipment_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "supersedes_version": null,
+            "order_id": "PO-2026-0044",
+            "order_version": 2,
+            "part_number": "DR-4471",
+            "quantity_shipped": 2,
+            "unit": "each",
+            "carrier": "Kestrel Freight",
+            "tracking_number": "KF-884201",
+            "shipped_at": "2026-07-21T15:30:00Z",
+            "status": "SHIPPED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_part_order",
+      "goal": "Read one stored part-order version by business ID and optional version, retaining every wire field and currentness; used to verify the exact order version before shipment.",
+      "behavior": "Pure read. When order_version is omitted, returns the current highest version for the order_id; when supplied, returns that exact version. The response contains the eleven stored wire fields verbatim plus the local derived boolean is_current. Not-found or invalid arguments return the shared error envelope and change no state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business identifier of the stored order, e.g. \"PO-2026-0044\".",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific version to read; omit it to read the current highest version.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "PO-2026-0044",
+            "order_version": 2,
+            "supersedes_version": 1,
+            "work_order_id": "WO-2026-0093",
+            "site_id": "S-0187",
+            "unit_id": "K-4412",
+            "part_number": "DR-4471",
+            "quantity": 2,
+            "unit": "each",
+            "needed_by": "2026-07-22",
+            "ship_to": "Hollis Tower loading dock",
+            "status": "ORDERED",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment",
+      "goal": "Read one shipment version by business ID and optional version, retaining every wire field, currentness, and local retirement link; used to verify what was shipped and whether a correction or retirement is needed.",
+      "behavior": "Pure read. When shipment_version is omitted, returns the current highest version for the shipment_id; when supplied, returns that exact version. The response contains the eleven stored wire fields verbatim plus the local derived boolean is_current and the local nullable strings replacement_shipment_id and replaces_shipment_id. Not-found or invalid arguments return the shared error envelope and change no state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business identifier of the stored shipment, e.g. \"SH-2026-0311\".",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific version to read; omit it to read the current highest version.",
+          "nullable": true,
+          "name": "shipment_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "supersedes_version": null,
+            "order_id": "PO-2026-0044",
+            "order_version": 2,
+            "part_number": "DR-4471",
+            "quantity_shipped": 2,
+            "unit": "each",
+            "carrier": "Kestrel Freight",
+            "tracking_number": "KF-884201",
+            "shipped_at": "2026-07-21T15:30:00Z",
+            "status": "SHIPPED",
+            "is_current": true,
+            "replacement_shipment_id": null,
+            "replaces_shipment_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_part_order",
+      "goal": "Receive and store one complete ApexLiftService part-order version; this is the only way a part order enters Gearworks and the stored current version is later used by export_shipment.",
+      "behavior": "Accept exactly the eleven flat wire keys and no others. Require order_version positive; supersedes_version null only when order_version is 1, otherwise equal to order_version minus 1 with that prior version already held; quantity a positive integer; unit exactly each; status ORDERED, CANCELLED, or RETIRED; needed_by an ISO date; all text fields non-empty. If the same order_id and order_version are already held, refuse DUPLICATE_VERSION with no write. A higher version with a valid predecessor becomes current. A stale non-duplicate version with a valid predecessor is stored as non-current history, except a RETIRED version below current is refused because retirement is terminal. Once the current version is RETIRED, no later version of that order_id is accepted. Import never edits existing versions or shipment records. Returns the stored eleven-key record exactly. Invalid chain, duplicate, missing or extra keys, and terminal-retired inputs leave all state unchanged and return the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business identifier as sent, e.g. \"PO-2026-0044\".",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version number; currentness is the highest version held.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior order_version, or None only on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Apex Lift Service work-order reference, preserved verbatim.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site reference as sent, e.g. \"S-0187\"; no catalog is enforced.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit reference as sent, e.g. \"K-4412\".",
+          "name": "unit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Part number as sent, e.g. \"DR-4471\".",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer count of unit.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"each\".",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD in America/New_York; requested date only.",
+          "name": "needed_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text destination as sent.",
+          "name": "ship_to",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"ORDERED\", \"CANCELLED\", or \"RETIRED\"; RETIRED is terminal.",
+          "enum": [
+            "ORDERED",
+            "CANCELLED",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "PO-2026-0044",
+            "order_version": 2,
+            "supersedes_version": 1,
+            "work_order_id": "WO-2026-0093",
+            "site_id": "S-0187",
+            "unit_id": "K-4412",
+            "part_number": "DR-4471",
+            "quantity": 2,
+            "unit": "each",
+            "needed_by": "2026-07-22",
+            "ship_to": "Hollis Tower loading dock",
+            "status": "ORDERED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_VERSION",
+              "message": "Part order PO-2026-0044 version 2 is already held.",
+              "field": "order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_part_orders",
+      "goal": "Discover and read stored part-order versions, including currentness, for shipment eligibility and audit; every stored wire field is returned.",
+      "behavior": "Pure read. Returns every held version matching the exact filters, sorted by order_id ascending and order_version descending, then paginated. current_only defaults true and restricts results to is_current rows. Each item contains the eleven stored wire fields verbatim plus the local derived boolean is_current. limit is 1 to 200 and offset is zero-based. Missing or invalid filters return the shared error envelope; no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID filter, e.g. \"PO-2026-0044\".",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact site_id filter, e.g. \"S-0187\".",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact unit_id filter, e.g. \"K-4412\".",
+          "nullable": true,
+          "name": "unit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact part_number filter, e.g. \"DR-4471\".",
+          "nullable": true,
+          "name": "part_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact status filter: \"ORDERED\", \"CANCELLED\", or \"RETIRED\".",
+          "enum": [
+            "ORDERED",
+            "CANCELLED",
+            "RETIRED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default), return only the current version per order_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 200 (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "order_id": "PO-2026-0044",
+                "order_version": 2,
+                "supersedes_version": 1,
+                "work_order_id": "WO-2026-0093",
+                "site_id": "S-0187",
+                "unit_id": "K-4412",
+                "part_number": "DR-4471",
+                "quantity": 2,
+                "unit": "each",
+                "needed_by": "2026-07-22",
+                "ship_to": "Hollis Tower loading dock",
+                "status": "ORDERED",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Discover and read issued shipment versions, including currentness and local retirement links, for correction, retirement, and audit.",
+      "behavior": "Pure read. Returns every held version matching the exact filters, sorted by shipment_id ascending and shipment_version descending, then paginated. current_only defaults true and restricts results to is_current rows. Each item contains the eleven stored wire fields verbatim plus the local derived boolean is_current and the local nullable strings replacement_shipment_id and replaces_shipment_id for retirement-link navigation. limit is 1 to 200 and offset is zero-based. Missing or invalid filters return the shared error envelope; no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID filter, e.g. \"SH-2026-0311\".",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact referenced order_id filter, e.g. \"PO-2026-0044\".",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact part_number filter, e.g. \"DR-4471\".",
+          "nullable": true,
+          "name": "part_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact status filter: \"SHIPPED\" or \"RETIRED\".",
+          "enum": [
+            "SHIPPED",
+            "RETIRED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default), return only the current version per shipment_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 200 (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1,
+                "supersedes_version": null,
+                "order_id": "PO-2026-0044",
+                "order_version": 2,
+                "part_number": "DR-4471",
+                "quantity_shipped": 2,
+                "unit": "each",
+                "carrier": "Kestrel Freight",
+                "tracking_number": "KF-884201",
+                "shipped_at": "2026-07-21T15:30:00Z",
+                "status": "SHIPPED",
+                "is_current": true,
+                "replacement_shipment_id": null,
+                "replaces_shipment_id": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    }
+  ]
+}

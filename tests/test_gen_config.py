@@ -177,11 +177,14 @@ def test_expected_initial_time_config_rejects_naive_or_invalid_values(value):
 @pytest.mark.parametrize("named_library", [False, True])
 def test_base_configs_derive_artifact_paths_from_the_selected_library(
         tmp_path, monkeypatch, config_cls, filename, domain, named_library):
-    config_path = Path(__file__).resolve().parents[1] / "configs/gen" / filename
+    config_folder = Path(__file__).resolve().parents[1] / "configs/gen"
+    config_path = config_folder / filename
     monkeypatch.chdir(tmp_path)
-    root = tmp_path / ("named_library" if named_library else "envs")
+    root = tmp_path / ("named_library" if named_library else "envs_new")
     overrides = {"environment_config_path": tmp_path / "registry.json",
                  "ecosystem_config_path": tmp_path / "ecosystems.json"}
+    if config_cls is EcoGenConfig:
+        overrides["env_gen_config_path"] = config_folder / "env_gen.yaml"
     if named_library:
         overrides["sketch_folder"] = root / "sketches"
         if config_cls is EnvGenConfig:
@@ -190,3 +193,35 @@ def test_base_configs_derive_artifact_paths_from_the_selected_library(
     config = Gen.load_config(config_cls, config_path, **overrides)
     assert config.log_folder.resolve() == root / "logs" / domain
     assert config.report_folder.resolve() == root / "reports"
+
+
+def test_generic_generation_entrypoints_share_the_current_library(config_dir, monkeypatch):
+    from scripts.gen import run_ecogen, run_envgen, run_gen
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(root)
+    args = run_gen.parser().parse_args([])
+    environment = run_envgen.build_config(None, None)
+    pipeline = Gen.load_config(EnvGenConfig, args.env_config)
+    ecosystem = run_ecogen.load_settings(run_ecogen.parser().parse_args([]))
+    scenario = Gen.load_config(ScenGenConfig, root / "configs/gen/scen_gen.yaml")
+    common = Gen.load_config(GenConfig, root / "configs/gen/gen.yaml")
+
+    assert args.env_config == root / "configs/gen/env_gen.yaml"
+    assert args.eco_config == root / "configs/gen/eco_gen.yaml"
+    for config in (environment, pipeline, ecosystem, scenario):
+        assert config.environment_config_path == Path("configs/environment_config.json")
+        assert config.ecosystem_config_path == Path("configs/ecosystem_config.json")
+        assert config.sketch_folder == Path("envs_new/sketches")
+        assert config.model == common.model and config.model_family == common.model_family
+        assert config.max_sdk_turns == common.max_sdk_turns
+        assert config.max_concurrent_agent_runs == common.max_concurrent_agent_runs
+    assert environment.tool_folder == pipeline.tool_folder == Path("envs_new/tools")
+    assert not environment.evolve and not pipeline.evolve
+    assert environment.max_guidelines == pipeline.max_guidelines == 6
+    assert ecosystem.concurrency == 2 and ecosystem.max_env_retries == 1
+    assert scenario.seed == 30 and scenario.max_phases == 3
+    assert list(ecosystem.catalog_paths) == ["docs/2026-11-11/config_archive/ecosystem_config.json"]
+    assert all(Path(path).is_file() for path in ecosystem.catalog_paths)
+    assert not list((root / "configs").rglob("*_new.*"))
+    assert not list((root / "configs").rglob("*_v[0-9]*.*"))

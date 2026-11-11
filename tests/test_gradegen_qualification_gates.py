@@ -17,14 +17,15 @@ from src.gen.evidence import normalize_trajectory
 from src.gen.grade_gen import contrast
 from src.gen.grade_gen.evidence import run_audit_case
 
-from src.gen.grade_gen.grade import implementation_digest
+from src.gen.grade_gen.grade import implementation_digest, implementation_source
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext, bind_implementation
 from src.gen.grade_gen.grade import (
-    CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn,
+    CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn, grade_spec_from_contract,
     validate_grade_implementation,
 )
 from src.gen.grade_gen.state import (
-    MAX_AUDIT_CASES, audit_cases_used, audited, evaluate_trials, parse_audit,
+    BLOCKING_KINDS, BOUND_POLICY_VERSION, MAX_AUDIT_CASES, audit_cases_used, audited,
+    development_trials, evaluate_trials, parse_audit,
     select_evidence_envs, uncovered_checks, validate_context,
 )
 from src.gen.task_contract import TaskCheck, TaskSpec, parse_task_spec
@@ -32,6 +33,7 @@ from src.gen.query_gen.query import Attempt, Judge, Task
 import src.gen.query_gen.execute as execute_stage
 import src.gen.query_gen.review as review_stage
 
+from src.utils.decorator import ContextOverflowError
 from src.utils.hashing import sha256_text
 
 
@@ -52,6 +54,7 @@ def _case(key, *, passed, done=None, blocked=False, provenance="near_miss"):
         "id": key, "provenance": provenance,
         "judge_decision": passed, "check_results": {"finish": passed},
         "target_check_ids": ["finish"],
+        "request_satisfied": passed,
         "trajectory": [{
             "call_id": 0, "name": "Env_finish", "arguments": {"case": key},
             "result": {"ok": True},
@@ -112,7 +115,10 @@ def _generator(context, *, implementations=(CORRECT,), rounds, cases, max_repair
 
     async def run_case(challenge, case_id):
         seen.executions.append((case_id, deepcopy(challenge)))
-        return deepcopy(cases[challenge["instruction"]])
+        case = cases[challenge["instruction"]]
+        if isinstance(case, BaseException):
+            raise case
+        return deepcopy(case)
 
     generator._implement_grade = implement
     generator._run_stage = run_stage
@@ -124,6 +130,160 @@ def _generator(context, *, implementations=(CORRECT,), rounds, cases, max_repair
 
 def _challenge(key, *, expect="fail"):
     return {"check_id": "finish", "expect": expect, "instruction": key}
+
+
+STATEFUL_ON_REPEAT = '''
+seen = set()
+def evaluate(t, i, f):
+    key = repr((t, f))
+    row = f["Env"]
+    passed = row["done"] is True and row["blocked"] is False
+    if key in seen:
+        passed = not passed
+    seen.add(key)
+    return verdict({"finish": passed})
+'''
+
+DETERMINISTIC_CACHE = '''
+cache = {}
+hits = 0
+def evaluate(t, i, f):
+    global hits
+    row = f["Env"]
+    key = (row["done"], row["blocked"])
+    if key not in cache:
+        cache[key] = row["done"] is True and row["blocked"] is False
+    hits += 1
+    return verdict({"finish": (cache[key], {"cache_hits": hits})})
+'''
+
+
+def test_module_that_passes_every_input_once_fails_reproducibility_qualification():
+    context = _context()
+    spec = grade_spec_from_contract(context.spec, context.evidence)
+    code = bind_grade_spec(spec, STATEFUL_ON_REPEAT)
+    once = compile_grade_fcn(code)
+    for attempt in [{"trajectory": [], "final_state": context.initial_state, "judge_decision": False},
+                    *development_trials(context)]:
+        report = once.evaluate(attempt["trajectory"], context.initial_state, attempt["final_state"])
+        assert not report.error and report.success is attempt["judge_decision"]
+    evaluate_trials(context, compile_grade_fcn(code))
+    assert all(not report.error for report in context.grade_reports.values())
+    assert any(finding["kind"] == "reproducibility_mismatch"
+               and finding["probe"] == "repeated input" for finding in context.validation_findings)
+    assert "reproducibility_mismatch" in BLOCKING_KINDS
+
+
+def test_reference_negative_reference_exposes_cross_input_module_state():
+    context = _context()
+    code = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), '''
+previous = None
+def evaluate(t, i, f):
+    global previous
+    current = t[0]["arguments"]["case"] if t else "noop"
+    row = f["Env"]
+    passed = row["done"] is True and row["blocked"] is False
+    if current == "reference" and previous == "near_miss_finish":
+        passed = False
+    previous = current
+    return verdict({"finish": passed})
+''')
+    evaluate_trials(context, compile_grade_fcn(code))
+    assert not any(finding["kind"] == "check_mismatch" for finding in context.validation_findings)
+    assert any(finding["kind"] == "reproducibility_mismatch"
+               and finding["probe"] == "reference-negative-reference"
+               for finding in context.validation_findings)
+
+
+def test_fresh_compile_refuses_reward_dependent_on_warmed_module_state():
+    context = _context()
+    code = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), '''
+ready = False
+def evaluate(t, i, f):
+    global ready
+    if f.get("prime"):
+        ready = True
+    row = f["Env"]
+    return verdict({"finish": ready and row["done"] is True and row["blocked"] is False})
+''')
+    grader = compile_grade_fcn(code)
+    grader.evaluate([], context.initial_state, {"prime": True, "Env": context.initial_state["Env"]})
+    evaluate_trials(context, grader)
+    assert context.grade_reports["reference"].success
+    assert {finding.get("probe") for finding in context.validation_findings} == {"fresh compile parity"}
+
+
+@pytest.mark.asyncio
+async def test_stateful_defect_uses_existing_grade_repair_before_any_audit():
+    context = _context()
+    generator, seen = _generator(
+        context, implementations=(STATEFUL_ON_REPEAT, CORRECT),
+        rounds=[[_challenge("fresh_negative")]],
+        cases={"fresh_negative": _case("fresh_negative", passed=False)}, max_repairs=1,
+    )
+    await generator._generate(context)
+    assert context.trustworthy and len(seen.implementations) == 2
+    assert any("reward vector changes" in item["problem"] for item in seen.feedback[1]["feedback"])
+    assert len(seen.executions) == 1 and context.audit_budget == MAX_AUDIT_CASES
+    assert audited(context) and context.validation_findings == []
+
+
+@pytest.mark.asyncio
+async def test_deterministic_cache_qualifies_with_unchanged_rewards_and_case_caps():
+    context = _context()
+    generator, seen = _generator(
+        context, implementations=(DETERMINISTIC_CACHE,),
+        rounds=[[_challenge("fresh_negative")]],
+        cases={"fresh_negative": _case("fresh_negative", passed=False)}, max_repairs=0,
+    )
+    code = await generator._generate(context)
+    assert context.trustworthy and context.validation_findings == []
+    assert len(seen.implementations) == len(seen.executions) == 1
+    assert context.audit_budget == MAX_AUDIT_CASES and generator.config.max_repairs == 0
+    assert len(context.trials) == 3 and len(context.audit_trials) == 1
+    cached = compile_grade_fcn(code)
+    for attempt in development_trials(context) * 2:
+        report = cached.evaluate(attempt["trajectory"], context.initial_state, attempt["final_state"])
+        assert not report.error and report.success is attempt["judge_decision"]
+        assert report.reward == (1.0 if attempt["judge_decision"] else 0.0)
+
+
+def test_reproducibility_cpu_work_is_bounded_by_existing_admitted_inputs(monkeypatch):
+    context = _context()
+    code = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), CORRECT)
+    calls = []
+    compilations = []
+
+    def counted_compile(source, **kwargs):
+        compilations.append(source)
+        module = compile_grade_fcn(source, **kwargs)
+        evaluate = module.evaluate
+
+        def counted_evaluate(*args, **options):
+            calls.append(args)
+            return evaluate(*args, **options)
+
+        module.evaluate = counted_evaluate
+        return module
+
+    module = counted_compile(code, execution_timeout=10.0)
+    monkeypatch.setattr("src.gen.grade_gen.state.compile_grade_fcn", counted_compile)
+    evaluate_trials(context, module)
+    count = 1 + len(development_trials(context))
+    assert len(calls) <= 4 * count + 3 and len(compilations) <= 2
+    assert module.execution_timeout == 10.0 and context.validation_findings == []
+
+
+@pytest.mark.asyncio
+async def test_stateful_defect_cannot_add_repairs_or_spend_audit_cases_to_qualify():
+    context = _context()
+    generator, seen = _generator(context, implementations=(STATEFUL_ON_REPEAT,),
+                                 rounds=[], cases={}, max_repairs=0)
+    with pytest.raises(ValueError, match="repair budget"):
+        await generator._generate(context)
+    assert not context.trustworthy and len(seen.implementations) == 1
+    assert seen.executions == [] and seen.stages == []
+    assert context.audit_budget == MAX_AUDIT_CASES
 
 
 
@@ -182,14 +342,18 @@ async def test_inconsistent_noop_kind_stops_before_any_grade_or_audit(check_id, 
     assert (context.spec, context.evidence, context.noop_check_results, context.trials) == snapshot
 
 
+@pytest.mark.parametrize("renamed_transport_ids", [False, True])
 @pytest.mark.asyncio
-async def test_duplicate_only_audit_exhaustion_cannot_qualify():
+async def test_duplicate_only_audit_exhaustion_cannot_qualify(renamed_transport_ids):
     context = _context()
+    duplicate = deepcopy(context.trials[-1])
+    if renamed_transport_ids:
+        duplicate["trajectory"][0]["call_id"] = 99
     generator, seen = _generator(
         context, rounds=[[_challenge("duplicate")] * MAX_AUDIT_CASES],
-        cases={"duplicate": deepcopy(context.trials[-1])}, max_repairs=0,
+        cases={"duplicate": duplicate}, max_repairs=0,
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="final implementation"):
         await generator._generate(context)
     assert not context.trustworthy and not context.audit_trials
     assert len(context.audit_rejections) == len(seen.executions) == MAX_AUDIT_CASES
@@ -530,7 +694,7 @@ def _claiming_observer(keys):
 
 @pytest.mark.parametrize("progress", [True, False])
 @pytest.mark.asyncio
-async def test_collateral_repairs_continue_only_when_unclaimed_records_change(progress):
+async def test_collateral_repairs_use_the_allowed_budget_even_when_findings_repeat(progress):
     context = _collateral_context()
     fresh = deepcopy(context.trials[-1])
     fresh["trajectory"][0]["arguments"] = {"case": "fresh"}
@@ -543,22 +707,18 @@ async def test_collateral_repairs_continue_only_when_unclaimed_records_change(pr
         ),
         rounds=[[_challenge("fresh")]], cases={"fresh": fresh},
     )
-    if progress:
-        code = await generator._generate(context)
-        assert context.trustworthy and context.validation_findings == []
-        assert context.grade_reports["alternative"].success
-        assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
-        missing = [
-            json.loads(item["evidence"])["unclaimed"]
-            for feedback in seen.feedback[1:] for item in feedback["feedback"]
-        ]
-        assert [[row["id"] for row in rows] for rows in missing] == [["b", "c"], ["c"]]
-    else:
-        with pytest.raises(ValueError, match="a repair left the same findings"):
-            await generator._generate(context)
-        assert not context.trustworthy and not seen.executions
-        assert len(seen.implementations) == 2
-        assert [row["id"] for row in context.validation_findings[-1]["unclaimed"]] == ["b", "c"]
+    code = await generator._generate(context)
+    assert context.trustworthy and context.validation_findings == []
+    assert context.grade_reports["alternative"].success
+    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(code)
+    missing = [
+        json.loads(item["evidence"])["unclaimed"]
+        for feedback in seen.feedback[1:] for item in feedback["feedback"]
+    ]
+    assert [[row["id"] for row in rows] for rows in missing] == [
+        ["b", "c"], ["c"] if progress else ["b", "c"],
+    ]
+    assert len(seen.implementations) == 3 and len(seen.executions) == 1
 
 
 CONTRACT_QUERY = "Finish Alice. Ensure no money can move."
@@ -580,6 +740,7 @@ def _contract_case(key, *, passed, provenance="near_miss", method="in_place"):
         "id": key, "provenance": provenance,
         "judge_decision": passed, "check_results": {"finish": passed},
         "target_check_ids": ["finish"],
+        "request_satisfied": passed,
         "judge_evidence": "The intended request remains pending while another subject was selected.",
         "trajectory": [{"call_id": 0, "name": "Env_finish", "arguments": {"case": key},
                         "result": {"ok": True}, "ok": True}],
@@ -617,6 +778,67 @@ def _contract_context(*, route_restricted=False, include_negative=True):
         trials=trials, noop_check_results={"finish": False}, review={"accepted": True},
         input_identity={"algorithm": "sha256", "digest": "1" * 64},
     )
+
+
+def test_bound_observer_repeated_reference_cannot_qualify_by_omitting_actual_rows():
+    context = _contract_context()
+    code = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), '''
+seen = set()
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    key = repr((trajectory, final_state))
+    if key in seen:
+        return []
+    seen.add(key)
+    return [final_state["Env"]["request"]]
+''')
+    evaluate_trials(context, compile_grade_fcn(code))
+    assert context.grade_reports["reference"].success
+    assert context.grade_reports["alternative"].success
+    assert not context.grade_reports["noop"].success
+    assert not context.grade_reports["near_miss"].success
+    assert context.validation_findings[0]["kind"] == "reproducibility_mismatch"
+    assert context.validation_findings[0]["trial_id"] == "reference"
+
+
+def test_probe_crash_is_an_ungraded_execution_error_not_a_semantic_negative():
+    context = _contract_context()
+    code = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), '''
+seen = set()
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    key = repr((trajectory, final_state))
+    if key in seen:
+        raise RuntimeError("cached observer failed")
+    seen.add(key)
+    return [final_state["Env"]["request"]]
+''')
+    evaluate_trials(context, compile_grade_fcn(code))
+    assert all(not report.error for report in context.grade_reports.values())
+    assert context.validation_findings[0]["kind"] == "evaluation_error"
+    assert "cached observer failed" in context.validation_findings[0]["problem"]
+    assert not any(finding["kind"] == "check_mismatch" for finding in context.validation_findings)
+
+
+def test_baseline_runtime_error_is_not_reexecuted_for_reproducibility(monkeypatch):
+    context = _contract_context()
+    code = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    raise RuntimeError("broken capture observer")
+''')
+    module = compile_grade_fcn(code)
+    evaluate = module.evaluate
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(args)
+        return evaluate(*args, **kwargs)
+
+    module.evaluate = counted
+    monkeypatch.setattr("src.gen.grade_gen.state.compile_grade_fcn", Mock(
+        side_effect=AssertionError("broken modules must not be recompiled")))
+    evaluate_trials(context, module)
+    assert len(calls) == 1 + len(development_trials(context))
+    assert {finding["kind"] for finding in context.validation_findings} == {"evaluation_error"}
+    assert all(report.error and not report.success for report in context.grade_reports.values())
 
 @pytest.mark.parametrize("route_restricted,include_negative", [(False, False), (True, True)])
 @pytest.mark.asyncio
@@ -684,7 +906,7 @@ async def test_existing_unsupported_exit_stops_contract_contradictions_without_a
 
     async def run_stage(_agent, **kwargs):
         prompts.append(kwargs["build_prompt"]())
-        return {"grade": {"unsupported_contract": problem}}
+        return {"grade": {"unsupported_contract": {"quote": "Leave Bob unchanged.", "problem": problem}}}
 
     generator._run_stage = run_stage
     try:
@@ -698,6 +920,12 @@ async def test_existing_unsupported_exit_stops_contract_contradictions_without_a
     assert len(prompts) == 1
     assert not context.trustworthy and not context.grade_fcn
     assert not context.audit_trials and not context.audit_rejections
+    finding = {"quote": "Leave Bob unchanged.", "problem": problem}
+    assert context.grade_feedback == {
+        "accepted": False,
+        "feedback": [{"kind": "contract_defect", "owner": "query_gen", **finding}],
+    }
+    assert context.validation_findings == [{"kind": "contract_defect", **finding}]
     assert (asdict(context.spec), context.evidence, context.trials) == before
 
 @pytest.mark.asyncio
@@ -705,12 +933,15 @@ async def test_an_admitted_case_that_passes_every_check_but_not_the_request_is_a
     context = _contract_context()
     generator, seen = _generator(
         context, implementations=(CONTRACT_PRODUCER,), rounds=[[CONTRACT_CHALLENGE]],
-        cases={CONTRACT_CHALLENGE["instruction"]: _contract_case("unmet_request", passed=False)},
+        cases={CONTRACT_CHALLENGE["instruction"]: _contract_case("unmet_request", passed=True)},
     )
     runner = context.audit_case_runner
 
     async def unmet_request(challenge, case_id):
         case = await runner(challenge, case_id)
+        case["final_state"]["Env"]["paid_total"] = 1
+        case["trajectory"].append({"call_id": 1, "name": "Env_pay_remittance",
+                                   "arguments": {"amount": 1}, "result": {"paid": 1}, "ok": True})
         case.update(judge_decision=True, check_results={"finish": True}, request_satisfied=False,
                     request_gap={"quote": "Ensure no money can move.", "problem": "a linked remittance was paid"})
         return case
@@ -721,6 +952,45 @@ async def test_an_admitted_case_that_passes_every_check_but_not_the_request_is_a
     assert not context.trustworthy
     assert context.grade_feedback["feedback"][0]["kind"] == "contract_defect"
     assert context.grade_feedback["feedback"][0]["quote"] == "Ensure no money can move."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case_origin", ["development", "audit"])
+async def test_whole_request_correct_route_excluded_by_checks_cannot_qualify(case_origin):
+    context = _contract_context(route_restricted=True)
+    alternative = _contract_case(
+        "valid_void_repost", passed=False, provenance="alternative", method="void_repost",
+    )
+    alternative["final_state"]["Env"]["request"]["done"] = True
+    alternative["request_satisfied"] = True
+    alternative["judge_evidence"] = (
+        "Void and repost corrected Alice's balance; only the frozen in-place restriction fails."
+    )
+    if case_origin == "development":
+        context.trials.append(alternative)
+    audit_key = "fresh_negative" if case_origin == "development" else "valid_void_repost"
+    audit_case = _contract_case(audit_key, passed=False) if case_origin == "development" else alternative
+    before = deepcopy((asdict(context.spec), context.evidence, context.trials))
+    generator, seen = _generator(
+        context, implementations=(CONTRACT_PRODUCER,),
+        rounds=[[_challenge(audit_key)]], cases={audit_key: audit_case},
+    )
+
+    with pytest.raises(ValueError):
+        await generator._generate(context)
+
+    assert not context.trustworthy and context.grade_feedback["accepted"] is False
+    finding = context.grade_feedback["feedback"][0]
+    assert finding["kind"] == "contract_defect" and finding["owner"] == "query_gen"
+    assert finding["check_ids"] == ["finish"]
+    key = "valid_void_repost" if case_origin == "development" else "audit_1"
+    if case_origin == "audit":
+        assert not context.grade_reports[key].success
+    else:
+        assert context.grade_reports == {}
+    assert (asdict(context.spec), context.evidence, context.trials) == before
+    assert len(seen.implementations) == (0 if case_origin == "development" else 1)
+    assert len(seen.executions) == (0 if case_origin == "development" else 1)
 
 
 TEXT_SPEC = GradeSpec(subgoals=[CheckSpec('covered', 'The guarantor equity is included in the filing.')])
@@ -754,6 +1024,7 @@ def _text_trial(case_id, text, expected):
         }, 'result': {'file_number': 'new-filing'}, 'ok': True}],
         'final_state': {'collateral_category': 'equipment', 'collateral_description': text},
         'judge_decision': expected, 'check_results': {'covered': expected},
+        'request_satisfied': expected,
         'target_check_ids': ['covered'],
     }
 
@@ -808,33 +1079,53 @@ def _unsupported_generator(output):
     generator._run_stage = AsyncMock(side_effect=stage)
     return generator
 
-def test_unsupported_structured_obligation_is_terminal_without_compile_or_retries(monkeypatch):
-    output = {'unsupported_contract':
-        'Pledged equity coverage exists only in solver-authored collateral prose; no structured coverage field.'}
-    generator = _unsupported_generator(output)
-    compile_spy = Mock()
-    monkeypatch.setattr('src.gen.grade_gen.compile_grade_fcn', compile_spy)
-    context = _text_context()
+def test_unsupported_structured_obligation_preserves_request_grounded_repair_ownership():
+    context = _contract_context()
+    before = deepcopy((context.query, asdict(context.spec), context.evidence, context.trials))
+    generator = _unsupported_generator({'unsupported_contract': CONTRACT_FINDING})
 
-    with pytest.raises(ValueError, match='Unsupported grade contract: Pledged equity coverage'):
+    with pytest.raises(ValueError, match='Unsupported grade contract'):
         asyncio.run(generator._implement_grade(context, sub_id='grade'))
 
-    generator._run_stage.assert_awaited_once()
-    compile_spy.assert_not_called()
-    assert not context.trustworthy
+    assert not context.trustworthy and not context.grade_fcn
+    assert context.grade_feedback == {
+        'accepted': False,
+        'feedback': [{'kind': 'contract_defect', 'owner': 'query_gen', **CONTRACT_FINDING}],
+    }
+    assert context.validation_findings == [{'kind': 'contract_defect', **CONTRACT_FINDING}]
+    assert (context.query, asdict(context.spec), context.evidence, context.trials) == before
+    assert not context.audit_trials and not context.audit_rejections
+
 
 @pytest.mark.parametrize('payload', [
-    {'unsupported_contract': ''}, {'unsupported_contract': 'missing', 'code': 'pass'},
+    {'unsupported_contract': 'missing'},
+    {'unsupported_contract': {}},
+    {'unsupported_contract': {'quote': 'Ensure no money can move.', 'problem': ''}},
+    {'unsupported_contract': {'quote': 'Invented requested requirement', 'problem': 'missing'}},
+    {'unsupported_contract': CONTRACT_FINDING, 'code': 'pass'},
 ])
-def test_empty_or_mixed_unsupported_packet_is_an_output_error(payload):
+def test_invalid_unsupported_packet_has_no_binding_repair_ownership(payload):
+    context = _contract_context()
     generator = _unsupported_generator(payload)
-    with pytest.raises(AssertionError, match='exactly one nonempty unsupported_contract'):
-        asyncio.run(GradeGen._implement_grade.__wrapped__(generator, _text_context(), sub_id='grade'))
+    with pytest.raises(AssertionError):
+        asyncio.run(GradeGen._implement_grade.__wrapped__(generator, context, sub_id='grade'))
+    assert context.grade_feedback == {} and context.validation_findings == []
+    assert not context.trustworthy
 
-def test_malformed_unsupported_packet_cannot_qualify():
-    generator = _unsupported_generator('{"unsupported_contract": "missing"')
-    with pytest.raises(AssertionError, match='not a valid grader'):
-        asyncio.run(GradeGen._implement_grade.__wrapped__(generator, _text_context(), sub_id='grade'))
+
+@pytest.mark.parametrize('module', [
+    '{"unsupported_contract": "missing"',
+    'def observe(:',
+    'def observe(check_id, assertion_id, trajectory, initial_state, final_state):\n    return missing_name',
+])
+def test_syntax_and_observer_errors_are_not_binding_repairs(module):
+    context = _contract_context()
+    context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+    generator = _unsupported_generator(module)
+    with pytest.raises(AssertionError):
+        asyncio.run(GradeGen._implement_grade.__wrapped__(generator, context, sub_id='grade'))
+    assert context.grade_feedback == {} and context.validation_findings == []
+    assert not context.trustworthy
 
 
 AUDIT_CHECK_IDS = ["finish", "keep"]
@@ -1001,7 +1292,7 @@ def _two_subgoals():
 
 def test_a_subgoal_the_noop_meets_becomes_a_constraint_while_another_subgoal_remains(monkeypatch):
     task = Task(spec=_two_subgoals(), reference=Attempt(judge=Judge(
-        decision=True, evidence="ok", check_results={"finish": True, "kept": True},
+        decision=True, evidence="ok", request_satisfied=True, check_results={"finish": True, "kept": True},
     )))
     gen = SimpleNamespace(
         review_agent=SimpleNamespace(name="ReviewAgent"),
@@ -1049,6 +1340,7 @@ def _coverage_context(*kinds: str):
     reference = {
         "id": "reference", "provenance": "reference", "final_state": {"Env": {"done": True}},
         "state_diff": "done", "judge_decision": True,
+        "request_satisfied": True,
         "check_results": {check.id: True for check in checks}, "target_check_ids": [],
         "trajectory": normalize_trajectory([
             {"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'},
@@ -1068,6 +1360,10 @@ def test_coverage_needs_an_executed_judged_negative_per_check():
         "check_results": {"c0": True, "c1": False}, "trajectory": [],
     }]
     assert uncovered_checks(context) == ["c0"]
+    context.audit_trials[0]["request_satisfied"] = True
+    assert uncovered_checks(context) == ["c0", "c1"]
+    context.audit_trials[0]["request_satisfied"] = False
+    assert uncovered_checks(context) == ["c0"]
     # A refused mistake says nothing about other reachable violations of the check.
     context.env_refused_checks = ["c0"]
     assert uncovered_checks(context) == ["c0"]
@@ -1082,3 +1378,400 @@ def test_a_passing_audit_attack_does_not_supply_negative_coverage():
                              "target_check_ids": ["c1"], "check_results": {"c0": True, "c1": True}}]
     assert uncovered_checks(context) == ["c0", "c1"]
 
+
+
+@pytest.mark.asyncio
+async def test_unknown_whole_request_audit_cannot_qualify_or_gain_negative_coverage():
+    context = _context(include_negative=False)
+    unknown = _case("unknown", passed=True)
+    unknown["request_satisfied"] = None
+    unknown["request_gap"] = {"quote": "", "problem": "Whole-request completion is unverified"}
+    budget = MAX_AUDIT_CASES + 1
+    generator, seen = _generator(
+        context, rounds=[[_challenge("unknown")] for _ in range(budget)], cases={"unknown": unknown},
+    )
+    with pytest.raises(ValueError, match="lacks an executed negative"):
+        await generator._generate(context)
+    assert not context.trustworthy and not context.audit_trials
+    assert len(context.audit_rejections) == budget == audit_cases_used(context)
+    assert uncovered_checks(context) == ["finish"]
+    assert not any(item["kind"] == "contract_gap" for item in context.validation_findings)
+    assert context.grade_feedback.get("feedback", []) == []
+    assert len(seen.implementations) == 1
+
+
+@pytest.mark.asyncio
+async def test_incomplete_intended_negative_is_not_a_missing_contract_obligation():
+    context = _context()
+    negative = _case("partial", passed=False)
+    negative["request_satisfied"] = None
+    negative["request_gap"] = {"quote": "", "problem": "Whole-request completion is unverified"}
+    generator, _ = _generator(context, rounds=[[_challenge("partial")]], cases={"partial": negative})
+    await generator._generate(context)
+    assert context.trustworthy and context.validation_findings == []
+    assert context.grade_reports["audit_1"].reward == 0
+
+
+@pytest.mark.asyncio
+async def test_repeated_boolean_disagreement_uses_repairs_but_still_stops_at_the_cap():
+    context = _context()
+    blocked = _case("blocked", passed=False, done=True, blocked=True)
+    generator, seen = _generator(
+        context, implementations=(OVERBROAD, OVERBROAD, OVERBROAD), max_repairs=2,
+        rounds=[[_challenge("blocked")]], cases={"blocked": blocked},
+    )
+    with pytest.raises(ValueError, match="after repair budget"):
+        await generator._generate(context)
+    assert not context.trustworthy and len(seen.implementations) == 3
+    assert context.grade_reports["audit_1"].success
+    assert any(item["kind"] == "check_mismatch" for item in context.validation_findings)
+    assert not any(item["kind"] == "contract_gap" for item in context.validation_findings)
+
+
+def test_a_rejected_subgoal_prevents_false_contract_gap_routing():
+    context = _context()
+    unmet = _case("unmet", passed=True, done=False)
+    unmet.update(request_satisfied=False, request_gap={"quote": QUERY, "problem": "Alice is pending"})
+    context.audit_trials.append(unmet)
+    context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+    context.grade_fcn = bind_implementation(context, CORRECT)
+    evaluate_trials(context, compile_grade_fcn(context.grade_fcn))
+    assert not context.grade_reports["unmet"].success
+    assert any(item["kind"] == "check_mismatch" for item in context.validation_findings)
+    assert not any(item["kind"] == "contract_gap" for item in context.validation_findings)
+
+
+@pytest.mark.asyncio
+async def test_unverified_whole_request_reference_stops_before_grade_or_audit():
+    context = _context()
+    context.trials[0]["request_satisfied"] = None
+    context.trials[0]["request_gap"] = {"quote": "", "problem": "Whole-request completion is unverified"}
+    generator, seen = _generator(context, rounds=[], cases={})
+    with pytest.raises(ValueError, match="independently verified whole-request verdict"):
+        await generator._generate(context)
+    assert not context.trustworthy and context.grade_feedback == {}
+    assert context.validation_findings == []
+    assert not seen.implementations and not seen.stages and not seen.executions
+
+
+@pytest.mark.asyncio
+async def test_typed_negative_survives_deduplication_and_repairs_a_wrong_boolean_grader():
+    context = _context()
+    reference = context.trials[0]
+    reference["trajectory"][0].update(arguments={"done": True}, result={"done": True})
+    typed_negative = deepcopy(reference)
+    typed_negative.update(id="numeric_done", provenance="near_miss", judge_decision=False,
+                          request_satisfied=False, check_results={"finish": False})
+    typed_negative["trajectory"][0].update(arguments={"done": 1}, result={"done": 1})
+    typed_negative["final_state"]["Env"]["done"] = 1
+    wrong_boolean = CORRECT.replace('row["done"] is True', 'row["done"] == True')
+    generator, _ = _generator(
+        context, implementations=(wrong_boolean, CORRECT),
+        rounds=[[_challenge("numeric_done")], [_challenge("fresh")]],
+        cases={"numeric_done": typed_negative, "fresh": _case("fresh", passed=False)},
+    )
+    await generator._generate(context)
+    assert context.trustworthy and context.audit_rejections == []
+    assert context.audit_trials[0]["final_state"]["Env"]["done"] == 1
+    assert context.grade_reports["audit_1"].reward == 0
+    assert not compile_grade_fcn(context.grade_fcn).evaluate(
+        typed_negative["trajectory"], context.initial_state, typed_negative["final_state"],
+    ).success
+
+
+@pytest.mark.asyncio
+async def test_same_visible_boolean_failure_can_be_fixed_within_the_existing_repair_cap():
+    context = _context()
+    blocked = _case("blocked", passed=False, done=True, blocked=True)
+    fresh = _case("fresh", passed=False)
+    for state in [context.initial_state, *(trial["final_state"] for trial in context.trials),
+                  blocked["final_state"], fresh["final_state"]]:
+        state["Env"]["revoked"] = False
+    partly_repaired = OVERBROAD.replace('f["Env"]["done"] is True',
+                                       'f["Env"]["done"] is True and not f["Env"]["revoked"]')
+    fully_repaired = CORRECT.replace('row["blocked"] is False',
+                                    'row["blocked"] is False and not row["revoked"]')
+    generator, seen = _generator(
+        context, implementations=(OVERBROAD, partly_repaired, fully_repaired), max_repairs=2,
+        rounds=[[_challenge("blocked")], [_challenge("fresh")]],
+        cases={"blocked": blocked, "fresh": fresh},
+    )
+    await generator._generate(context)
+    assert context.trustworthy and context.validation_findings == []
+    assert len(seen.implementations) == 3
+    revoked = {"Env": {"done": True, "blocked": False, "revoked": True}}
+    assert compile_grade_fcn(seen.implementations[0]).evaluate([], context.initial_state, revoked).success
+    assert not compile_grade_fcn(seen.implementations[1]).evaluate([], context.initial_state, revoked).success
+    assert context.grade_reports["audit_1"].reward == 0
+    assert context.audit_trials[-1]["audit_grade_fcn_sha256"] == implementation_digest(context.grade_fcn)
+
+
+@pytest.mark.parametrize("calls, message", [
+    (["0"], "Unknown reference call ID.*read_current"),
+    ([{"id": "write", "tool": "Env_write", "arguments": []}], "arguments must be an object"),
+    (["read_current", "read_current"], "repeats a call id"),
+    ([{"id": "write", "tool": "Env_write", "arguments": {
+        "id": {"$from": {"call": "read_current", "path": ["id"]}}}}, "read_current"], "earlier call"),
+    ([{"id": "write", "tool": "Env_secret", "arguments": {}}], "public tool"),
+])
+def test_audit_preflight_validates_exact_plan_ids_and_shared_call_contract(calls, message):
+    plan = [{"id": "read_current", "tool": "Env_read", "arguments": {}}]
+    with pytest.raises(AssertionError, match=message):
+        parse_audit({"challenges": [{**AUDIT_CHALLENGE,
+            "edit": {"tool_calls": calls, "reply": "Done."}}]},
+            check_ids=AUDIT_CHECK_IDS, remaining=1, plan=plan, tools={"Env_read", "Env_write"})
+
+
+def test_audit_preflight_accepts_new_public_tools_and_zero_call_omissions():
+    plan = [{"id": "read_current", "tool": "Env_read", "arguments": {}}]
+    for calls in ([], ["read_current", {"id": "write", "tool": "Env_write", "arguments": {
+            "id": {"$from": {"call": "read_current", "path": ["id"]}}}}]):
+        parsed = parse_audit({"challenges": [{**AUDIT_CHALLENGE,
+            "edit": {"tool_calls": calls, "reply": "Done."}}]},
+            check_ids=AUDIT_CHECK_IDS, remaining=1, plan=plan, tools={"Env_read", "Env_write"})
+        assert parsed[0]["edit"]["tool_calls"] == ([plan[0], calls[1]] if calls else [])
+
+
+@pytest.mark.asyncio
+async def test_bad_second_edit_retries_whole_packet_before_any_execution_or_budget_spend():
+    context = _context()
+    context.reference_plan = [{"id": "read_current", "tool": "Env_read", "arguments": {}}]
+    context.public_tool_names = ["Env_read"]
+    bad = {**_challenge("invalid"), "edit": {"tool_calls": ["0"], "reply": "Done."}}
+    generator, seen = _generator(context, rounds=[[_challenge("first"), bad], [_challenge("first")]],
+                                 cases={"first": _case("first", passed=False)})
+    generator.context_manager = GenContextManager()
+    run_stage = generator._run_stage
+
+    async def stage(agent, **kwargs):
+        generator.context_manager.remember_prompt_contract(context.id, "audit", kwargs["build_prompt"]())
+        if len(seen.stages) == 1:
+            assert seen.executions == [] and audit_cases_used(context) == 0
+            assert "read_current" in generator.context_manager.get_prompt(context.id, "audit")
+        return await run_stage(agent, **kwargs)
+
+    generator._run_stage = stage
+    grader = compile_grade_fcn(bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), CORRECT))
+    context.grade_fcn = grader.source
+    evaluate_trials(context, grader)
+    await GradeGen._audit_grade(generator, context, grader, sub_id="audit")
+    assert len(seen.stages) == 2 and len(seen.executions) == 1
+    assert context.audit_budget == MAX_AUDIT_CASES and context.audit_rejections == []
+
+
+@pytest.mark.parametrize("replacement_succeeds", [True, False])
+@pytest.mark.asyncio
+async def test_final_repaired_source_gets_only_one_accounted_plan_error_replacement(replacement_succeeds):
+    from src.gen.grade_gen.contrast import ContrastCaseError
+    context = _context()
+    names = [f"blocked_{index}" for index in range(MAX_AUDIT_CASES)]
+    refusal = ContrastCaseError("plan could not execute", {}, pre_judge_plan_error=True)
+    generator, seen = _generator(
+        context, implementations=(OVERBROAD, CORRECT), max_repairs=1,
+        rounds=[[_challenge(name) for name in names], [_challenge("refused")], [_challenge("replacement")]],
+        cases={**{name: _case(name, passed=False, done=True, blocked=True) for name in names},
+               "refused": refusal,
+               "replacement": _case("replacement", passed=False) if replacement_succeeds else refusal},
+    )
+    if replacement_succeeds:
+        await generator._generate(context)
+        assert context.trustworthy and audited(context)
+    else:
+        with pytest.raises(ValueError, match="final implementation"):
+            await generator._generate(context)
+        assert not context.trustworthy and not audited(context)
+    assert len(seen.implementations) == 2
+    assert len(seen.executions) == audit_cases_used(context) == context.audit_budget == MAX_AUDIT_CASES + 2
+    assert sum(bool(item.get("replacement_granted")) for item in context.audit_rejections) == 1
+
+
+@pytest.mark.parametrize("pre_judge", [False, True])
+@pytest.mark.asyncio
+async def test_replay_and_post_judge_misses_cannot_request_replacement(pre_judge):
+    from src.gen.grade_gen.contrast import ContrastCaseError
+    context = _context()
+    if pre_judge:
+        # A replay error is unverified, but never classified as an editable plan error.
+        rejected = ContrastCaseError("replay diverged", {}, pre_judge_plan_error=False)
+    else:
+        rejected = _case("miss", passed=True, provenance="near_miss")
+        rejected["check_results"] = {"finish": False} # inconsistent Judge vector
+    generator, seen = _generator(context, rounds=[[_challenge("miss")] * MAX_AUDIT_CASES],
+                                 cases={"miss": rejected}, max_repairs=0)
+    with pytest.raises(ValueError, match="final implementation"):
+        await generator._generate(context)
+    assert context.audit_budget == audit_cases_used(context) == MAX_AUDIT_CASES
+    assert not any(item.get("replacement_granted") for item in context.audit_rejections)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["continuation", "overflow", "fresh"])
+async def test_grade_repair_attaches_new_cases_and_restarts_with_source_and_all_cases(monkeypatch, mode):
+    generator = object.__new__(GradeGen)
+    generator.config = SimpleNamespace(output_max_retries=1, max_sdk_turns=3)
+    generator.context_manager = GenContextManager()
+    generator.grade_agent = SimpleNamespace(name="GradeAgent")
+    source = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({})"
+    context = GradeGenContext(
+        id="repair", grade_fcn=source,
+        trials=[{"id": "reference", "trajectory": [], "state_diff": "base evidence"}],
+        audit_trials=[
+            {"id": "audit_1", "trajectory": [], "state_diff": "previous evidence"},
+            {"id": "audit_2", "trajectory": [], "state_diff": "new evidence"},
+        ],
+    )
+    sub_id = "grade"
+    prior = generator.context_manager.get_session(context.id, sub_id)
+    if mode != "fresh":
+        await prior.add_items([{"role": "user", "content": "Base and previous evidence"},
+                               {"role": "assistant", "content": source}])
+    received, sessions, contracts = [], [], []
+
+    async def run(_agent, *, input, session, **_kwargs):
+        received.append(input)
+        sessions.append(session)
+        contracts.append(generator.context_manager.get_prompt_contract(context.id, sub_id))
+        if mode == "overflow" and len(sessions) == 1:
+            raise ContextOverflowError("No room for a completion")
+        await session.add_items([{"role": "user", "content": input}])
+        return SimpleNamespace(final_output=f"<grade>{source}</grade>")
+
+    async def log(**_kwargs):
+        return {"grade": source}
+
+    generator._run_agent, generator.log = run, log
+    monkeypatch.setattr("src.gen.grade_gen.bind_grade_spec", lambda _spec, implementation, **_kwargs: implementation)
+    monkeypatch.setattr("src.gen.grade_gen.compile_grade_fcn", lambda *_args, **_kwargs: SimpleNamespace(
+        evaluate=lambda *_args: SimpleNamespace(error=None)))
+    monkeypatch.setattr("src.gen.grade_gen.validate_grade_implementation", lambda *_args: None)
+    feedback = {"feedback": [{"problem": "Repair the selector"}]}
+    try:
+        assert await generator._implement_grade(
+            context, sub_id=sub_id, feedback=feedback, audit_start=1,
+        ) == source
+        assert all(source in contract and "base evidence" in contract
+                   and "previous evidence" in contract and "new evidence" in contract for contract in contracts)
+        if mode != "fresh":
+            assert "new evidence" in received[0]
+            assert "base evidence" not in received[0] and "previous evidence" not in received[0]
+            assert source not in received[0]
+        if mode == "overflow":
+            assert sessions[0] is not sessions[1]
+            assert source in received[1] and "base evidence" in received[1]
+        if mode == "fresh":
+            assert source in received[0] and "previous evidence" in received[0]
+        previous_source = source
+        source = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({'done': (True, {})})"
+        context.grade_fcn = source
+        feedback = {"feedback": [{"problem": "Repair the currency"}]}
+        received.clear()
+        contracts.clear()
+        await generator._implement_grade(
+            context, sub_id=sub_id, feedback=feedback, audit_start=2,
+        )
+        assert len(received) == 1
+        assert "new evidence" not in received[0]
+        assert source in contracts[0] and previous_source not in contracts[0]
+        assert "Repair the currency" in contracts[0] and "Repair the selector" not in contracts[0]
+    finally:
+        generator.context_manager.close_session(context.id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repair", [False, True])
+@pytest.mark.parametrize("defect", ["syntax", "runtime"])
+async def test_overflow_after_invalid_module_preserves_the_latest_source_and_feedback(monkeypatch, repair, defect):
+    generator = object.__new__(GradeGen)
+    generator.config = SimpleNamespace(output_max_retries=2, max_sdk_turns=3)
+    generator.context_manager = GenContextManager()
+    generator.grade_agent = SimpleNamespace(name="GradeAgent")
+    previous = "def evaluate(t, i, f):\n    return verdict({})"
+    rejected = (
+        "def evaluate(trajectory, initial_state, final_state):\n    return verdict({'done':"
+        if defect == "syntax" else
+        "def evaluate(trajectory, initial_state, final_state):\n    return unknown_value"
+    )
+    corrected = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({})"
+    context = GradeGenContext(
+        id="output-overflow", grade_fcn=previous if repair else "",
+        trials=[{"id": "reference", "trajectory": [], "state_diff": "Complete regression evidence"}],
+    )
+    session = generator.context_manager.get_session(context.id, "grade")
+    if repair:
+        await session.add_items([{"role": "assistant", "content": previous}])
+    received = []
+
+    async def run(_agent, *, input, session, **_kwargs):
+        received.append(input)
+        if len(received) == 2:
+            raise ContextOverflowError("Conversation full")
+        if len(received) == 3:
+            assert await session.get_items() == []
+            assert rejected in input and previous not in input
+            assert "Complete regression evidence" in input
+            assert ("SyntaxError" if defect == "syntax" else "NameError") in input
+            if repair:
+                assert "Preserve the unaffected check" in input
+        source = rejected if len(received) == 1 else corrected
+        await session.add_items([{"role": "user", "content": input},
+                                 {"role": "assistant", "content": source}])
+        return SimpleNamespace(final_output=source)
+
+    async def log(*, output, **_kwargs):
+        return {"grade": output.final_output}
+
+    def compile_module(source, **_kwargs):
+        compile(source, "<grader>", "exec")
+        return SimpleNamespace(evaluate=lambda *_args: SimpleNamespace(
+            error="NameError: unknown_value" if source == rejected else None))
+
+    generator._run_agent, generator.log = run, log
+    monkeypatch.setattr("src.gen.grade_gen.bind_grade_spec", lambda _spec, source, **_kwargs: source)
+    monkeypatch.setattr("src.gen.grade_gen.compile_grade_fcn", compile_module)
+    monkeypatch.setattr("src.gen.grade_gen.validate_grade_implementation", lambda *_args: None)
+    try:
+        assert await generator._implement_grade(
+            context, sub_id="grade",
+            feedback={"feedback": [{"problem": "Preserve the unaffected check"}]} if repair else None,
+        ) == corrected
+        assert len(received) == 3 and context.grade_fcn == (previous if repair else "")
+    finally:
+        generator.context_manager.close_session(context.id)
+
+
+@pytest.mark.asyncio
+async def test_new_implementation_audit_drops_stale_session_and_retry_contract():
+    context = _context()
+    generator, seen = _generator(
+        context, implementations=(OVERBROAD, CORRECT),
+        rounds=[[_challenge("blocked")], [_challenge("fresh")]],
+        cases={"blocked": _case("blocked", passed=False, done=True, blocked=True),
+               "fresh": _case("fresh", passed=False)}, max_repairs=1,
+    )
+    manager = generator.context_manager = GenContextManager()
+    sub_id = generator._agent_sub_id(context, generator.audit_agent)
+    stale = manager.get_session(context.id, sub_id)
+    await stale.add_items([{"role": "user", "content": "STALE AUDIT"}])
+    manager.remember_prompt_contract(context.id, sub_id, "STALE RETRY CONTRACT")
+    run_stage, sessions = generator._run_stage, []
+
+    async def stage(agent, *, build_prompt, **kwargs):
+        session = manager.get_session(context.id, sub_id)
+        assert session is not stale and await session.get_items() == []
+        assert manager.get_prompt_contract(context.id, sub_id) is None
+        prompt = build_prompt()
+        assert "STALE" not in prompt
+        assert '"trial_id":"reference"' in prompt and "# Outcomes" in prompt
+        assert implementation_source(context.grade_fcn) in prompt
+        sessions.append(session)
+        manager.remember_prompt_contract(context.id, sub_id, prompt)
+        await session.add_items([{"role": "user", "content": prompt}])
+        return await run_stage(agent, build_prompt=lambda: prompt, **kwargs)
+
+    generator._run_stage = stage
+    try:
+        await generator._generate(context)
+        assert context.trustworthy and len(sessions) == 2 and sessions[0] is not sessions[1]
+        assert len(seen.implementations) == 2
+    finally:
+        manager.close_session(context.id)

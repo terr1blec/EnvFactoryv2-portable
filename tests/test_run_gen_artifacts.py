@@ -60,7 +60,7 @@ def runner(tmp_path, monkeypatch):
         "--save-folder", str(tmp_path / "task"), "--no-evolve",
         "--ecosystem-probability", "0", "--no-enable-envs-extension",
     ])
-    library = tmp_path / "envs" / "tools"
+    library = tmp_path / "envs_new" / "tools"
     library.mkdir(parents=True)
     source = library / "Example.py"
     source.write_text("revision = 0\n")
@@ -119,7 +119,7 @@ async def test_batches_are_flat_fresh_and_local_even_when_evolution_disabled(run
         assert read(folder / "run.json")["evolution"]["outcome"] == "disabled"
         assert read(folder / "run.json")["valid_tasks"] == 2
         assert (folder / "phase_0").is_dir() and (folder / "phase_1").is_dir()
-    assert {path.name for path in runner.root.iterdir()} == {"envs", "task", "registry.json"}
+    assert {path.name for path in runner.root.iterdir()} == {"envs_new", "task", "registry.json"}
     assert not list((runner.root / "task").rglob("batches"))
 
 

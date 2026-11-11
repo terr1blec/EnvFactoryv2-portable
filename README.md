@@ -142,14 +142,14 @@ contains only its phase's active environments:
 }
 ```
 
-RL admission uses only the saved GradeGen qualification boolean:
-`best_task.grade_trustworthy` must be `true` in the phase's `task.json`.
-The saved grader must also be a nonempty string and its reference an object;
-references without tool calls remain exportable with an empty `ground_truth` list.
-Export does not requalify tasks using policy versions, qualification hashes or
-identities, specification bindings, Audit evidence, reference/no-op replay,
-validity/judge status, or later assessments. Policy in `construction.json` is
-generation provenance only; generation-time validation and audits are unchanged.
+RL admission requires `best_task.grade_trustworthy: true`, a valid judged reference and a
+matching saved qualification receipt for the current grader, contract, grade specification,
+execution evidence and frozen candidate inputs. Input identity is recomputed once at export;
+there is no model rejudge, runtime NLP or policy-version whitelist. Current-source or ambiguous
+material negative assessments block admission. Historical missing/stale receipts need genuine
+offline requalification, not retagging. Pass `--source_exclusions_path` with a source-bound
+quarantine report to exclude its `sources[].grade_fcn_sha256` without modifying saved tasks.
+The row's metadata retains qualification/input/source identities and its curation decision.
 Rows expose `metadata.grade_trustworthy: true`. `manifest.json` records excluded
 phases and their reasons. Overlapping roots, lifecycle files, phase folders, and
 their file/symlink aliases do not duplicate rows. A standalone phase exports only
@@ -170,7 +170,8 @@ environment name and source version. Move the
 training JSONL and its bundled `envs/` directory together. For training, existing
 datasets with environment-name lists must be re-exported from their saved task folders;
 ToolAgent Evaluation still evaluates them through their recorded registry.
-Shared environment publication history is recorded in `envs/evolution/<Env>.json`;
+Shared environment publication history is recorded in the configured library's
+`evolution/<Env>.json` (currently `envs_new/evolution/<Env>.json`);
 each task's `envs/` remains frozen.
 
 ## Train

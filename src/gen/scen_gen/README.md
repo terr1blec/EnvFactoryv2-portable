@@ -19,6 +19,16 @@ even when an environment belongs to several ecosystems.
 
 Plan and Seed use the shared output-retry decorator with the configured retry budget. Both keep their producer session, so rejected output and validation feedback remain available for correction. Seed corrects a rejected state with a `<fix>` edit list against its last parsed `<seed>`, or resends a complete `<seed>`; the host repairs a comma lost at a line break and missing closing brackets before rejecting a seed as invalid JSON.
 
+Seed receives every phase's event, situation, environments and progress, not only the current
+opening. It prepares stable prerequisite identities and reference data needed by later events
+without materializing those events, downstream work or hypothetical earlier user actions.
+When seeding a newly entering environment, actual existing lifecycle state grounds its links.
+Planner capability notes distinguish replacement of existing paths/subtrees from keyed upserts
+at declared writable collections, including collections beneath broad prefixes. Broad object
+replacement is not automatically rejected or advertised as undeclared upsert; protected paths,
+schema and domain invariants still apply. Boundary summaries remain private provenance shared by
+Design, Propose and Backward, with materialized readback settling narrative discrepancies.
+
 The opening minimum and later-phase growth limit apply when accepting a newly generated Plan;
 saved-task loading and resume keep their original phase scopes. The 2–3-system focus and
 meaningful cross-system contributions are planning instructions, not proof of actual tool use.

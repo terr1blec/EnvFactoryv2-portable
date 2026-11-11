@@ -15,6 +15,7 @@ import src.gen.query_gen.design as design_stage
 import src.gen.query_gen.evolve as evolve_stage
 import src.gen.query_gen.execute as execute_stage
 import src.gen.query_gen.propose as propose_stage
+import src.gen.query_gen.review as review_stage
 from src.gen.env_gen.evidence import _construction_rows
 from src.gen.query_gen.query import Attempt, Event, Judge, Phase, Scenario, Task, Turn
 from src.gen.query_gen.run import QueryGen, QueryGenConfig, QueryGenContext
@@ -54,7 +55,7 @@ PARENT_CALLS = (("Shop_get_order", {"order_id": "ORD-1"}), ("Shop_refund_line", 
 def _task(index, spec, calls, query="Refund the late line."):
     return Task(
         query=query, candidate_index=index, covered=["phase"], spec=spec, validity_status="valid",
-        construction={"tool_calls": _plan(*calls), "reference_reply": "Refunded."},
+        construction={"tool_calls": _plan(*calls), "reference_reply": "Refunded.", "evidence": {}},
         reference=Attempt(trajectory=_trajectory(*calls), termination_reason="assistant_final"),
     )
 
@@ -155,7 +156,7 @@ def test_a_harder_child_the_parents_solution_fails_is_selected(monkeypatch):
     gen, context, parent = _setup()
     child = _child()
 
-    async def construct_task(context, *, spec, start_plan):
+    async def construct_task(context, *, spec, start_plan, preserved_evidence):
         context.current_turn.tasks.append(child)
         context.current_turn.best_task = child
         return child
@@ -191,165 +192,106 @@ def _refund_binding():
         "allowed_variation": "Original or replacement refund records with the same business outcome"}
 
 
-@pytest.mark.parametrize("drift", ["scope", "allowed_variation", "boolean_for_number", "number_for_boolean"])
-def test_unchanged_binding_semantics_cannot_drift_before_parent_replay(monkeypatch, drift):
-    gen, context, parent = _setup()
-    child = _child()
-    binding = _refund_binding()
+@pytest.mark.parametrize("drift", ["basis", "scope", "allowed_variation", "expected", "source", "missing"])
+def test_evolved_proposal_restores_unnamed_contract_before_every_consumer(monkeypatch, drift):
+    _, context, parent = _setup()
     parent.construction["evidence"] = {"refund": {
-        "task_description": parent.query, "basis": "Shop_get_order exposes the late lines", "binding": binding,
+        "task_description": parent.query, "basis": "Shop_get_order exposes the late lines",
+        "binding": _refund_binding(),
     }}
-    child_binding = deepcopy(binding)
-    if drift == "scope":
-        child_binding["assertions"][0]["scope"] = "Only the first matching late line; ignore replacement records"
-    elif drift == "allowed_variation":
-        child_binding["allowed_variation"] = "Only an in-place refund is accepted"
-    else:
-        binding["assertions"][0]["expected"][0]["amount"] = 1 if drift == "boolean_for_number" else True
-        child_binding["assertions"][0]["expected"][0]["amount"] = True if drift == "boolean_for_number" else 1
-    child.construction["evidence"] = {"refund": {
-        **parent.construction["evidence"]["refund"], "task_description": child.query, "binding": child_binding,
-    }}
-
-    async def construct_task(context, **_kwargs):
-        context.current_turn.tasks.append(child)
-        context.current_turn.best_task = child
-        return child
-
-    gen.construct_task = construct_task
-    monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(return_value=(child.spec, DEPTH)))
-    replay = AsyncMock(side_effect=AssertionError("Binding drift must not spend a parent replay/judge"))
-    monkeypatch.setattr(evolve_stage, "_witness", replay)
-    assert _run(gen, context, parent) is parent
-    assert context.current_turn.best_task is parent
-    assert parent.construction["evolution"]["outcome"] == "unchanged_binding_drift"
-    replay.assert_not_awaited()
-
-
-@pytest.mark.parametrize("source_index, field, value", [
-    pytest.param(0, None, None, id="remove-request"),
-    pytest.param(1, None, None, id="remove-initial"),
-    pytest.param(2, None, None, id="remove-tool"),
-    pytest.param(0, "kind", {"kind": "tool", "tool": "Shop_refund_line"}, id="request-kind"),
-    pytest.param(1, "kind", {"kind": "tool", "tool": "Shop_get_order"}, id="initial-kind"),
-    pytest.param(2, "kind", {"kind": "request", "quote": "Refund and credit."}, id="tool-kind"),
-    pytest.param(1, "env", "OtherShop", id="initial-env"),
-    pytest.param(1, "path", ["orders", "ORD-2", "status"], id="initial-path"),
-    pytest.param(1, "tool", "Shop_list_orders", id="initial-tool"),
-    pytest.param(2, "tool", "Shop_create_credit", id="tool-documentation"),
-])
-def test_unchanged_binding_cannot_remove_or_replace_source_authority(monkeypatch, source_index, field, value):
-    gen, context, parent = _setup()
-    child = _child()
-    binding = _refund_binding()
-    parent.construction["evidence"] = {"refund": {"binding": binding}}
-    child_binding = deepcopy(binding)
-    sources = child_binding["assertions"][0]["sources"]
-    if field is None:
-        sources.pop(source_index)
-    elif field == "kind":
-        sources[source_index] = value
-    else:
-        sources[source_index][field] = value
-    child.construction["evidence"] = {"refund": {"binding": child_binding}}
-
-    async def construct_task(context, **_kwargs):
-        context.current_turn.tasks.append(child)
-        context.current_turn.best_task = child
-        return child
-
-    gen.construct_task = construct_task
-    monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(return_value=(child.spec, DEPTH)))
-    replay = AsyncMock(side_effect=AssertionError("Source drift must not spend a parent replay/judge"))
-    monkeypatch.setattr(evolve_stage, "_witness", replay)
-
-    assert _run(gen, context, parent) is parent
-    assert context.current_turn.best_task is parent
-    assert parent.construction["evolution"]["outcome"] == "unchanged_binding_drift"
-    assert parent.construction["evidence"]["refund"]["binding"] == binding
-    replay.assert_not_awaited()
-
-
-@pytest.mark.parametrize("before,after", [(12.50, 12.50), (1, 1.0), (1.0, 1)])
-def test_unchanged_binding_can_refresh_citations_and_numeric_representation(monkeypatch, before, after):
-    gen, context, parent = _setup()
-    child = _child()
-    binding = _refund_binding()
-    binding["assertions"][0]["expected"][0]["amount"] = before
-    parent.construction["evidence"] = {"refund": {
-        "task_description": parent.query, "basis": "Shop_get_order exposes the late lines", "binding": binding,
-    }}
-    child_binding = deepcopy(binding)
-    child_binding["assertions"][0]["expected"][0]["amount"] = after
-    child_binding["assertions"][0]["sources"][0]["quote"] = "Refund and credit."
-    child.construction["evidence"] = {"refund": {
-        **parent.construction["evidence"]["refund"], "task_description": child.query, "binding": child_binding,
-    }}
-
-    async def construct_task(context, **_kwargs):
-        context.current_turn.tasks.append(child)
-        context.current_turn.best_task = child
-        return child
-
-    gen.construct_task = construct_task
-    monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(return_value=(child.spec, DEPTH)))
-    monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: (Attempt(termination_reason="assistant_final"), ""))
-    judge, judged = _labels({"refund": True, "notify": False})
-    monkeypatch.setattr(execute_stage, "judge_backward", judge)
-    assert _run(gen, context, parent) is child
-    assert parent.construction["evolution"]["outcome"] == "evolved"
-    assert child.construction["evolution"]["witness"]["W2"] == {"refund": True, "notify": False}
-    assert len(judged) == 1
-    assert binding["assertions"][0]["sources"][0]["quote"] == parent.query
-
-
-@pytest.mark.parametrize("drift", ["basis", "remove_basis", "remove_request", "remove_entry",
-                                  "legacy_basis", "initial_quote", "tool_quote", "extra_binding_field",
-                                  "intent", "kind", "evidence_kind"])
-def test_unchanged_entry_authority_is_frozen_even_without_a_binding(monkeypatch, drift):
-    gen, context, parent = _setup()
-    child = _child()
-    entry = {"task_description": parent.query, "basis": "Shop_get_order exposes every late line",
-             "binding": _refund_binding()}
-    if drift == "legacy_basis":
-        entry.pop("binding")
-    if drift in {"initial_quote", "tool_quote"}:
-        index = 1 if drift == "initial_quote" else 2
-        entry["binding"]["assertions"][0]["sources"][index]["quote"] = "Public refund policy"
-    parent.construction["evidence"] = {"refund": entry}
-    child_entry = deepcopy(entry)
-    child_entry["task_description"] = child.query
-    if drift in {"basis", "legacy_basis"}:
-        child_entry["basis"] = "A different policy covers only the first late line"
-    elif drift in {"remove_basis", "remove_request"}:
-        child_entry.pop("basis" if drift == "remove_basis" else "task_description")
-    elif drift in {"initial_quote", "tool_quote"}:
-        child_entry["binding"]["assertions"][0]["sources"][index]["quote"] = "Changed public policy"
-    elif drift == "extra_binding_field":
-        child_entry["binding"]["new_authority"] = "Unreviewed policy"
-    elif drift in {"intent", "kind", "evidence_kind"}:
-        setattr(child.spec.checks[0], drift, {
-            "intent": "Refund only the first line", "kind": "constraint", "evidence_kind": "preservation",
-        }[drift])
-    child.construction["evidence"] = {} if drift == "remove_entry" else {"refund": child_entry}
     frozen = deepcopy(parent.construction["evidence"])
+    request = parent.query + " Credit the order."
+    named = {"task_description": "Credit the order", "binding": {
+        "assertions": [{"id": "credit", "op": "rows_equal", "scope": "The order's current credit",
+                        "fields": ["amount"], "expected": [{"amount": 12.50}],
+                        "sources": [{"kind": "request", "quote": "Credit the order"}]}],
+        "allowed_variation": "Any supported credit route",
+    }}
+    packet = {"task": {"request": request, "reference_reply": "Done."},
+              "tool_calls": _plan(*CHILD_CALLS), "evidence": {**deepcopy(frozen), "notify": named}}
+    entry = packet["evidence"]["refund"]
+    if drift == "basis":
+        entry["basis"] = "An invented authority"
+    elif drift in ("scope", "expected"):
+        entry["binding"]["assertions"][0][drift] = "malformed or unauthorized"
+    elif drift == "allowed_variation":
+        entry["binding"]["allowed_variation"] = "A narrower route"
+    elif drift == "source":
+        entry["binding"]["assertions"][0]["sources"] = [{"kind": "tool", "tool": "missing"}]
+    else:
+        del packet["evidence"]["refund"]
+    context.assistant_tools = [{"function": {"name": name}} for name in {call[0] for call in CHILD_CALLS}]
+    trajectory = _trajectory(("Shop_get_order", {"order_id": "ORD-1"}))
+    trajectory[-1]["content"] = json.dumps(packet)
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, "assistant_final", {})))
+    observed = []
 
-    async def construct(context, **kwargs):
-        context.current_turn.tasks.append(child)
-        context.current_turn.best_task = child
-        return child
+    def choices(gen, context, proposal, sub_id):
+        observed.append("choices")
+        assert proposal["evidence"]["refund"] == frozen["refund"]
+        assert proposal["evidence"]["notify"] == named
+        return Attempt(termination_reason="assistant_final", final_state=deepcopy(context.current_turn.init_state))
 
-    gen.construct_task = construct
-    monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(return_value=(child.spec, DEPTH)))
-    witness = AsyncMock(side_effect=AssertionError("Authority drift must fail before replay"))
-    monkeypatch.setattr(evolve_stage, "_witness", witness)
-    assert _run(gen, context, parent) is context.current_turn.best_task is parent
+    async def judge(gen, context, task):
+        observed.append("judges")
+        assert task.construction["evidence"]["refund"] == frozen["refund"]
+        assert task.construction["evidence"]["notify"] == named
+        return {"accepted": True, "feedback": []}
+
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", choices)
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge)
+    monkeypatch.setattr(execute_stage, "underived_identifiers", lambda *args: [])
+    gen = _construct_gen(context)
+    gen.config.max_plan_calls = 20
+    gen.context_manager = GenContextManager()
+    child = asyncio.run(gen.construct_task(
+        context, spec=_child().spec, start_plan=propose_stage.start_plan(parent, DEPTH),
+        preserved_evidence=frozen,
+    ))
+    assert child is context.current_turn.best_task and child.validity_status == "valid"
+    assert observed == ["choices", "judges"]
     assert parent.construction["evidence"] == frozen
-    assert parent.construction["evolution"]["outcome"] == "unchanged_binding_drift"
-    assert parent.construction["evolution"]["child"] == child.candidate_index
-    assert child.construction["evolution"]["parent"] == parent.candidate_index
-    assert child.construction["evolution"]["witness"] == {}
-    witness.assert_not_awaited()
+    child.construction["evidence"]["refund"]["binding"]["assertions"][0]["expected"][0]["amount"] = 99
+    assert parent.construction["evidence"] == frozen
+
+
+@pytest.mark.parametrize("refresh", [True, False])
+def test_evolution_request_citations_refresh_without_losing_authority(monkeypatch, refresh):
+    from src.gen.task_contract import parse_proposal
+
+    _, context, parent = _setup()
+    parent.construction["evidence"] = {"refund": {"task_description": parent.query, "binding": _refund_binding()}}
+    frozen = deepcopy(parent.construction["evidence"])
+    request = "Refund the delayed line."
+    packet = {"task": {"request": request, "reference_reply": "Done."},
+              "tool_calls": _plan(*PARENT_CALLS), "evidence": deepcopy(frozen)}
+    if refresh:
+        packet["evidence"]["refund"]["task_description"] = request
+        packet["evidence"]["refund"]["binding"]["assertions"][0]["sources"][0]["quote"] = request
+    context.assistant_tools = [{"function": {"name": call[0]}} for call in PARENT_CALLS]
+    trajectory = _trajectory(PARENT_CALLS[0])
+    trajectory[-1]["content"] = json.dumps(packet)
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, "assistant_final", {})))
+    choices = AsyncMock()  # Parsing must reject a stale quote before the reference is executed.
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", choices)
+    gen = _construct_gen(context)
+    gen.config.max_plan_calls = 20
+    task = _task(1, parent.spec, PARENT_CALLS)
+    if not refresh:
+        with pytest.raises(ModelOutputValidationError, match="must quote the child request"):
+            asyncio.run(propose_stage.propose.__wrapped__(gen, context, task, sub_id="child", preserved_evidence=frozen))
+        choices.assert_not_called()
+    else:
+        monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *args: None)
+        result = asyncio.run(propose_stage.propose.__wrapped__(gen, context, task, sub_id="child", preserved_evidence=frozen))
+        parsed = parse_proposal(result, design=parent.spec, tool_names={call[0] for call in PARENT_CALLS},
+                                max_steps=20, require_bindings=True)
+        sources = parsed["evidence"]["refund"]["binding"]["assertions"][0]["sources"]
+        assert sources[0] == {"kind": "request", "quote": request}
+        assert sources[1:] == frozen["refund"]["binding"]["assertions"][0]["sources"][1:]
+    assert parent.construction["evidence"] == frozen
+
+
 
 
 def test_breadth_can_change_named_authority_and_keep_other_checks(monkeypatch):
@@ -377,7 +319,7 @@ def test_an_evolved_child_is_the_next_rounds_parent_and_a_kept_parent_ends_the_r
     gen, context, parent = _setup(rounds=3)
     child = _child()
 
-    async def construct_task(context, *, spec, start_plan):
+    async def construct_task(context, *, spec, start_plan, preserved_evidence):
         context.current_turn.tasks.append(child)
         context.current_turn.best_task = child
         return child
@@ -539,6 +481,124 @@ def test_a_fixed_spec_child_skips_design_and_is_repaired_and_judged_like_a_paren
     assert asyncio.run(gen.construct_task(context, spec=_spec(), start_plan="PLAN")) is None
     assert propose_mock.await_count == 1
     assert context.current_turn.current_task.construction["evolution"]["parent"] == child.candidate_index
+
+
+@pytest.mark.parametrize("finding", ["binding_conflict", "request", "quote", "mixed_clause"])
+def test_review_routes_frozen_child_conflicts_without_blocking_repairable_requests(monkeypatch, finding):
+    _, context, parent = _setup()
+    parent.construction["evidence"] = {"refund": {
+        "task_description": parent.query, "binding": _refund_binding(),
+    }}
+    frozen = deepcopy(parent.construction["evidence"])
+    child_spec = _child().spec
+    packets, reviewed, outputs = [], [], []
+
+    async def explore(*args, **kwargs):
+        first = not packets
+        refund = "Please refund it." if finding == "request" and first else (
+            "Refund the delayed line." if finding == "quote" else parent.query
+        )
+        entry = deepcopy(frozen["refund"])
+        entry["task_description"] = refund
+        entry["binding"]["assertions"][0]["sources"][0]["quote"] = refund
+        # Propose cannot rewrite inherited semantics, including during a request repair.
+        entry["binding"]["assertions"][0]["scope"] = "A narrower, reauthored scope"
+        credit = {"id": "credit", "op": "rows_equal", "scope": "The order credit",
+                  "fields": ["amount"], "expected": [{"amount": 12.50}],
+                  "sources": [{"kind": "request", "quote": "Credit the order."}]}
+        if finding == "mixed_clause" and not first:
+            credit["fields"].append("line_id")
+            credit["expected"][0]["line_id"] = "LN-1"
+        packet = {"task": {"request": refund + " Credit the order.", "reference_reply": "Done."},
+                  "tool_calls": _plan(*CHILD_CALLS), "evidence": {
+                      "refund": entry, "notify": {"task_description": "Credit the order.", "binding": {
+                          "assertions": [credit], "allowed_variation": "Any supported credit route",
+                      }},
+                  }}
+        packets.append(packet)
+        trajectory = _trajectory(PARENT_CALLS[0])
+        trajectory[-1]["content"] = json.dumps(packet)
+        return trajectory, {}, "assistant_final", {}
+
+    async def run_review(agent, *, context, **kwargs):
+        del agent, kwargs
+        review_context = context
+        reviewed.append(review_context)
+        assert review_context.preserved_check_ids == ["refund"]
+        prompt = review_stage.get_review_agent_instructions(SimpleNamespace(context=review_context), None)
+        assert '# Inherited Checks With Host-Preserved Bindings\n["refund"]' in prompt
+        first = len(reviewed) == 1
+        output = {
+            "checks": [{"check_id": check.id, "verdict": "ok", "problem": ""} for check in child_spec.checks],
+            "levers": [{"lever": lever["lever"], "leak": ""} for lever in child_spec.levers],
+            "clauses": [{"sentence": index, "kind": "obligation", "assertions": mapping,
+                         "mandatory_fields": {}, "why": "The named fields establish the requested outcome",
+                         "problem": "", "violation": ""} for index, mapping in enumerate([
+                             {"refund": {"refund_facts": ["line_id", "amount"]}},
+                             {"notify": {"credit": ["amount"]}},
+                         ], 1)],
+        }
+        if first and finding in {"binding_conflict", "request"}:
+            output["checks"][0].update(
+                verdict="design" if finding == "binding_conflict" else "propose",
+                problem="The child needs a different inherited scope" if finding == "binding_conflict"
+                        else "The request needs to identify the late line",
+            )
+        if first and finding == "mixed_clause":
+            output["clauses"][1]["assertions"]["refund"] = {"refund_facts": ["line_id"]}
+            output["clauses"][1]["problem"] = "The new credit needs its refund-line relationship bound"
+        outputs.append(output)
+        return {"review": output}
+
+    gen = _construct_gen(context)
+    gen.config.max_plan_calls = 20
+    gen.config.max_evidence_item_chars = 1000
+    gen.review_agent = SimpleNamespace(name="ReviewAgent")
+    gen.backward_judge_agent = SimpleNamespace(name="BackwardJudgeAgent")
+    gen.forward_judge_agent = SimpleNamespace(name="ForwardJudgeAgent")
+    gen._active_envs = lambda _context: ["Shop"]
+    gen.tool_manager = SimpleNamespace(filter_tools=lambda _active: [])
+    gen._run_stage = run_review
+    context.assistant_tools = [{"function": {"name": name}} for name in {call[0] for call in CHILD_CALLS}]
+    monkeypatch.setattr(propose_stage, "propose", propose_stage.propose.__wrapped__)
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", explore)
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *args: Attempt(
+        trajectory=_trajectory(*CHILD_CALLS), termination_reason="assistant_final",
+    ))
+    monkeypatch.setattr(review_stage, "review", review_stage.review.__wrapped__)
+    monkeypatch.setattr(execute_stage, "underived_identifiers", lambda *args: [])
+    monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(return_value={"decision": True, "evidence": "Public"}))
+
+    async def backward(gen, context, *, attempt, **kwargs):
+        attempt.judge = Judge(decision=True, check_results={"refund": True, "notify": True}, request_satisfied=True)
+
+    monkeypatch.setattr(execute_stage, "judge_backward", backward)
+    monkeypatch.setattr(execute_stage, "judge_noop", AsyncMock(return_value={"refund": False, "notify": False}))
+    child = asyncio.run(gen.construct_task(context, spec=child_spec, preserved_evidence=frozen))
+    assert parent.construction["evidence"] == frozen
+    assert all(item.evidence["refund"]["binding"]["assertions"][0]["scope"]
+               == frozen["refund"]["binding"]["assertions"][0]["scope"] for item in reviewed)
+    if finding == "binding_conflict":
+        assert child is None and context.current_turn.best_task is parent
+        assert len(packets) == len(reviewed) == 1
+    else:
+        assert child is context.current_turn.best_task and child.validity_status == "valid"
+        assert len(packets) == len(reviewed) == (1 if finding == "quote" else 2)
+        if finding == "quote":
+            assert child.construction["evidence"]["refund"]["task_description"] == "Refund the delayed line."
+        if finding == "mixed_clause":
+            assert child.construction["evidence"]["notify"]["binding"]["assertions"][0]["fields"] == ["amount", "line_id"]
+
+    # A later GradeGen binding repair copies evolution provenance but does not restore bindings.
+    rebound = deepcopy(context.current_turn.current_task)
+    rebound.construction["contract_repair"] = {"parent": rebound.candidate_index}
+
+    async def rebind_review(agent, *, context, **kwargs):
+        assert context.preserved_check_ids == []
+        return {"review": outputs[-1]}
+
+    gen._run_stage = rebind_review
+    asyncio.run(review_stage.review(gen, context, rebound, sub_id="binding-repair"))
 
 
 def test_evolution_config_coerces_and_validates(tmp_path):
@@ -989,3 +1049,63 @@ async def test_binding_repair_requalifies_and_rejects_wrong_event_order(monkeypa
     grader = compile_grade_fcn(repaired.grade_fcn)
     assert grader.evaluate([], before, delivered).reward == 1
     assert grader.evaluate([], before, wrong_order).reward == 0
+
+
+def test_named_evolution_bindings_still_fail_normal_proposal_validation(monkeypatch):
+    _, context, parent = _setup()
+    frozen = {"refund": {"task_description": parent.query, "binding": _refund_binding()}}
+    request = parent.query + " Credit the order."
+    packet = {"task": {"request": request, "reference_reply": "Done."},
+              "tool_calls": _plan(*CHILD_CALLS), "evidence": {
+                  "refund": {"binding": "ignored inherited drift"},
+                  "notify": {"task_description": "Credit the order", "binding": {
+                      "assertions": [{"id": "credit", "op": "rows_equal", "scope": "The current order credit",
+                                      "fields": ["amount", "amount"], "expected": [{"amount": 12.50}],
+                                      "sources": [{"kind": "request", "quote": "Credit the order"}]}],
+                      "allowed_variation": "Any supported credit route",
+                  }},
+              }}
+    context.assistant_tools = [{"function": {"name": name}} for name in {call[0] for call in CHILD_CALLS}]
+    trajectory = _trajectory(PARENT_CALLS[0])
+    trajectory[-1]["content"] = json.dumps(packet)
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, "assistant_final", {})))
+    choices = AsyncMock()
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", choices)
+    gen = _construct_gen(context)
+    gen.config.max_plan_calls = 20
+    with pytest.raises(ModelOutputValidationError, match="unique field names"):
+        asyncio.run(propose_stage.propose.__wrapped__(gen, context, _child(), sub_id="child", preserved_evidence=frozen))
+    choices.assert_not_called()
+
+
+def test_noop_relabel_of_inherited_check_keeps_parent_even_when_both_witnesses_pass(monkeypatch):
+    gen, context, parent = _setup()
+    child = _child()
+    validated_spec = deepcopy(child.spec)
+    parent.construction["evolution"] = {"role": "parent", "profile": evolve_stage.reference_profile(parent.reference.trajectory)}
+    child.construction["evolution"] = {"profile": evolve_stage.reference_profile(child.reference.trajectory)}
+    monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: (Attempt(termination_reason="assistant_final"), ""))
+
+    async def judge(gen, context, *, attempt, **kwargs):
+        attempt.judge.check_results = {"refund": True, "notify": False}
+
+    monkeypatch.setattr(execute_stage, "judge_backward", judge)
+    witness = {}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, witness)) == ""
+    assert witness["W3"] and witness["W2"] == {"refund": True, "notify": False}
+    monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(return_value=(validated_spec, DEPTH)))
+
+    async def construct_task(context, *, spec, **kwargs):
+        assert spec.checks[0].kind == "subgoal" and spec.checks[0].evidence_kind == "state"
+        # judge_candidate may make this change after _child_spec has accepted the Design.
+        child.spec.checks[0].kind = "constraint"
+        child.spec.checks[0].evidence_kind = "preservation"
+        context.current_turn.tasks.append(child)
+        context.current_turn.best_task = child
+        return child
+
+    gen.construct_task = construct_task
+    assert _run(gen, context, parent) is parent
+    assert context.current_turn.best_task is parent
+    assert parent.construction["evolution"]["outcome"] == "inherited_check_drift"
+    assert parent.spec.checks[0].kind == "subgoal" and parent.spec.checks[0].evidence_kind == "state"

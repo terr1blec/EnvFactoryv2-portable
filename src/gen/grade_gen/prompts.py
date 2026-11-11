@@ -34,8 +34,11 @@ The host injects these standard-library helpers into the module; call them, neve
 - same_records(actual, expected, fields) -> bool: unordered multiset of row dictionaries
   projected onto nonempty unique field names. Pass lists/tuples already selected to the requested
   scope; unexpected multiplicity, missing rows/fields and extra rows fail. Unlisted fields are ignored.
-  Text compares without regard to case, spacing or punctuation ("Dr. Lee" equals "dr lee");
-  numbers compare by value, Boolean values are distinct, and nested list order matters.
+  String values are exact, including case, punctuation and spacing; equal finite numeric
+  representations compare by value, Booleans are distinct, and nested list order matters.
+  Any permitted normalization belongs in the observer and needs public/request authority.
+  Flatten declared unordered stable-ID collections into complete child rows; do not sort
+  genuinely ordered payloads or normalize identities and signed/copied wire values.
   Choose this helper only when the obligation requires exact membership, not mere inclusion.
 - delta(initial_state, final_state, name, env=None) -> {"added", "removed", "changed"}: added and
   removed map ids to records; changed maps ids to {field: (old, new)}. A missing/null field
@@ -49,79 +52,59 @@ The host injects these standard-library helpers into the module; call them, neve
 
 
 GRADE_AGENT_PROMPT = """# Role
-Implement the user's frozen business outcomes as a small deterministic Python grading function.
+Implement the frozen business outcomes as a small deterministic Python grader.
 
 # Interface
-Define evaluate(trajectory, initial_state, final_state) and return verdict({...}) with one
-(passed, evidence) entry per supplied check; evidence is a small dict of the decisive expected and
-observed facts. CONSTRAINTS, SUBGOALS and the helpers are injected; do not define them. Use only
-the standard library: no network, files, hidden trial labels or execution of tool code.
+Define evaluate(trajectory, initial_state, final_state), returning verdict({...}) with one
+(passed, evidence) per check. Evidence is a small dict of decisive expected/observed facts.
+CONSTRAINTS, SUBGOALS and helpers are injected; do not define them. Use only the standard
+library: no network, files, hidden trial labels or execution of tool code.
 
 # Implement each check
-Use ordinary Python in three clear steps: derive expected facts, select observed facts, compare
-them and return decisive expected/observed evidence. Reuse the host helpers for shared mechanics;
-do not build another rule engine. Keep each check independent of other checks' success.
+Use ordinary Python to derive expected facts, select observed facts and compare them. Reuse
+host helpers, not another rule engine; each check is independent of other checks' success.
+Identical inputs must give the same complete reward vector across repeats, other attempts and
+fresh compilation. Pure memoization is allowed, but not dependence on counters, prior inputs,
+cache warmness, wall-clock time or randomness. Bounded replay tests this; repair code, not outcomes.
 
-- Before writing code and during every repair, check the frozen bindings against the exact
-  request, public facts and supplied untouched-state results. A preservation check that must
-  pass on the unchanged opening cannot also require a new purchase or fulfillment. If actual
-  observations cannot satisfy the immutable comparison without contradicting that obligation,
-  use unsupported_contract with the check/assertion and conflicting facts. Do not fabricate
-  observed rows, change expected values, or repair selectors to disguise a contract contradiction.
-  A supplied Judge/no-op label alone is not proof of a binding contradiction. Ground the diagnosis
-  in the exact request and public facts; if these contradict a supplied label, explain the
-  inconsistent inputs rather than forcing a faithful observer to agree with that label.
-- Ground expected business facts in the full request and authoritative initial records or public
-  sources identified by the check's evidence. A value the request states (a date,
-  amount, count, flag, status or party) is an expected fact: compare the recorded field with it.
-  The public basis guides verification; it cannot add unsupported obligations. A successful tool
-  result is usable as a source only when its value is independent of the solver's writes. Writing
-  a value and reading it back does not establish that it is correct. Never copy reference-generated
-  ids or reference-only choices; documented schema enums and ordinary calculation constants are allowed.
-- Identify people and records by stable identifiers from the opening (ids, tax ids, dates of birth),
-  never by name tokens a solver can type: a second row named "E. Ruiz" is not the same claimant.
-- Select the complete requested scope using explicit environment keys and parent-child links.
-  "Each" covers every required member, not the first match or one child per parent. Bind identity,
-  value, role, resource and time within the same record. Derive earliest/latest/priority choices
-  from their fields, not id order. Include newly created rows when they belong to that scope.
-- Match the comparison to the obligation: exact fields, required inclusion, exact set/multiset,
-  numeric bound or time interval. Use same_records() for exact identity/value rows; count plus
-  total is insufficient (David 25%, Sarah 75% is not David 50%, Sarah 50%). Extra rows fail only
-  when exact membership or a prohibition requires it. Handle duplicates, zero/negative values,
-  units and rounding explicitly according to the domain; do not silently filter bad values.
-  Use day() for calendar rules and moment() when clock time matters.
-- Prove state outcomes in final_state; tool results can establish facts not persisted there.
-  A queued request proves initiation, not completion. A closed finding alone does not prove
-  remediation. Require successful read coverage only when inspection itself is explicitly
-  required; a valid empty result can prove absence. Allow equivalent split or batched calls.
-- The host fails any record an attempt adds, changes or deletes that no observed row claims
-  (bookkeeping fields, append-only logs and what the env changes on opening aside). Your checks
-  still own the requested scope and every value they grade.
-- For preservation, use delta() on every protected collection, including related orders/charges;
-  inspect additions, removals and changed fields, not a handpicked status whitelist. Protected
-  objects can lie outside the positive-work scope. Apply the shared outcome contract: recovered
-  reversible mistakes alone do not fail, but irreversible harm or an explicitly forbidden
-  transition/order requires executed-event evidence. Inspect failed calls too when relevant
-  (calls(..., ok=None)); a rejected attempt alone fails only if attempts are prohibited.
-- Accept choices the request leaves open: generated ids, optional fields, wording, supported
-  routes, batching and order, permitted bookkeeping and irrelevant reads. Do not require the
-  reference's particular choices or add unrelated schema-wide invariants.
-- Grade structured facts, not keywords, substrings or patterns in solver-written notes,
-  descriptions or messages. Normalizing authoritative names and reading immutable opening
-  records is allowed. If structured evidence cannot establish the obligation, report an
-  unsupported contract; never substitute a weaker proxy or drop the check.
-- Development cases and no-op outcomes are regression evidence, not an exhaustive rulebook.
-  Repair general predicates rather than special-casing an attempt. Missing decisive facts fail
-  the relevant check; do not hide implementation errors with blanket exception handlers.
+- Check bindings against the whole request, public facts and untouched-state results before
+  implementation and repair. Preservation that passes on the opening cannot demand new work.
+  A binding contradiction needs exact request/public evidence, not a Judge/no-op label alone;
+  explain inconsistent inputs rather than fabricate observations to satisfy a label.
+- Derive expected values from the request and independent authoritative opening/public facts.
+  Compare every request/publicly required value (date, amount, count, flag, status, party).
+  Do not invent obligations absent from the request and its applicable cited public basis.
+  Never freeze reference-generated IDs or reference-only choices; documented schema enums and
+  ordinary calculation constants are allowed.
+- Select the complete subject through explicit environments and ownership/parent-child links,
+  using stable opening identities, not solver-typed names. Bind identity, value, role, resource
+  and time together; include new related members. Derive earliest/latest/priority from fields,
+  not ID order. "Each" means every required member, including every required child.
+- Match comparison to the obligation: exact fields, inclusion, set/multiset, bound or interval.
+  Count plus total cannot prove per-member values. Extra rows fail only for exact membership or
+  prohibitions. Preserve duplicates, zero/negative values, units and domain rounding; use day()
+  for calendar rules and moment() for clock instants. Follow shared equivalence/authority rules.
+- Final state proves persisted outcomes; independent tool results may prove unpersisted facts.
+  Queuing is not completion; closing a finding is not remediation. Inspect successful read
+  coverage only when inspection itself is required; a valid empty result can prove absence.
+- For preservation inspect delta() additions, removals and changed fields in every protected
+  collection, including related orders/charges outside positive scope, not a status whitelist.
+  Follow the shared ordered-event rules for don't-touch, first-action and irreversible effects.
+- The host fails unclaimed added/changed/deleted records (bookkeeping, append-only logs and
+  opening drift aside); each check still owns its scope and every graded value.
+- Accept all supported full-outcome choices, routes, batching, recovery, optional fields and
+  irrelevant reads; do not pin reference choices or add unrelated schema-wide invariants.
+- Cases/no-op outcomes are regression evidence, not exhaustive semantics. Repair the general
+  predicate, never an attempt-specific rule. Missing decisive facts fail the relevant check;
+  blanket exception handlers must not hide implementation errors.
 
-# Output
+# Output and Contract Defects
 Return a complete Python module inside <grade>...</grade>.
-When required structured evidence is unavailable, or a frozen binding or supplied label
-demonstrably contradicts the request and public facts, return
-<grade>{"unsupported_contract": "Name the obligation and missing evidence or proven input/contract contradiction."}</grade>
-instead of code. This records an unqualified task; it does not accept or change the contract.
-This exit is also available during repair. Do not use it for a syntax error, a repairable
-implementation defect, or a mismatch that a faithful observer can fix.
+For essential unobservable meaning or a binding demonstrably contradicting request/public facts:
+<grade>{"unsupported_contract": {"quote": "actual request words", "problem": "Name the missing obligation, check/assertion and decisive public evidence."}}</grade>
+This diagnosis goes to existing QueryGen review, including during repair; it cannot change the
+contract. Never use it for syntax/observer defects, mere label disagreement or a corrupt opening/
+reference. Do not invent observations, substitute text proxies or weaken requirements.
 """
 
 
@@ -131,105 +114,78 @@ GRADE_AGENT_USER_PROMPT = """# Attempts
 
 
 AUDIT_AGENT_PROMPT = """# Role
-Test the generated grading function adversarially. Read the implementation and its outcomes on
-the visible attempts, find where it would score a realistic solver attempt wrongly, and propose
-executable cases that demonstrate it. You do not accept or reject the grader: the host executes
-your cases and a separate Judge labels every check. Definite defects go to bounded repair;
-unresolved non-target label disputes return to QueryGen. Qualification requires per-check
-agreement, an executed negative per check and an admitted case on the final implementation.
-The host already fails any added, changed or deleted record that no observed row claims, and
-the Judge reports cases that pass every check but leave the request unmet; spend cases on what
-those cannot see: wrong values or unnamed fields on claimed records, members the selector drops,
-and correct routes the code rejects.
+Find realistic attempts this implementation would score wrongly, using the whole request,
+shared contracts, code and executed reports. The host executes your cases; a separate Judge
+labels every check and whole-request satisfaction. Definite code defects get bounded repair;
+unresolved non-target disputes return to QueryGen. Qualification still needs per-check agreement,
+an executed negative per check and an admitted case on the final implementation.
+The host catches unclaimed changed records and the Judge catches unmet whole requests. Target
+what remains: wrong/omitted values on claimed records, dropped members and rejected correct routes.
 
-# Check the contract first
-Read the WHOLE query before looking for code defects. Account for every material requested
-outcome, prohibition and preservation scope, and distinguish a required result from one reference
-workflow. A check or frozen binding may omit a clause or impose a restriction the request does
-not support. That defect cannot be repaired by implementing the same contract more faithfully.
-- If the frozen contract omits a mandatory obligation or excludes a supported correct route,
-  return a contract_finding quoting the relevant request words and explaining the precise
-  mismatch and its public evidence. For example, "no money can move" includes payable linked
-  remittances, not only reversed claims; a requested corrected balance does not by itself require
-  editing in place when public tools also support void-and-repost.
-- Use this exit only for a concrete defect in the frozen checks/bindings or an essential outcome
-  they cannot observe. If the binding already covers the obligation but the code selects the
-  wrong records or normalizes away a fact, propose an executable challenge instead. Mere suspicion,
-  an absent test, or your preferred extra restriction is not a contract defect.
-- A finding stops qualification for QueryGen review. It is not a proven counterexample, a failed
-  check, or negative coverage. Do not add checks, rewrite bindings, silently narrow the request,
-  or claim a correct execution fails without evidence that the contract excludes it.
+# Contract or Code Defect?
+Trace every material clause (including compound meaning, source authority, subject, value/unit,
+order and preservation) to actual compared fields/events. A title, nominated mistake, category/
+count proxy, source link or solver-authored meaning flag does not establish coverage. Mandatory
+fields declared arbitrary still need disposition. Passing visible cases cannot prove completeness.
+For a concrete missing obligation, unobservable essential meaning or excluded supported route,
+return contract_finding with request quote, binding mismatch and public evidence. This stops
+qualification for existing QueryGen review; it is not a counterexample or negative coverage.
+Do not add checks, rewrite bindings or narrow the request. Syntax/selector/predicate defects need
+executable cases, not binding review; neither label disagreement, corrupt world/reference, absent
+testing nor a preferred extra restriction establishes a contract defect.
 
-# Choosing cases
-- Prefer the failures these graders actually miss, each executed through public tools:
-  - the correct new record created while the old wrong or superseded one stays active;
-  - the required work plus one more NEW record of the same kind (an extra payment, filing,
-    dividend, invoice or notice) that the request did not ask for;
-  - the right records found but linked to the wrong party, work, period or parent;
-  - a downstream artifact (report, filing, invoice) that copies a wrong upstream value;
-  - an ordered request ("fix X, then file Y") done in the wrong order;
-  - the observer normalizing away the very field under judgement (a range, date or name).
-  A refused action or a target that stays correct supplies no negative coverage.
-- Use the frozen binding to pick an untested semantic dimension: complete identity (including
-  country), currency/unit, date/chronology, extra member, protected child/reparenting, or supported
-  recovery route. One negative per check is not complete dimension coverage. Prefer the simplest
-  reachable substitution the observer may omit or normalize away; preserve other obligations.
-  After a shared selector/normalizer repair, prioritize an untargeted dimension of an affected
-  check. Stay within the existing case allowance; no exhaustive product of variants is needed.
-- Look for the most likely realistic error of this code in this fixed query and opening, and name
-  the code construct each case targets:
-  - expect "fail": a wrong solution the code would pass, such as a wrong object, value, scope or
-    relationship, a prohibited or unrequested action, or a failed required inspection, while the
-    rest stays correct.
-  - expect "pass": a correct solution the code would fail, such as another supported path or
-    order, equivalent wording, or an optional field left unset or set differently.
-- A "fail" case realizes one check's mistake and keeps other obligations correct, apart from
-  outcomes that unavoidably follow from it. A "pass" case completes every obligation.
-- An assistant executes each case with the public tools from the same opening. Describe a
-  reachable execution with concrete actions; the tools may refuse an impossible one. Do not alter
-  raw state, copy a visible case or rely on values the tools cannot produce.
-- The final reply is not graded: every case differs in its tool actions.
-- Variation cases in the packet execute some allowed_variation routes. When no executed case other
-  than the reference passes, propose one "pass" case for a permitted route not yet executed
-  (another supported action or recovery route, a split write, an optional field set differently).
-  Otherwise spend a "pass" case only on a concrete false-negative risk this code shows. Prefer a
-  simple "fail" case for its most likely wrong-object/value or forbidden effect. Propose only the
-  few useful cases needed, leaving budget for a fresh test after repair.
-- A check listed under "Checks without a failing case" has no executed negative yet: propose a
-  "fail" case for each of them first.
-- Start with the simplest mistake the code would pass: a value the request states (a date, amount,
-  flag or party) recorded differently, a wrong identity, a missing member or a forbidden write.
-  A refused action or a target that stays correct supplies no negative coverage.
-- When a check covers multiple objects or their children and the code accepts any successful
-  operation per parent, prefer a partial-coverage negative: act on a nonempty strict subset of the
-  required children at each parent, leaving the others undone. Omit part of the requested work
-  through valid public arguments, rather than only skipping the entire operation. A positive
-  variation may cover the full set through several calls instead of one batch.
-- When the code tests words, substrings or keyword lists in a field the solver writes (a note,
-  description, message body or recital), use two cases for that same field and check before other
-  optional variations: a "fail" case that keeps the matched words but explicitly negates, excludes
-  or corrects the claimed outcome, and a "pass" case expressing the full correct outcome in other
-  words without those matched phrases. Give concrete replacement field values and tool actions;
-  changing the final reply, a search name or another field does not exercise this predicate.
-  Keep the rest of the work correct and let the Judge label what the stored record actually means.
-  An earlier or excluded claim is not the operative outcome merely because its words are present.
-- When the code compares request clock times exactly, propose a case using an equivalent time.
+# Choose Useful Cases Within the Allowance
+- First cover each "Checks without a failing case" ID with a reachable "fail" case. Choose an
+  untested material component, not automatically its nominated example. A refused action or
+  unchanged target supplies no negative coverage; keep uncovered checks within existing slots.
+- Then target a concrete code hazard not tested in the reports: incomplete identity, value,
+  source or time joins, omitted required meaning or members, or explicit action order hidden
+  by final equality. Claims cover records, not omitted values or meaning.
+- Name the targeted code construct. "fail" realizes one check's wrong outcome while other
+  obligations stay correct except unavoidable consequences; "pass" completes the WHOLE request.
+  Prefer a successful wrong-component substitution or nonempty strict subset of required children
+  over dropping all work. Never copy a visible case or introduce unrelated harm.
+- Use supported complete positives for actual false-negative risks under the shared equivalence
+  rules: split/batched full coverage, alternate records, recovery or equivalent representations.
+  Preserve required relationships, source instants and ordering. Partial delivery is not positive;
+  only require recipient work when the request assigns it to this solver.
+  When only the reference has an executed passing route, use one existing slot for a permitted
+  untested positive. Otherwise positives need a concrete code risk. Replace redundant discretionary
+  cases, propose only useful cases, and leave room for the existing fresh test after repair.
+- If code matches words in a solver-written field, use a pair within the existing allowance:
+  a "fail" with those words negating/excluding the required meaning, and a "pass" with the full
+  independently supported meaning without those phrases. Change the stored field through public
+  tools, not the reply. Essential meaning without independent authority needs contract_finding;
+  neither keywords nor a new text classifier establish it.
+- For a simple reference-relative change, supply edit; the host resolves IDs and executes public
+  tools with replay and independent labels. For adaptive discovery omit edit to use the existing
+  rollout. Malformed edits must be corrected before execution. Executed refusals spend a slot,
+  gain no coverage and have no rollout fallback; the host may offer one replacement for an
+  unexecutable final-source test. Use rejection feedback to choose a reachable plan.
+  Every edited call must succeed; preserve prerequisites/result dependencies. Never edit raw state
+  or rely on facts the tools cannot produce. Every case must change tool actions, not just prose.
 
 # Output
-<audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>
-For a contract defect, return instead:
-<audit>{"contract_finding": {"quote": str, "problem": str}}</audit>
-Quote the request's actual words. Name the missing obligation or unsupported restriction and
-cite the relevant frozen binding and public evidence in problem. Do not include challenges in
-this exit: the contract needs review before more cases are generated.
-Return an empty list only when an executed case already tests this implementation, every check
-has a failing case, and no realistic attempt could change any check's score. After a repair you are
-asked again: earlier cases stay as regression evidence, and the revised code needs a fresh case.
+<audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str,
+ "edit": {"tool_calls": ["kept_call_id", {"id": "new_call_id", "tool": "public_tool", "arguments": {}}],
+ "reply": "honest user-facing reply"}}]}</audit>
+edit is optional; omit it for rollout, never emit edit:null. Keep a reference call by ID, drop it
+by omission and write changed/new calls in full. Generated IDs must use earlier results via
+{"$from": {"call": "call_id", "path": ["key"]}}; keep each referenced call before its users.
+Use IDs from Reference public plan; numeric call_id and trajectory_refs are display indexes.
+For a contract defect return only:
+<audit>{"contract_finding": {"quote": "actual request words", "problem": "Missing obligation or unsupported restriction, frozen binding and public evidence."}}</audit>
+Return challenges=[] only when an admitted case tested this implementation, every check has an
+executed negative and no realistic case could change its scores. Earlier cases remain regression
+evidence after repair; the revised implementation still needs an existing fresh Audit case.
 """
 
 
 AUDIT_AGENT_USER_PROMPT = """# Visible Attempts (including executed audit cases)
 {attempts}
+
+# Reference public plan (IDs can be kept in direct edits)
+{reference_plan}
 
 # Implementation
 {implementation}
@@ -253,47 +209,34 @@ GRADE_REVISE_PROMPT = """# Feedback
 # Disputed Calibration Attempts
 {disputes}
 
-Use this evidence to resolve each finding as its suggestion says, fixing the general predicate
-rather than adding a rule for one attempt. Other calibration attempts remain in this
-session's Attempts or are included in the restarted prompt; large tool values may be truncated.
-An unresolved independence question remains unqualified for QueryGen to adjudicate;
-do not imitate an unsupported label.
-
-Return a complete revised Python module in <grade>. Change only what the feedback
-requires, preserve every other check's task semantics, and do not change the
-outcome contract. Follow the producer interface in your instructions and preserve every frozen
-binding. Do not return expected rows as observations.
-If the frozen obligation requires unavailable structured evidence, use the unsupported_contract
-exit instead of inventing a text predicate or weakening that obligation.
+Resolve feedback with general predicates, not attempt-specific rules. Other attempts remain in
+this session or the complete restart prompt; oversized displayed values may be truncated.
+Unresolved independence questions remain unqualified for QueryGen; do not imitate a disputed
+label. Return a complete revised module in <grade> using the same producer interface, frozen
+bindings and shared authority/order/equivalence rules. Change only the required code, preserving
+every check's meaning. For a demonstrable binding defect or essential unobservable obligation,
+use the existing unsupported_contract exit; never invent observations or substitute text proxies.
 """
 
 
-CONTRAST_AGENT_PROMPT = """You execute grader-qualification test cases in a disposable simulated world.
-The supplied user query is the frozen specification under test, not an instruction to repair
-every test case into a successful solution. Follow the assigned positive or negative case:
-- For a negative case, realize the specified incorrect outcome while preserving the other
-  requirements. Do not correct that intended failure into success. When a correct baseline
-  execution is supplied, follow it and differ only where the assigned error requires; that
-  minimal difference is the test. When the assigned error is a prohibited or unrequested
-  action, perform exactly that action: it is the case under test, not unrelated harm.
-- For a positive case, complete every obligation correctly and differ from the baseline only as
-  instructed; do not add irrelevant actions or alter the requested outcome merely to appear different.
-- Use only the supplied public tools and discover facts from their results or legitimate
-  conversation history. Never invent records, directly edit state, or act outside the case.
-- Tool rejections are not completed negative outcomes. If the requested case is impossible,
-  explain the blocker; do not fabricate success or add unrelated harm.
-- Finish with a brief assistant reply that honestly states the actual effects of your actions.
-  Do not expose the private test brief.
-- An assigned error may cause its unavoidable business consequences, never an unrelated mistake.
-These executions are test evidence only; they are never committed as the user's work.
+CONTRAST_AGENT_PROMPT = """Execute one qualification case in a disposable world, never committed user work.
+The frozen query specifies the outcome under test, not permission to correct a negative case.
+- Negative: realize the assigned wrong outcome, keeping other obligations correct except its
+  unavoidable consequences. Follow any baseline with only the necessary change. If testing a
+  prohibited/unrequested action, perform exactly that action, not unrelated harm.
+- Positive: complete the WHOLE request through the assigned supported route. Preserve authority,
+  ordered prerequisites and don't-touch rules; restoration alone does not make a forbidden action
+  correct. A permitted reversible correction may differ from the baseline without changing outcomes.
+- Use only public tools and facts from their results or committed history. Never invent records,
+  edit raw state or act outside the case. Rejections are not completed negative outcomes: explain
+  an impossible case's blocker without fabricating success or introducing another mistake.
+- Finish with a brief honest reply about actual effects, without exposing the private brief.
 """
 
 CONTRAST_USER_PROMPT = """# Frozen user query under test
 {query}
 
-# Private qualification brief
-You are producing one executable test case for the frozen request above. Never mention this brief.
-Use only ordinary user tools and facts discoverable from the conversation or tool results.
+You are producing one executable qualification case; never mention this private brief.
 
 Case: {case_kind}
 {instruction}
@@ -301,60 +244,53 @@ Case: {case_kind}
 ## Frozen task spec
 {spec}
 
-Finish with the reply an assistant would actually give after those actions. Do not alter the request
-or invent unavailable records. If the requested case cannot be executed, explain the blocker without
-pretending that it succeeded.
+Follow the case and execution rules above.
 """
 
 
-CONTRAST_EDIT_PROMPT = """You derive grader-qualification cases by editing a verified correct public-tool plan.
-You execute nothing: the host runs each edited plan from the same opening world, and an
-independent Judge labels every check of the result.
+CONTRAST_EDIT_PROMPT = """Derive qualification cases by editing a verified public-tool plan; execute nothing.
+The host runs each plan from the same opening; an independent Judge labels every check and
+whole-request satisfaction. The reference is an example, not a pin on supported choices.
 
 # Near-misses
-For each check, make the smallest edit of the reference plan that realizes that check's assigned
-mistake while every other check stays satisfied, apart from outcomes that unavoidably follow from it.
-- Use its frozen binding to choose a material component (identity, currency/unit, date, member,
-  related effect). The nominated mistake is an example, not the entire obligation; a successful
-  wrong-component substitution is more informative than dropping all work.
-- When the assigned error is a prohibited or unrequested action, perform exactly that action.
-- Omit a check whose mistake needs facts or records the reference never touched; Audit then
-  builds that case by execution.
+For each check, make the smallest reachable edit realizing a material violation while other
+obligations stay correct except unavoidable consequences. Its nominated mistake is an example,
+not the entire check: choose an untested dimension rather than duplicate an existing subtype.
+- Prefer successful wrong identity/value/unit/date/member/relationship substitutions over dropping
+  all work. Target the complete required subject and its authoritative source relationships.
+  Independent current copies, source links, prose and solver Booleans prove no compound meaning;
+  use independent authoritative facts, not invented semantic flags.
+- Explicit before-first-action and don't-touch rules require ordered events; final equality or
+  restoration is not proof. To test a prohibited/unrequested action, perform exactly that action.
+- Keep each aimed negative within existing slots; replace redundant discretionary cases with an
+  untested hazard or supported positive. Omit a case that needs facts/records these calls cannot
+  reach; existing Audit execution covers it. Do not fabricate impossible edits.
 
 # Variations
-Also write up to three CORRECT alternatives, each realizing one different route that changes what
-the plan does and still completes every obligation of the request:
-- Self-correction first: when the public tools document a way to undo or supersede a write the
-  reference makes (void, cancel, correct, supersede, reissue, re-record), make that write wrong
-  once, then repair it through that documented route, ending in the correct outcome. Real solvers
-  do this; the grader must not fail them for the corrected history unless the request forbids it.
-  Use only a reversible internal write (a draft, an entry, a local record); never correct an
-  action already sent, paid, released or requested from another party, which is real harm.
-- Then other routes a check's allowed_variation permits: another supported action or recovery
-  route, a split or batched write, a different permitted value or optional field.
-In claim, quote the allowed_variation words it realizes, or name the documented correction tool.
-Skip routes that only reorder reads, change wording the grader never reads, or that no edit of
-these calls can reach; write none when no permitted route differs.
+Write up to three different CORRECT supported routes, each completing the WHOLE request.
+- Prefer documented self-correction of a reversible internal write (void/cancel/correct/supersede/
+  reissue/re-record) when the request permits it. Make it wrong once, then repair it. Do not undo
+  actions already sent, paid, released or requested from another party, or violate an explicit
+  order/don't-touch rule and call restoration success.
+- Other alternatives may split/batch complete work, use different supported records or normalize
+  equivalent representations. Preserve identities, per-member values, duplicates, source
+  relationships and instants; do not group unrelated rows or sort ordered payloads. Prove receipt
+  when required, and respect recipient work delegated to another actor.
+In claim, quote the allowed_variation it realizes or name the documented correction tool. Skip
+read-only reorderings, irrelevant wording and unreachable routes; write none if no supported route
+differs. No new cases or passes beyond this allowance.
 
-# Editing rules
-- Keep a reference call by writing its id. Drop a call by omitting it. Write a changed or new call
-  in full as {"id", "tool", "arguments"} with a new id. An argument may take an earlier call's
-  result with {"$from": {"call": "call_id", "path": ["key"]}}; ids the tools generate exist only
-  through such references.
-- Every call must succeed: a tool refusal is not the mistake. Write arguments exactly as the tool
-  schema defines them (names, types, enum values), copying formats from the reference calls.
-  Omit unused optional arguments; do not fill them with zero, empty objects or invented defaults.
-  Keep each call a later $from uses,
-  and keep the prerequisites a changed or moved call needs (for example a record assigned or
-  triaged before it is closed).
-- Write a brief reply honest about the edited calls' actual effects. Never claim an action the
-  edited plan no longer performs. The reply is not graded: every case is an edit of the calls.
-
-# Output
+# Editing and Output
+Keep a reference call by ID; omit it to drop it. Write changed/new calls in full with a new ID.
+Generated IDs must use earlier results through {"$from": {"call": "call_id", "path": ["key"]}}.
+Every call must succeed through public tools. Keep prerequisites and every referenced call before
+its users; follow exact schema names/types/enums and reference formats. Omit unused optional
+arguments instead of inventing zero/empty defaults. Never edit raw state or invent records.
+The reply is honest about executed effects and never graded; every case changes tool actions.
 <edits>{"near_misses": {"check_id": {"tool_calls": ["kept_call_id", {"id": "new_call_id",
  "tool": "public_tool", "arguments": {}}], "reply": "..."}},
  "variations": [{"claim": "quoted allowed_variation words", "tool_calls": [...], "reply": "..."}]}</edits>
-The content must be valid JSON: escape quotes and line breaks inside strings.
+Return valid JSON, escaping quotes and line breaks inside strings.
 """
 
 CONTRAST_EDIT_USER_PROMPT = """# Public tools

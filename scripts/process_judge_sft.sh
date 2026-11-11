@@ -2,9 +2,8 @@
 # Convert EnvGen and QueryGen's agent-as-judge trajectories into tool-use SFT JSONL.
 set -euo pipefail
 export PYTHONIOENCODING=utf-8
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_DIR"
+PYTHON_BIN="${PYTHON_BIN:-python}"
 
-python -m src.data.process_judge_sft \
-    --environment-config-path configs/environment_config.json \
-    --judges-dir envs/judges \
-    --data-dir task \
-    --output-path data_v5/sft/judge_sft.jsonl
+"$PYTHON_BIN" -m src.data.process_judge_sft "$@"

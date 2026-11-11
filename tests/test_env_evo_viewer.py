@@ -296,3 +296,58 @@ def test_recorded_collection_never_falls_back_to_another_collection(client, tmp_
     (tmp_path / "tasks/batch-1/logs/EnvEvo/revision.diff").write_text("+wrong collection")
     result = client.get(artifact_url(client)).json
     assert result["decision"] is None and result["diff"] is None
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_canonical_registry_uses_source_library_history_after_config_promotion(tmp_path, absolute):
+    source = tmp_path / "envs_new/tools/Desk.py" if absolute else "envs_new/tools/Desk.py"
+    write(tmp_path / "configs/environment_config.json", {"Desk": {
+        "path": str(source), "code_sha256": "curated-after",
+    }})
+    write(tmp_path / "envs/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(after_sha256="old-after", reason="Old library"),
+    ]})
+    write(tmp_path / "envs_new/evolution/Desk.json", {"env_name": "Desk", "revisions": [
+        revision(after_sha256="curated-after", reason="Curated library",
+                 trigger_batch_path="/old/checkout/tasks_new/batch-1"),
+    ]})
+    folder = tmp_path / "tasks_new/batch-1/logs/EnvEvo"
+    write(folder / "result.json", {"edit_id": "edit-1"})
+    (folder / "revision.diff").write_text("+curated library", encoding="utf-8")
+    client = create_app(root=tmp_path).test_client()
+    catalog = client.get("/env-evo/api/catalog").json
+    assert catalog["source"]["id"] == "envs_new"
+    assert catalog["source"]["history_dir"] == str(tmp_path / "envs_new/evolution")
+    assert len(catalog["sources"]) == 1
+    desk = catalog["environments"][0]
+    assert desk["current_matches_latest"] is True
+    assert desk["revisions"][0]["reason"] == "Curated library"
+    assert client.get(desk["revisions"][0]["artifact_url"]).json["diff"] == "+curated library"
+
+
+def test_explicit_history_directory_overrides_registry_source_inference(tmp_path):
+    write(tmp_path / "configs/environment_config.json", {"Desk": {"path": "envs_new/tools/Desk.py"}})
+    history = tmp_path / "custom-history"
+    write(history / "Desk.json", {"env_name": "Desk", "revisions": [revision(reason="Explicit history")]})
+    client = create_app(root=tmp_path, evolution_dir=history).test_client()
+    catalog = client.get("/env-evo/api/catalog").json
+    assert catalog["source"]["id"] == "custom"
+    assert catalog["source"]["history_dir"] == str(history)
+    assert catalog["environments"][0]["revisions"][0]["reason"] == "Explicit history"
+
+
+@pytest.mark.parametrize("suffix, source_id", [("_extra", "envs_extra"),
+                                               ("_new", "envs_new:environment_config_new")])
+def test_registries_sharing_a_library_keep_distinct_selectable_ids(tmp_path, suffix, source_id):
+    write(tmp_path / "configs/environment_config.json", {"Canonical": {"path": "envs_new/tools/Canonical.py"}})
+    alternate = tmp_path / f"configs/environment_config{suffix}.json"
+    write(alternate, {"Alternate": {"path": "envs_new/tools/Alternate.py"}})
+    client = create_app(root=tmp_path).test_client()
+    catalog = client.get("/env-evo/api/catalog").json
+    assert [source["id"] for source in catalog["sources"]] == ["envs_new", source_id]
+    assert catalog["source"]["id"] == "envs_new"
+    assert [entry["name"] for entry in catalog["environments"]] == ["Canonical"]
+    selected = client.get("/env-evo/api/catalog", query_string={"source": source_id}).json
+    assert selected["source"]["registry"] == str(alternate)
+    assert selected["source"]["history_dir"] == str(tmp_path / "envs_new/evolution")
+    assert [entry["name"] for entry in selected["environments"]] == ["Alternate"]

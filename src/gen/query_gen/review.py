@@ -26,6 +26,7 @@ class ReviewContext:
     tools: str
     source_facts: dict | None = None
     previous: list | None = None # Blocking findings on the candidate this one repairs
+    preserved_check_ids: list[str] | None = None
 
 
 def request_sentences(request: str) -> list[str]:
@@ -60,6 +61,9 @@ def get_review_agent_instructions(context, agent) -> str:
 # Design
 {render_design_brief(ctx.spec)}
 
+# Inherited Checks With Host-Preserved Bindings
+{json.dumps(ctx.preserved_check_ids or [])}
+
 # Goal-to-Task Evidence
 {json.dumps(ctx.evidence, ensure_ascii=False, separators=(",", ":"))}
 
@@ -70,8 +74,8 @@ def get_review_agent_instructions(context, agent) -> str:
 {json.dumps(ctx.executed_calls, ensure_ascii=False, separators=(",", ":"))}"""
 
 
-def parse_review(value: object, spec, request: str) -> dict:
-    """Validate the itemized Review and derive acceptance and routed feedback from it."""
+def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
+    """Validate frozen assertion ownership and derive blocking Review feedback."""
     value = last_payload(value)
     if isinstance(value, str):
         raw = value.strip()
@@ -105,17 +109,26 @@ def parse_review(value: object, spec, request: str) -> dict:
     sentences = request_sentences(request)
     check_ids = {check.id for check in spec.checks}
     assert isinstance(clauses, list) and all(
-        isinstance(item, dict) and set(item) == {"sentence", "kind", "checks", "why", "problem", "violation"}
-        and item["kind"] in {"obligation", "prohibition", "context"}
-        and isinstance(item["checks"], list) and set(item["checks"]) <= check_ids
+        isinstance(item, dict)
+        and set(item) == {"sentence", "kind", "assertions", "mandatory_fields", "why", "problem", "violation"}
+        and type(item["sentence"]) is int
+        and isinstance(item["kind"], str) and item["kind"] in {"obligation", "prohibition", "context"}
+        and isinstance(item["assertions"], dict) and set(item["assertions"]) <= check_ids
+        and isinstance(item["mandatory_fields"], dict)
         and all(isinstance(item[key], str) for key in ("why", "problem", "violation"))
         for item in clauses
-    ), (f"Review.clauses items need exactly sentence, kind (obligation, prohibition or context), "
-        f"checks (ids from {sorted(check_ids)}), why, problem and violation.")
+    ), ("Review.clauses items need exactly sentence, kind (obligation, prohibition or context), "
+        "assertions (Design check to frozen assertion to compared fields), mandatory_fields "
+        "(Env.collection.field to [check, assertion, field] or []), why, problem and violation.")
     assert [item["sentence"] for item in clauses] == list(range(1, len(sentences) + 1)), (
         f"Review.clauses must list every numbered request sentence once, in order: 1 to {len(sentences)}."
     )
     feedback, unquoted = [], []
+    from src.gen.grade_gen.bindings import clause_binding_problems
+    coverage_problems = [
+        clause_binding_problems(item["assertions"], item["mandatory_fields"], evidence)
+        for item in clauses
+    ]
     for item in checks:
         assert isinstance(item["verdict"], str) and item["verdict"] in {"ok", "propose", "design"}, (
             "Review verdict must be ok, propose or design."
@@ -144,24 +157,23 @@ def parse_review(value: object, spec, request: str) -> dict:
                        f"by stating: {item['leak']!r}",
             "suggestion": "Reword those words so the solver must still discover or derive this; keep the user's goal.",
         })
-    advisories = []
-    for item in clauses:
+    for item, binding_problems in zip(clauses, coverage_problems):
         sentence = sentences[item["sentence"] - 1]
-        # Review may ground a checkless prohibition in host protection, not another assertion.
-        host_covered = (item["kind"] == "prohibition" and bool(item["why"].strip())
+        # Only unrelated, unselected final records receive this host protection.
+        host_covered = (item["kind"] == "prohibition" and not item["assertions"]
+                        and not item["mandatory_fields"] and bool(item["why"].strip())
                         and not item["problem"].strip() and not item["violation"].strip())
-        ungraded = item["kind"] != "context" and not item["checks"] and not host_covered
-        if not ungraded and item["problem"].strip() and not item["violation"].strip():
-            # A precision note without a concrete passing violation is recorded, not blocking
-            advisories.append({"sentence": sentence, "problem": item["problem"].strip()})
-            continue
-        if not (ungraded or item["violation"].strip()):
+        ungraded = item["kind"] != "context" and not item["assertions"] and not host_covered
+        unexplained = not item["why"].strip()
+        if not (ungraded or unexplained or binding_problems or item["problem"].strip() or item["violation"].strip()):
             continue
         feedback.append({
-            "check_id": ",".join(item["checks"]) or "task", "owner": "propose",
+            "check_id": ",".join(item["assertions"]) or "task", "owner": "propose",
             "problem": f"Request sentence {sentence!r} is "
-                       + ("graded by no check" if ungraded else "only partly graded")
+                       + ("graded by no check" if ungraded else
+                          "not explained by its frozen assertions" if unexplained else "only partly graded")
                        + (f": {item['problem'].strip()}" if item["problem"].strip() else ".")
+                       + (" " + " ".join(binding_problems) if binding_problems else "")
                        + (f" A solver could {item['violation'].strip()} and still pass every check."
                           if item["violation"].strip() else ""),
             "suggestion": (
@@ -175,7 +187,7 @@ def parse_review(value: object, spec, request: str) -> dict:
             "Each leak quote must be an exact span of the request. These are not: "
             + "; ".join(unquoted) + "."
         )
-    return {"accepted": not feedback, "feedback": feedback, "advisories": advisories, "items": value}
+    return {"accepted": not feedback, "feedback": feedback, "items": value}
 
 
 def executed_calls(task: Task, max_len: int) -> list[dict]:
@@ -220,9 +232,11 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
             "binding" in entry for entry in entries.values()) else {},
         executed_calls=executed_calls(task, gen.config.max_evidence_item_chars),
         history=render_turns(context.turns),
-        # Outcomes, state and phase scope belong to the Backward Judge; Review owns coverage, levers and asks
+        # Outcomes, state and phase scope belong to Backward; Review owns clause field coverage and asks.
         tools=render_tools(gen.tool_manager.filter_tools(active), mode="md"),
         previous=previous_findings(context, task),
+        preserved_check_ids=(task.construction.get("evolution", {}).get("preserved_check_ids", [])
+                             if "contract_repair" not in task.construction else []),
     )
     result = await gen._run_stage(
         gen.review_agent,
@@ -232,4 +246,4 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         tags=(REVIEW_TAG,),
         build_prompt=lambda: REVIEW_AGENT_USER_PROMPT,
     )
-    return parse_review(result[REVIEW_TAG], task.spec, task.query)
+    return parse_review(result[REVIEW_TAG], task.spec, task.query, entries)

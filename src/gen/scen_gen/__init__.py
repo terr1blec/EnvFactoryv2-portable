@@ -40,6 +40,8 @@ from src.gen.scen_gen.prompts import (
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import (
     apply_edits,
+    matches,
+    parts,
     materialize_seed_states,
     resolve_pointer,
     validate_authoring_compatibility,
@@ -368,27 +370,33 @@ class ScenGen(Gen):
             raise AssertionError(str(exc)) from exc
 
     def _planning_notes(self, env_names: Optional[List[str]]) -> dict:
-        """Expose only the existing-state paths available to later events."""
-        def scope(path: str) -> str:
-            parts = [part for part in str(path).strip("/").split("/") if part]
-            if "*" not in parts:
-                return f"{' '.join(parts)} (new or changed records)"
-            star = parts.index("*")
-            return f"{' '.join(parts[star + 1:]) or 'any field'} of existing {' '.join(parts[:star])} records only"
-
+        """Describe WorldAuthor replacement and explicitly declared keyed-upsert capabilities."""
         notes = {}
         for env in env_names or self.tool_manager.servers:
-            paths = [
-                path for path in self.tool_manager.authoring_policy(env).get("advance", [])
-                if str(path).strip("/") not in ("", "current_time", "current_date")
-            ]
+            policy = self.tool_manager.authoring_policy(env)
+            paths = [path for path in policy.get("advance", [])
+                     if str(path).strip("/") not in ("", "current_time", "current_date")]
+            collections = policy.get("collections") or {}
+            scopes = []
+            for path in paths:
+                if path in collections:
+                    scopes.append(f"{path}: keyed upsert of complete new or existing records")
+                elif "*" in parts(path):
+                    scopes.append(f"{path}: replace existing matching paths/subtrees only")
+                else:
+                    scopes.append(f"{path}: replace existing non-collection paths/subtrees; no keyed upsert here")
+            for path in collections:
+                if path not in paths and any(matches(tuple(parts(path)), prefix) for prefix in paths):
+                    scopes.append(f"{path}: declared keyed upsert of complete new or existing records")
             notes[env] = (
-                "When this environment is new, Seed constructs its complete state. "
-                "Later external events may change: "
-                + ("; ".join(scope(path) for path in paths) if paths else "nothing except runtime clock effects")
-                + ". No later event can add or change any other record here, so a later event never "
-                "states that such a record exists or was updated: deliver that news to the user "
-                "outside the system (a call or an email they read), and leave recording it to the task."
+                "When this environment is new, Seed constructs its complete state. Later external events may use: "
+                + ("; ".join(scopes) if scopes else "nothing except runtime clock effects")
+                + ". Replace requires an existing target; a broad object replacement may change its permitted "
+                  "contents but is not an undeclared keyed upsert. Every edit remains subject to protected "
+                  f"paths {policy.get('protected') or []}, schema and domain invariants. "
+                  "Do not assume an earlier task created records or reached a status. If an event cannot be "
+                  "materialized within these capabilities, deliver its news outside the system and leave "
+                  "the authorized recording or processing to the user's task."
             )
         return notes
 
@@ -503,6 +511,10 @@ class ScenGen(Gen):
                 build_prompt=lambda: SEED_AGENT_USER_PROMPT.format(
                     scenario=scenario.narrative, persona=chain.persona,
                     ecosystem=json.dumps(ecosystem, ensure_ascii=False, indent=2) if ecosystem else "None",
+                    ladder=json.dumps([{
+                        "id": item.id, "at": item.event.scheduled_at, "event": item.event.description,
+                        "situation": item.event.situation, "envs": item.envs, "status": item.status,
+                    } for item in scenario.phases], ensure_ascii=False, indent=2),
                     time=effective_at, epoch=_epoch(effective_at),
                     opening_event=phase.event.description,
                     situation=phase.event.situation,

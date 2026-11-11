@@ -14,6 +14,17 @@ from src.gen.env_gen.prompts import (
 )
 
 
+def draft_tool_limit(config, name: str | None) -> int:
+    """Reserve modest local workflow room beyond unique mandatory wire endpoints."""
+    endpoints = {
+        contract[operation]
+        for contract in getattr(config, "handoff_contracts", ())
+        for role, operation in (("producer", "produce_tool"), ("recipient", "receive_tool"))
+        if contract[role] == name
+    }
+    return max(config.max_tools, len(endpoints) + 6) if endpoints else config.max_tools
+
+
 def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Dynamic instructions for ResearchAgent."""
     ctx = context.context
@@ -55,7 +66,7 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     return (
         (prompt + ENVIRONMENT_NAMING_PROMPT + CONTRACT_CONFLICT_PROMPT)
         .replace("{max_guidelines}", str(ctx.config.max_guidelines))
-        .replace("{max_tools}", str(ctx.config.max_tools))
+        .replace("{max_tools}", str(draft_tool_limit(ctx.config, getattr(ctx.config, "expected_name", None) or ctx.env_name)))
         .replace("{max_entities}", str(ctx.config.max_entities))
     )
 

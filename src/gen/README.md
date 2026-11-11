@@ -48,6 +48,10 @@ adapter over the Responses API. The host owns tool-round budgets, isolated world
 and replay evidence. `DeepSeek-V4` remains available for raw DSML text endpoints.
 Unknown native tool names return an error to the model for correction within the
 existing turn limits.
+Chat Completions requests explicitly declare identity request/response encoding. This matches
+the plain JSON transport and avoids gateway gzip-decoder failures; model selection and retry
+budgets are unchanged.
+
 
 `output_max_retries` limits output-contract retries; `max_sdk_turns` limits turns
 within one SDK run. `max_interaction_steps` limits host interaction rounds, while
@@ -59,6 +63,30 @@ the last two limits. Compaction preserves user instructions and the latest tool
 results; native reasoning, calls and results from older rounds are evicted together
 when needed, leaving a short list of the evicted calls so writes are not repeated.
 An oversized latest round stays intact and logs a budget warning.
+
+### Fidelity and construction safeguards
+
+Bound graders retain exact business values and ordered tool-event evidence. Propose's field
+lint includes supplied identities, nulls and nested children; Review and native challenges own
+semantic subject/field coverage. Generated unchosen values are not automatic obligations.
+Review ledger semantic gaps return to Propose rather than aborting as infrastructure errors.
+Supported current-version, split-correction and discarded-draft alternatives must fit the
+actual bindings; no blanket status exemptions or reference-allocation pins are introduced.
+
+Opening binding paths are checked inside Propose's existing output retry, before reference
+execution. Task evolution inherits unnamed bindings before execution and judging. Review routes
+children needing changes to those frozen bindings back to Design, retaining the parent; request
+wording and stale quote repairs remain possible. Review/Forward reject broken candidates before
+expensive Backward/no-op runs; viable candidates retain every judge.
+Seed sees the complete lifecycle requirements, and task authors/judges share phase materialization
+context without treating it as public solver evidence. Planning distinguishes replacement from
+declared keyed upsert. EnvGen reserves modest local tool room beyond required handoff endpoints;
+EcoGen repair uses fresh concrete native blockers without redundant static rubric grading.
+Audit preflights direct edits before execution. A final-source direct plan that cannot execute
+before judging may receive one accounted replacement per bound implementation; failed labels,
+duplicate cases and replay failures receive none. Consumer, witnessed repair and atomic
+publication guarantees remain unchanged. No extra model agent or evidence mode is added.
+
 
 ## Generate tasks
 
@@ -87,6 +115,10 @@ creating versioned or per-run config copies. Saved task folders own their frozen
 environment bindings, so library updates do not change previous tasks. Historical
 registry snapshots belong in dated documentation archives. An ecosystem is a shared
 setting with independent operator roles; a lifecycle need not use every member.
+The canonical profiles select the curated `envs_new` library (7 environments in 2
+ecosystems). Its source paths and provenance are retained; `_new` and versioned launch
+configs are removed. The previous library registries are archived under
+`docs/2026-11-11/config_archive/`, and EcoGen uses that ecosystem snapshot as historical context.
 
 Plan normally builds each phase's core work around 2–3 complementary systems. A new Plan
 must open at least two environments when its supplied scope and lifecycle cap allow two;
@@ -174,8 +206,8 @@ python scripts/gen/bind_eco_env.py
 
 `ecosystem_guidance` describes the shared setting; `environment_guidance` describes
 the desired environment. EcoGen passes both the ecosystem brief and environment guidance
-to each member build. The shipped EcoGen YAML allows five parallel member builds,
-with a shared limit of five agent runs and two additional attempts per missing member.
+to each member build. The shipped EcoGen YAML allows two parallel member builds,
+with a shared limit of four agent runs and one additional attempt per missing member.
 With a saved ecosystem name, `enable_envs_extension` defaults to true:
 Design may add compatible members to that saved ecosystem to close workflow gaps;
 it may also keep the ecosystem unchanged. Use `--no-enable-envs-extension` to resume
@@ -186,8 +218,8 @@ environments immediately, creating settings for those that fit no existing ecosy
 It derives unfinished work from the registries; there is no threshold, flush, or pending file.
 See [EcoGen](eco_gen/README.md) and [EnvGen](env_gen/README.md) for config and API details.
 
-EnvGen also evolves existing environments. `run_gen.py` evolves after each lifecycle when
-`evolve: true` in `configs/gen/env_gen.yaml`; offline use `--evolve` or `--requests`:
+EnvGen also evolves existing environments. The curated profile defaults to `evolve: false`;
+use `run_gen.py --evolve` to evolve after each lifecycle. Offline use `--evolve` or `--requests`:
 
 ```bash
 python scripts/gen/run_envgen.py --evolve tasks/<batch_a> tasks/<batch_b> --dry-run
@@ -282,6 +314,11 @@ can have no qualified grader. A qualified grader passed its available evidence
 gates; this does not prove full reward fidelity. The selected valid reference advances
 the lifecycle regardless of grader qualification; no solver runs during generation.
 Graders read tool use and final state only, never the final reply.
+New bound graders use GradeGen policy 11: exact identity/value comparisons, assertion-linked
+Review coverage and a verified whole-request verdict for check-passing evidence. Audit can reuse
+the existing public plan executor for direct edits; independent labels and actual final-source
+qualification remain required. See [GradeGen's reliability boundaries](grade_gen/README.md#reliability-boundaries).
+
 
 Focused offline regression checks:
 

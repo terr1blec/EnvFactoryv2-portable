@@ -636,6 +636,8 @@ class Gen(ABC):
             frequency_penalty = self.config.frequency_penalty,
             max_tokens = max_tokens,
             extra_body = extra_body,
+            # These requests carry plain JSON; make encoding explicit for gateway decoders.
+            extra_headers = {"Content-Encoding": "identity", "Accept-Encoding": "identity"},
             # Transport retries off: _run_agent_attempts is the only retry layer. The SDK lifts reasoning_effort
             # to a top-level arg that drop_params strips for openai/* models; sglang only enables thinking from it
             extra_args = {

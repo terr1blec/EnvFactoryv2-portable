@@ -1,268 +1,219 @@
 {
-  "UniversityAcademicHealthCommunity": {
-    "description": "A university, its academic medical center, affiliated health plan, clinical-research sites, journal program, pharmaceutical distribution arm and campus workforce services. Authors, editors, research coordinators, claims and pharmacy staff, compliance officers and enterprise administrators have separate operational responsibilities. Coding students may use the external certification scheduler; facilities staff may use their external professional-cleaning credential portal. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
+  "KestrelLift": {
+    "description": "KestrelLift is the elevator and escalator safety program for Kestrel City's central business district, where building managers, a licensed maintenance contractor, an independent inspection agency, a parts distributor, and the city buildings department keep vertical-transportation units running and permitted. The work follows a service request from a building through repair and parts fulfillment, reinspection, and a permit-status notice. KestrelBuildings alone decides operating-permit status; inspection findings, repair records, part orders, and shipment confirmations stay with the organization that issues them.",
     "keywords": [
-      "university community",
-      "academic medical center",
-      "campus employment and professional education"
+      "elevator safety",
+      "escalator inspection",
+      "vertical transportation",
+      "municipal permitting",
+      "maintenance dispatch",
+      "parts fulfillment",
+      "Kestrel City"
     ],
+    "facts": "Place: Kestrel City, Ohio, United States. IANA time zone America/New_York. 2026 summer vertical-transportation safety cycle 1 June-31 August 2026; currency USD. All timestamps are ISO 8601 UTC; calendar dates, deadlines and permit dates are read in America/New_York. No common institution identifier is used on the wire. The five organizations are routing parties identified by environment name; no shared party ID is used in payloads. Shared reference rows read by every member where the field appears: site S-0187 = Hollis Tower, 410 Kestrel Avenue; unit K-4412 = Hollis Tower Car 2, passenger elevator; site S-0204 = Meridian Arcade, 77 Kestrel Street; unit K-4501 = Meridian Arcade Car 1. Shared lookup codes: priority = LOW|NORMAL|HIGH|EMERGENCY; symptom_code = DOOR_REVERSAL|LEVELING|CONTROLLER_FAULT|ENTRAPMENT|OTHER; inspection_type = REINSPECTION|ANNUAL; result = PASS|FAIL|CONDITIONAL; defect_codes are zero or more of DOOR_TRACK|LEVELING|BRAKE|CONTROLLER|WIRING; permit_status = ACTIVE|SUSPENDED|REVOKED; next_action = NONE|REPAIR_REQUIRED|REINSPECTION_REQUIRED|STOP_OPERATION. part_number DR-4471 = door-roller kit is shared by ApexLiftService and GearworksSupply only. Quantities are integer counts of unit 'each'; no fractional quantities. No wire field is nullable except supersedes_version on the first version of a business ID, which is null; defect_codes [] means no defects, not unknown; a missing key is invalid. Wire keys shown in the handoffs are the complete set; local display labels, routing hints and audit fields stay outside the wire. Operational IDs in payloads (SR-, PO-, SH-, IR-, RPT-, CN-, WO-, OP-) are business records, not reference rows.\n\nVersioned record types: service request, part order, shipment, inspection request, inspection report, and compliance notice. Each wire carries a business id, a positive integer version, supersedes_version, and a status. The business ID and the correct event time (reported_at, inspected_at, shipped_at) stay fixed across corrections; version increases by one; supersedes_version names the immediately prior version of the same business ID or null on v1. Later versions transmit full current values, not patches. Currentness is the highest version for the business ID, never the event timestamp; a replaced version cannot become current by arriving later, including at equal timestamps. A correction that changes only descriptive values, quantity, priority, contact, carrier, tracking, defect codes, requested_date, needed_by or permit status keeps the same business ID and event time. A wrong site_id, unit_id, part_number, reported_at, inspected_at or shipped_at is handled by a terminal RETIRED version of the old business ID followed by a new business ID; no wire predecessor crosses business IDs, and the local retirement register preserves the audit link. Retirement is terminal: no later version of the retired ID can be current. Example: part order PO-2026-0044 v1 (supersedes_version null, ORDERED) was corrected to v2 (supersedes_version 1, ORDERED); if its site_id had been mistyped, v2 would be sent as RETIRED and replaced by new PO-2026-0051 v1, which if later amended becomes v2 (supersedes_version 1). Unsent drafts may be edited locally and the wrong values never sent. Post-send corrections, withdrawals and retirements use the same export/import handoff with a higher version; no separate correction endpoint exists.\n\nStatus scopes: service request status = SUBMITTED|WITHDRAWN|RETIRED; part order status = ORDERED|CANCELLED|RETIRED; shipment status = SHIPPED|RETIRED; inspection request status = REQUESTED|WITHDRAWN|RETIRED; inspection report status = ISSUED|RETIRED; compliance notice status = ISSUED|RETIRED.\n\nAuthority and prerequisites: A shipment confirmation references order_id and order_version it fulfills; it confirms parts shipped, not installed and not repair completion. ApexLiftService records repair completion only after physical installation and functional test, and may request reinspection only after that event; where a part order exists, ApexLiftService must have the current SHIPPED shipment version for that order with quantity_shipped at least quantity. KeystoneInspection may inspect only against a current REQUESTED inspection request it received. An inspection report references inspection_request_id and inspection_request_version it answers; it records the inspector's finding, not the operating-permit decision. KestrelBuildings issues a compliance notice only from a current ISSUED inspection report it received and its own current permit record, and carries report_id and report_version as the upstream reference. A RETIRED upstream report cannot support a new permit status. Receivers check peer-owned prerequisites only against records and versions actually received; they do not infer peer state from local seed tables. Ownership changes on successful import, not on export or local edit: MorrowProperty to ApexLiftService for service requests; ApexLiftService to GearworksSupply for part orders; GearworksSupply to ApexLiftService for shipment confirmations; ApexLiftService to KeystoneInspection for inspection requests; KeystoneInspection to KestrelBuildings for inspection reports; KestrelBuildings to MorrowProperty for compliance notices. A local change never silently changes the peer's records.\n\nOpening state at 2026-07-20T14:00:00Z (10:00 America/New_York): the only shared operational record is service request SR-2026-0017 v1, held by MorrowProperty and sent to ApexLiftService; that handoff is sent/unprocessed. ApexLiftService holds an unprocessed inbox copy and has no work order yet. Complete opening wire: {\"request_id\":\"SR-2026-0017\",\"request_version\":1,\"supersedes_version\":null,\"site_id\":\"S-0187\",\"unit_id\":\"K-4412\",\"reported_at\":\"2026-07-20T13:40:00Z\",\"priority\":\"HIGH\",\"symptom_code\":\"DOOR_REVERSAL\",\"description\":\"Car 2 door reverses repeatedly at the lobby landing.\",\"access_contact\":\"Morrow Property building manager on duty\",\"status\":\"SUBMITTED\"}. KestrelBuildings holds local permit OP-2026-0118 for unit K-4412, status ACTIVE, valid 2026-01-15 through 2027-01-14; it is not a shared handoff record. ApexLiftService has no part order; GearworksSupply has no shipment; KeystoneInspection has no inspection request or report; KestrelBuildings has no compliance notice. The other five handoffs are unsent/not started and have no opening record. All later handoff examples in this JSON are illustrative future records, not opening records or completed events.",
+    "initial_time": "2026-07-20T14:00:00+00:00",
+    "handoffs": [
+      {
+        "producer": "MorrowProperty",
+        "recipient": "ApexLiftService",
+        "produce_tool": "export_service_request",
+        "receive_tool": "import_service_request",
+        "payload_path": [],
+        "payload": {
+          "request_id": "SR-2026-0017",
+          "request_version": 1,
+          "supersedes_version": null,
+          "site_id": "S-0187",
+          "unit_id": "K-4412",
+          "reported_at": "2026-07-20T13:40:00Z",
+          "priority": "HIGH",
+          "symptom_code": "DOOR_REVERSAL",
+          "description": "Car 2 door reverses repeatedly at the lobby landing.",
+          "access_contact": "Morrow Property building manager on duty",
+          "status": "SUBMITTED"
+        }
+      },
+      {
+        "producer": "ApexLiftService",
+        "recipient": "GearworksSupply",
+        "produce_tool": "export_part_order",
+        "receive_tool": "import_part_order",
+        "payload_path": [],
+        "payload": {
+          "order_id": "PO-2026-0044",
+          "order_version": 2,
+          "supersedes_version": 1,
+          "work_order_id": "WO-2026-0093",
+          "site_id": "S-0187",
+          "unit_id": "K-4412",
+          "part_number": "DR-4471",
+          "quantity": 2,
+          "unit": "each",
+          "needed_by": "2026-07-22",
+          "ship_to": "Hollis Tower loading dock",
+          "status": "ORDERED"
+        }
+      },
+      {
+        "producer": "GearworksSupply",
+        "recipient": "ApexLiftService",
+        "produce_tool": "export_shipment",
+        "receive_tool": "import_shipment",
+        "payload_path": [],
+        "payload": {
+          "shipment_id": "SH-2026-0311",
+          "shipment_version": 1,
+          "supersedes_version": null,
+          "order_id": "PO-2026-0044",
+          "order_version": 2,
+          "part_number": "DR-4471",
+          "quantity_shipped": 2,
+          "unit": "each",
+          "carrier": "Kestrel Freight",
+          "tracking_number": "KF-884201",
+          "shipped_at": "2026-07-21T15:30:00Z",
+          "status": "SHIPPED"
+        }
+      },
+      {
+        "producer": "ApexLiftService",
+        "recipient": "KeystoneInspection",
+        "produce_tool": "export_inspection_request",
+        "receive_tool": "import_inspection_request",
+        "payload_path": [],
+        "payload": {
+          "inspection_request_id": "IR-2026-0068",
+          "inspection_request_version": 1,
+          "supersedes_version": null,
+          "work_order_id": "WO-2026-0093",
+          "site_id": "S-0187",
+          "unit_id": "K-4412",
+          "repair_completed_at": "2026-07-22T18:10:00Z",
+          "requested_date": "2026-07-23",
+          "inspection_type": "REINSPECTION",
+          "status": "REQUESTED"
+        }
+      },
+      {
+        "producer": "KeystoneInspection",
+        "recipient": "KestrelBuildings",
+        "produce_tool": "export_inspection_report",
+        "receive_tool": "import_inspection_report",
+        "payload_path": [],
+        "payload": {
+          "report_id": "RPT-2026-0192",
+          "report_version": 1,
+          "supersedes_version": null,
+          "inspection_request_id": "IR-2026-0068",
+          "inspection_request_version": 1,
+          "site_id": "S-0187",
+          "unit_id": "K-4412",
+          "inspection_type": "REINSPECTION",
+          "inspected_at": "2026-07-23T14:25:00Z",
+          "result": "PASS",
+          "defect_codes": [],
+          "inspector_license": "OH-EI-20417",
+          "status": "ISSUED"
+        }
+      },
+      {
+        "producer": "KestrelBuildings",
+        "recipient": "MorrowProperty",
+        "produce_tool": "export_compliance_notice",
+        "receive_tool": "import_compliance_notice",
+        "payload_path": [],
+        "payload": {
+          "notice_id": "CN-2026-0075",
+          "notice_version": 1,
+          "supersedes_version": null,
+          "site_id": "S-0187",
+          "unit_id": "K-4412",
+          "report_id": "RPT-2026-0192",
+          "report_version": 1,
+          "permit_id": "OP-2026-0118",
+          "permit_status": "ACTIVE",
+          "permit_expires_on": "2027-01-14",
+          "effective_date": "2026-07-24",
+          "next_action": "NONE",
+          "status": "ISSUED"
+        }
+      }
+    ],
+    "handoff_validation": {
+      "passed": true,
+      "contract_hash": "2cd197b72d42e8b1d9c214286199aab601b87c9caaa6d2e87f2fd4b35daef626",
+      "source_hashes": {
+        "KestrelBuildings": "238bd3ffc82e1e6a75e60e02619b082c587bffd08f684dbacbf56306fca108f8",
+        "ApexLiftService": "9eb0eb7c6ff2b922f3b0bcbddf377e08f2d8bea366389a7f6077ca535293a126",
+        "KeystoneInspection": "234387e70c4997e995cad4f94884ca158ee90874b0d4f880db45c45afeae7930",
+        "GearworksSupply": "217f3fafd2e4f6585c7961fbf3a7549201cb09cf89756cf70c8b1a1c73fd97f3",
+        "MorrowProperty": "07f4dc0c56bed59f35cf9e45114fa63950c6c22739f4576aed10db9850603224"
+      }
+    },
     "environments": {
-      "HistoricalTheologyManuscriptDesk": "Faculty author submitting and revising a scholarly manuscript.",
-      "JournalProductionRightsTracker": "University journal production editor managing accepted-article versions and rights.",
-      "ClinicalTrialSiteRegulatoryDesk": "Medical-center research coordinator operating the site regulatory ledger.",
-      "PayerPriorAuthorizationDesk": "Affiliated health-plan utilization-management operator.",
-      "MedicalClaimClearinghouse": "Contracted claims-clearinghouse operator handling provider submissions and remittances.",
-      "PharmacyBenefitAdjudicationDesk": "Contracted pharmacy-benefit administrator operating its own claims and benefit ledger.",
-      "WholesaleDrugTraceabilityDesk": "Network pharmaceutical-distribution compliance operator.",
-      "PayrollRunSettlementDesk": "Campus payroll-service operator for the university employer.",
-      "ReceivablesCollectionDesk": "University service-merchant receivables operator.",
-      "IdentityGovernanceProvisioningConsole": "Enterprise identity administrator provisioning approved workforce access.",
-      "HRRecords": "University HR administrator maintaining authoritative employment and team records.",
-      "AccessRequests": "Campus access-request submitter or designated approval operator.",
-      "HazardousWasteManifestDesk": "Campus laboratory and hospital hazardous-waste compliance officer.",
-      "CustomsEntryFilingDesk": "External licensed customs broker handling the institutions' imported goods.",
-      "AAPCCPCMeazureScheduler": "Medical-coding student using the candidate-side AAPC exam scheduler.",
-      "CPCCandidatePortal": "Campus facilities worker using the candidate-side cleaning credential application portal."
+      "KestrelBuildings": "Permit officer at the Kestrel City Department of Buildings: maintains the elevator operating-permit registry, receives inspection reports, and issues compliance notices and permit-status decisions; owns permit status and next-action findings.",
+      "ApexLiftService": "Service coordinator at Apex Lift Service: receives building service requests, dispatches mechanics, records repair completion, orders parts, and requests reinspection; owns work orders and repair records.",
+      "KeystoneInspection": "Licensed inspector at Keystone Elevator Inspection: receives reinspection requests, performs inspections, and issues inspection reports with findings and defect codes; owns inspection findings and report versions.",
+      "GearworksSupply": "Fulfillment clerk at Gearworks Parts Supply: receives part orders, ships parts, and issues shipment confirmations; owns order fulfillment and shipment records.",
+      "MorrowProperty": "Building manager at Morrow Property Management, which manages Hollis Tower and Meridian Arcade: reports elevator outages and access details, tracks compliance notices, and ensures building-side access; owns service requests and building access records."
     }
   },
-  "RegionalUtilityAndEnvironmentalCommunity": {
-    "description": "A municipal-utility and property-services network spanning several communities, their independent water departments, property owners and professional service firms. Billing, field-service and drinking-water compliance desks keep their own utility identities and jurisdictions; landlords, settlement agents, mortgage servicers, benchmarking consultants and mediators work for their respective institutions. Do not assume the water desks serve the same town or customer accounts. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
+  "DonorHospitalStandalone": {
+    "description": "A Grand Rapids hospital's ICU liaison and the regional organ procurement organization's intake desk share a referral-notification workflow. Spectrum Butterworth Hospital drafts, corrects, authorizes and submits organ-donor referral notifications, then withdraws them terminally when a case cannot proceed; Lakeshore Organ Alliance records each notification and withdrawal exactly as transmitted. Receipt confirms notification custody only — no clinical eligibility, allocation, procurement or transplantation workflow is included.",
     "keywords": [
-      "municipal services",
-      "housing and property",
-      "water utility"
+      "DonorHospital",
+      "organ referral notification",
+      "procurement intake",
+      "referral withdrawal",
+      "Grand Rapids"
     ],
-    "environments": {
-      "WaterUtilityBillingDesk": "Water-department customer billing and payment-plan operator.",
-      "MeterFieldServiceDesk": "Water field-services dispatcher managing meter assets, reads and service orders.",
-      "DrinkingWaterComplianceDesk": "Public-water-system compliance officer managing sampling and reporting.",
-      "PropertyManagementDesk": "Local property manager operating rental, tenant, rent and maintenance records.",
-      "BuildingPortfolioBenchmarkingDesk": "Contracted building-energy benchmarking and certification consultant.",
-      "TitleEscrowClosingDesk": "Independent settlement-agency escrow officer closing a residential transaction.",
-      "MortgageServicingDesk": "Mortgage servicer handling the lender's independent borrower account.",
-      "CommunityMediationPortal": "Court-annexed community mediator handling a referred local dispute.",
-      "WaterRightsDesk": "Regional water-rights administrator handling rights and use obligations.",
-      "ReceivablesCollectionDesk": "Municipal service merchant's collections operator.",
-      "WorkersCompClaimsDesk": "Municipal employer's contracted workers-compensation claims administrator."
-    }
-  },
-  "IndustrialTradeCorridor": {
-    "description": "An industrial manufacturing corridor and its regular freight, banking, customs and environmental-service partners. Facility compliance officers, exporters, freight brokers, air and ocean forwarders, parcel operators, payment-audit staff and trade-bank officers handle separate portions of the region's trade activity. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "manufacturing corridor",
-      "international trade",
-      "multimodal freight"
+    "facts": "Place: Grand Rapids, Michigan, United States; IANA time zone America/Detroit (calendar-day evaluation there, all wire timestamps ISO 8601 UTC). Season: summer 2026, referral activity around 2026-07-20. Currency: USD; neither wire carries a monetary amount.\n\nShared reference records: HOSP-GR-004 = \"Spectrum Butterworth Hospital\", the only referring hospital either member records, and its display name is needed by both. Lakeshore Organ Alliance is the western-Michigan organ procurement organization receiving that hospital's referrals. Donors, referrals and withdrawals are per-member business records, not shared reference rows: local row ids may differ, but referral_id, donor_id and hospital_id values must match exactly.\n\nWire fields read identically by both members: referral_id is the hospital business key, unique across DRAFT, SENT, DISCARDED and WITHDRAWN history and never reused; donor_id is the hospital donor key (the hospital allows one non-terminal referral per donor, while the OPO may hold several records for one donor over time); patient_age is integer whole years 0-110 at referral_time; blood_type is exactly one of A+, A-, B+, B-, AB+, AB-, O+, O-; ventilator_since <= brain_death_declared_at <= referral_time, all ISO 8601 UTC; authorization_status is PENDING, AUTHORIZED or DECLINED as recorded by the hospital and never an OPO judgment; status on the submission wire is PENDING and means only that the referral stands as notified. Withdrawal body: referral_id, donor_id (must equal the received referral's donor_id), reason in {DONOR_DID_NOT_PROGRESS, AUTHORIZATION_WITHDRAWN, MEDICAL_EXCLUSION, OTHER}, withdrawn_at ISO 8601 UTC at or after that referral's referral_time and its sent_at.\n\nCorrection and currentness: neither wire has a version counter, revision number or predecessor field. Hospital drafts are corrected in place before first transmission; once submitted, all ten wire values freeze, and a wrong sent value or a case that cannot proceed is handled by a terminal withdrawal of that referral_id plus a fresh referral_id for the same donor_id. The OPO keeps a withdrawn referral WITHDRAWN forever (reason and time immutable), rejects a second import of an already-received referral_id and a submission status other than PENDING, rejects a withdrawal for an unknown referral_id or a mismatched donor_id, and accepts a new referral_id for a previously withdrawn donor as an independent record. Example: DR-2026-0142 (donor DN-2026-0088) is withdrawn 2026-07-21T09:10:00Z with reason AUTHORIZATION_WITHDRAWN; the OPO's DR-2026-0142 is terminal, and a later DR-2026-0151 for DN-2026-0088 carries no predecessor link and is recorded fresh.\n\nOpening state at 2026-07-20T14:00:00Z: DonorHospital holds exactly one referral, DR-2026-0142 for donor DN-2026-0088 (patient_age 42, blood_type O-, ventilator_since 2026-07-19T22:10:00Z, brain_death_declared_at 2026-07-20T12:30:00Z, authorization_status AUTHORIZED, referral_time 2026-07-20T13:40:00Z, status PENDING, submission_state DRAFT, sent_at null, withdrawn_at null, created_at and updated_at 2026-07-20T13:40:00Z), with no authorization or brain-death documentation records yet stored. Lakeshore Organ Alliance holds no referral, donor or withdrawal records. Both handoffs are unsent: DR-2026-0142 has not been transmitted and no withdrawal exists.\n\nAuthority: receipt records only that the hospital transmitted these values; it confers no clinical qualification, donor acceptance, allocation, procurement or transplantation status, and the hospital's local status never becomes ELIGIBLE or INELIGIBLE. Each side's store changes only through its own tools; the OPO does not return evaluation results to the hospital.",
+    "initial_time": "2026-07-20T14:00:00+00:00",
+    "handoffs": [
+      {
+        "producer": "DonorHospital",
+        "recipient": "LakeshoreOrganAlliance",
+        "produce_tool": "submit_donor_referral",
+        "receive_tool": "import_donor_referral",
+        "payload_path": [],
+        "payload": {
+          "referral_id": "DR-2026-0142",
+          "donor_id": "DN-2026-0088",
+          "hospital_id": "HOSP-GR-004",
+          "patient_age": 42,
+          "blood_type": "O-",
+          "ventilator_since": "2026-07-19T22:10:00Z",
+          "brain_death_declared_at": "2026-07-20T12:30:00Z",
+          "authorization_status": "AUTHORIZED",
+          "referral_time": "2026-07-20T13:40:00Z",
+          "status": "PENDING"
+        }
+      },
+      {
+        "producer": "DonorHospital",
+        "recipient": "LakeshoreOrganAlliance",
+        "produce_tool": "withdraw_donor_referral",
+        "receive_tool": "import_referral_withdrawal",
+        "payload_path": [],
+        "payload": {
+          "referral_id": "DR-2026-0142",
+          "donor_id": "DN-2026-0088",
+          "reason": "AUTHORIZATION_WITHDRAWN",
+          "withdrawn_at": "2026-07-21T09:10:00Z"
+        }
+      }
     ],
+    "handoff_validation": {
+      "passed": true,
+      "contract_hash": "b03a00aff10a5c89c46efad5f5db3dfe70ee6bcf205ebaf78ba40a65d57e94df",
+      "source_hashes": {
+        "DonorHospital": "053caa96e47beee0b6cbbcf88b60570d128477bd054b0d7d615242b9bd2978fe",
+        "LakeshoreOrganAlliance": "2efefdc0d04fb36e191d38257d20ce113521b2b1cf44c719c6892cc23f1e58f7"
+      }
+    },
     "environments": {
-      "EpcraChemicalComplianceDesk": "Manufacturing-facility chemical inventory and release-reporting officer.",
-      "ExportComplianceDesk": "Exporter-of-record trade-control and AES filing operator.",
-      "TruckloadFreightBrokerageDesk": "Independent truckload freight broker handling shipper loads and carrier settlement.",
-      "AirCargoForwardingDesk": "Air-freight forwarder handling airway bills, bookings and cargo claims.",
-      "OceanCargoFreightForwardingDesk": "Ocean forwarder handling bookings, bills of lading and container obligations.",
-      "ParcelCarrierOperationsDesk": "Parcel carrier or third-party logistics operator handling physical shipments.",
-      "FreightShipOperationsDesk": "Fulfillment operator booking freight through its carrier aggregator.",
-      "FreightTransportationPaymentAuditDesk": "Shipper-side freight-invoice auditor handling carrier payment exceptions.",
-      "CustomsEntryFilingDesk": "Licensed customs broker handling import entry and post-entry compliance.",
-      "TradeFinanceDesk": "Partner bank trade-services officer handling documentary credits.",
-      "CorporateTreasuryPaymentsDesk": "Manufacturer's treasury operator handling controlled payments and reconciliation.",
-      "PayablesDesk": "Manufacturer's accounts-payable operator handling vendor bills and payment records.",
-      "HazardousWasteManifestDesk": "Facility hazardous-waste compliance officer.",
-      "NpdesPermitComplianceDesk": "Facility wastewater and stormwater discharge compliance officer.",
-      "WorkersCompClaimsDesk": "Industrial employer's contracted workers-compensation administrator."
-    }
-  },
-  "RegionalEnergyAndPublicLandCommunity": {
-    "description": "A resource-producing region with separate renewable-energy developers, oil and gas operators, mineral claimants, ranchers, utilities and public-land counterparties. Land and water specialists, project-finance staff, environmental officers and company reporting teams work within their own institutions; this setting does not turn the independent businesses into one conglomerate. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "public lands",
-      "regional energy and resources",
-      "land water and environmental compliance"
-    ],
-    "environments": {
-      "RenewableRowComplianceDesk": "Renewable-project developer managing federal right-of-way grants.",
-      "FederalOnshoreOilGasLeaseDesk": "Federal oil-and-gas lessee managing its lease portfolio.",
-      "OilWellProductionRoyaltyDesk": "Well operator reporting production, severance tax and royalty settlement.",
-      "MiningClaimsDesk": "Mineral claimant administering federal mining claims.",
-      "RangelandGrazingDesk": "BLM grazing specialist administering allotments and permits.",
-      "WaterRightsDesk": "Regional water-rights administrator.",
-      "PowerSectorEmissionsComplianceDesk": "Generating company's emissions-reporting and allowance-compliance operator.",
-      "NpdesPermitComplianceDesk": "Industrial discharge facility's permit compliance officer.",
-      "EpcraChemicalComplianceDesk": "Regional industrial facility's chemical compliance officer.",
-      "UCCLienPerfectionDesk": "Project lender's secured-credit collateral specialist.",
-      "SecEdgarReportingDesk": "Public energy company's disclosure-filing officer.",
-      "CorporateTreasuryPaymentsDesk": "Project company's treasury payments operator.",
-      "PayablesDesk": "Resource operator's vendor-payments administrator.",
-      "WorkersCompClaimsDesk": "Resource employer's contracted claims administrator."
-    }
-  },
-  "CommunityBankAndSmallBusinessServices": {
-    "description": "A community bank and the local employers and small businesses using its lending, deposit, payment and trade services. Bank specialists and commercial customers retain distinct authority. Open-banking consent operations belong to an external fintech, payroll and retirement ledgers to their service providers, and insurance to the contracted carrier. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "community banking",
-      "small-business finance",
-      "employer financial services"
-    ],
-    "environments": {
-      "DepositAccountServicingCore": "Bank deposit-account servicing specialist.",
-      "ConsumerCreditCardServicingDesk": "Card issuer's revolving-credit servicing specialist.",
-      "IssuingCardOperationsDesk": "Issuer or program manager operating its card-program ledger.",
-      "Sba7aDesk": "Participating lender's SBA small-business loan officer.",
-      "MortgageServicingDesk": "Contracted residential mortgage servicer.",
-      "UCCLienPerfectionDesk": "Secured lender's collateral-perfection specialist.",
-      "TradeFinanceDesk": "Bank documentary-credit trade-services officer.",
-      "BSAComplianceDesk": "Licensed money-services partner's BSA/AML compliance operator.",
-      "WiseCrossBorderPaymentsDesk": "Business customer operating its own cross-border payment account.",
-      "PlaidOpenBankingDesk": "Consumer fintech operator administering permissioned bank-data connections.",
-      "CorporateTreasuryPaymentsDesk": "Commercial customer's treasury payments operator.",
-      "PayablesDesk": "Small business's accounts-payable administrator.",
-      "PayrollRunSettlementDesk": "Employer's payroll service-bureau operator.",
-      "RetirementPlanDesk": "Employer retirement-plan recordkeeper.",
-      "LifeInsurancePolicyClaimsDesk": "Contracted life carrier's policy and death-claim specialist."
-    }
-  },
-  "CapitalMarketsAndInvestorServices": {
-    "description": "An investment-services community consisting of a broker-dealer, its prime-brokerage and institutional partners, employer retirement plans and public-company issuers. Retail-trading, clearing and stock-loan operators act in separate businesses; issuer disclosure officers and retirement recordkeepers own different ledgers. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "broker-dealer operations",
-      "institutional investing",
-      "public-company reporting"
-    ],
-    "environments": {
-      "BrokerageTradingSettlementDesk": "Broker-dealer operator handling trading, clearing and settlement.",
-      "SecuritiesLendingOperationsDesk": "Prime-brokerage securities-lending and collateral specialist.",
-      "SecEdgarReportingDesk": "Public issuer's EDGAR disclosure officer.",
-      "RetirementPlanDesk": "Employer-sponsored retirement-plan recordkeeper.",
-      "LifeInsurancePolicyClaimsDesk": "Life carrier's policy and beneficiary-claim specialist.",
-      "CorporateTreasuryPaymentsDesk": "Institutional client's treasury payments operator.",
-      "BSAComplianceDesk": "Money-services partner's financial-crime compliance specialist.",
-      "PayrollRunSettlementDesk": "Employer payroll operator supplying its own contribution records."
-    }
-  },
-  "DigitalCommerceAndMerchantCommunity": {
-    "description": "Online merchants, an independent marketplace, their acquiring and logistics partners, and the service providers supporting customer transactions. Store staff, marketplace operators, dispute analysts, fulfillment dispatchers and communication-service operators act for their own accounts and institutions. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "online retail",
-      "marketplace merchants",
-      "payments fulfillment and customer communications"
-    ],
-    "environments": {
-      "ShopifyMerchantOps": "Independent retailer's store administrator.",
-      "AcmeMarketplaceDesk": "Acme Marketplace platform operator managing connected seller payments.",
-      "DisputeDesk": "Acquirer-side chargeback and representment specialist.",
-      "ReceivablesCollectionDesk": "Merchant's invoice-to-cash collections operator.",
-      "PayablesDesk": "Retailer's vendor-bill and supplier-payment administrator.",
-      "ParcelCarrierOperationsDesk": "Carrier or third-party logistics dispatcher.",
-      "FreightShipOperationsDesk": "Merchant fulfillment operator booking carrier shipments.",
-      "TwilioMessagingDesk": "Merchant communications operator for its own messaging account.",
-      "PlaidOpenBankingDesk": "External fintech operator administering permissioned payment-account connections.",
-      "ProductSecurityCnaDesk": "Commerce software vendor's product-security and CVE operator.",
-      "CorporateTreasuryPaymentsDesk": "Merchant treasury specialist managing payment approvals and reconciliation."
-    }
-  },
-  "MediaReleaseAndDistributionGroup": {
-    "description": "A creative-industry community of a film distributor, a live-service game studio, scholarly publishers and their intellectual-property and workforce service providers. Release managers, production editors, authors, IP professionals, security staff and employer administrators have separate authority and systems. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "creative industries",
-      "film games and publishing",
-      "rights release and workforce services"
-    ],
-    "environments": {
-      "TheatricalReleaseDistributionDesk": "Independent film distributor's release and settlement operator.",
-      "LiveServiceGameReleaseDesk": "Game studio's app-store release and rollout manager.",
-      "CopyrightRegistrationDesk": "Rights holder or authorized registration agent filing copyright claims.",
-      "PatentProsecutionDesk": "External IP practice's patent-prosecution professional.",
-      "TrademarkProsecutionDesk": "External IP practice's trademark-prosecution professional.",
-      "HistoricalTheologyManuscriptDesk": "Scholarly author managing a manuscript submission.",
-      "JournalProductionRightsTracker": "Journal production editor handling accepted-article versions and permissions.",
-      "ProductSecurityCnaDesk": "Software publisher's product-security and CVE coordinator.",
-      "SecurityIncidentResponseDesk": "Studio or publisher's security incident-response operator.",
-      "IdentityGovernanceProvisioningConsole": "Employer identity administrator.",
-      "HRRecords": "Employer HR administrator.",
-      "AccessRequests": "Employer access-request approval operator.",
-      "PayrollRunSettlementDesk": "Contracted payroll-service operator.",
-      "ReceivablesCollectionDesk": "Distributor or publisher's merchant receivables administrator."
-    }
-  },
-  "InternationalTravelAndHospitalityNetwork": {
-    "description": "International travelers, travel agencies, rail retailers, an airline account, a hotel property and an aviation operator with its maintenance and cargo services. Booking agents, hotel front-office staff, maintenance controllers, claims professionals and communications staff perform their own institutional roles. Airline and European rail journeys can be different portions of a traveler's itinerary without automatic booking exchange. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "international travel",
-      "hospitality",
-      "aviation and rail"
-    ],
-    "environments": {
-      "AirlineOrderTicketingDesk": "Travel-agency operator managing airline offers, orders and ticket documents.",
-      "HotelFrontOfficeDesk": "Hotel-property front-office operator managing reservations and guest folios.",
-      "RailTravelBookingFulfillmentDesk": "Agency rail-booking and ticket-fulfillment operator.",
-      "RailRightsDesk": "European rail retailer's ticketing and passenger-rights specialist.",
-      "AirworthinessMaintenanceControlDesk": "Air carrier and repair station's maintenance-control specialist.",
-      "AirCargoForwardingDesk": "Independent air-freight forwarder.",
-      "PropertyCasualtyPolicyDesk": "Travel-business insurance carrier's underwriting and policy operator.",
-      "PropertyCasualtyClaimsDesk": "Insurance carrier's property-and-casualty claims adjuster.",
-      "TwilioMessagingDesk": "Agency or hotel communications operator for its own messaging account.",
-      "CorporateTreasuryPaymentsDesk": "Travel operator's treasury payments specialist."
-    }
-  },
-  "LegalInsuranceAndProfessionalServices": {
-    "description": "A regional professional-services community with federal civil and bankruptcy courts, private law and IP practices, mediators, settlement agencies and insurance carriers. Court clerks, authorized filing professionals, lender collateral staff and carrier claims specialists have distinct institutional responsibilities; they are not all legal counsel for one party. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "legal and professional services",
-      "courts and mediation",
-      "insurance and secured transactions"
-    ],
-    "environments": {
-      "FederalCivilLitigationDocketDesk": "Federal district court clerk operating the civil docket.",
-      "BankruptcyCourtDocketDesk": "Bankruptcy court clerk administering case and claims records.",
-      "CommunityMediationPortal": "Court-annexed community mediation operator.",
-      "PatentProsecutionDesk": "Private IP practice's patent professional.",
-      "TrademarkProsecutionDesk": "Private IP practice's trademark professional.",
-      "CopyrightRegistrationDesk": "Rights holder's authorized copyright-registration operator.",
-      "UCCLienPerfectionDesk": "Secured lender's collateral-perfection operator.",
-      "TitleEscrowClosingDesk": "Independent settlement-agency escrow officer.",
-      "PropertyCasualtyPolicyDesk": "Carrier policy-administration and underwriting specialist.",
-      "PropertyCasualtyClaimsDesk": "Carrier claim-adjustment specialist.",
-      "LifeInsurancePolicyClaimsDesk": "Life carrier's policy and death-claim settlement specialist.",
-      "WorkersCompClaimsDesk": "Employer program's third-party workers-compensation administrator."
-    }
-  },
-  "RuralAgriculturalAndRegulatedProductionCommunity": {
-    "description": "An agricultural county containing dairy farms and their cooperative, ranchers using federal grazing allotments, separately licensed cannabis operators, local water-right holders and their transport, environmental and employment service providers. These businesses share a regional setting while retaining independent products, licenses, records and operator authority. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "rural community",
-      "agriculture and regulated production",
-      "water land and employer services"
-    ],
-    "environments": {
-      "MilkPoolSettlementDesk": "Dairy cooperative handler's producer-settlement operator.",
-      "RangelandGrazingDesk": "BLM field-office specialist administering local grazing use.",
-      "WaterRightsDesk": "Regional water-rights administrator.",
-      "CannabisSeedToSaleComplianceDesk": "Separately licensed cultivator-retailer's Metrc compliance operator.",
-      "NpdesPermitComplianceDesk": "Local regulated facility's discharge-permit compliance specialist.",
-      "HazardousWasteManifestDesk": "Regulated producer's hazardous-waste compliance officer.",
-      "TruckloadFreightBrokerageDesk": "Independent broker arranging agricultural freight.",
-      "WorkersCompClaimsDesk": "Rural employer's contracted compensation claims administrator.",
-      "PayrollRunSettlementDesk": "Employer payroll-service operator.",
-      "RetirementPlanDesk": "Employer retirement-plan recordkeeper."
-    }
-  },
-  "SocialPlatformOperationsCompany": {
-    "description": "A social-platform company and its independent moderation, software-security, communications and workforce-service partners. Labeler moderators, product-security coordinators, incident responders, carrier portability specialists and employer administrators operate separate systems; number portability belongs to the telecom provider, not the platform's account administrator. Each system keeps its own records, permissions and clock. Membership provides a shared setting, not shared identifiers, automatic synchronization or permission for one persona to operate every system. A lifecycle selects only the systems its operators actually need; any handoff must be grounded in public records.",
-    "keywords": [
-      "social platform",
-      "moderation and digital security",
-      "communications and workforce operations"
-    ],
-    "environments": {
-      "LabelerModerationDesk": "Independent atproto labeler's content-moderation operator.",
-      "ProductSecurityCnaDesk": "Software vendor's PSIRT and CVE coordinator.",
-      "SecurityIncidentResponseDesk": "Platform security incident and privacy-notification operator.",
-      "TwilioMessagingDesk": "Platform communications operator for its own Twilio account.",
-      "TelecomNumberPortabilityDesk": "External telecom provider's number-portability operations specialist.",
-      "HRRecords": "Platform employer's HR administrator.",
-      "AccessRequests": "Platform employer's workforce access-request approval operator.",
-      "IdentityGovernanceProvisioningConsole": "Platform employer's identity provisioning administrator.",
-      "PayrollRunSettlementDesk": "Employer's contracted payroll-service operator.",
-      "ReceivablesCollectionDesk": "Platform service merchant's invoice collections administrator."
+      "DonorHospital": "Local operator responsible for this environment's publicly exposed workflow.",
+      "LakeshoreOrganAlliance": "Intake coordinator at the regional organ procurement organization who imports each referral notification and withdrawal wire verbatim, holds a received referral as PENDING until a withdrawal makes it terminally WITHDRAWN, rejects duplicate referral_ids and donor mismatches, and accepts a new referral_id for a donor whose earlier referral was withdrawn. Receipt is notification custody only: the coordinator does not evaluate clinical eligibility, accept donors, allocate organs or record transplants."
     }
   }
 }

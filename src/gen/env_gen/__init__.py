@@ -1082,8 +1082,10 @@ class EnvGen(EnvEvolution, Gen):
                 assert "default" not in parameter or not wire_type_conflict(parameter["default"], parameter), (
                     f"{label} default must match its declared JSON type and nullable semantics."
                 )
-        assert len(tools) <= self.config.max_tools, (
-            f"Too many tools ({len(tools)} > {self.config.max_tools}): remove at least {len(tools) - self.config.max_tools}. "
+        from .instructions import draft_tool_limit
+        tool_limit = draft_tool_limit(self.config, name)
+        assert len(tools) <= tool_limit, (
+            f"Too many tools ({len(tools)} > {tool_limit}): remove at least {len(tools) - tool_limit}. "
             "Keep the coherent core workflow and cut peripheral endpoints (admin variants, bulk mirrors of single-item tools, thin per-field getters). "
             "Reissue BOTH the <sketch> and <guidelines> blocks."
         )

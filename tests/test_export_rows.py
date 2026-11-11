@@ -11,9 +11,37 @@ from src.utils import data_root
 from src.data.process_judge_sft import convert_querygen_sample_to_rows
 
 
+def _qualify_fixture(sample, manager):
+    from src.gen.grade_gen.evidence import candidate_input_identity, qualification_evidence_digest
+    from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
+    from src.utils.hashing import sha256_json, sha256_text
+
+    previous = []
+    for scenario in sample["scenarios"]:
+        for turn in scenario["turns"]:
+            task = turn["best_task"]
+            construction = task["construction"]
+            identity = candidate_input_identity(
+                manager, opening=turn["init_state"], query=task["query"], spec=task["spec"],
+                evidence=construction.get("evidence") or {}, tool_calls=construction.get("tool_calls") or [],
+                history=render_turns(previous), opening_time=turn["start_time"],
+                active_envs=process_data.unlocked_envs(scenario["phases"], turn, turn["init_state"]),
+            )
+            construction["input_identity"] = identity
+            construction["qualification"] = {
+                "status": "qualified", "input_sha256": identity["digest"],
+                "contract_sha256": sha256_json(task["spec"]),
+                "grade_spec_sha256": sha256_json(task["grade_spec"]),
+                "grade_fcn_sha256": sha256_text(task["grade_fcn"]),
+                "evidence_sha256": qualification_evidence_digest(task),
+            }
+            previous.append(Turn(best_task=Task(query=task["query"],
+                reference=Attempt(trajectory=task["reference"]["trajectory"]))))
+
+
 @pytest.fixture
 def qualified_task(tmp_path, monkeypatch):
-    """A saved qualified task without generation qualification receipts."""
+    """A saved source with genuine hash receipts over its fixture inputs and evidence."""
     from src.data.task_bundle import save_task
     from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec
     from src.gen.query_gen.query import Attempt, Judge, Phase, Scenario, Task, Turn
@@ -59,6 +87,11 @@ TOOL_CLASS = Counter
     scenario = Scenario(state=opening, phases=[Phase(id="phase_1", envs=["Counter"], status="done")], turns=[turn])
     sample = {"id": "qualified-counter", "envs": ["Counter"], "status": "finalized", "outcome": "succeeded",
               "scenarios": [asdict(scenario)]}
+    sample["scenarios"][0]["turns"][0]["best_task"]["grade_spec"] = asdict(grade_spec)
+    sample["scenarios"][0]["turns"][0]["best_task"]["spec"] = {
+        "goal": query, "checks": [{"id": "done", "intent": "The work is complete"}],
+    }
+    _qualify_fixture(sample, manager)
     folder = tmp_path / "task" / "qualified-counter"
     try:
         save_task(sample, folder, manager)
@@ -83,6 +116,7 @@ def two_phase_task(qualified_task):
     scenario["turns"].append(second)
     manager = ToolManager(str(qualified_task / "lifecycle.json"), check_determinism=False)
     try:
+        _qualify_fixture(sample, manager)
         save_task(sample, qualified_task, manager)
     finally:
         manager.shutdown()
@@ -138,43 +172,169 @@ def test_manifest_lists_files_filters_and_exclusions(tmp_path):
     assert manifest["files"][str(tmp_path / "none")]["sha256"] is None
 
 
-def test_qualified_flag_is_the_only_rl_admission_evidence(qualified_task):
+def test_valid_qualification_exports_without_modifying_saved_tasks(qualified_task):
     sample = process_data.load_query_sample(qualified_task)
-    task = sample["scenarios"][0]["turns"][0]["best_task"]
-    for key in ("construction", "spec", "grade_spec", "validity_status", "grade_status"):
-        task.pop(key, None)
-    task["reference"].pop("judge", None)
     saved_files = {path: path.read_bytes() for path in qualified_task.rglob("*") if path.is_file()}
     rows = process_data.convert_to_slime_format(sample)
     assert [row["id"] for row in rows] == ["qualified-counter:phase_1"]
-    assert rows[0]["metadata"]["grade_trustworthy"] is True
     assert all(path.read_bytes() == contents for path, contents in saved_files.items())
 
 
-def test_qualified_rl_ignores_failed_status_judge_and_later_assessment(qualified_task):
+@pytest.mark.parametrize("evidence_group", ["cases", "audit_cases"])
+def test_rl_rejects_whole_correct_check_failing_evidence_with_valid_hashes(qualified_task, evidence_group):
+    from src.gen.grade_gen.evidence import qualification_evidence_digest
+
     sample = process_data.load_query_sample(qualified_task)
     task = sample["scenarios"][0]["turns"][0]["best_task"]
-    task["validity_status"] = "invalid"
-    task["grade_status"] = "failed"
-    task["reference"]["judge"] = {"decision": False}
-    task["construction"] = {"assessment_review": {"verdict": "drop"},
-                            "assessments": [{"trials": [{"outcome": "disputed"}]}],
-                            "qualification": {"status": "rejected", "policy_version": 0}}
-    assert [row["id"] for row in process_data.convert_to_slime_format(sample)] == ["qualified-counter:phase_1"]
+    construction = task["construction"]
+    construction[evidence_group] = [{
+        "id": "valid_alternative", "judge_decision": False,
+        "check_results": {"done": False}, "request_satisfied": True,
+    }]
+    construction["qualification"]["evidence_sha256"] = qualification_evidence_digest(task)
+    log = process_data.ExportLog()
+
+    assert process_data.convert_to_slime_format(sample, log=log) == []
+    assert log.excluded[0]["reason"] == "overrestrictive_contract"
+
+
+@pytest.mark.parametrize("mutation, reason", [
+    ("source", "stale_grade_fcn_sha256"), ("receipt", "missing_qualification"),
+    ("input", "stale_input_identity"), ("evidence", "stale_evidence_sha256"),
+    ("missing_input", "missing_input_identity"),
+    ("invalid", "invalid_reference"), ("judge", "invalid_reference"),
+    ("drop", "assessment_drop"), ("disputed", "assessment_disputed"),
+    ("unbound_keep_dispute", "assessment_disputed"),
+])
+def test_rl_excludes_stale_unreviewed_and_negative_sources(qualified_task, mutation, reason):
+    sample = process_data.load_query_sample(qualified_task)
+    turn = sample["scenarios"][0]["turns"][0]
+    task, construction = turn["best_task"], turn["best_task"]["construction"]
+    source = construction["qualification"]["grade_fcn_sha256"]
+    if mutation == "source":
+        task["grade_fcn"] += "\n# replacement\n"
+    elif mutation == "receipt":
+        construction.pop("qualification")
+    elif mutation == "missing_input":
+        construction.pop("input_identity")
+    elif mutation == "input":
+        turn["init_state"]["Counter"]["done"] = True
+    elif mutation == "evidence":
+        task["reference"]["trajectory"][-1]["content"] = "Changed reply."
+    elif mutation == "invalid":
+        task["validity_status"] = "invalid"
+    elif mutation == "judge":
+        task["reference"]["judge"]["decision"] = False
+    elif mutation == "drop":
+        construction["assessment_review"] = {"verdict": "drop", "grade_fcn_sha256": source}
+    else:
+        construction["assessments"] = [{"identity": {"grade_fcn_sha256": source},
+                                         "trials": [{"outcome": "disputed"}]}]
+        if mutation == "unbound_keep_dispute":
+            construction["assessment_review"] = {"verdict": "keep"}
+    log = process_data.ExportLog()
+    assert process_data.convert_to_slime_format(sample, log=log) == []
+    assert log.excluded[0]["reason"] == reason
+
+
+def test_stale_review_cannot_certify_replacement(qualified_task):
+    sample = process_data.load_query_sample(qualified_task)
+    task = sample["scenarios"][0]["turns"][0]["best_task"]
+    old = task["construction"]["qualification"]["grade_fcn_sha256"]
+    task["grade_fcn"] += "\n# replacement\n"
+    task["construction"]["assessment_review"] = {"verdict": "keep", "grade_fcn_sha256": old}
+    assert process_data.convert_to_slime_format(sample) == []
 
 
 @pytest.mark.parametrize("reference", [{}, {"trajectory": []},
     {"trajectory": [{"role": "assistant", "content": "Done."}]}])
-def test_qualified_rl_exports_reference_objects_without_tool_calls(qualified_task, reference):
+def test_rl_excludes_unjudged_reference_objects(qualified_task, reference):
     sample = process_data.load_query_sample(qualified_task)
     sample["scenarios"][0]["turns"][0]["best_task"]["reference"] = reference
     log = process_data.ExportLog()
-    rows = process_data.convert_to_slime_format(sample, log=log)
-    assert [row["id"] for row in rows] == ["qualified-counter:phase_1"]
-    assert rows[0]["label"]["ground_truth"] == []
-    assert rows[0]["metadata"]["grade_trustworthy"] is True
-    assert log.counts == {"turns_seen": 1, "exported": 1}
-    assert log.excluded == []
+    assert process_data.convert_to_slime_format(sample, log=log) == []
+    assert log.excluded[0]["reason"] == "invalid_reference"
+
+
+@pytest.mark.parametrize("field", ["grade_fcn_sha256", "contract_sha256", "grade_spec_sha256", "evidence_sha256", "input_sha256"])
+def test_missing_receipt_hash_is_excluded(qualified_task, field):
+    sample = process_data.load_query_sample(qualified_task)
+    sample["scenarios"][0]["turns"][0]["best_task"]["construction"]["qualification"].pop(field)
+    log = process_data.ExportLog()
+    assert process_data.convert_to_slime_format(sample, log=log) == []
+    assert log.excluded[0]["reason"] == "missing_" + field
+
+
+def test_export_verifies_inputs_once_per_selected_turn(qualified_task, monkeypatch):
+    sample = process_data.load_query_sample(qualified_task)
+    original = process_data.candidate_input_identity
+    calls = []
+
+    def checked(*args, **kwargs):
+        calls.append(kwargs["query"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(process_data, "candidate_input_identity", checked)
+    assert len(process_data.convert_to_slime_format(sample)) == 1
+    assert calls == [sample["scenarios"][0]["turns"][0]["best_task"]["query"]]
+
+
+def test_rl_export_verifies_history_across_scenarios(qualified_task):
+    from src.tools.tool_manager import ToolManager
+
+    sample = process_data.load_query_sample(qualified_task)
+    later = deepcopy(sample["scenarios"][0])
+    later["phases"][0]["id"] = "phase_2"
+    later["turns"][0]["best_task"]["covered"] = ["phase_2"]
+    sample["scenarios"].append(later)
+    manager = ToolManager(sample["environment_config_path"], check_determinism=False)
+    try:
+        _qualify_fixture(sample, manager)
+        log = process_data.ExportLog()
+        rows = process_data.convert_to_slime_format(sample, tool_manager=manager, log=log)
+    finally:
+        manager.shutdown()
+    assert [row["metadata"]["phase_id"] for row in rows] == ["phase_1", "phase_2"]
+    assert not log.excluded
+    assert rows[1]["prompt"][1]["content"] == rows[0]["prompt"][-1]["content"]
+
+
+def test_source_exclusion_report_blocks_rl_without_mutating_tasks_or_sft(qualified_task, tmp_path):
+    from src.tools.tool_manager import ToolManager
+
+    sample = process_data.load_query_sample(qualified_task)
+    saved = deepcopy(sample)
+    source = sample["scenarios"][0]["turns"][0]["best_task"]["construction"]["qualification"]["grade_fcn_sha256"]
+    report = tmp_path / "quarantine.json"
+    report.write_text(json.dumps({"sources": [{"grade_fcn_sha256": source}]}))
+    log = process_data.ExportLog.from_source_exclusions(report)
+    assert process_data.convert_to_slime_format(sample, log=log) == []
+    assert log.excluded[0]["reason"] == "source_exclusion"
+    manager = ToolManager(str(qualified_task / "lifecycle.json"), check_determinism=False)
+    try:
+        assert len(process_data.convert_to_swift_format(sample, manager)) == 1
+    finally:
+        manager.shutdown()
+    assert sample == saved
+    manifest = tmp_path / "manifest.json"
+    process_data.write_manifest(manifest, [("saved", sample)], [], {"slime": log})
+    result = json.loads(manifest.read_text())
+    assert result["source_exclusions"] == [source]
+    assert result["excluded"] == log.excluded
+
+
+@pytest.mark.parametrize("review, trials, expected", [
+    ({"verdict": "keep"}, [], ""),
+    ({"verdict": "drop"}, [], "drop"),
+    ({"verdict": "keep", "grade_fcn_sha256": "old"}, [{"outcome": "disputed"}], "disputed"),
+    ({"verdict": "keep", "grade_fcn_sha256": "current"}, [], "keep"),
+    ({"verdict": "keep", "grade_fcn_sha256": "current"}, [{"outcome": "disputed"}], "disputed"),
+])
+def test_assessment_decisions_require_current_source_to_certify(review, trials, expected):
+    from src.data.task_bundle import assessment_verdict
+
+    assert assessment_verdict({"qualification": {"grade_fcn_sha256": "current"},
+        "assessment_review": review, "assessments": [{"trials": trials}]}) == expected
 
 
 @pytest.mark.parametrize("flag", [None, False, 1, "true"])
@@ -222,7 +382,9 @@ def test_exported_rows_carry_clock_and_saved_qualification(qualified_task):
         assert binding["path"] == f"task/{qualified_task.name}/envs/{env}.py"
         assert binding["sha256"] == hashlib.sha256((qualified_task / "envs" / f"{env}.py").read_bytes()).hexdigest()
     assert "Author" not in meta["envs"] and "Clock" not in meta["envs"]
-    assert meta["grade_trustworthy"] is True and "qualification" not in meta
+    assert meta["grade_trustworthy"] is True
+    assert meta["qualification"]["grade_fcn_sha256"] == meta["grade_fcn_sha256"]
+    assert meta["qualification"]["input_sha256"] == meta["input_identity"]["digest"]
     assert row["id"] == f"{sample['id']}:{meta['phase_id']}"
     assert meta["difficulty"]["level"] in {"easy", "medium", "hard"}
     assert log.counts["exported"] >= 1
@@ -744,6 +906,43 @@ def test_custom_manifest_does_not_move_the_bundle_root(tmp_path, monkeypatch, qu
     assert {entry["split"] for entry in json.loads(manifest.read_text())["files"].values()} == {"train"}
 
 
+@pytest.mark.parametrize("output_dir", [None, "data/custom rl"])
+def test_process_script_exports_a_portable_named_dataset(tmp_path, monkeypatch, qualified_task, output_dir):
+    import os
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    project = tmp_path / "project"
+    script = project / "scripts/process_data.sh"
+    script.parent.mkdir(parents=True)
+    script.write_bytes((root / "scripts/process_data.sh").read_bytes())
+    env = {**os.environ, "PYTHON_BIN": sys.executable, "PYTHONPATH": str(root)}
+    env.pop("OUTPUT_DIR", None)
+    if output_dir is not None:
+        env["OUTPUT_DIR"] = output_dir
+    subprocess.run(["bash", str(script), str(qualified_task)], env=env,
+                   capture_output=True, text=True, check=True)
+    destination = project / (output_dir or "data/slime_rl")
+    assert {path.name for path in destination.iterdir()} == {"train.jsonl", "manifest.json", "envs"}
+    rows = [json.loads(line) for line in (destination / "train.jsonl").read_text().splitlines()]
+    assert len(rows) == 1
+    binding = rows[0]["metadata"]["envs"]["Counter"]
+    assert binding["path"] == f"envs/Counter_{binding['sha256']}.py"
+    assert hashlib.sha256((destination / binding["path"]).read_bytes()).hexdigest() == binding["sha256"]
+    manifest = json.loads((destination / "manifest.json").read_text())
+    assert manifest["files"][str(destination / "train.jsonl")]["rows"] == 1
+    assert manifest["files"][str(destination / "train.jsonl")]["sha256"] == hashlib.sha256(
+        (destination / "train.jsonl").read_bytes()).hexdigest()
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(destination))
+    from src.tools.tool_manager import get_snapshot_tool_manager
+
+    manager = get_snapshot_tool_manager(rows[0]["metadata"]["envs"])
+    try:
+        assert manager.filter_tools(["Counter"])[0]["function"]["name"] == "counter_complete"
+    finally:
+        manager.shutdown()
+
 @pytest.mark.parametrize("arguments, message", [
     (["--raw_data_folder", "{missing}", "--bundle_envs"], "No task folders"),
     (["--slime_output_val_path", "{val}"], "ratio 1 leaves it empty"),
@@ -820,3 +1019,61 @@ def test_judge_sft_uses_the_turns_progressively_unlocked_tools():
 
     assert rows[0]["meta_info"]["envs"] == ["Early"]
     assert rows[0]["tools"] == [{"name": "early_lookup"}]
+
+
+@pytest.mark.parametrize("explicit_judges", [False, True])
+def test_judge_export_uses_the_active_envgen_folder_and_accepts_an_override(tmp_path, monkeypatch, explicit_judges):
+    from src.data import process_judge_sft
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(process_judge_sft, "ROOT", tmp_path)
+    if not explicit_judges:
+        config = tmp_path / "configs/gen/env_gen.yaml"
+        config.parent.mkdir(parents=True)
+        config.write_text("judge_folder: active_library/verdicts\n")
+    seen = {}
+
+    def env_rows(registry, judges):
+        seen["env"] = registry, judges
+        return [{"messages": [], "tools": [], "meta_info": {"source": "EnvGen"}}]
+
+    def query_rows(roots, registry):
+        seen["query"] = roots, registry
+        return []
+
+    monkeypatch.setattr(process_judge_sft, "collect_envgen_rows", env_rows)
+    monkeypatch.setattr(process_judge_sft, "collect_querygen_rows", query_rows)
+    options = process_judge_sft.parse_args(["--judges-dir", "custom judges"] if explicit_judges else [])
+    assert process_judge_sft.export_judge_sft(
+        environment_config_path=options.environment_config_path, judges_dir=options.judges_dir,
+        data_dirs=options.data_dir, output_path=options.output_path,
+    ) == {"rows": 1, "envgen_rows": 1, "querygen_rows": 0}
+    assert seen["env"] == (Path("configs/environment_config.json"),
+                           Path("custom judges") if explicit_judges else tmp_path / "active_library/verdicts")
+    assert seen["query"] == (["tasks"], Path("configs/environment_config.json"))
+    assert json.loads((tmp_path / "data/sft/judge_sft.jsonl").read_text())["meta_info"]["source"] == "EnvGen"
+    assert not (tmp_path / "active_library").exists()
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_judge_export_script_works_outside_the_project_and_forwards_arguments(tmp_path, override):
+    import os
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    project = tmp_path / "project"
+    script = project / "scripts/process_judge_sft.sh"
+    script.parent.mkdir(parents=True)
+    script.write_bytes((root / "scripts/process_judge_sft.sh").read_bytes())
+    destination = "data/custom judges.jsonl" if override else "data/sft/judge_sft.jsonl"
+    tasks = project / ("custom tasks" if override else "tasks")
+    tasks.mkdir()
+    (tasks / "sample.json").write_text(json.dumps(_sample()))
+    arguments = ["--judges-dir", "missing verdicts", "--data-dir", "custom tasks",
+                 "--output-path", destination] if override else []
+    subprocess.run(["bash", str(script), *arguments], cwd=tmp_path,
+                   env={**os.environ, "PYTHON_BIN": sys.executable, "PYTHONPATH": str(root)},
+                   capture_output=True, text=True, check=True)
+    assert json.loads((project / destination).read_text())["meta_info"]["source"] == "QueryGen"
+    assert not (tmp_path / "data").exists()

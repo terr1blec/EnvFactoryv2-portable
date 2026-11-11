@@ -216,9 +216,23 @@ structured handoffs; routing hints and local audit detail stay outside the wire.
 Both sides follow the facts' chosen object, ID, version and predecessor policy. A recipient
 accepts legal later producer records and corrections in the declared wire format,
 preserves each received wire ID and value, and uses that policy for currentness.
+Producer lifecycle versions and receiver receipt counts are different origins: the first
+export may legally be version > 1 after local transitions. Facts must settle whether its
+predecessor denotes a local lifecycle version or an earlier exported wire. Do not require
+an unseen local predecessor to have been received. Accept a legal first exported baseline
+at its actual version (including > 1), then apply the declared supersession/currentness
+policy to subsequent receipts; never renumber the producer wire to receiver version 1.
+For conserved holds/reservations, release only the remaining unreleased amount after
+fills/consumption and earlier effective releases, not the original total. Emitting a wire
+is not proof of peer acceptance: a rejected release must remain correctable/re-emittable
+through the declared normal workflow. Preserve duplicate refusal and conservation;
+do not silently update a peer or spend/release the same remainder twice.
 Declare date-time inputs with `format: date-time` in the public schema; only these
 temporal readbacks may normalize offset spelling while preserving the instant.
-Nullability covers every supported producer status, not only the example's status.
+Align explicit nullability only for fields whose declared producer status branches permit
+null. State which statuses permit or require null and which require a value; receivers
+accept those legal null branches and still refuse null on value-required branches.
+The happy-path literal alone does not define every branch. Do not make every wire field nullable.
 An exact duplicate import returns a native error
 without any write; a successful no-op receipt or acknowledgment is not refusal.
 Provide public readback retaining all wire values through documented lookup arguments;

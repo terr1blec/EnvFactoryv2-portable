@@ -8,9 +8,10 @@ import openai
 import pytest
 from agents import ModelSettings
 from agents.extensions.models.litellm_model import LitellmModel
+from agents.models.openai_responses import OpenAIResponsesModel
 
 from src.gen import Gen, GenContextManager, _final_blocked_reason, runtime_overrides
-from src.utils.litellm import DegenGuardLitellmModel, _sanitize_tool_arguments
+from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel, _sanitize_tool_arguments
 
 
 class _BareGen(Gen):
@@ -292,3 +293,55 @@ async def test_stalled_request_raises_litellm_timeout(monkeypatch):
     # The provider still bills a request it never answered; it can only be counted
     assert model.aborted_requests == 1
     assert model.billed["requests"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", ["response.completed", "response.failed", "cancel"])
+async def test_owned_response_stream_closes_on_terminal_or_cancellation(monkeypatch, terminal):
+    class Events:
+        closed = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if terminal == "cancel":
+                raise asyncio.CancelledError()
+            return SimpleNamespace(type=terminal, response="completed")
+
+        async def aclose(self):
+            self.closed = True
+
+    events = Events()
+
+    async def fetch(*_args, **kwargs):
+        assert kwargs["stream"] is True
+        return events
+
+    monkeypatch.setattr(OpenAIResponsesModel, "_fetch_response", fetch)
+    model = object.__new__(DegenGuardResponsesModel)
+    model.model = "gpt-6.1-sol"
+    if terminal == "response.completed":
+        assert await model._fetch_response(stream=False) == "completed"
+    else:
+        with pytest.raises(asyncio.CancelledError if terminal == "cancel" else litellm.InternalServerError):
+            await model._fetch_response(stream=False)
+    assert events.closed
+
+
+@pytest.mark.asyncio
+async def test_request_gate_bounds_case_fanout(monkeypatch):
+    active = maximum = 0
+
+    async def run(*_args, **_kwargs):
+        nonlocal active, maximum
+        active += 1
+        maximum = max(active, maximum)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return "done"
+
+    monkeypatch.setattr("src.gen.Runner.run", run)
+    gen = SimpleNamespace(config=SimpleNamespace(connection_max_retries=0), _request_gate=asyncio.Semaphore(2))
+    assert await asyncio.gather(*(Gen._run_agent_attempts(gen, None, None) for _ in range(7))) == ["done"] * 7
+    assert maximum == 2

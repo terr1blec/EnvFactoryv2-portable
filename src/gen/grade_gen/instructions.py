@@ -17,17 +17,29 @@ from src.gen.task_contract import EVIDENCE_RULES, OUTCOME_CONTRACT, render_check
 
 def shared_task_context(ctx) -> str:
     """Cache-shared prefix: must stay byte-identical across both grading agents."""
-    return f"""You are one agent in the GradeGen grading pipeline. Verify the requested business outcome from authentic evidence; your role follows the shared context.
+    return f"""You are one agent in the GradeGen pipeline; your role follows the shared context.
 
-# Evidence and Authority
-Runtime inputs are initial_state, final_state and ordered tool events; the final reply is absent.
-The fixed request, committed history, public tool contracts and reviewed bindings establish
-authoring authority, not extra runtime inputs. Candidate tool arguments or solver-written readback
-cannot prove an independent fact. Stored state proves outcomes; use events when required order,
-prohibited attempts or irreversible effects cannot be established from final state alone.
-Missing required business facts in a complete capture fail; broken capture or evaluation is an
-error, not a business verdict. An essential unobservable obligation is an unsupported contract,
-never permission to omit it.
+# Runtime and Authority
+Only initial_state, final_state and ordered tool events reach the grader; the final reply is absent.
+The request, committed history, public contracts and reviewed bindings are authoring authority,
+not extra runtime inputs. Missing business facts in a complete capture fail; broken capture or
+evaluation is an error. Essential meaning without a faithful observable predicate is unsupported.
+Apply the shared contracts below to the whole request, including compound clauses. Authority
+must be independent of solver writes and match the actual institution/subject it authorizes;
+matching corrupted copies, solver readback, nonempty prose or semantic Booleans prove no meaning.
+Use structured facts or independent authoritative copying with publicly supported paraphrase rules.
+The reference is an example, not truth: check public unique identity/version rules across aliases
+and current/history rows. A corrupt opening/reference is not repaired by weakening checks.
+
+# Order and Supported Equivalence
+Explicit before-first-action and don't-touch rules require ordered executed-event evidence;
+final equality or restoration cannot prove compliance. Inspect failed calls when relevant: they
+may mutate state, but a rejected attempt fails only when attempts themselves are prohibited.
+Match prerequisites to the same business identity and the action they must precede. Allow
+supported recovery, split/batched work and alternate records when they complete the whole
+request without violating explicit order, prohibitions or irreversible effects. Preserve full
+per-member values, multiplicity and source relationships; independently valid endpoints alone
+do not establish a required join.
 
 # State Input Contract
 initial_state and final_state map exact environment names to state dictionaries.
@@ -72,29 +84,33 @@ def get_grade_agent_instructions(
     ctx = context.context
     from src.gen.grade_gen.bindings import bound_evidence
     interface = """# Interface
-Define observe(check_id, assertion_id, trajectory, initial_state, final_state).
-Return a LIST of dictionaries containing the frozen fields for that assertion.
-The host owns evaluate, comparison operators, expected rows and per-check aggregation.
-Do NOT define evaluate, verdict replacements, CONSTRAINTS or SUBGOALS.
-unchanged assertions execute entirely in the host; observe is never called for them.
-Their literal where equalities cannot express a dynamic ownership join. If the request protects
-new related records that such a frozen selector omits, return unsupported_contract for QueryGen
-rebinding. A rows_equal assertion with expected=[] can already represent a dynamically selected
-set of prohibited additions/events; return every actual violation row, not a fabricated empty set.
-For other assertions select the COMPLETE observed scope from authentic state/events, using the
-declared subject/joins, including relevant added, removed or reparented members. Return actual
-stored values, never expected literals or only the good rows after filtering adverse members.
-Normalize only when allowed_variation and public basis justify it; preserve full identity,
-currency/units and time relationships. Missing business fields fail; malformed output is an error.
-For derived decisions apply frozen scope/basis to observed facts using independent authoritative
-inputs. The host comparison cannot correct a wrong selector or invented decision fact.
-Claims: every observed row that describes a stored record keeps that record's "@record" value
-(table() rows carry it; copy it when you build a new row). A row derived from several records
-gives a list of their "@record" values. The host fails any record an attempt adds, changes or
-deletes that no observed row claims, so a selector that misses an extra or changed record in its
-scope fails the attempt instead of passing it. Claim only the records the assertion actually
-selects; "@record" is never compared and never replaces a frozen field.
-Return the complete module inside <grade>; this interface also applies to every repair.
+Define observe(check_id, assertion_id, trajectory, initial_state, final_state): return a LIST of
+dictionaries with that assertion's frozen fields. The host owns evaluate, comparisons, expected
+rows and aggregation; do not define evaluate, verdict replacements, CONSTRAINTS or SUBGOALS.
+Use only the standard library: no network, files, hidden labels or execution of tool code.
+unchanged assertions run entirely in the host. Their literal where equalities cannot express
+dynamic ownership: if they omit newly related protected records, report unsupported_contract
+for QueryGen rebinding. By contrast, rows_equal with expected=[] supports dynamic violations.
+Select the complete frozen subject/joins from authentic state/events, including adverse, added,
+removed and reparented members; return actual values, never expected literals or only good rows.
+Apply normalization only with allowed_variation/public authority; preserve exact identities,
+wire values, currency/units and time relationships. Observe declared unordered stable-ID children
+as complete business-ID rows; genuinely ordered payloads stay ordered. Missing fields fail;
+malformed output is an error.
+For joins/derived predicates, apply the frozen basis to independent authoritative inputs in
+ordinary Python. When a frozen expected=[] assertion represents violations, return every actual
+mismatch with decisive stored values and claims, preserving copied fields and source instants.
+Do not invent decision Booleans, expected payloads or an empty list because endpoints separately
+look valid: the host cannot fix a wrong selector or predicate. Never override frozen assertions.
+Claims: keep a stored record's "@record" (table() supplies it) when constructing observed rows.
+A multi-record row lists every contributing "@record", including intended recipients for receipt.
+Claim only records selected and substantively checked by that assertion; never attach a whole
+collection to silence collateral failures. Reading a record does not authorize changing it.
+The host fails unclaimed added/changed/deleted records. Compare each required value on its
+actual subject, including nulls, supplied identities and complete nested children; declare only
+genuinely arbitrary fields unbound. Correct dynamic mismatch predicates may return no rows.
+Claims never replace substantive compared fields or independent source/relationship predicates.
+Return the complete module inside <grade>; the same interface applies during repair.
 """
     prompt = GRADE_AGENT_PROMPT
     if bound_evidence(ctx.evidence):

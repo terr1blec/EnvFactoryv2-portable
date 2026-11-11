@@ -6,7 +6,6 @@ from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
-from src.gen.grade_gen.helpers import _gg_same
 from src.gen.task_contract import MAX_CHECKS
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
@@ -91,11 +90,28 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
             return parent
         spec, operator = proposal
         record["child_operator"] = operator
-        child = await gen.construct_task(context, spec=spec, start_plan=propose.start_plan(parent))
+        named = set(operator["check_ids"])
+        preserved_evidence = {
+            check_id: deepcopy(entry)
+            for check_id, entry in parent.construction["evidence"].items() if check_id not in named
+        }
+        child = await gen.construct_task(
+            context, spec=spec, start_plan=propose.start_plan(parent, operator),
+            preserved_evidence=preserved_evidence,
+        )
         if child is None:
             record["outcome"] = "child_failed"
             return parent
         record["child"] = child.candidate_index
+        # Construction may relabel noop-satisfied subgoals after Design validation.
+        # Unnamed inherited checks must keep their reward kind and evidence contract.
+        new_checks = {check.id: check for check in child.spec.checks}
+        if any(check.id not in named and (
+                check.id not in new_checks or
+                (new_checks[check.id].kind, new_checks[check.id].intent, new_checks[check.id].evidence_kind)
+                != (check.kind, check.intent, check.evidence_kind)) for check in parent.spec.checks):
+            record["outcome"] = "inherited_check_drift"
+            return parent
         child_profile = reference_profile(child.reference.trajectory)
         witness: dict = {}
         child.construction.setdefault("evolution", {}).update({
@@ -103,35 +119,6 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
             "operator": operator, "profile": child_profile,
             "level": difficulty_level(child_profile, len(child.spec.checks)), "witness": witness,
         })
-        # Unchanged outcomes retain their check, public basis and full binding.
-        # Request quote text may refresh to cite the child request.
-        named = set(operator["check_ids"])
-        old_entries = parent.construction.get("evidence", {})
-        new_entries = child.construction.get("evidence", {})
-        new_checks = {check.id: check for check in child.spec.checks}
-        for check in parent.spec.checks:
-            kept = new_checks.get(check.id)
-            if check.id not in named and (kept is None or
-                    (check.kind, check.intent, check.evidence_kind) != (kept.kind, kept.intent, kept.evidence_kind)):
-                record["outcome"] = "unchanged_binding_drift"
-                return parent
-
-        def semantics(entry):
-            frozen = deepcopy(entry)
-            if "task_description" in frozen:
-                frozen["task_description"] = ""
-            for assertion in frozen.get("binding", {}).get("assertions", []):
-                for source in assertion.get("sources", []):
-                    if source.get("kind") == "request":
-                        source.pop("quote", None)
-            return frozen
-
-        for check_id, entry in old_entries.items():
-            if check_id in named:
-                continue
-            if check_id not in new_entries or not _gg_same(semantics(entry), semantics(new_entries[check_id])):
-                record["outcome"] = "unchanged_binding_drift"
-                return parent
         failed = await _witness(gen, context, parent, child, operator, witness)
         record["outcome"] = f"witness_failed:{failed}" if failed else "evolved"
         if not failed:
