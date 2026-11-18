@@ -147,7 +147,7 @@ async def test_a_gateway_content_rejection_is_not_resent(monkeypatch, error_cls)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error_cls", [litellm.ServiceUnavailableError, litellm.BadGatewayError])
+@pytest.mark.parametrize("error_cls", [litellm.ServiceUnavailableError])
 async def test_other_connection_errors_still_use_every_attempt(monkeypatch, error_cls):
     calls = []
 
@@ -163,7 +163,8 @@ async def test_other_connection_errors_still_use_every_attempt(monkeypatch, erro
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("progress", [0, 1, 2])
-async def test_timeout_guard_tracks_the_failed_request_after_persisted_progress(monkeypatch, progress):
+@pytest.mark.parametrize("error", [litellm.Timeout, litellm.BadGatewayError])
+async def test_stalled_request_guard_tracks_persisted_progress(monkeypatch, progress, error):
     manager = GenContextManager()
     session = manager.get_session("run", "A")
     received = []
@@ -173,7 +174,7 @@ async def test_timeout_guard_tracks_the_failed_request_after_persisted_progress(
         if len(received) <= 2:
             if len(received) <= progress:
                 await session.add_items([{"role": "assistant", "content": f"Completed turn {len(received)}"}])
-            raise litellm.Timeout("slow", model="m", llm_provider="litellm")
+            raise error("stalled", model="m", llm_provider="litellm")
         return "finished"
 
     monkeypatch.setattr("src.gen.Runner.run", run)
@@ -185,7 +186,7 @@ async def test_timeout_guard_tracks_the_failed_request_after_persisted_progress(
             assert await call == "finished"
             assert received == ["Original task", [], []]
         else:
-            with pytest.raises(openai.APITimeoutError):
+            with pytest.raises(error):
                 await call
             assert received == ["Original task", [] if progress else "Original task"]
     finally:

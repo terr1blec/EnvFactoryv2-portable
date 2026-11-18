@@ -749,7 +749,7 @@ class Gen(ABC):
     async def _run_agent_attempts(self, agent: Agent, baseline: Optional[int], **kwargs) -> RunResult:
         """The retry loop behind `_run_agent`; `session` stays in kwargs for Runner.run."""
         session = kwargs.get("session")
-        timeouts = 0
+        stalled_requests = 0
         progress = baseline
         for attempt in range(self.config.connection_max_retries + 1):
             try:
@@ -767,12 +767,12 @@ class Gen(ABC):
             ) as e:
                 current = len(await session.get_items()) if baseline is not None else None
                 if current is not None and current > progress:
-                    timeouts = 0 # Persisted turns advanced to a different request.
+                    stalled_requests = 0 # Persisted turns advanced to a different request.
                 progress = current
-                # Retry the same timed-out request only once; new progress resets that guard.
-                timeouts += isinstance(e, APITimeoutError)
+                # Give a stalled request one retry; successfully persisted turns reset the budget.
+                stalled_requests += isinstance(e, APITimeoutError) or getattr(e, "status_code", None) == 502
                 # A gateway content rejection refuses this payload every time; resending it only burns minutes
-                if attempt == self.config.connection_max_retries or timeouts > 1 or "unauthorized_access_rejected" in str(e):
+                if attempt == self.config.connection_max_retries or stalled_requests > 1 or "unauthorized_access_rejected" in str(e):
                     raise
 
                 resume = current is not None and current > baseline
