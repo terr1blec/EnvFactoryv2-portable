@@ -30,7 +30,7 @@ def quality_rows(ecosystems, environments, library):
                         hashes[member] = digest
         ready = usable_ecosystems({name: spec}, list(hashes), len(entries), hashes)
         handoff = ("passed" if ready else "pending") if spec.get("handoffs") else "not required"
-        latest = next(matching_grades(config, name, snapshot.grade_key()), None)
+        latest = next(matching_grades(config, spec, snapshot.grade_key()), None)
         rows.append((name, sum(entry is not None for entry in entries.values()), len(entries),
                      handoff, latest[1]["status"] if latest else "unassessed"))
     return rows

@@ -2,7 +2,7 @@ import json
 
 from scripts.analysis.ecosystem_quality_report import quality_rows
 from src.gen.eco_gen.grade import grade_inputs
-from src.gen.eco_gen.registry import HANDOFF_VALIDATION_VERSION, handoff_fingerprint
+from src.gen.eco_gen.registry import handoff_validation_version, handoff_fingerprint
 from src.gen.rubrics import GRADE_VERSION
 from src.gen.env_gen.library import sha256_bytes
 
@@ -28,7 +28,7 @@ def test_report_counts_missing_members_and_expires_stale_evidence(tmp_path):
     folder = library/"reports/ecosystem/Linked/old"
     folder.mkdir(parents=True)
     (folder/"grade.json").write_text(json.dumps({"ecosystem": "Linked", "snapshot_hash": snapshot.grade_key(),
-        "grade_version": GRADE_VERSION, "handoff_validation_version": HANDOFF_VALIDATION_VERSION, "status": "passed"}))
+        "grade_version": GRADE_VERSION, "handoff_validation_version": handoff_validation_version(spec), "status": "passed"}))
     assert row() == (2, 2, "passed", "passed")
     path.write_bytes(b"revised")
     assert row() == (2, 2, "pending", "unassessed")

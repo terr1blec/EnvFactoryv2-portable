@@ -10,6 +10,8 @@ from src.gen.evidence import (
     handoff_payload, handoff_receiving_arguments, scan_handoff_receipts,
     wire_type_conflict, wire_values_equal,
 )
+from src.gen.patch import at
+from src.utils.parser import json_object
 from src.utils.tool_result import is_tool_crash, is_tool_error
 
 
@@ -91,6 +93,7 @@ class HandoffAudit:
         self.contracts = deepcopy(contracts)
         self.receiver_schemas = deepcopy(receiver_schemas or {})
         self.ledger = []
+        self.terminal_probes = [[] for _ in contracts]
         self._outputs = [[] for _ in contracts]
         self._errors = [[] for _ in contracts]
 
@@ -154,6 +157,53 @@ class HandoffAudit:
                     self._outputs[index].append((deepcopy(payload), sequence))
         self.ledger.append(event)
 
+    def probe_terminal(self, manager, client, event):
+        """Replay an actual earlier receipt in a copy of the just-settled recipient."""
+        if event["outcome"] != "success":
+            return
+        for key, source in event["source_events"].items():
+            index = int(key)
+            contract = self.contracts[index]
+            rule = contract.get("terminal_replay")
+            current = event["arguments"]
+            if not rule or current[rule["field"]] != rule["value"]:
+                continue
+            ids = rule["read_args"]
+            prior = next((old for old in reversed(self.ledger[:event["sequence"]])
+                          if old["outcome"] == "success" and key in old["source_events"]
+                          and old["source_events"][key] < source and old["arguments"][rule["field"]] != rule["value"]
+                          and all(old["arguments"][v] == current[v] for v in ids.values())), None)
+            if prior is None:
+                continue
+            env = contract["recipient"]
+            probe_client = client + "-terminal-probe"
+            manager.get_or_create_client(probe_client, deepcopy(manager.get_config(client)))
+            try:
+                def read_status():
+                    state = manager.get_config(probe_client)
+                    read = manager.call_tool(probe_client, env.lower() + "_" + rule["read_tool"],
+                                             {arg: current[field] for arg, field in ids.items()})
+                    if not is_tool_error(read) and state == manager.get_config(probe_client):
+                        try:
+                            return at(json_object(read), rule["read_path"])
+                        except (KeyError, IndexError, TypeError):
+                            pass
+                    return None
+
+                before = read_status()
+                initial_state = manager.get_config(probe_client)
+                result = manager.call_tool(probe_client, event["tool_name"], deepcopy(prior["arguments"]))
+                atomic = not is_tool_error(result) or manager.get_config(probe_client) == initial_state
+                observed = read_status()
+                passed = before == observed == rule["value"] and atomic and not is_tool_crash(result)
+                self.terminal_probes[index].append({"earlier_receipt": prior["sequence"], "terminal_receipt": event["sequence"],
+                    "expected": rule["value"], "before": before, "observed": observed, "passed": passed})
+                if not passed:
+                    self._errors[index].append(f"After stale delivery, {rule['read_tool']} did not preserve {rule['value']!r} "
+                                               f"(observed {observed!r}).")
+            finally:
+                manager.close_client(probe_client)
+
     def results(self):
         """Source-bound native receipt/readback/duplicate proof for every observed fresh transfer."""
         rows = []
@@ -183,7 +233,9 @@ class HandoffAudit:
             rows.append({"producer": contract["producer"], "recipient": contract["recipient"],
                          "produce_tool": produce, "receive_tool": receive,
                          "passed": bool(witnesses)
-                                   and set(fresh) == {w["receive_event"] for w in witnesses} and not errors,
+                                   and set(fresh) == {w["receive_event"] for w in witnesses} and not errors
+                                   and ("terminal_replay" not in contract or bool(self.terminal_probes[index])),
+                         **({"terminal_probes": self.terminal_probes[index]} if "terminal_replay" in contract else {}),
                          "required_receipts": 1, "fresh_receipts": len(fresh),
                          "completed_receipts": len(witnesses),
                          "pending_receipts": sorted(set(fresh) - {w["receive_event"] for w in witnesses}),

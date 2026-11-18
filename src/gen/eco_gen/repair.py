@@ -114,10 +114,10 @@ def _actionable_grade(diagnosis):
             and all(g.get("status") in {"passed", "failed"} for g in diagnosis.get("member_grades", {}).values()))
 
 
-def _saved_diagnosis(config, name, snapshot_key):
+def _saved_diagnosis(config, spec, snapshot_key):
     # A second opinion on identical inputs cannot discharge an outstanding failure.
     diagnosis, failures = None, {}
-    for path, report in matching_grades(config, name, snapshot_key):
+    for path, report in matching_grades(config, spec, snapshot_key):
         has_failures = any(f["status"] == "failed" for f in report["findings"])
         if (diagnosis is None and _actionable_grade(report)) or (has_failures and not failures):
             diagnosis = {**report, "artifact": str(path)}
@@ -713,7 +713,7 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
         native = await _native_audit(isolated, candidate_spec, config, baseline,
             replay_from=(generator, base) if not missing and candidate_spec == snapshot.spec else None)
         report["baseline_native"] = native["artifact"]
-        saved = (await settle_commit(_saved_diagnosis, generator.config, name, grade_key)
+        saved = (await settle_commit(_saved_diagnosis, generator.config, snapshot.spec, grade_key)
                  if not missing and candidate_spec == snapshot.spec else None)
         if saved:
             diagnosis = saved

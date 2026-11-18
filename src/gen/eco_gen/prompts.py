@@ -98,6 +98,11 @@ one preloaded record is not a receiving path. Routing hints and local audit deta
 outside the wire; no member may add wire fields. Choose a system with a plausible native
 receiving operation, not an invented vendor endpoint; a reused member must already
 support the format and receiving tool, otherwise propose a new member.
+For a wire carrying an explicitly irreversible lifecycle transition, declare terminal_replay on that handoff:
+{"field":"status","value":"closed","read_tool":"get_menu","read_args":{"shop_id":"shop_id"},
+"read_path":["shop","status"]}. Choose the actual terminal value and read-only recipient endpoint.
+read_args maps its argument names to wire fields that identify the same record across revisions.
+Omit this rule for reversible states and event feeds without such a transition.
 Choose a minimal coherent opening while preserving required workflows, explicit user
 requirements and existing admitted-member facts. State in facts which records exist
 at initial_time, their holders, and whether each handoff is unsent, sent/unprocessed,
@@ -272,6 +277,8 @@ Every fresh mutating receipt still needs its own full public readback. Reads may
 other writes in a continuous recipient execution chain. Pending receipt event numbers
 in controller feedback identify the records you still need to read.
 
+For each terminal_replay, deliver an active record and then its real terminal update, with the same identity.
+The controller replays the older receipt on a private copy and checks the declared public readback.
 Use the producer's actual creation or correction paths; reimporting an already held
 opening fixture is not fresh proof. Where correction or withdrawal is promised, exercise
 that native path too. After receiving newer contradictory evidence, try the next

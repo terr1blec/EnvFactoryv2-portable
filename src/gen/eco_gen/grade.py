@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from src.gen.artifacts import operation_folder, report_root
 from src.gen.eco_gen.registry import (
-    HANDOFF_VALIDATION_VERSION, ecosystem_lock, handoff_fingerprint, load_ecosystems,
+    ecosystem_lock, handoff_validation_version, handoff_fingerprint, load_ecosystems,
     write_ecosystem_json,
 )
 from src.gen.env_gen.library import library_lock, pending_receipt, settle_commit
@@ -125,8 +125,9 @@ def _capture(generator, base, name, folder, *, members=None):
     return snapshot, frozen
 
 
-def matching_grades(config, name, snapshot_key):
+def matching_grades(config, spec, snapshot_key):
     """Newest first. Private repair diagnostics are not standalone grades."""
+    name = spec["name"]
     root = report_root(config) / "ecosystem" / name
     for path in sorted(root.glob("*/grade.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True):
         try:
@@ -134,7 +135,7 @@ def matching_grades(config, name, snapshot_key):
         except (OSError, ValueError):
             continue
         if (isinstance(report, dict) and report.get("ecosystem") == name and report.get("grade_version") == GRADE_VERSION
-                and report.get("handoff_validation_version") == HANDOFF_VALIDATION_VERSION
+                and report.get("handoff_validation_version") == handoff_validation_version(spec)
                 and report.get("snapshot_hash") == snapshot_key
                 and not any(f.get("code") == "stale_snapshot" for f in report.get("findings", []))):
             yield path, report
@@ -243,7 +244,7 @@ async def grade(generator, name, *, member_grades=None):
         raise ValueError(f"Unknown ecosystem {name!r}; --grade requires an existing ecosystem.")
     identifier = uuid4().hex
     report = {"ecosystem": name, "grade_version": GRADE_VERSION,
-              "handoff_validation_version": HANDOFF_VALIDATION_VERSION, "started_at": _now(),
+              "started_at": _now(),
               "status": "incomplete", "source_hashes": {}, "findings": [], "rubrics": [], "member_grades": {},
               "usage": None, "assessment": "llm_source_judgment",
               "scope": "Fixed local member rubrics plus one high-level ecosystem judgment; no live tool exploration."}
@@ -255,6 +256,7 @@ async def grade(generator, name, *, member_grades=None):
         base = generator._env_config()
         with TemporaryDirectory(prefix="toolagent-ecosystem-grade-") as temporary:
             snapshot, frozen = await settle_commit(_capture, generator, base, name, Path(temporary))
+            report["handoff_validation_version"] = handoff_validation_version(snapshot.spec)
             report["contract_hash"] = handoff_fingerprint(snapshot.spec)
             write_ecosystem_json(artifact.parent / "spec.json", snapshot.spec)
             report["snapshot_hash"] = snapshot.grade_key()

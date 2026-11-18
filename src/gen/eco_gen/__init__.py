@@ -715,6 +715,7 @@ class EcoGen(Gen):
                     audit.record(name, call.name, original_args, result, before_hash, "", before.get("current_time"))
                     raise ValueError(f"{call.name} left an unreadable or non-JSON member world: {exc}") from exc
                 audit.record(name, call.name, original_args, result, before_hash, after_hash, after.get("current_time"))
+                audit.probe_terminal(manager, clients[name], audit.ledger[-1])
                 if (duplicate_probe and not is_tool_error(result) and before_hash != after_hash
                         and any(name == contract["recipient"] and call.name == audit._tools(contract)[1]
                                 for contract in contracts)):
@@ -843,7 +844,7 @@ class EcoGen(Gen):
                     break
                 status = [{key: check.get(key) for key in (
                     "producer", "recipient", "passed", "fresh_receipts",
-                    "completed_receipts", "required_receipts", "pending_receipts", "errors")}
+                    "completed_receipts", "required_receipts", "pending_receipts", "terminal_probes", "errors")}
                     for check in report["checks"]]
                 progress = (f"Controller evidence, {limit - step - 1} rounds remain: "
                             + json.dumps(status, ensure_ascii=False)

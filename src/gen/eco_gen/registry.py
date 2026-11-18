@@ -14,14 +14,19 @@ from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME
 from src.utils.parser import parse_iso_time
 from src.utils.hashing import sha256_json
 
-HANDOFF_VALIDATION_VERSION = 4
+HANDOFF_VALIDATION_VERSION = 5
+
+
+def handoff_validation_version(spec):
+    # A terminal assertion changes the proof required for that contract only.
+    return HANDOFF_VALIDATION_VERSION if any("terminal_replay" in h for h in spec.get("handoffs", [])) else 4
 
 
 def handoff_fingerprint(spec):
     """The shared scope, facts and wire validated together; cosmetic prose is excluded."""
     # Earlier receipts do not certify observed producer values against the loaded
     # receiver's primitive types/nullability, even with unchanged source hashes.
-    return sha256_json({"validation_version": HANDOFF_VALIDATION_VERSION,
+    return sha256_json({"validation_version": handoff_validation_version(spec),
                         **{key: spec.get(key) for key in ("facts", "initial_time", "environments", "handoffs")}},
                        strict=True)
 
@@ -86,7 +91,7 @@ def validate_ecosystem(raw: dict) -> dict:
         raise ValueError("ecosystem handoffs must be an array")
     seen = set()
     for handoff in handoffs:
-        if not isinstance(handoff, dict) or set(handoff) != {
+        if not isinstance(handoff, dict) or set(handoff) - {"terminal_replay"} != {
             "producer", "recipient", "produce_tool", "receive_tool", "payload", "payload_path",
         }:
             raise ValueError("each handoff needs producer, recipient, produce_tool, receive_tool, payload and payload_path")
@@ -107,6 +112,19 @@ def validate_ecosystem(raw: dict) -> dict:
             json.dumps(handoff["payload"], allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise ValueError("handoff payload must contain finite JSON values") from exc
+        if "terminal_replay" in handoff:
+            rule = handoff["terminal_replay"]
+            wire = handoff["payload"]
+            if (not isinstance(rule, dict) or set(rule) != {"field", "value", "read_tool", "read_args", "read_path"}
+                    or not isinstance(rule["field"], str) or rule["field"] not in wire
+                    or not isinstance(rule["value"], str) or not rule["value"]
+                    or not isinstance(rule["read_tool"], str) or not re.fullmatch(r"[A-Za-z]\w*", rule["read_tool"])
+                    or not isinstance(rule["read_args"], dict) or not rule["read_args"]
+                    or any(not isinstance(k, str) or not k or not isinstance(v, str) or v not in wire or v == rule["field"]
+                           for k, v in rule["read_args"].items())
+                    or not isinstance(rule["read_path"], list) or not rule["read_path"]
+                    or any(not isinstance(k, str) or not k for k in rule["read_path"])):
+                raise ValueError("terminal_replay needs a wire state/value, identity-bound read arguments and result path")
         identity = (producer, handoff["produce_tool"], recipient, handoff["receive_tool"])
         if identity in seen:
             raise ValueError("duplicate handoff operations")
@@ -209,13 +227,19 @@ def native_handoff_passed(spec, audit):
         return False
     expected = {(h["producer"], h["recipient"], f"{h['producer'].lower()}_{h['produce_tool']}",
                  f"{h['recipient'].lower()}_{h['receive_tool']}") for h in contracts}
+    terminal_edges = {(h["producer"], h["recipient"], f"{h['producer'].lower()}_{h['produce_tool']}",
+                       f"{h['recipient'].lower()}_{h['receive_tool']}") for h in contracts if "terminal_replay" in h}
     checks = audit.get("checks", [])
     return (isinstance(checks, list) and len(checks) == len(expected)
             and all(isinstance(row, dict) and row.get("passed") is True and not row.get("errors")
                     and type(row.get("required_receipts")) is int and row["required_receipts"] >= 1
                     and type(row.get("fresh_receipts")) is int
                     and row.get("completed_receipts") == row["fresh_receipts"] >= row["required_receipts"]
-                    and not row.get("pending_receipts") for row in checks)
+                    and not row.get("pending_receipts")
+                    and ((row.get("producer"), row.get("recipient"), row.get("produce_tool"), row.get("receive_tool"))
+                         not in terminal_edges or (bool(row.get("terminal_probes"))
+                            and all(isinstance(p, dict) and p.get("passed") is True for p in row["terminal_probes"])))
+                    for row in checks)
             and {(row.get("producer"), row.get("recipient"), row.get("produce_tool"), row.get("receive_tool"))
                  for row in checks} == expected)
 

@@ -1286,3 +1286,36 @@ async def test_regression_timeout_or_missing_cases_cannot_revoke_valid_native_pr
     else:
         assert gen.config.ecosystem_config_path.read_bytes() == before
         assert "Linked" in usable_ecosystems(loaded, list(entries), 2, hashes)
+
+
+@pytest.mark.parametrize("preserve_terminal", [False, True])
+def test_terminal_replay_reads_same_identity_and_leaves_main_world_alone(tmp_path, preserve_terminal):
+    from src.tools.tool_manager import ToolManager
+
+    # Treat the recipient's string-valued snapshots as superseding one another.
+    source = NATIVE_SOURCE.replace("value: int", "value: str").replace(
+        "if record_id in self.config.rows:",
+        'if self.config.rows.get(record_id, {}).get("value") == value'
+        + (' or self.config.rows.get(record_id, {}).get("value") == "closed"' if preserve_terminal else '') + ":")
+    base, _ = native_library(tmp_path, source=source)
+    manager = ToolManager(str(base.environment_config_path), builtin_config_path="")
+    rule = {"field": "value", "value": "closed", "read_tool": "lookup", "read_args": {"business_id": "record_id"},
+            "read_path": ["record", "value"]}
+    edge = {"producer": "Producer", "recipient": "Recipient", "produce_tool": "emit", "receive_tool": "receive",
+            "payload_path": [], "payload": {"record_id": "R", "value": "open"}, "terminal_replay": rule}
+    audit = HandoffAudit([edge])
+    try:
+        client = "Recipient-test"
+        manager.get_or_create_client(client, manager.default_world("Recipient"))
+        manager.call_tool(client, "recipient_prepare", {"record_id": "R"})
+        for value in ("open", "closed"):
+            wire = {"record_id": "R", "value": value}
+            audit.record("Producer", "producer_emit", {}, json.dumps(wire), "before", "after", None)
+            result = manager.call_tool(client, "recipient_receive", wire)
+            audit.record("Recipient", "recipient_receive", wire, result, "before", "after", None)
+            audit.probe_terminal(manager, client, audit.ledger[-1])
+        assert audit.terminal_probes[0][0]["passed"] is preserve_terminal
+        assert bool(audit.errors()) is not preserve_terminal
+        assert manager.get_config(client)["rows"]["R"]["value"] == "closed"
+    finally:
+        manager.shutdown()

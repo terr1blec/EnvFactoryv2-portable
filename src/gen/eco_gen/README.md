@@ -286,6 +286,14 @@ authoring and opening-clock preflight, not an empty joint-agent workflow. Recove
 case reports cannot issue a full native certificate, even when their last case happens
 to cover every edge; published cases must pass on the exact audited source hashes.
 
+For a wire that carries an explicitly irreversible state on the same record, declare
+`terminal_replay` on its handoff. For example, a shop feed may use
+`{"field":"status","value":"closed","read_tool":"get_menu","read_args":{"shop_id":"shop_id"},"read_path":["shop","status"]}`.
+The audit requires a genuine earlier and terminal receipt for the same identity. On a private copy of the
+recipient it reads current state, replays the earlier payload, and reads again. Both reads must show the
+terminal value. The recipient can retain historical messages. Adding this clause expires the old receipt
+for that ecosystem. Existing contracts without the clause keep their original receipt requirements.
+
 ## Independent grading
 
 `--grade` processes every existing ecosystem by default; `--ecosystem NAME` limits it
@@ -416,8 +424,9 @@ Use the existing configuration; no additional launch YAML is needed.
 Repair captures a private source/metadata/research snapshot and obtains fresh source-bound
 native evidence first (strict replay where reusable, otherwise joint execution). An exact
 native business blocker or observed source/wire conflict is directly actionable without
-the N-member plus ecosystem static rubric calls. If native evidence is not actionable,
-repair retains the normal two-level grade as diagnostic fallback; `--grade` remains an
+the N-member plus ecosystem static rubric calls. A matching saved two-level grade supplies the baseline diagnosis; concrete failed findings on the same
+snapshot still require correction even when a later grade passes. With no reusable diagnosis or actionable
+native evidence, repair runs the two-level grade; `--grade` remains an
 independent explicit diagnostic. Missing members first use ordinary private EnvGen
 construction; their admitted source becomes an authoritative private revision baseline,
 never a revision of nonexistent live source.
