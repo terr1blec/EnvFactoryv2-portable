@@ -73,6 +73,18 @@ class Snapshot:
                 or any(_read(path) != content for path, content in self.files.items()))
 
 
+def grade_inputs(spec, entries, sketches, judges, research, *, source_root=Path(".")):
+    snapshot = Snapshot(deepcopy(spec), deepcopy(entries))
+    for member, entry in entries.items():
+        if entry is not None:
+            snapshot.read(source_root / entry["path"])
+            snapshot.read(Path(sketches) / f"{member}.json")
+            snapshot.read(Path(judges) / f"{member}.json")
+            if research:
+                snapshot.read(Path(research) / f"{member}.md")
+    return snapshot
+
+
 def _capture(generator, base, name, folder, *, members=None):
     with _locks(generator, base):
         if pending_receipt(base.tool_folder).exists():
@@ -81,9 +93,9 @@ def _capture(generator, base, name, folder, *, members=None):
         if name not in registry:
             raise ValueError(f"Unknown ecosystem {name!r}; --grade requires an existing ecosystem.")
         members_registry = json.loads(base.environment_config_path.read_text())
-        snapshot = Snapshot(deepcopy(registry[name]),
-                            {member: deepcopy(members_registry.get(member))
-                             for member in (members or registry[name]["environments"])})
+        snapshot = grade_inputs(registry[name],
+            {member: members_registry.get(member) for member in (members or registry[name]["environments"])},
+            generator.config.sketch_folder, base.judge_folder, getattr(base, "research_folder", None))
         frozen = copy(base)
         frozen.environment_config_path = folder / "environments.json"
         frozen.judge_folder, frozen.sketch_folder = folder / "judges", folder / "sketches"
