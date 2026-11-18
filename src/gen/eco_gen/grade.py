@@ -58,6 +58,11 @@ class Snapshot:
             self.files[path] = _read(path)
         return self.files[path]
 
+    def grade_key(self):
+        return sha256_json({"spec": _brief(self.spec), "entries": self.entries,
+            "files": {str(path): hashlib.sha256(value).hexdigest() if value is not None else None
+                      for path, value in self.files.items()}}, strict=True)
+
     def changed(self, generator, base):
         if pending_receipt(base.tool_folder).exists():
             return True
@@ -106,6 +111,21 @@ def _capture(generator, base, name, folder, *, members=None):
                     (frozen.research_folder / f"{member}.md").write_bytes(content)
         frozen.environment_config_path.write_text(json.dumps({k: v for k, v in entries.items() if v is not None}))
     return snapshot, frozen
+
+
+def matching_grades(config, name, snapshot_key):
+    """Newest first. Private repair diagnostics are not standalone grades."""
+    root = report_root(config) / "ecosystem" / name
+    for path in sorted(root.glob("*/grade.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True):
+        try:
+            report = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if (isinstance(report, dict) and report.get("ecosystem") == name and report.get("grade_version") == GRADE_VERSION
+                and report.get("handoff_validation_version") == HANDOFF_VALIDATION_VERSION
+                and report.get("snapshot_hash") == snapshot_key
+                and not any(f.get("code") == "stale_snapshot" for f in report.get("findings", []))):
+            yield path, report
 
 
 def _finding(report, code, owner, message, *, members=(), edge=None, status="incomplete", reproduced=False,
@@ -225,9 +245,7 @@ async def grade(generator, name, *, member_grades=None):
             snapshot, frozen = await settle_commit(_capture, generator, base, name, Path(temporary))
             report["contract_hash"] = handoff_fingerprint(snapshot.spec)
             write_ecosystem_json(artifact.parent / "spec.json", snapshot.spec)
-            report["snapshot_hash"] = sha256_json({"spec": _brief(snapshot.spec), "entries": snapshot.entries,
-                "files": {str(path): hashlib.sha256(value).hexdigest() if value is not None else None
-                          for path, value in snapshot.files.items()}}, strict=True)
+            report["snapshot_hash"] = snapshot.grade_key()
             members = {}
             for member, entry in snapshot.entries.items():
                 if entry is None:

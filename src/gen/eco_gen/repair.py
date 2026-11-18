@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from src.gen.artifacts import operation_folder, report_root
 from src.gen.eco_gen.grade import (_brief, _capture, _handoff_reports, _known_blockers, _locks, _now,
-                                    grade, regression_requirements)
+                                    grade, matching_grades, regression_requirements)
 from src.gen.eco_gen.registry import (handoff_fingerprint, load_ecosystems, native_handoff_passed,
     save_ecosystems, validate_ecosystem, write_ecosystem_json)
 from src.gen.eco_gen.repair_evidence import case_spec, regressions_passed
@@ -112,6 +112,30 @@ def _actionable_grade(diagnosis):
             and {row.get("id") for row in rows} == set(RUBRICS["ecosystem"])
             and all(row.get("status") in {"passed", "failed"} for row in rows)
             and all(g.get("status") in {"passed", "failed"} for g in diagnosis.get("member_grades", {}).values()))
+
+
+def _saved_diagnosis(config, name, snapshot_key):
+    # A second opinion on identical inputs cannot discharge an outstanding failure.
+    diagnosis, failures = None, {}
+    for path, report in matching_grades(config, name, snapshot_key):
+        has_failures = any(f["status"] == "failed" for f in report["findings"])
+        if (diagnosis is None and _actionable_grade(report)) or (has_failures and not failures):
+            diagnosis = {**report, "artifact": str(path)}
+        for finding in report["findings"]:
+            if finding["status"] == "failed":
+                issue = {k: v for k, v in finding.items() if k != "id"}
+                failures.setdefault(json.dumps(issue, sort_keys=True), {**issue, "source_grade": str(path)})
+    if failures:
+        diagnosis["status"] = "failed"
+        diagnosis["findings"] = [dict(f, id=f"F{i}") for i, f in enumerate(failures.values(), 1)] + [
+            dict(f, id=f"F{i}") for i, f in enumerate(
+                (f for f in diagnosis["findings"] if f["status"] != "failed"), len(failures) + 1)]
+        for row in diagnosis["rubrics"]:
+            row["findings"] = [f["id"] for f in diagnosis["findings"]
+                               if f.get("level") == "ecosystem" and f.get("rubric") == row["id"]]
+            if any(f["status"] == "failed" and f["id"] in row["findings"] for f in diagnosis["findings"]):
+                row["status"] = "failed"
+    return diagnosis
 
 
 def _prior_failures(generator, base, snapshot):
@@ -635,6 +659,7 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
         baseline = folder / "baseline"
         baseline.mkdir()
         snapshot, frozen = await settle_commit(_capture, generator, base, name, baseline)
+        grade_key = snapshot.grade_key()
         write_ecosystem_json(folder / "spec.json", snapshot.spec)
         isolated, config = await settle_commit(_isolated, generator, base, snapshot, frozen, folder)
         validated = await settle_commit(_candidate_files, config)
@@ -688,7 +713,12 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
         native = await _native_audit(isolated, candidate_spec, config, baseline,
             replay_from=(generator, base) if not missing and candidate_spec == snapshot.spec else None)
         report["baseline_native"] = native["artifact"]
-        if native["status"] in {"defect", "invalid_sources"}:
+        saved = (await settle_commit(_saved_diagnosis, generator.config, name, grade_key)
+                 if not missing and candidate_spec == snapshot.spec else None)
+        if saved:
+            diagnosis = saved
+            report["baseline_grade"] = saved["artifact"]
+        elif native["status"] in {"defect", "invalid_sources"}:
             # Concrete current native failures already authorize witnessed repair. Static
             # member/ecosystem rubrics add no prerequisite to fixing this exact blocker.
             diagnosis = {"status": "failed", "rubrics": [], "findings": [], "usage": None,

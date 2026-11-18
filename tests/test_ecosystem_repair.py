@@ -1352,3 +1352,24 @@ async def test_frozen_grade_cannot_authorize_edits_after_live_diagnostic_drift(t
     result = await gen.repair(name="Linked")
     assert result["outcome"] == "stale_snapshot", result
     assert not planned and not revised and not reviewed and receipt(gen) is None
+
+
+@pytest.mark.asyncio
+async def test_saved_rubric_failures_survive_a_later_passing_grade(tmp_path, monkeypatch):
+    import src.gen.eco_gen.grade as eco_grade
+    import src.gen.env_gen.grade as env_grade
+
+    source = NATIVE_SOURCE.replace("self.config.rows.pop(business_id, None)", "self.config.rows.get(business_id, None)")
+    gen, _, _, _ = setup(tmp_path, monkeypatch, source=source)
+    ordinary = eco_grade.judge
+    planned, revised, _ = rubric_recovery(gen, monkeypatch)
+    failed = await gen.grade(name="Linked")
+    assert failed["status"] == "failed"
+    monkeypatch.setattr(eco_grade, "judge", ordinary)
+    monkeypatch.setattr(env_grade, "judge", ordinary)
+    assert (await gen.grade(name="Linked"))["status"] == "passed"
+    report = await gen.repair(name="Linked")
+    assert report["status"] == "passed" and report["changed_members"] == ["Recipient"], report
+    assert planned and revised
+    diagnosis = json.loads(Path(report["baseline_diagnosis"]).read_text())
+    assert {f["message"] for f in failed["findings"]} <= {f["message"] for f in diagnosis["findings"]}
