@@ -266,7 +266,9 @@ def _validation_summary(report: dict, path: str) -> dict:
 
 def local_regression(env, regression):
     """Only member-local calls, openings and assertions can replay without the triggering batch."""
-    if (not regression or any(not call["tool"].startswith(env.lower() + "_") for call in regression["calls"])
+    if (not regression or any(not call["tool"].startswith(env.lower() + "_")
+            and not (call["tool"] == "author_apply_changes" and regression.get("authoring_member") == env)
+            for call in regression["calls"])
             or set(regression.get("initial_state", {})) - {env}):
         return None
     try:
@@ -411,7 +413,7 @@ def _batch_artifact(folder: Path, relative: str) -> bool:
 
 
 def parse_decision(raw, folder: Path, environments, actions: tuple[str, ...], *,
-                   previous: EvolutionDecision | None = None, scope_may_grow: bool = False) -> EvolutionDecision:
+                   previous: EvolutionDecision | None = None, scope_may_grow: bool = False, allow_authoring: bool = False) -> EvolutionDecision:
     """``environments`` names the supplied environments; a mapping also gives each one's edit baseline.
 
     ``scope_may_grow`` lets a correction of a review rejection add the sibling definitions a partial finding names."""
@@ -446,6 +448,9 @@ def parse_decision(raw, folder: Path, environments, actions: tuple[str, ...], *,
             raise ModelOutputValidationError("Behavior/contracts must be lists of nonempty strings")
     if decision.regression is not None and not isinstance(decision.regression, dict):
         raise ModelOutputValidationError("Decision regression must be an object or null")
+    if decision.regression is not None and "authoring_member" in decision.regression:
+        if not allow_authoring or decision.action != "repair" or decision.regression["authoring_member"] != decision.environment:
+            raise ModelOutputValidationError("Authoring calls require a scoped environment repair diagnosis")
     if decision.regression is not None and "scope" in decision.regression:
         scope = decision.regression["scope"]
         if not isinstance(scope, list) or not all(isinstance(name, str) and name.strip() for name in scope):

@@ -31,6 +31,10 @@ weaken gates or edit unrelated code. Return only a JSON object:
 "assertions":[{"target":"result","call":0,"path":["field"],"equals":expected,"preserve":false}]}}.
 Copy exact bindings, including module helpers and any needed new private helpers. Use public calls
 with the supplied prefix, e.g. counter_add, and forward IDs with {"$result":0,"path":["id"]}.
+For a finding about validate_authoring or AUTHORING_POLICY, you may also use
+{"tool":"author_apply_changes","mode":"seed|advance","arguments":{"edits":[{"env":"ExactMember",
+"op":"replace","path":"/field","value":"..."}]}}. It returns {"applied":true|false}; assert normal permitted
+edits as well as the illegal edit. These scoped calls run the actual WorldAuthor policy and invariant checks.
 The witness must fail on baseline in corrected behavior and preserve normal behavior with preserve:true
 assertions that already pass. Include legal neighboring cases and history/correction paths affected by
 the changed guard. The host derives behavior requirements from the diagnosis; do not restate them.
@@ -102,13 +106,20 @@ async def _plan(generator, context, folder, name, source, sketch, diagnosis, *, 
             raise ValueError("Repair plan must be an object")
         failed = [f["message"] for f in diagnosis["findings"] if f["status"] == "failed"]
         regression = {**plan["regression"], "scope": plan["scope"]}
+        if any(isinstance(c, dict) and c.get("tool") == "author_apply_changes" for c in regression["calls"]):
+            if not any(binding.split(".")[-1] in {"validate_authoring", "AUTHORING_POLICY"}
+                       for f in diagnosis["findings"] if f["status"] == "failed" for binding in f.get("scope", [])):
+                raise ValueError("Authoring witnesses require a failed authoring finding")
+            regression["authoring_member"] = name
+        else:
+            regression.pop("authoring_member", None)
         decision = parse_decision({
             "action": "repair", "environment": name, "reason": plan["reason"],
             "evidence": [{"path": "diagnosis.json", "detail": "Frozen failed rubric findings"}],
             "required_behavior": failed,
             "preserve": ["Preserve the original interface, authoring permissions, fixtures and all unrelated behavior."],
             "regression": regression}, folder, {name: source}, ("repair",), previous=previous,
-            scope_may_grow=((feedback or {}).get("validation") or {}).get("failure_stage") == "review")
+            allow_authoring=True, scope_may_grow=((feedback or {}).get("validation") or {}).get("failure_stage") == "review")
         witness_spec(decision.regression, members=[name])
         if not any(item.get("preserve") for item in decision.regression["assertions"]):
             raise ValueError("Repair witness needs normal behavior preservation assertions")

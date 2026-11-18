@@ -59,6 +59,10 @@ unassessed, and partial evidence is never a complete (reusable) grade.
 witness that fails on baseline and preserves normal behavior. Plans contain a reason, exact scope
 and regression; intended behavior comes from every frozen failed finding, so related findings may
 share a revision and witness but all remain obligations for Code and the independent review.
+For failed findings scoped to `validate_authoring` or `AUTHORING_POLICY`, a witness can call
+`author_apply_changes` in seed or advance mode for the affected member. Each step runs a scoped
+WorldAuthor invocation; ordinary calls can read its resulting state. Accepted and refused edits
+remain replayable as part of the published regression.
 It reuses a completed grade only when its version, source, sketch/guidelines and saved research match.
 Concrete failed findings authorize repair even when another rubric is unassessed; a judgment with no
 failed finding (incomplete or passed) never reaches planning. Static source grading is not admission or

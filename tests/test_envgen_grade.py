@@ -1247,3 +1247,70 @@ class TestGradeRefinement:
         assert report["checks"]["regression"] == "passed"
         assert report["passed"] is False and report["failure_stage"] == "preservation"
 
+
+
+@pytest.mark.parametrize("mode", ["seed", "advance"])
+def test_scoped_authoring_witness_replays_approved_and_refused_edits(tmp_path, mode):
+    from src.gen.env_gen.evolve import local_regression
+    from src.gen.env_gen.validation import _witness
+    from src.tools.tool_manager import ToolManager
+
+    def edit(value):
+        return {"tool": "author_apply_changes", "mode": mode, "arguments": {"edits": [
+            {"env": "Counter", "op": "replace", "path": "/value", "value": value}]}}
+    regression = {"authoring_member": "Counter", "calls": [edit(2), edit(-1), {"tool": "counter_get", "arguments": {}}],
+                  "assertions": [{"target": "result", "call": 0, "path": ["applied"], "equals": True, "preserve": True},
+                                 {"target": "result", "call": 1, "path": ["applied"], "equals": False},
+                                 {"target": "result", "call": 2, "path": ["value"], "equals": 2}]}
+    assert local_regression("Counter", regression) == regression
+    for fixed in (False, True):
+        manager = ToolManager(builtin_config_path="")
+        try:
+            path = tmp_path / "Counter.py"
+            source = SOURCE + '\nAUTHORING_POLICY = {"seed":["/value"],"advance":["/value"]}\n'
+            if fixed:
+                source += 'def validate_authoring(before, after, mode):\n    if after["value"] < 0: raise ValueError("negative")\n'
+            path.write_text(source)
+            assert manager.register_server("Counter", str(path))
+            result = _witness(manager, regression, {"Counter": manager.default_world("Counter")})
+            assert result["passed"] is fixed and result["assertions"][0]
+        finally:
+            manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_standalone_repair_publishes_authoring_only_correction(fixture, monkeypatch):
+    gen, _ = offline(fixture, monkeypatch)
+    policy = '\nAUTHORING_POLICY = {"seed":["/value"],"advance":["/value"]}\n'
+    baseline = FIXED + policy + 'def validate_authoring(before, after, mode):\n    pass\n'
+    corrected = baseline.replace('    pass\n', '    if after["value"] < 0: raise ValueError("negative")\n')
+    fixture.source_path.write_text(baseline)
+    registry = json.loads(fixture.config.environment_config_path.read_text())
+    registry["Counter"]["code_sha256"] = hashlib.sha256(baseline.encode()).hexdigest()
+    fixture.config.environment_config_path.write_text(json.dumps(registry))
+
+    async def judge(_gen, level, packet):
+        rows = verdict(failed=True)
+        rows["rubrics"][0]["findings"][0].update(message="Negative authored counters must be rejected",
+                                                  scope=["validate_authoring"])
+        return parse_grade(rows, level, ["Counter"])
+
+    async def stage(*args, **kwargs):
+        def edit(value):
+            return {"tool": "author_apply_changes", "mode": "seed", "arguments": {"edits": [
+                {"env": "Counter", "op": "replace", "path": "/value", "value": value}]}}
+        return {"repair": {"reason": "Reject negative authored counters", "scope": ["validate_authoring"],
+                "regression": {"calls": [edit(2), edit(-1)], "assertions": [
+                    {"target": "result", "call": 0, "path": ["applied"], "equals": True, "preserve": True},
+                    {"target": "result", "call": 1, "path": ["applied"], "equals": False}]}}}
+
+    async def revise(**kwargs):
+        return replace(fixture.candidate, source=corrected.encode())
+
+    monkeypatch.setattr(grading, "judge", judge)
+    gen._run_stage, gen.revise = stage, revise
+    result = await gen.repair(name="Counter")
+    assert result["outcome"] == "published", result
+    assert fixture.source_path.read_text() == corrected
+    history = json.loads((fixture.shared / "evolution/Counter.json").read_text())
+    assert history["revisions"][-1]["regression"]["authoring_member"] == "Counter"

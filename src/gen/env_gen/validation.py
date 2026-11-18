@@ -17,6 +17,7 @@ from src.gen.env_gen.evidence import reach, tool_methods
 from src.gen.env_gen.checks import contract_drift, declared_effects, is_read_tool, public_contract, run_checks
 from src.gen.patch import at, resolve_arguments
 from src.gen.query_gen.execute import _decode_tool_result, replay_public_calls, unopenable_world
+from src.tools.world_author import WorldAuthor
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager, _snapshot_sources
 from src.tools.tool_parser import DeepSeek_V4ToolParser
 from src.tools.world_author import read as read_pointer, resolve_pointer, validate_authoring_compatibility
@@ -251,6 +252,14 @@ def witness_spec(regression: dict, *, members=None):
         if (not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not call["tool"]
                 or not isinstance(call.get("arguments"), dict)):
             raise ValueError("Regression call needs a tool and object arguments")
+        if call["tool"] == "author_apply_changes":
+            env = regression.get("authoring_member")
+            edits = call["arguments"].get("edits")
+            if (not isinstance(env, str) or (members is not None and env not in members)
+                    or call.get("mode") not in ("seed", "advance") or set(call["arguments"]) != {"edits"}
+                    or not isinstance(edits, list) or not edits
+                    or any(not isinstance(e, dict) or e.get("env") != env for e in edits)):
+                raise ValueError("Authoring witness needs a bound member, mode and scoped edits")
     for item in assertions:
         if not isinstance(item, dict) or "equals" not in item:
             raise ValueError("Regression assertion needs equals")
@@ -309,7 +318,8 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
     try:
         for call in calls:
             name = call.get("tool")
-            env = manager.resolve_server(name)
+            authoring = name == "author_apply_changes"
+            env = regression["authoring_member"] if authoring else manager.resolve_server(name)
             if env == AUTHOR_ENV:
                 raise ValueError("Regression may not use Author tools")
             if env not in clients:
@@ -324,7 +334,20 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
                                 "environment": env, "type": type(exc).__name__, "message": str(exc)}}
                 clients[env] = client
                 # Constructors may fill empty collections; validate_candidate compares both sides' worlds
-                opened[env] = manager.get_config(client)
+                opened.setdefault(env, manager.get_config(client))
+            if authoring:
+                state[env] = manager.close_client(clients.pop(env))
+                author = WorldAuthor(manager, state, [env], call["mode"])
+                edits = resolve_arguments(call["arguments"], results)["edits"]
+                try:
+                    author.apply(edits)
+                    author.validate()
+                except (ValueError, KeyError, TypeError, IndexError) as exc:
+                    results.append({"applied": False, "error": str(exc)})
+                else:
+                    state[env] = author.state[env]
+                    results.append({"applied": True})
+                continue
             # Lists come back as str(list), not JSON; a JSON-only decode hides every field behind "<absent>"
             results.append(_decode(manager.call_tool(clients[env], name, resolve_arguments(call["arguments"], results))))
     finally:
