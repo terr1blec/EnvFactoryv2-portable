@@ -1968,8 +1968,10 @@ class EnvGen(EnvEvolution, Gen):
                  if context.code_path.is_file() else
                  "Use write_code for a syntactically valid first portion containing state, fixtures and class declarations.")
         header = "\n\n# Writing the initial module in parts\n"
-        return (prompt.partition(header)[0] + header + "Submit the implementation over several shorter responses. "
-                + start + " Then use edit_code to add complete groups of methods within the existing edit budget. "
+        return (prompt.partition(header)[0] + header + "Submit the implementation over several shorter responses "
+                "so each call finishes quickly under high reasoning and avoids gateway timeouts. "
+                + start + " Keep write_code compact (~300-450 lines for schema, fixtures, helpers and class skeleton), "
+                "then use edit_code to add 3 to 4 tool methods per call within the existing edit budget. "
                 "Preserve saved work. Finish only when all declared operations, rules and module exports work.")
 
     async def _drive(self, context: EnvGenContext) -> None:

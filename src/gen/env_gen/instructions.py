@@ -66,13 +66,19 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
         prompt = DRAFT_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
+    tool_limit = draft_tool_limit(ctx.config, getattr(ctx.config, "expected_name", None) or ctx.env_name)
+    if tool_limit >= 18:
+        prompt += ("\nAim for roughly 12 to 18 substantive public tools (within the {max_tools} ceiling) covering "
+                   "discovery, core writes, updates/corrections, and readbacks; avoid overly thin 5-9 tool stubs "
+                   "or padded boilerplate.")
     prompt += ("\nWhen a negative outcome stores a record, put writes:true on that output example, beside "
                "return, and show the completed business record. A native refusal stores nothing, even for "
                "audit. Keep its receipt lifecycle and the shared interface consistent.")
     if (parts := getattr(ctx, "draft_parts", None)) is not None:
         prompt += (
             "\n# Submitting the initial Draft in parts\n"
-            "Use save_draft_items to submit a few complete entities or tools per call. Start saving as soon as "
+            "Use save_draft_items in small batches (at most 3 to 4 entities or 3 to 4 tools per call) so each "
+            "response stays short under high reasoning and avoids gateway timeouts. Start saving as soon as "
             "the first definitions are ready. Use the full entry schema above, including the same wire, "
             "state and behavior obligations. A later call with the same name replaces that entry. "
             "In your final <sketch>, list the saved entity and tool names in the desired order instead of "
@@ -82,7 +88,7 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     return (
         (prompt + ENVIRONMENT_NAMING_PROMPT + CONTRACT_CONFLICT_PROMPT)
         .replace("{max_guidelines}", str(ctx.config.max_guidelines))
-        .replace("{max_tools}", str(draft_tool_limit(ctx.config, getattr(ctx.config, "expected_name", None) or ctx.env_name)))
+        .replace("{max_tools}", str(tool_limit))
         .replace("{max_entities}", str(ctx.config.max_entities))
     )
 

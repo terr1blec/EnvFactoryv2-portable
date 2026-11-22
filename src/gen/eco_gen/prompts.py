@@ -49,7 +49,7 @@ Members design their own tools and internal models. Leave tool signatures, JSON 
 exact argument names and executable tests to the implementation. Use the template's
 structure, replacing its example with the requested setting.
 
-Respect the requested name, member cap and available capabilities. Select a distinct
+Respect the requested name, member cap and available capabilities. For a new ecosystem, typically design 5 to 7 core systems with substantial responsibilities rather than splitting single tables into many tiny services. Select a distinct
 setting unless requested otherwise. Reuse an admitted member only if its existing
 public tools and opening state fit. Keep shared facts concise (place, time zone,
 dates and currency where relevant) and give a single timezone-aware initial_time.

@@ -329,7 +329,7 @@ async def read_sketch(
 
 _TOOL_BUDGET = {
     "write_code": 1,
-    "edit_code": 5,
+    "edit_code": 8,
     "read_code": 3,
 }
 
