@@ -644,6 +644,7 @@ Plan one connected audit that shares discovery, setup and readbacks across check
 Keep intermediate prose brief; use filters, paging or targeted gets when a result is truncated.
 """ + TOOL_RUNTIME_NOTE + """
 - Batch independent calls; keep dependent calls sequential. Share boundary sequences across related rules and finish cases for the current clock before advancing it. A retained readback remains evidence until relevant data changes; repeat it only to test a change or a distinct promise.
+- Tools listed under Pre-Verified Read Coverage or Host Replay already count toward L1 coverage; spend your rounds on core writes, invariants, and any previous failures rather than repeating routine reads.
 - For declared handoff receivers, the controller immediately repeats each fresh receipt and records its native result. Do not repeat that probe for coverage; still read the wire back publicly. Without an automatic probe, repeat before ANY other mutation, including another receipt. Additional repeats must test a distinct changed-state rule.
 - `advance_time` is an audit control, not an environment tool: it moves this world's clock forward through the environment's time-driven effects.
 - Target suspects — anything that looks bypassable, wrong, or unreachable — first.

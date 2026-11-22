@@ -1780,3 +1780,94 @@ class TestCodeAdmission:
             asyncio.run(env.code(context))
         assert env.tool_manager.unregistered == ["Example"]
 
+
+def test_judge_contract_bounds_research_excerpt():
+    from src.gen.env_gen import _judge_contract
+    from types import SimpleNamespace
+
+    long_report = "# Tool inventory\n" + ("alpha_tool details. " * 2000)
+    ctx = SimpleNamespace(
+        sketch={"name": "Demo", "tools": [{"name": "alpha_tool"}]},
+        research_report=long_report,
+        offline_research=False,
+    )
+    rendered = _judge_contract(ctx)
+    assert "alpha_tool" in rendered
+    assert len(rendered) < 9000
+
+
+def test_pre_verified_tools_count_toward_l1_without_waiving_live_calls():
+    from src.gen.env_gen.state import expected_checklist_ids, validate_judge_output
+
+    items = [{"id": item_id, "decision": True, "evidence": "Fresh: verified."}
+             for item_id in expected_checklist_ids(1)]
+    ledger = [
+        {"tool_name": "demo_write", "arguments": {}, "result": '{"ok": true}', "outcome": "success",
+         "before_state_hash": "a", "after_state_hash": "b"},
+        {"tool_name": "demo_write", "arguments": {"bad": 1}, "result": '{"error": "bad"}', "outcome": "rejected",
+         "before_state_hash": "b", "after_state_hash": "b"},
+    ]
+    _, decision, _ = validate_judge_output(
+        {"results": items}, expected_checklist_ids(1),
+        tool_ledger=ledger, expected_tool_names=["demo_write", "demo_list"],
+        pre_verified_tools={"demo_list"},
+    )
+    assert decision is True
+
+
+def test_default_world_coverage_and_rejudge_replay_use_isolated_clients(tmp_path):
+    from src.gen.env_gen.checks import default_world_coverage
+    from src.tools.tool_manager import ToolManager
+
+    source = """from pydantic import BaseModel
+from src.utils.decorator import tool
+
+class DemoState(BaseModel):
+    items: list[str] = ["a"]
+
+class Demo:
+    def __init__(self, state=None):
+        self.config = DemoState(**(state or {}))
+
+    @tool
+    def list_items(self) -> dict:
+        \"\"\"List items.\"\"\"
+        return {"items": list(self.config.items)}
+
+    @tool
+    def add_item(self, value: str) -> dict:
+        \"\"\"Append one item.
+
+        Args:
+            value: Item text.
+        \"\"\"
+        if not value:
+            return {"error": "empty"}
+        self.config.items.append(value)
+        return {"count": len(self.config.items)}
+
+DATABASE_SCHEMA = [DemoState]
+TOOL_CLASS = Demo
+"""
+    path = tmp_path / "Demo.py"
+    path.write_text(source, encoding="utf-8")
+    manager = ToolManager(builtin_config_path="", check_determinism=False)
+    try:
+        assert manager.register_server("Demo", str(path), source_code=source)
+        covered = default_world_coverage(manager, "Demo", {"list_items": False, "add_item": True})
+        assert covered == {"demo_list_items"}
+
+        env = _admission_env(tmp_path)
+        env.tool_manager = manager
+        default_state = manager.default_world("Demo")
+        prior = [
+            {"tool_name": "demo_add_item", "arguments": {"value": "b"}, "outcome": "success"},
+            {"tool_name": "demo_add_item", "arguments": {"value": ""}, "outcome": "rejected"},
+        ]
+        replayed, summary = env._replay_prior_judge("Demo", default_state, prior, set())
+        assert replayed == {"demo_add_item"}
+        assert "Replayed 2 prior calls" in summary
+        assert manager.default_world("Demo")["items"] == ["a"]
+    finally:
+        manager.shutdown()
+

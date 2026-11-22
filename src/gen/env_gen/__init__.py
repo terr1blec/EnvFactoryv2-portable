@@ -38,9 +38,10 @@ from src.gen.env_gen.instructions import (
     get_agent_judge_instructions,
 )
 from src.gen.env_gen.checks import (
-    ADVANCE_TIME_SCHEMA, STATE_ROUND_TRIP_PREFIX, contract_drift, declared_effects, probe_judge_calls, public_contract, run_checks,
-    advance_clock, check_receiver_examples,
+    ADVANCE_TIME_SCHEMA, STATE_ROUND_TRIP_PREFIX, contract_drift, declared_effects, default_world_coverage,
+    probe_judge_calls, public_contract, run_checks, advance_clock, check_receiver_examples,
 )
+from src.gen.env_gen.evidence import research_excerpt
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
 from src.gen.env_gen.library import atomic_bytes, commit, json_bytes, recover_pending_publication, settle_commit
 from src.gen.env_gen.validation import out_of_scope, reusable_tool_names
@@ -87,13 +88,15 @@ def _judge_contract(context) -> str:
     # Entity fields and examples also carry business promises. A second, smaller
     # schema silently drops those promises and lets the candidate redefine them.
     report = getattr(context, "research_report", "") or ""
+    names = [t.get("name", "") for t in sketch.get("tools", []) if isinstance(t, dict)]
+    excerpt = research_excerpt(report, names, 6000) if report else ""
     provenance = ("Offline/model-knowledge research; no fresh web verification."
                   if getattr(context, "offline_research", False) else
                   "Saved ResearchAgent output; source retrieval is not certified by this report.")
     return ("Settled Draft contract (candidate schemas and docstrings cannot override it):\n"
             + json.dumps(sketch, ensure_ascii=False)
-            + "\n\nSaved supporting research. " + provenance + "\n"
-            + (report or "No research report is available; do not invent external requirements."))
+            + "\n\nSaved supporting research excerpt. " + provenance + "\n"
+            + (excerpt or "No research report is available; do not invent external requirements."))
 
 
 def _published_sketch(sketch: dict, schemas: List[dict]) -> dict:
@@ -316,7 +319,7 @@ class EnvGenConfig(GenConfig):
         self.agent_settings = {
             **self.agent_settings,
             "code": {"max_tokens": 262144, **self.agent_settings.get("code", {})},
-            "judge": {"max_tokens": 65536, **self.agent_settings.get("judge", {})},
+            "judge": {"effort": "low", "max_tokens": 16384, **self.agent_settings.get("judge", {})},
             "grade": {"max_tokens": 65536, **self.agent_settings.get("grade", {})},
         }
         if type(self.evolve) is not bool:
@@ -508,6 +511,52 @@ class EnvGen(EnvEvolution, Gen):
                 instructions=get_agent_judge_instructions,
             )
 
+    def _replay_prior_judge(self, env_name: str, state: dict, prior_ledger: list, excluded: set) -> tuple[set, str]:
+        """Replay previous judge calls on the new code in an isolated client to avoid redundant rejudge turns."""
+        if not hasattr(self.tool_manager, "get_or_create_client") or not hasattr(self.tool_manager, "call_tool"):
+            return set(), ""
+        replay_client = f"{env_name}-rejudge-replay"
+        replayed_ok, changed = set(), []
+        total, succeeded = 0, 0
+        try:
+            self.tool_manager.close_client(replay_client)
+            self.tool_manager.get_or_create_client(replay_client, deepcopy(state))
+            for entry in prior_ledger:
+                if not isinstance(entry, dict) or entry.get("duplicate_probe"):
+                    continue
+                tool = entry.get("tool_name")
+                if not isinstance(tool, str) or not tool:
+                    continue
+                total += 1
+                args = deepcopy(entry.get("arguments"))
+                if tool == ADVANCE_TIME:
+                    result = advance_clock(self.tool_manager, replay_client, env_name, json_object(args))
+                else:
+                    result = self.tool_manager.call_tool(replay_client, tool, args)
+                new_outcome = _tool_outcome(result)
+                if new_outcome == "success":
+                    succeeded += 1
+                    if tool != ADVANCE_TIME and tool not in excluded:
+                        replayed_ok.add(tool)
+                if new_outcome != entry.get("outcome"):
+                    changed.append(f"{tool}: {entry.get('outcome')} -> {new_outcome} ({str(result)[:120]})")
+        except Exception:
+            return set(), ""
+        finally:
+            try:
+                self.tool_manager.close_client(replay_client)
+            except Exception:
+                pass
+        if not total:
+            return set(), ""
+        summary = (f"Replayed {total} prior calls on the new code: {succeeded} succeeded "
+                   f"(tools: {', '.join(sorted(replayed_ok)) or 'none'}).")
+        if changed:
+            summary += f" Changed outcomes ({len(changed)}): " + "; ".join(changed[:6])
+        else:
+            summary += " All replayed call outcomes matched."
+        return replayed_ok, summary[:2000]
+
     def _rejudge_fields(self, context: EnvGenContext) -> Dict[str, str]:
         """Previous results and the revision diff for the rejudge prompt."""
         previous_results = list(context.verdict.items.values())
@@ -600,6 +649,19 @@ class EnvGen(EnvEvolution, Gen):
                 and context.verdict.code_hash == sha256_text(context.code_prev)):
             mixed_l1_tools = prior_successful_tools & reusable_tool_names(
                 context.env_name, context.code_prev, context.code)
+        handoff_tools = {
+            f"{context.env_name.lower()}_{c['produce_tool']}"
+            for c in contracts if c["producer"] == context.env_name
+        } | receiver_tools
+        pre_verified_reads = (await self._checks(
+            default_world_coverage, self.tool_manager, context.env_name, declared_effects(context.sketch),
+        )) - handoff_tools
+        pre_verified_replayed, replay_summary = set(), ""
+        if context.verdict and context.verdict.tool_ledger:
+            pre_verified_replayed, replay_summary = await self._checks(
+                self._replay_prior_judge, context.env_name, state, context.verdict.tool_ledger, handoff_tools,
+            )
+        pre_verified_tools = pre_verified_reads | pre_verified_replayed
 
         def validate_output(output: Dict[str, Any], *, can_retry: bool = True) -> Verdict:
             nonlocal evidence_retries
@@ -632,6 +694,7 @@ class EnvGen(EnvEvolution, Gen):
                     prior_passed_ids=reused_ids,
                     prior_successful_tool_names=prior_successful_tools,
                     mixed_l1_tool_names=mixed_l1_tools,
+                    pre_verified_tools=pre_verified_tools,
                     final=not can_retry,
                 )
             except JudgeEvidenceError as exc:
@@ -763,6 +826,13 @@ class EnvGen(EnvEvolution, Gen):
                            + (", ".join(sorted(mixed_l1_tools)) or "None")
                            + ". Review their indirect business dependencies before reuse. Every other tool needs a "
                            "fresh successful call; mixed L1 also needs at least one fresh successful public call.")
+                if replay_summary:
+                    prompt += ("\n\n# Host Replay of Previous Judge Calls (New Code)\n" + replay_summary
+                               + "\nFocus live calls on previous FAIL items, changed paths, and any uncovered writes.")
+            if pre_verified_reads:
+                prompt += ("\n\n# Pre-Verified Read Coverage\nHost checks already verified successful default-world "
+                           "reads for: " + ", ".join(sorted(pre_verified_reads))
+                           + ". You do not need to call them again solely for L1 coverage unless you need their data.")
         if contracts := getattr(self.config, "handoff_contracts", ()):
             requirements = []
             for contract in contracts:

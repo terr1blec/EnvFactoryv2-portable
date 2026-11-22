@@ -590,6 +590,35 @@ def probe_default_world(manager, env: str, effects: Mapping[str, bool] | frozens
     return _probe(manager, env, cases, effects)
 
 
+def default_world_coverage(manager, env: str, effects: Mapping[str, bool] | frozenset = frozenset()) -> set[str]:
+    """Return read-only public tools that succeed without mutating the default world."""
+    if not hasattr(manager, "default_world") or not hasattr(manager, "filter_tools"):
+        return set()
+    state = manager.default_world(env)
+    covered = set()
+    client_id = f"{env}-coverage"
+    try:
+        for schema in manager.filter_tools([env]):
+            tool = schema["function"]["name"]
+            if not is_read_tool(tool.split("_", 1)[-1], effects):
+                continue
+            parameters = schema["function"]["parameters"]
+            args = _default_args(parameters.get("properties", {}), parameters.get("required", []), state)
+            manager.close_client(client_id)
+            manager.get_or_create_client(client_id, copy.deepcopy(state))
+            before = manager.get_config(client_id)
+            result = manager.call_tool(client_id, tool, args)
+            after = manager.get_config(client_id)
+            if (not result.startswith("Error calling ") and not is_tool_error(result)
+                    and next(changes(before, after), None) is None):
+                covered.add(tool)
+    except Exception:
+        return set()
+    finally:
+        manager.close_client(client_id)
+    return covered
+
+
 def probe_judge_calls(
     manager, env: str, default_state: dict, ledger: List[Dict[str, Any]], effects: Mapping[str, bool] | frozenset = frozenset(),
 ) -> List[str]:

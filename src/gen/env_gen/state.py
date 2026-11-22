@@ -129,6 +129,7 @@ def validate_judge_output(
     prior_passed_ids: Optional[Set[str]] = None,
     prior_successful_tool_names: Optional[Set[str]] = None,
     mixed_l1_tool_names: Optional[Set[str]] = None,
+    pre_verified_tools: Optional[Set[str]] = None,
     final: bool = False,
 ) -> tuple[Dict[str, Dict[str, Any]], bool, str]:
     """Validate the audit and return items, overall decision, and feedback."""
@@ -167,6 +168,8 @@ def validate_judge_output(
             for entry in ledger
             if outcome(entry) == "success"
         }
+        if pre_verified_tools:
+            successful_names.update(pre_verified_tools)
         if "L1" in reusable_passes:
             # A prior PASS covers only tools actually exercised before the revision.
             successful_names.update(prior_successful_tool_names or set())
