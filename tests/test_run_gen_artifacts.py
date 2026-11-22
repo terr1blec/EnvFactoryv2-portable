@@ -1007,3 +1007,82 @@ async def test_selected_library_is_shared_by_generation_creation_and_evolution(
     assert read(generated.folder / "run.json")["evolution"]["validation"]["ecosystem_bound"]
 
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation,before,outcome,expected_calls", [
+    ("create", None, "passed", ["build", "grade", "select"]),
+    ("extend", "passed", "passed", ["build", "grade", "select"]),
+    ("reuse", "passed", "passed", ["select"]),
+    ("reuse", "stale", "passed", ["grade", "select"]),
+    ("reuse", None, "failed", ["grade"]),
+    ("reuse", "failed", "failed", []),
+])
+async def test_scenario_batches_use_the_current_workflow_grade(runner, monkeypatch, operation, before, outcome, expected_calls):
+    import hashlib
+    import random
+    from src.gen.eco_gen import EcoGen
+    from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, save_ecosystems
+
+    path = runner.root / "ecosystems.json"
+    runner.args.ecosystem_config_path = path
+    runner.args.ecosystem_probability = int(operation == "create")
+    runner.args.ecosystem_name = None if operation == "create" else "Office"
+    runner.args.enable_envs_extension = operation == "extend"
+    spec = {"name": "Office", "description": "A shared office.", "keywords": ["office"],
+            "environments": {"Example": "Issues decisions."}, "workflow": "Example issues a public decision."}
+    digest = hashlib.sha256(runner.source.read_bytes()).hexdigest()
+    hashes = {"Example": digest, "Desk": digest}
+    calls = []
+
+    def reviewed(spec, passed):
+        return {**spec, "workflow_grade": {"passed": passed, "artifact": "grade.json",
+                "contract_hash": handoff_fingerprint(spec), "source_hashes": {n: hashes[n] for n in spec["environments"]}}}
+
+    if before:
+        spec = reviewed(spec, before != "failed")
+        if before == "stale":
+            spec["workflow_grade"]["source_hashes"]["Example"] = "0" * 64
+    save_ecosystems(path, {} if operation == "create" else {"Office": spec})
+
+    class Generator:
+        def __init__(self, config):
+            self.config = config
+
+        def _library_hashes(self, names):
+            return {n: hashes[n] for n in names}
+
+        async def gen(self, *, name=None):
+            calls.append("build")
+            built = {**spec}
+            if operation == "extend":
+                assert name == "Office"
+                built.pop("workflow_grade")
+                built.update(workflow=built["workflow"] + "\nDesk records the decision.",
+                             environments={**spec["environments"], "Desk": "Records decisions."})
+            save_ecosystems(path, {"Office": built})
+            return built
+
+        async def grade(self, *, name):
+            calls.append("grade")
+            current = load_ecosystems(path)[name]
+            save_ecosystems(path, {name: reviewed(current, outcome == "passed")})
+            return {"status": outcome, "artifact": "grade.json"}
+
+    monkeypatch.setattr(run_gen, "EcoGen", Generator)
+    original = runner.fake_scengen.gen
+
+    async def generate(self):
+        calls.append("select")
+        EcoGen.select(load_ecosystems(path), list(hashes), max_envs=4,
+                      name=self.config.ecosystem_name, rng=random.Random(0), source_hashes=hashes)
+        await original(self)
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", generate)
+    if outcome == "failed":
+        with pytest.raises(RuntimeError, match="1/1"):
+            await run_gen.run_scengen(runner.args)
+        assert not runner.created
+    else:
+        await run_gen.run_scengen(runner.args)
+    assert calls == expected_calls

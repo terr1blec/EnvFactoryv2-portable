@@ -37,9 +37,39 @@ Return exactly one strict JSON block:
 </match>
 """
 
-ECOSYSTEM_DESIGN_PROMPT = SETTING_RULES + """
-Follow the supplied operation mode.
-In OPTIONAL EXTENSION mode, assess the supplied saved ecosystem for missing systems
+ECOSYSTEM_DESIGN_PROMPT = """Design one coherent ecosystem. Start with an operator's goal. Write the English
+Markdown collaboration guide in the workflow field first, following the supplied template.
+Describe an actual sequence of work across the named members: who owns the upstream
+fact, how an operator obtains it, what the next member can do with it, and where the
+effect can be observed. Give a consequential alternate outcome when the business has one.
+Use the exact member names in the guide. Include only relationships needed for the work.
+An operator may read a public result and translate field names, pick out a value or convert
+documented units. Identity, authorization, units and decision ownership must stay clear.
+Members design their own tools and internal models. Leave tool signatures, JSON payloads,
+exact argument names and executable tests to the implementation. Use the template's
+structure, replacing its example with the requested setting.
+
+Respect the requested name, member cap and available capabilities. Select a distinct
+setting unless requested otherwise. Reuse an admitted member only if its existing
+public tools and opening state fit. Keep shared facts concise (place, time zone,
+dates and currency where relevant) and give a single timezone-aware initial_time.
+Use read_sketch to check existing systems and web research selectively. Specify each
+member's operator and independent responsibility. Optional research_guidance maps a
+member to concrete research questions or sources. For an extension, retain the saved
+members, responsibilities, opening facts and time. Keep the existing workflow intact;
+when a useful new member fits, append how it cooperates. Otherwise return the saved design.
+
+Return one <ecosystem> block containing a JSON object (escape Markdown newlines for JSON):
+{"workflow": "...completed English Markdown...", "name": "RequestedName",
+"description": "Setting and operators", "facts": "Shared opening facts",
+"initial_time": "2026-07-20T14:00:00Z", "keywords": ["..."],
+"environments": {"MemberName": "Operator and responsibility"}}
+Do not return handoffs or acceptance_cases. The Markdown is the only cooperation guide.
+"""
+
+# 已保存的精确契约仍按原格式扩展，避免改变历史生态的验收语义。
+LEGACY_EXTENSION_PROMPT = """
+Assess the supplied saved ecosystem for missing systems
 needed to close its actual business workflows. You MAY propose additional environments;
 adding any is not required. If no useful compatible addition fits, return the supplied
 ecosystem unchanged. Preserve its exact name, every existing member and responsibility,
@@ -63,28 +93,6 @@ are later workflows, not default records. Only the supplied default_world establ
 which existing records have already been created or sent at the opening.
 Public schemas and audit events use prefixed tool names; handoff produce_tool and
 receive_tool use the member's local tool name with that lowercase environment prefix removed.
-The instructions to choose a new setting/name and avoid existing membership apply
-only to NEW DESIGN mode.
-
-In NEW DESIGN mode, design ONE new ecosystem from the requested direction. Without a direction, choose a
-setting in a domain no existing ecosystem covers; a variant of an existing setting (the
-same place year-round, a larger version of it) is not new. Reuse an available environment
-only when it is setting-agnostic and its actual capabilities fit; never adopt most of an
-existing ecosystem's members. Propose new environment names and responsibilities
-for missing capabilities; those will be built separately by EnvGen.
-Name each member's operator: one staff role per system. Other parties (applicants,
-vendors, members) are records in it, not users with their own view.
-Choose the connected systems the business actually needs, with enough independent work
-and recoverable decisions to support varied tasks. A delivery chain, a request with a
-return decision, or several institutions coordinating a case can all fit; do not default
-to a two-system export/import feed or add a return handoff just for symmetry. Explain
-handoffs and record ownership in the description and member responsibilities. Include
-needed correction and retirement paths; omit peripheral departments with no useful role.
-Keep the smallest connected core that supports those workflows. Every member of a new
-multi-member design must connect to the others through the declared handoffs, ignoring
-direction for connectivity. Shared theme or reference data alone is insufficient.
-Remove peripheral systems before adding members; never invent transfers merely to
-connect a department. A larger core is appropriate only when its workflow needs it.
 Give `facts`, concise shared facts: the place, its IANA time zone, the dates or season
 of the shared activity, the currency, and a common institution identifier when the
 member workflows rely on one.
@@ -98,6 +106,34 @@ one preloaded record is not a receiving path. Routing hints and local audit deta
 outside the wire; no member may add wire fields. Choose a system with a plausible native
 receiving operation, not an invented vendor endpoint; a reused member must already
 support the format and receiving tool, otherwise propose a new member.
+Give each new handoff a short `rules` string: which party supplies each consequential value,
+the receiving prerequisites, what is updated and how the receiver publicly reads it back.
+Specify the result of the important alternate branch (partial fulfillment, amendment,
+cancellation or refusal, as appropriate). Check each resulting status and block reason against shared invariants.
+If a successful lookup can return no matches without issuing anything, set `no_transfer` to that
+exact literal response, with null at the nested payload_path. Both the empty result and its lack of
+writes are part of the interface. All other successes must return the agreed wire.
+On every new handoff declare duplicate as {"mode":"reject"} for native duplicate refusal, or
+{"mode":"return_existing","receipt_path":["receipt_id"]} for idempotent success. Use the actual stable
+identifier path returned by both calls and exposed with the original wire by a public reader.
+Both modes leave state unchanged on an exact repeat. Keep rules, opening facts and cases consistent.
+Put ordering, clock and identity rules shared by several edges in facts; each edge's rules describe its own exceptions.
+Extend the saved `acceptance_cases` with a real transfer and recipient readback on a new handoff. Each starts independently from the shared opening facts.
+If superseded records stay publishable, include a lagging receiver that must apply two real revisions in order.
+Use the shortest public call sequence that exercises each business outcome, including its
+prerequisites and readback. State required opening records in facts. Specify public input names and returned
+fields for setup and read tools that the independently built members must provide.
+Calls use lowercase member prefixes and exact tool names. Forward the producer's wire
+directly as the receiver's entire arguments using {"$result":0,"path":[]} (zero-based
+earlier call index and the actual payload_path). Query the recipient afterward and assert
+its business value. Example case format (illustrative names, amounts and opening):
+{"id":"partial","calls":[{"tool":"paydesk_post","arguments":{"id":"B1","amount":240}},
+{"tool":"bills_receive","arguments":{"$result":0,"path":["wire"]}},
+{"tool":"bills_get","arguments":{"id":"B1"}}],
+"assertions":[{"target":"result","call":2,"path":["balance"],"equals":620}]}.
+Use distinct case IDs. If cancellation is final per ID and a replacement can also close, extend that branch:
+once both have closed, redeliver the original active wire and query the recipient to confirm both IDs stay closed.
+Preserve saved cases when extending an ecosystem and add a case exercising the new interface.
 For a wire carrying an explicitly irreversible lifecycle transition, declare terminal_replay on that handoff:
 {"field":"status","value":"closed","read_tool":"get_menu","read_args":{"shop_id":"shop_id"},
 "read_path":["shop","status"]}. Choose the actual terminal value and read-only recipient endpoint.
@@ -114,15 +150,18 @@ completed events. Static reference catalogs and legitimate local opening records
 source prerequisites or unfinished drafts may exist; other future operational records
 arise through normal public creation. Future schedules and expiry dates may exist
 without their events having occurred.
-State in facts what both sides must read identically, because members are built separately:
+Define each business rule once. Use facts for opening data and invariants shared across handoffs.
+In each handoff's rules, state its prerequisites and public readback. Where several events share
+one versioned wire, give each event's allowed field changes and the values it must carry forward.
+This lets the receiver check whether a revision skipped a required event. Apply this split to:
 - Units, enum scope and null meaning of each wire field across all supported statuses,
   not just the literal example (e.g. an arrival observation may be null before delivery);
   date-time fields denote timezone-aware instants, allowing equivalent offset spelling
   on readback when declared as `format: date-time`; IDs and ordinary strings remain exact.
   Date windows such as a season
   or deadline are evaluated in the facts' time zone.
-- Correction: choose the business's actual amendment, replacement or withdrawal model;
-  do not impose revision/supersedes on every workflow. For a versioned wire, define what
+- Correction: choose the business's actual amendment, replacement or withdrawal model. Add shared
+  revisions when a published record's later replacement matters to a peer. For a versioned wire, define what
   identifies the business object and version, what a predecessor names, which corrections
   change that identity, and how currentness is ordered. Preserve event time when correcting
   a measurement; repairing a wrong event time, subject or location must preserve the audit
@@ -133,11 +172,15 @@ State in facts what both sides must read identically, because members are built 
   peer-currentness and promised post-send corrections need a native update handoff.
   Otherwise scope corrections to unsent drafts or a grounded terminal outcome. A local
   change never silently updates a peer, and approval is not physical completion.
-- Shared reference records: stable shared parties, sites and lookup codes with their IDs
-  and display names; state which members need them. A future wire's business ID is not
-  automatically a reference row or closed local eligibility catalog. Mutable business
-  records follow the opening facts and native create/receive paths. A recipient receives
-  every record the producer can legitimately emit; narrow the producer's scope in facts instead.
+  When approval requires evidence, use an existing case to try approval before receipt and again
+  after receipt on the same subject. State how later terms change an existing approval. For approvals bound to several
+  identifiers, specify the full matching key even when another approval shares one field.
+- Shared reference records: when the receiver validates a code against a closed local
+  catalogue, list the allowed IDs and display names once for both members. Every code the
+  sender can publish must be receivable. Mutable business records use native create/receive.
+Each emitted wire must be receivable. Distinguish a requested preference from a commitment.
+Agree on the source of event times, so an allowed correction preserves the next delivery.
+Match ranges and units through the next action, including zero when charges must be positive.
 Label explicit user requirements and existing admitted-member contracts as fixed. Other
 model-proposed facts and example values are provisional: Research checks their
 feasibility. Prefer an unfinished opening handoff over a future approval whose
@@ -175,9 +218,7 @@ Use read_sketch to inspect existing capabilities. When web search and extraction
 are available, explore promising workflows and primary sources independently before
 committing to member boundaries. Resolve consequential design questions selectively;
 detailed implementation research belongs to each member's Research agent.
-In NEW DESIGN mode, choose a new ecosystem name unless a
-requested name is provided, in which case use it exactly. In OPTIONAL EXTENSION mode,
-keep the supplied ecosystem name. Respect the member cap; do not pad to a minimum.
+Keep the supplied ecosystem name. Respect the member cap; do not pad to a minimum.
 Return exactly one strict JSON block:
 <ecosystem>
 {"name": "NewName", "description": "Shared setting and ownership boundaries",
@@ -185,7 +226,10 @@ Return exactly one strict JSON block:
 "initial_time": "2026-07-20T14:00:00Z",
 "handoffs": [{"producer": "ProducerName", "recipient": "RecipientName",
 "produce_tool": "export_record", "receive_tool": "import_record", "payload_path": [],
-"payload": {"record_id": "REC-0142", "subject_id": "SUB-0014", "quantity": 41.5, "unit": "gal"}}],
+"payload": {"record_id": "REC-0142", "subject_id": "SUB-0014", "quantity": 41.5, "unit": "gal"},
+"duplicate": {"mode": "return_existing", "receipt_path": ["receipt_id"]},
+"rules":"State the owner, recipient effect, alternate branch and public readback."}],
+"acceptance_cases": ["replace with complete case objects as above"],
 "research_guidance": {"EnvironmentName": "Optional: inspect SOURCE_URL state models, tools and tests for the assigned workflow; establish update/readback and correction semantics."},
 "keywords": ["..."], "environments": {"EnvironmentName": "Its operator and responsibility"}}
 </ecosystem>
@@ -221,6 +265,9 @@ structured handoffs; routing hints and local audit detail stay outside the wire.
 Both sides follow the facts' chosen object, ID, version and predecessor policy. A recipient
 accepts legal later producer records and corrections in the declared wire format,
 preserves each received wire ID and value, and uses that policy for currentness.
+For a corrected observation, order revisions by the wire's revision or predecessor.
+Validate the replacement time against the actual business events that bound it; a
+later revision may correct the observed instant to an earlier time.
 Producer lifecycle versions and receiver receipt counts are different origins: the first
 export may legally be version > 1 after local transitions. Facts must settle whether its
 predecessor denotes a local lifecycle version or an earlier exported wire. Do not require
@@ -230,7 +277,7 @@ policy to subsequent receipts; never renumber the producer wire to receiver vers
 For conserved holds/reservations, release only the remaining unreleased amount after
 fills/consumption and earlier effective releases, not the original total. Emitting a wire
 is not proof of peer acceptance: a rejected release must remain correctable/re-emittable
-through the declared normal workflow. Preserve duplicate refusal and conservation;
+through the declared normal workflow. Preserve the declared repeat behavior and conservation;
 do not silently update a peer or spend/release the same remainder twice.
 Declare date-time inputs with `format: date-time` in the public schema; only these
 temporal readbacks may normalize offset spelling while preserving the instant.
@@ -238,10 +285,11 @@ Align explicit nullability only for fields whose declared producer status branch
 null. State which statuses permit or require null and which require a value; receivers
 accept those legal null branches and still refuse null on value-required branches.
 The happy-path literal alone does not define every branch. Do not make every wire field nullable.
-An exact duplicate import returns a native error
-without any write; a successful no-op receipt or acknowledgment is not refusal.
-Provide public readback retaining all wire values through documented lookup arguments;
-local database IDs may differ.
+An exact repeat never writes. Follow this handoff's duplicate.mode: reject gives a native duplicate
+refusal; return_existing returns the first receipt's identifier at receipt_path. Omitted mode means reject.
+In Draft, show one successful nonmutating lookup returning the complete original wire in one record.
+If a request updates derived state, keep its original fields together on the existing record and expose
+them on the lookup; for example, the requested time and the applied time can both be meaningful.
 Do not require a peer field to behave in a way the facts do not state.
 Do not add a fixture-only tool, assume another member's write updates this world,
 or silently extend the shared wire."""
@@ -270,8 +318,8 @@ For EVERY declared handoff, demonstrate a fresh successful transfer:
    wire value (schema-declared date-time instants may use an equivalent offset spelling).
    The read must not change state.
 4. The controller immediately repeats every fresh successful receiving call with its
-   exact arguments, before another write, to check native duplicate refusal without
-   writes. A successful no-op acknowledgment or an exception is not refusal. This
+   exact arguments, before another write, to check this handoff's duplicate.mode without writes.
+   For return_existing, publicly read back the same identifier and wire together. This
    actual native probe is recorded in the ledger; you need not spend a round repeating it.
 Every fresh mutating receipt still needs its own full public readback. Reads may follow
 other writes in a continuous recipient execution chain. Pending receipt event numbers

@@ -7,6 +7,110 @@ EcoGen owns ecosystem design, member construction, binding, and selection. It us
 EnvGen to implement missing environments. ScenGen calls `EcoGen.select()` to select
 an available ecosystem before Plan → Seed → QueryGen.
 
+## Workflow for new ecosystems
+
+Design writes the main business workflow using the [English template](../../../envs/interface/interface.md). It names who supplies a fact, who acts on it and where the outcome can be observed. Document essential anti-shortcut rules under `Mandatory guardrails` and separate optional branches. The registry stores the Markdown in `workflow` and exports it to `envs/interface/<ecosystem>.md`. Each member's author receives the shared guide and its own role. [Room booking example](../../../envs/interface/examples/room-booking.md)
+
+Run `python scripts/gen/run_ecogen.py --ecosystem NAME --grade` to grade the published version independently. The judge uses public tools. Admission requires a verified main workflow, all explicit guardrails tested and at least one downstream state change with independent readback. Untested secondary branches appear in warnings. A reproduced contradiction fails the grade. Missing essential evidence leaves it incomplete. Batch admission can run a targeted repair on a reproduced, localized failure before passing verified business scope to ScenGen. Older structured-handoff definitions keep their existing evaluation and repair path.
+
+## 生成与评分流程图
+
+这三张图描述注册表中带有 `workflow` 的生态。以图书馆和博物馆合办展览为例，Design 先约定“图书馆核实署名，策展人采用核实结果，编辑发布展签”。每个成员负责实现自己的公开工具。成员 Judge 运行一个成员的代码；Eco Grade 让 agent 实际操作这些成员，并逐项判断业务要求是否达成。
+
+每个块第一行写该步的动作，第二行标出实现它的 Python 文件和函数。两个启动脚本在 `scripts/gen/`，`eco_gen/`、`env_gen/`、`scen_gen/` 和 `rubrics.py` 在 `src/gen/`，自测工具在 `src/utils/agent_tools.py`。
+
+### 1. 从业务要求到一组环境
+
+```mermaid
+flowchart TD
+    Start["输入业务要求或生态名称<br/>run_ecogen.py · main"] --> Saved{"已有同名设计？<br/>eco_gen/__init__.py · gen"}
+    Saved -->|新建| Design["读模板并设计英文工作流<br/>eco_gen/__init__.py · design"]
+    Saved -->|续建| Load["加载已有设计<br/>eco_gen/registry.py · load_ecosystems"]
+    Saved -->|允许扩员| Extend["Design 评估是否增加成员<br/>eco_gen/__init__.py · design"]
+    Design --> Spec["保存工作流、成员职责和开局设定<br/>eco_gen/__init__.py · _save_new"]
+    Spec --> Doc["导出该生态的接口文档<br/>eco_gen/__init__.py · _save_new"]
+    Spec --> Build["按设计核对成员<br/>eco_gen/__init__.py · build_environments"]
+    Extend --> Build
+    Load --> Build
+    Build -->|已有成员| Reuse["检查兼容性和开局时间<br/>eco_gen/__init__.py · _check_member / _initial_time_problem"]
+    Build -->|缺失成员| New["并行构建缺失成员<br/>eco_gen/__init__.py · _build_member"]
+    Reuse -->|兼容| Done["成员全部就绪，返回生态设计<br/>eco_gen/__init__.py · gen"]
+    New -->|逐个通过准入| Done
+    Reuse -->|不兼容| Stop["终止本次构建并返回原因<br/>eco_gen/__init__.py · build_environments"]
+    New -->|重试后仍有缺失| Stop
+```
+
+- **Design 生成什么。** 模板是 `envs/interface/interface.md`。Design 在一次设计回答里先写英文业务流程，再写成员之间要传的事实、谁负责处理，以及哪里能看到结果。程序把正文存进 `configs/ecosystem_config.json` 的 `workflow` 字段，按默认配置导出 `envs/interface/<生态名>.md`。各阶段实际使用注册表中的正文；单独编辑导出文件不会传给后续 agent。[模板](../../../envs/interface/interface.md) · [设计与保存](./__init__.py#L158)
+- **怎么复用和并行。** EcoGen 给每个新成员相同的工作流与开局设定，再指出该成员的名字和职责。当前默认同时构建两个缺失成员，每个成员首次尝试失败后最多再试一次。指定已有生态时可用 `--no-enable-envs-extension` 直接续建。扩员成功后发布更新的设计和文档，新组合需重新取得 Grade。[成员构建](./__init__.py#L1033) · [配置](../../../configs/gen/eco_gen.yaml)
+
+### 2. 一个成员怎样写出来并入库
+
+```mermaid
+flowchart TD
+    Input["分发工作流、开局设定和本成员职责<br/>eco_gen/__init__.py · _build_member"] --> Research["Research 调研本成员业务<br/>env_gen/__init__.py · research"]
+    Research --> Draft["Draft 定义实体、工具和行为<br/>env_gen/__init__.py · draft"]
+    Draft --> Code["Code 编写 Python 环境<br/>env_gen/__init__.py · code"]
+    Code -.->|可选自测| Try["真实调用候选成员的工具<br/>utils/agent_tools.py · run_member_case"]
+    Try -.->|返回观察值| Code
+    Code --> Check["检查加载、开局和工具行为<br/>env_gen/__init__.py · _check_written_code"]
+    Check -->|实现问题可修| Code
+    Check -->|通过| Judge["成员 Judge 实调工具并判定<br/>env_gen/__init__.py · judge / _judge_one"]
+    Judge -->|实现缺陷| Code
+    Judge -->|可修订的草图缺陷| Draft
+    Judge -->|证据不全且还有预算| Judge
+    Judge -->|通过| Register["保存源码和判定，正式注册成员<br/>env_gen/__init__.py · terminate"]
+    Judge -->|耗尽预算仍未通过| Reject["记录失败原因，交回 EcoGen<br/>env_gen/__init__.py · gen / terminate"]
+```
+
+有可复用调研报告时，成员可以直接从 Draft 继续。Code 的 `run_member_case` 能让作者看到刚写的工具的真实返回，默认每个成员共用两次试跑额度。成员 Judge 有独立的执行记录，每次成员构建尝试默认最多启动四轮。它检查的是这个成员自己的工具；例如，策展办公室能否接受一条有效核实记录，以及接收后能否从办公室的公开工具查到结果。[Code 自测](../../utils/agent_tools.py#L588) · [机械检查](../env_gen/__init__.py#L1309) · [成员 Judge 和返修](../env_gen/__init__.py#L1506)
+
+### 3. 多个成员怎样取得 Eco Grade
+
+```mermaid
+flowchart TD
+    CLI["单独复评当前生态<br/>run_ecogen.py · grade_saved"] --> Freeze
+    Batch["批量生成或出题前检查本版成绩<br/>grade.py · admit_workflow"] -->|缺少本版成绩| Freeze
+    Batch -->|本版已通过| Tasks
+    Batch -->|本版已失败| Repair
+    Freeze["固定工作流和全部成员源码<br/>grade.py · _capture"] --> Run["agent 读文档、自选工具并操作<br/>workflow_grade.py · assess_workflow"]
+    Run --> Ledger["记录公开实参、返回及状态有无变化<br/>workflow_runner.py · WorkflowRunner.call"]
+    Ledger --> Decide{"核对业务结论和写入后的独立读回<br/>workflow_grade.py · _assess / _result"}
+    Decide -->|主流程和明定底线均验证| Pass["passed，可带未测次要分支的 warnings<br/>grade.py · grade"]
+    Decide -->|缺少主流程或底线证据| Stop["incomplete，保留记录并跳过<br/>grade.py · grade"]
+    Decide -->|实测与文档矛盾| Fail["failed，保留真实断点<br/>workflow_grade.py · _result"]
+    Fail -->|批量或显式 --repair| Repair["只修证据指向的 1–2 个成员<br/>workflow_repair.py · repair_workflow"]
+    Repair -->|隔离候选，全生态重新评分| Run
+    Repair -->|无法定位或用完两轮| Skip["跳过并保留原版和报告<br/>workflow_repair.py · repair_workflow"]
+    Pass -->|原版，或修后重放原失败并通过发布检查| Tasks["仅把验证过的业务范围交给 Plan 和 Seed<br/>scen_gen/__init__.py · _workflow_task_scope"]
+```
+
+Grade 的总项为 `collaboration`。举例来说，审核返回 `fail`，登记端接受 `no`。agent 应自主传递相同业务事实，在接收方写入并独立读回。宿主核对同一场景的实际状态变化和调用顺序，两套参数及取值可以不同。两端各读一次无法获得训练准入。
+
+在 `grade.json` 中，`requirements` 引用文档段落和 `tool_ledger` 的调用编号。`core` 和明确的 `guardrail` 缺证会阻断入库，未测 `detail` 留在 `warnings`。实测证伪文档要求判 `failed`。写错 JSON 或漏填判词理由时可用原会话关掉工具补一次。`verified_core` 和 `verified_guardrails` 供 ScenGen 限定出题范围。v8 会重新核对注册表成绩、设计、当前源码与报告。[评分与证据校验](./workflow_grade.py) · [公开工具执行器](./workflow_runner.py)
+
+### 运行命令与结果位置
+
+以下命令在 ToolAgent 仓库根目录运行。
+
+```bash
+# 新建指定名称的生态；已有同名设计时只续建缺失成员。
+python scripts/gen/run_ecogen.py --ecosystem CampusRooms --no-enable-envs-extension
+
+# 对已经建好的生态单独评分。
+python scripts/gen/run_ecogen.py --ecosystem CampusRooms --grade
+```
+
+| 想查看的内容 | 默认位置 |
+| --- | --- |
+| Design 用的模板 / 该生态导出的接口文档 | `envs/interface/interface.md` / `envs/interface/<生态名>.md` |
+| 实际生效的工作流、成员职责和当前评分记录 | `configs/ecosystem_config.json` 中的 `workflow`、`environments`、`workflow_grade` |
+| 单个成员的实际实现和能力草图 | `envs_new/tools/<成员>.py`、`envs_new/sketches/<成员>.json`；注册信息见 `configs/environment_config.json` |
+| 成员 Judge 的运行记录 | `envs_new/reports/environments/<成员>/<运行ID>/judge.json` |
+| 这次生态构建的成员、尝试和结果 | `envs_new/reports/ecosystem/<生态名>/<构建ID>/build.json`；同目录有 `spec.json` 和本次 `interface.md` |
+| 独立 Eco Grade 的结论与理由 | `envs_new/reports/ecosystem/<生态名>/<评分ID>/grade.json`，看 `requirements`、`tool_ledger`、`status` 和 `findings` |
+
+独立构建命令完成后还可以单独运行 Grade。新工作流目前由维护者按失败报告修订成员后再评分。仍使用结构化 `handoffs` 的旧生态沿用原来的联测、两级评分和自动 repair；它们的归档报告按当时的标准解读。
+
 ## Commands
 
 Run from the repository root:
@@ -55,6 +159,25 @@ a shared request cap of 4 and one additional full EnvGen retry, without guidance
 `--enable-envs-extension` (configuration: `enable_envs_extension`, default true) lets
 the same Design agent assess the saved `--ecosystem NAME` before construction. It may
 add useful compatible members, or return the ecosystem unchanged; no addition is required.
+
+### Existing ecosystems with structured handoffs
+
+For these saved designs, each handoff has a `rules` field describing ownership,
+receiver prerequisites and observable effects. The shared `acceptance_cases` contain
+public tool calls and assertions for a normal outcome and an alternate branch.
+Each build with handoffs or acceptance cases saves the full public `interface.md` beside `spec.json`.
+Each member receives the same opening facts and dependency graph, its adjacent contracts,
+and the public arguments and return paths it must support. Draft checks these names and paths.
+For a new receiving contract, a public read example must show the original wire fields together
+in one record. Code can then implement both the stored request and its business effect. The concrete test inputs and
+expected values stay in the specification. From a fresh world, each case forwards
+the producer's actual result to the receiver and checks a public readback where
+the case exercises that transfer. Normal admission runs the declared cases and
+published repair regressions before granting the native joint receipt. A failing
+design case on an ordinary build ends that candidate's audit. A passing case whose
+ledger covers all native handoffs can also supply a strict replay without a model.
+Changing a declared case invalidates the existing receipt.
+
 The saved name, existing responsibilities, opening instant and handoffs stay fixed.
 Facts stay verbatim, with additional facts appended after a blank line. Added members
 must connect to the existing workflow through declared handoffs. Admitted members are
@@ -86,9 +209,11 @@ or a failure limited to added handoffs cannot do so.
 `max_env_retries` counts additional full EnvGen attempts: 1 means at most two attempts
 per missing member; 0 disables retries. Exceptions, no admitted result, and unexpected
 names are failures, and the build report records EnvGen's reason. Every attempt uses a
-fresh EnvGen with the same expected name, ecosystem brief and guidance; a retry drafts
-again from the previous report when it yielded a valid Draft; otherwise Research runs
-again, preserving its offline provenance. An explicit unresolved contract conflict
+fresh EnvGen with the same expected name, ecosystem brief and guidance. Within a
+member build, a retry drafts from the previous Research when it yielded a valid
+sketch or when the provider interrupted Draft after Research completed all required
+sections. The retry retains the report's offline provenance. Other failures before
+a valid sketch restart Research. An explicit unresolved contract conflict
 stops that member's attempts and is retained in the build report; an unchanged brief
 is not retried as if the conflict were a transient generation error. Cancellation propagates.
 A member that still fails makes the ecosystem build fail. The complete proposed brief
@@ -145,7 +270,9 @@ reproducing a specific application required only by an explicit user instruction
 New multi-member designs also provide `handoffs`: producer, recipient, producing and
 receiving tool names, one complete literal `payload`, and `payload_path` (an object-key
 array; `[]` means the producer's whole response). This defines the wire separately
-from native response envelopes and local routing/audit metadata. Corrections retain
+from native response envelopes and local routing/audit metadata. A lookup with an explicit empty-result branch
+can declare `no_transfer`, such as `{"status":"no_options","options":[],"offer_batch":null}`. The entire
+response must match and the producer state must stay unchanged. Only an emitted wire can support a receipt. Corrections retain
 source version and replacement identity in the same wire shape. Facts state what both
 members must read identically: units, enums and null meaning; that version identity alone
 orders records (unrelated measurement corrections retain the source-event time).
@@ -157,8 +284,7 @@ imply one universal stable-ID revision model. Facts explain any supported compos
 of reissue and later revision, without prescribing artificial correction fixtures.
 Facts also name relevant stable shared parties, sites and lookup codes with their IDs
 and names. The receiving
-tool accepts every later producer record, including corrections, and refuses duplicate
-imports atomically; acknowledging a preloaded record is insufficient. Every new member
+tool accepts every later producer record, including corrections, and obeys the declared duplicate policy without writing again; acknowledging a preloaded record is insufficient. Every new member
 receives these requirements (`HANDOFF_BUILD_RULES`). Facts specify which example records
 exist at `initial_time` and whether they have been sent. Existing records retain their
 shared values, while unsent records are absent from recipients. Later wire examples do
@@ -212,7 +338,10 @@ weakening type/nullability checks or adding a repair worker pool.
 Each declared edge needs at least one fresh successful transfer. The controller links
 an actual earlier producer output through the declared `payload_path` verbatim to a
 fresh receiver state change, a nonmutating public read retaining every typed wire
-value, and native duplicate refusal without writes in the original accepting state.
+value, and an exact repeat without writes in the original accepting state. New handoffs
+declare `duplicate.mode` as `reject` or `return_existing`. The latter must return the same
+nonempty stable identifier at `duplicate.receipt_path` as the first receipt; a public read
+must expose that identifier with the retained wire record. Existing handoffs without a mode use `reject`.
 The controller makes that exact repeat immediately after a fresh receipt, records the
 native result, and never recursively probes it again. Public readback may follow other
 writes through a continuous hash chain; an expiry refusal later cannot prove duplicate
@@ -296,6 +425,8 @@ for that ecosystem. Existing contracts without the clause keep their original re
 
 ## Independent grading
 
+New designs use the [workflow collaboration review](#workflow-for-new-ecosystems). The two-level rubrics below apply to existing definitions without a workflow guide.
+
 `--grade` processes every existing ecosystem by default; `--ecosystem NAME` limits it
 to one. `--concurrency` bounds whole ecosystem operations. It ignores
 `enable_envs_extension`: no Design, member build, or member code changes occur.
@@ -308,7 +439,8 @@ admission metadata. Each member receives an LLM source judgment against four fix
 rubrics: contract, workflow, integrity and usability. One high-level LLM judgment
 assesses ecosystem handoffs, workflow and consistency. Judges have no tools and never
 claim execution. Exact-source, exact-contract member grades from standalone maintenance
-can be reused; changed members are regraded.
+can be reused; changed members are regraded. Member assessments see the same shared
+rules as the ecosystem assessment. Changing a shared rule invalidates member grades that used it.
 
 Reports are written as `<library>/reports/ecosystem/<name>/<operation_id>/grade.json`. They
 include hashes, per-rubric verdicts, member grades and source-grounded findings.
@@ -404,9 +536,12 @@ ScenGen selection makes no model requests and never implicitly builds environmen
 
 ## Repair an existing ecosystem
 
+For Markdown workflows, an independently reproduced failure localized to one or two members goes to their CodeAgent with the relevant real calls. Each candidate must pass the ecosystem grade and the original-case replay before publication. The same original design and sources share a two-round repair budget across retries. Unlocalized findings and incomplete grades stay available for review. Structured-handoff repairs use the established planner and case-based validation; the case and contract-update options below apply to those definitions.
+
 ```bash
 python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair --dry-run
 python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair --repair-cases cases.json
 # Only when shared facts/wires themselves need a scoped correction:
 python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair --allow-contract-update
 
@@ -420,6 +555,19 @@ Grade and repair are mutually exclusive and never run Design/extension. Without
 `--ecosystem`, they process every registered ecosystem; a name limits maintenance to
 that ecosystem. `--dry-run` and `--allow-contract-update` are repair-only flags.
 Use the existing configuration; no additional launch YAML is needed.
+
+`--repair-cases` accepts a JSON array of public-call cases for one ecosystem. Mark a
+known-good assertion in each case with `"preserve": true` and forward actual producer
+outputs to receivers with `$result`. Repair replays the cases on the registered source.
+A new reproducer must fail while its controls pass. After independent review and publication,
+the same cases join the permanent regression suite. The Python API accepts them as `cases=[...]`.
+An explicit error assertion can exercise a malformed wire in the real receiving member.
+It must return a native refusal without writing state. Positive transfers still require an actual producer.
+
+With `--allow-contract-update`, a witnessed group repair can also correct a member's
+Draft description of a shared operation. Each edit replaces an exact clause in that tool's
+`behavior` or a named entity field's description, quotes the existing shared rule, and requires a public regression for the tool.
+When only a peer's text changes, that member keeps its source, and its next grade uses the amended Draft.
 
 Repair captures a private source/metadata/research snapshot and obtains fresh source-bound
 native evidence first (strict replay where reusable, otherwise joint execution). An exact
@@ -465,7 +613,14 @@ ID alignment; an approved contract addition may introduce empty state, never fab
 operational events. Code candidates receive EnvGen's exact-scope, deterministic, authoring,
 schema and admission checks (pre-existing baseline check findings do not block a scoped
 revision), host authoring/opening checks, required correction/preservation regressions
-before complete native joint verification, and one independently blocking final diff/dependency review. That review
+before complete native joint verification, and one independently blocking final diff/dependency review.
+For an unchanged contract, the candidate first reexecutes the previous published joint trajectory
+from a clean world. It checks every return, state transition and handoff on the new source.
+A native violation blocks publication. Missing coverage or trajectory drift triggers fresh exploration.
+If the review finds a regression, a subsequent repair on the same source and specifications receives its
+feedback. When that repair retains the previous cases and edit scope, Code can continue its private draft.
+All checks still compare the complete candidate with the registered version.
+The review
 must return an evidence-bound passed resolution for every original failed finding ID;
 an omitted, failed or uncertain resolution blocks publication even when native execution
 passes. Partial regression success cannot certify the full promised scope. The final
@@ -475,8 +630,8 @@ assertion observations, not just earlier plan commentary. Static `needs_evidence
 checks do not override complete current-source producer/receipt/readback/duplicate proof;
 neither they nor a source grade replace the full native and recovery gates.
 Public readbacks may carry nested local view metadata. Certification still requires
-every original wire field/value, exact array length/order, nonmutation and held-state
-duplicate refusal; producer wires and duplicate call identities remain exact.
+every original wire field and value, exact array length and order, a nonmutating read
+and the declared repeat result in the original accepting state.
 The plan and witnesses are not rewritten in response to a failing candidate.
 Changed members also replay every persisted member-local witness from their captured
 `evolution/<Member>.json` history through the standard environment preservation validator,

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import hashlib
+import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -17,17 +18,18 @@ from src.gen import Gen, _final_blocked_reason
 from src.gen.artifacts import audit_reference, operation_folder
 from src.gen.eco_gen.config import EcoGenConfig
 from src.gen.eco_gen.handoffs import HandoffAudit, check_handoff_sources
+from src.gen.eco_gen.repair_evidence import acceptance_interface, has_handoff_readback, required_cases, regressions_passed, validate_case_routes
 from src.gen.eco_gen.prompts import (
     ECOSYSTEM_BIND_PROMPT, ECOSYSTEM_DESIGN_PROMPT, ECOSYSTEM_MATCH_PROMPT,
-    ECOSYSTEM_HANDOFF_PROMPT, HANDOFF_BUILD_RULES,
+    ECOSYSTEM_HANDOFF_PROMPT, HANDOFF_BUILD_RULES, LEGACY_EXTENSION_PROMPT, SETTING_RULES,
 )
 from src.gen.eco_gen.registry import (
     covered_environments, ecosystem_lock, handoff_fingerprint, load_ecosystems, native_handoff_passed, render_ecosystem,
-    save_ecosystems, summarize_ecosystems, usable_ecosystems, validate_ecosystem, write_ecosystem_json,
+    requires_joint_validation, save_ecosystems, summarize_ecosystems, usable_ecosystems, validate_ecosystem, write_ecosystem_json,
 )
 from src.gen.env_gen import EnvGen, EnvGenConfig
 from src.gen.env_gen.checks import advance_clock
-from src.gen.env_gen.library import commit, json_bytes, recover_pending_publication, settle_commit
+from src.gen.env_gen.library import atomic_bytes, commit, json_bytes, recover_pending_publication, settle_commit
 from src.gen.evidence import MissingSourceEvidence, _admitted_ledger, handoff_payload, last_payload
 from src.gen.query_gen.execute import shown_tool_result
 from src.tools.tool_manager import ToolManager
@@ -61,7 +63,10 @@ class HandoffValidationError(RuntimeError):
     def __init__(self, ecosystem, audit):
         self.ecosystem = ecosystem
         self.audit = audit
-        super().__init__("Ecosystem members were admitted, but actual producer-to-recipient handoff checks failed.")
+        message = "Ecosystem members were admitted, but actual producer-to-recipient handoff checks failed."
+        if audit.get("error"):
+            message += f" {audit['error']}"
+        super().__init__(message)
 
 
 class EcoGen(Gen):
@@ -76,7 +81,7 @@ class EcoGen(Gen):
         )
         self.design_agent = Agent(
             name="EcosystemDesignAgent", model=self.model, model_settings=settings,
-            instructions=ECOSYSTEM_DESIGN_PROMPT, tools=[read_sketch, *web_tools(search, extract)],
+            instructions=SETTING_RULES, tools=[read_sketch, *web_tools(search, extract)],
         )
         self.bind_agent = Agent(
             name="EcosystemBindAgent", model=self.model, model_settings=settings,
@@ -101,7 +106,10 @@ class EcoGen(Gen):
         return {**prior, **registry}
 
     def _usable(self, registry, admitted):
-        hashes = self._library_hashes(admitted) if any(spec.get("handoffs") for spec in registry.values()) else None
+        reviewed = {member for spec in registry.values()
+                    if (spec.get("workflow_grade") or spec.get("handoff_validation") or {}).get("passed") is True
+                    for member in spec["environments"]} & set(admitted)
+        hashes = self._library_hashes(reviewed) if reviewed else None
         return usable_ecosystems(registry, admitted, self.config.max_ecosystem_envs, hashes)
 
     def _guidance(self):
@@ -138,7 +146,7 @@ class EcoGen(Gen):
             assert set(spec["environments"]) == set(old) | {env}, "Keep old members; add only the incoming env"
             assert all(spec["environments"][n] == role for n, role in old.items()), "Keep old member responsibilities"
             # Binding adds capabilities; it must not relocate or reschedule the shared setting.
-            for key in ("facts", "initial_time", "handoffs", "handoff_validation", "research_guidance"):
+            for key in ("facts", "initial_time", "workflow", "workflow_grade", "handoffs", "acceptance_cases", "handoff_validation", "research_guidance"):
                 spec.pop(key, None)
                 if key in registry[spec["name"]]:
                     spec[key] = registry[spec["name"]][key]
@@ -152,13 +160,18 @@ class EcoGen(Gen):
             registry = load_ecosystems(self.config.ecosystem_config_path)
             unavailable = sorted(set(unavailable) | {member for prior in registry.values()
                 for member in prior["environments"] if member not in available})
+        legacy_extension = existing is not None and not existing.get("workflow")
+        instructions = LEGACY_EXTENSION_PROMPT if legacy_extension else (
+            ECOSYSTEM_DESIGN_PROMPT + "\n\nEnglish guide template:\n"
+            + (Path(__file__).resolve().parents[3] / "envs/interface/interface.md").read_text(encoding="utf-8")
+        )
         output = await self._run_stage(
             self.design_agent, id=context.id, sub_id=self.design_agent.name, tags=("ecosystem",),
             context=context, build_prompt=lambda: (
-                self._guidance()
+                instructions + "\n\n" + self._guidance()
                 + (f"Operation: OPTIONAL EXTENSION (no additions required).\n"
                    f"Saved ecosystem to preserve and optionally extend:\n"
-                   f"{json.dumps({k: v for k, v in existing.items() if k != 'handoff_validation'}, ensure_ascii=False)}\n\n"
+                   f"{json.dumps({k: v for k, v in existing.items() if k not in ('handoff_validation', 'workflow_grade')}, ensure_ascii=False)}\n\n"
                    f"{self._extension_context(existing, available)}\n\n"
                    if existing is not None else "Operation: NEW DESIGN.\n")
                 + f"Requested name: {name or 'Choose a new name'}\n"
@@ -169,8 +182,17 @@ class EcoGen(Gen):
                 f"Available capabilities:\n{self._catalog(available)}"
             ),
         )
-        spec = self._spec(last_payload(output["ecosystem"]))
-        spec.pop("handoff_validation", None) # A model cannot issue its own execution receipt.
+        raw = last_payload(output["ecosystem"])
+        # 模型只提出设计；两种验收记录都只由对应的验收程序签发。
+        if isinstance(raw, dict):
+            raw = {k: v for k, v in raw.items() if k not in ("handoff_validation", "workflow_grade")}
+        spec = self._spec(raw)
+        if not legacy_extension:
+            assert spec.get("workflow"), "Include the English Markdown workflow guide"
+            missing = [n for n in spec["environments"] if not re.search(rf"\b{re.escape(n)}\b", spec["workflow"])]
+            assert not missing, f"Explain each named member's part in the workflow: {', '.join(missing)}"
+        else:
+            assert not spec.get("workflow"), "An extension must preserve the saved contract format"
         if existing is not None:
             spec = self._extension_spec(existing, spec)
         else:
@@ -180,9 +202,6 @@ class EcoGen(Gen):
             return spec
         assert spec.get("facts"), "New ecosystem designs must include shared facts: place, time zone, dates or season, and currency"
         assert spec.get("initial_time"), "New ecosystem designs must include a shared initial_time with a UTC offset"
-        assert len(spec["environments"]) == 1 or spec.get("handoffs"), (
-            "New multi-member ecosystem designs must include at least one explicit shared handoff"
-        )
         known = {env.casefold(): env for env in available}
         broken = {env.casefold() for env in unavailable}
         for env in spec["environments"]:
@@ -197,26 +216,9 @@ class EcoGen(Gen):
                 f"This design adopts {len(shared)} members of the existing ecosystem {other} ({', '.join(shared)}), "
                 "so it repeats that setting. Choose a setting in another domain and reuse at most a few "
                 "setting-agnostic environments.")
-        connected = set(existing["environments"]) if existing is not None else {next(iter(members))}
-        while True:
-            expanded = connected | {
-                endpoint for handoff in spec.get("handoffs", [])
-                if handoff["producer"] in connected or handoff["recipient"] in connected
-                for endpoint in (handoff["producer"], handoff["recipient"])
-            }
-            if expanded == connected:
-                break
-            connected = expanded
-        assert connected == members, (
-            "New ecosystem members must form one connected workflow through declared handoffs, "
-            "attached to the existing members when extending. "
-            "Remove peripheral members or choose a genuinely connected core; do not invent "
-            "unnecessary transfers just to connect the graph."
-        )
         self._validate_initial_times(spec, members & set(available))
-        if existing is not None:
-            self._validate_extension_tools(
-                spec.get("handoffs", [])[len(existing.get("handoffs", [])):], members & set(available))
+        if legacy_extension:
+            self._validate_legacy_extension(existing, spec, members & set(available))
         if save_new:
             await self._save_new([spec])
         return spec
@@ -243,13 +245,21 @@ class EcoGen(Gen):
             "Keep the saved initial_time unchanged"
         )
         old_handoffs = existing.get("handoffs", [])
+        old_cases = existing.get("acceptance_cases", [])
+        if old_cases:
+            proposed["acceptance_cases"] = required_cases(existing, proposed.get("acceptance_cases", []))
         handoffs = proposed.get("handoffs", [])
         assert sha256_json(handoffs[:len(old_handoffs)], strict=True) == sha256_json(old_handoffs, strict=True), (
             "Keep every existing handoff unchanged and in order"
         )
         added = set(proposed["environments"]) - set(existing["environments"])
+        if existing.get("workflow") and added:
+            assert proposed.get("workflow", "").startswith(existing["workflow"] + "\n"), (
+                "Preserve the saved guide and append the new member's workflow"
+            )
         if not added:
             assert handoffs == old_handoffs, "New handoffs require an added environment"
+            assert proposed.get("acceptance_cases", []) == old_cases, "Keep saved acceptance cases when declining extension"
             return deepcopy(existing) # A declined extension preserves even the controller receipt.
         assert all(h["producer"] in added or h["recipient"] in added
                    for h in handoffs[len(old_handoffs):]), "New handoffs must involve an added environment"
@@ -260,6 +270,9 @@ class EcoGen(Gen):
         members = sorted(set(existing["environments"]) & set(available))
         if not members:
             return "No existing members are admitted yet; retain their saved responsibilities."
+        if existing.get("workflow"):
+            return ("These members keep their current tools and opening records: " + ", ".join(members)
+                    + ". Use the capability catalog below and read_sketch to check a proposed addition.")
         registry = json.loads(self.config.environment_config_path.read_text())
         base = self._env_config()
         manager = ToolManager(str(self.config.environment_config_path))
@@ -294,6 +307,41 @@ class EcoGen(Gen):
                 "Successful audit examples illustrate subsequent workflows and do not create opening events.\n"
                 + json.dumps(evidence, ensure_ascii=False, allow_nan=False))
 
+    def _validate_legacy_extension(self, existing, spec, reused):
+        """旧生态扩员时，原来明确约定的端点与回放用例仍要成立。"""
+        assert len(spec["environments"]) == 1 or spec.get("handoffs"), (
+            "Multi-member legacy extensions must include an explicit shared handoff"
+        )
+        connected = set(existing["environments"])
+        while True:
+            expanded = connected | {
+                endpoint for handoff in spec.get("handoffs", [])
+                if handoff["producer"] in connected or handoff["recipient"] in connected
+                for endpoint in (handoff["producer"], handoff["recipient"])
+            }
+            if expanded == connected:
+                break
+            connected = expanded
+        assert connected == set(spec["environments"]), (
+            "New ecosystem members must form one connected workflow through declared handoffs, "
+            "attached to the existing members when extending. "
+            "Remove peripheral members or choose a genuinely connected core; do not invent "
+            "unnecessary transfers just to connect the graph."
+        )
+        added_edges = spec.get("handoffs", [])[len(existing.get("handoffs", [])):]
+        self._validate_extension_tools(added_edges, reused)
+        if added_edges:
+            assert all(edge.get("rules") for edge in added_edges), "Include public rules on every new handoff"
+            assert all("duplicate" in edge for edge in added_edges), "Declare duplicate.mode on every new handoff"
+            cases = spec.get("acceptance_cases", [])
+            assert cases, "Include acceptance_cases for the new handoff"
+            assert has_handoff_readback(cases, added_edges), "Include a live transfer and recipient readback on a new handoff"
+            saved_ids = {c["id"] for c in existing.get("acceptance_cases", [])}
+            try:
+                validate_case_routes([c for c in cases if c["id"] not in saved_ids], spec["handoffs"])
+            except ValueError as exc:
+                raise ModelOutputValidationError(str(exc)) from exc
+
     def _validate_extension_tools(self, handoffs, reused):
         """Reject proposed new endpoints that would require changing admitted member code."""
         if not handoffs or not reused:
@@ -317,13 +365,14 @@ class EcoGen(Gen):
                 try:
                     if producer not in bound:
                         bound[producer] = _admitted_ledger(registry, self._env_config(), producer)[0]
-                    outputs = [event["result"] for event in bound[producer]
-                               if event.get("tool_name") == tool and event.get("outcome") == "success"
-                               and not is_tool_error(event["result"])]
-                    if not outputs:
-                        raise MissingSourceEvidence("No successful producing call in the current source-bound audit.")
-                    for result in outputs:
-                        handoff_payload(handoff, result)
+                    for event in bound[producer]:
+                        if (event.get("tool_name") != tool or event.get("outcome") != "success"
+                                or is_tool_error(event["result"])):
+                            continue
+                        try:
+                            handoff_payload(handoff, event["result"], event=event)
+                        except MissingSourceEvidence:
+                            continue  # 旧事件缺状态证据时，由联测实跑，仍检查后面的其它返回。
                 except MissingSourceEvidence:
                     continue # Acquire missing evidence in the expanded native audit.
                 except (OSError, KeyError, TypeError, ValueError) as exc:
@@ -349,7 +398,7 @@ class EcoGen(Gen):
         specs, names, covered = [], set(registry), set()
         for raw in result["ecosystems"]:
             spec = self._spec(raw)
-            assert not spec.get("handoffs"), "Binding cannot create unvalidated handoff contracts; use ecosystem design/build"
+            assert not spec.get("workflow") and not requires_joint_validation(spec), "Binding cannot create unvalidated handoff contracts; use ecosystem design/build"
             members = set(spec["environments"])
             assert spec["name"] not in names, "New ecosystem names must be unique"
             assert members <= set(available), "Only available environments may be used"
@@ -434,14 +483,18 @@ class EcoGen(Gen):
                 reserved = {member.casefold() for existing in latest.values()
                             for member in existing["environments"] if member not in admitted}
                 for spec in specs:
-                    if spec["name"] in latest:
+                    if spec["name"] in latest or (spec.get("workflow") and any(
+                            n.casefold() == spec["name"].casefold() for n in latest)):
                         raise ModelOutputValidationError(f"Ecosystem {spec['name']!r} was created concurrently; choose another name")
                     new_members = {member.casefold() for member in spec["environments"] if member not in admitted}
                     if collision := reserved & new_members:
                         raise ModelOutputValidationError(f"Member names reserved by another ecosystem: {sorted(collision)}; choose other names")
                     reserved.update(new_members)
-                    latest[spec["name"]] = {k: v for k, v in spec.items() if k != "handoff_validation"}
+                    latest[spec["name"]] = {k: v for k, v in spec.items() if k not in ("handoff_validation", "workflow_grade")}
                 save_ecosystems(self.config.ecosystem_config_path, latest)
+                for spec in specs:
+                    if spec.get("workflow"):
+                        atomic_bytes(self.config.interface_folder / f"{spec['name']}.md", (spec["workflow"] + "\n").encode())
         await settle_commit(persist)
 
 
@@ -452,7 +505,7 @@ class EcoGen(Gen):
             return existing, "Already bound."
         # Adding a member changes the scope certified by a handoff receipt.
         choices = {name: spec for name, spec in usable.items()
-                   if not spec.get("handoffs") and len(spec["environments"]) < self.config.max_ecosystem_envs}
+                   if not spec.get("workflow") and not requires_joint_validation(spec) and len(spec["environments"]) < self.config.max_ecosystem_envs}
         if any(spec.get("initial_time") for spec in choices.values()):
             manager = ToolManager(str(self.config.environment_config_path))
             try:
@@ -477,7 +530,7 @@ class EcoGen(Gen):
                     old = choices[spec["name"]]
                     if (current
                             and all(current["environments"].get(n) == role for n, role in old["environments"].items())
-                            and all(current.get(key) == old.get(key) for key in ("facts", "initial_time", "handoffs", "handoff_validation"))
+                            and all(current.get(key) == old.get(key) for key in ("facts", "initial_time", "workflow", "workflow_grade", "handoffs", "handoff_validation"))
                             and len(current["environments"]) < self.config.max_ecosystem_envs):
                         if current == old: # Membership edits preserve the saved setting and clock.
                             latest[spec["name"]] = spec
@@ -503,6 +556,11 @@ class EcoGen(Gen):
             return False
         if audit.get("contract_hash") != handoff_fingerprint(spec):
             raise RuntimeError("Native proof does not match the captured shared contract.")
+        if passed and spec.get("acceptance_cases"):
+            proof = audit.get("regression_audit") or {}
+            if (proof.get("status") != "passed" or proof.get("source_hashes") != audit.get("source_hashes")
+                    or proof.get("contract_hash") != audit["contract_hash"]):
+                raise RuntimeError("Missing acceptance evidence for the captured contract and sources.")
         receipt_spec = invalidated_spec or spec
         hashes = audit.get("source_hashes", {})
         if (set(hashes) != set(spec["environments"])
@@ -550,8 +608,23 @@ class EcoGen(Gen):
         agent = Agent(name="EcosystemRepairPlanAgent", model=self.model,
                       model_settings=self.agent_model_settings("ecosystem"), instructions=REPAIR_PLAN_PROMPT)
         packet = {**packet, "controller_tools": [ECOSYSTEM_TIME_SCHEMA]}
+        # 调用模型时，同一份评分发现和同一版规格各发一次。宿主仍保留完整基线做验收。
+        if "grade" in packet and packet["grade"]["findings"] == packet.get("findings"):
+            del packet["findings"]
+        if "current_spec" in packet and packet["current_spec"] == packet["spec"]:
+            del packet["current_spec"]
+        if "published_regressions" in packet:
+            design_cases = packet["spec"].get("acceptance_cases", [])
+            packet["published_regressions"] = [case for case in packet["published_regressions"] if case not in design_cases]
+        if "grade" in packet and "joint_evidence" in packet:
+            joint = packet["joint_evidence"]
+            packet["grade"] = {**packet["grade"], "findings": [
+                {key: value for key, value in finding.items()
+                 if not (key == "native_checks" and value == joint.get("checks")
+                         or key == "source_checks" and value == joint.get("source_checks"))}
+                for finding in packet["grade"]["findings"]]}
         output = await self._run_stage(agent, id=context.id, sub_id=agent.name, context=context,
-            tags=("repair",), bare_json_tag="repair", build_prompt=lambda: json.dumps(packet, ensure_ascii=False))
+            tags=("repair",), bare_json_tag="repair", build_prompt=lambda: json.dumps(packet, ensure_ascii=False, separators=(",", ":")))
         return last_payload(output["repair"])
 
     async def review_repair(self, context, packet):
@@ -562,10 +635,10 @@ class EcoGen(Gen):
             tags=("review",), bare_json_tag="review", build_prompt=lambda: json.dumps(packet, ensure_ascii=False))
         return last_payload(output["review"])
 
-    async def repair(self, *, name, dry_run=False, allow_contract_update=False):
+    async def repair(self, *, name, dry_run=False, allow_contract_update=False, cases=()):
         """Stage, validate and atomically publish a bounded ecosystem repair."""
         from src.gen.eco_gen.repair import repair
-        return await repair(self, name, dry_run=dry_run, allow_contract_update=allow_contract_update)
+        return await repair(self, name, dry_run=dry_run, allow_contract_update=allow_contract_update, cases=cases)
 
     async def grade(self, *, name, member_grades=None):
         """Reassess an existing ecosystem; never design, extend, or build members."""
@@ -687,7 +760,7 @@ class EcoGen(Gen):
                                  world.get("current_time"))
                 return result
 
-            def call_tool(call, *, duplicate_probe=True):
+            def call_tool(call, *, duplicate_probe=True, expect_refusal=False):
                 args = json_object(call.arguments)
                 name = member_tools.get(call.name)
                 error = None
@@ -697,7 +770,7 @@ class EcoGen(Gen):
                     return advance_all(args)
                 elif name is None:
                     error = "Only the supplied public member tools and shared-clock control are available."
-                else:
+                elif not expect_refusal:
                     error = audit.receiver_error(name, call.name, args)
                 if error:
                     result = refusal(error)
@@ -715,6 +788,10 @@ class EcoGen(Gen):
                     audit.record(name, call.name, original_args, result, before_hash, "", before.get("current_time"))
                     raise ValueError(f"{call.name} left an unreadable or non-JSON member world: {exc}") from exc
                 audit.record(name, call.name, original_args, result, before_hash, after_hash, after.get("current_time"))
+                if expect_refusal:
+                    # 反例交给真实成员拒收，成功/写入都算失败，不能拿来证明正常交接。
+                    audit.ledger[-1]["expected_refusal"] = True
+                    return result
                 audit.probe_terminal(manager, clients[name], audit.ledger[-1])
                 if (duplicate_probe and not is_tool_error(result) and before_hash != after_hash
                         and any(name == contract["recipient"] and call.name == audit._tools(contract)[1]
@@ -737,10 +814,14 @@ class EcoGen(Gen):
                     report["ledger"] = audit.ledger
                     def execute():
                         blocked_before = len(report["blocked_attempts"])
-                        row = execute_case(case,
-                            lambda tool, arguments: call_tool(ToolCall(name=tool, arguments=json.dumps(arguments))),
-                            lambda: {name: manager.get_config(client) for name, client in clients.items()})
+                        def invoke(tool, args, expect_refusal=False):
+                            return call_tool(ToolCall(name=tool, arguments=json.dumps(args)), expect_refusal=expect_refusal)
+                        row = execute_case(case, invoke,
+                            lambda: {name: manager.get_config(client) for name, client in clients.items()},
+                            call_refusal=lambda tool, args: invoke(tool, args, True))
                         row["ledger"] = deepcopy(audit.ledger)
+                        if spec.get("acceptance_cases"):
+                            row["checks"] = audit.results()
                         row["native_errors"] = audit.errors()
                         row["blocked_attempts"] = report["blocked_attempts"][blocked_before:]
                         row["state_errors"] = {name: problem for name, client in clients.items()
@@ -781,7 +862,8 @@ class EcoGen(Gen):
                                 != event["before_state_hash"]):
                             raise ValueError("Replay diverged before " + tool)
                         first = len(audit.ledger)
-                        result = call_tool(ToolCall(name=tool, arguments=json.dumps(arguments)))
+                        result = call_tool(ToolCall(name=tool, arguments=json.dumps(arguments)),
+                                           expect_refusal=event.get("expected_refusal") is True)
                         if (len(audit.ledger) == first or audit.ledger[first]["after_state_hash"] != event["after_state_hash"]
                                 or not same_json(json_object(result), json_object(event["result"]))):
                             raise ValueError("Replay diverged at " + tool)
@@ -948,20 +1030,34 @@ class EcoGen(Gen):
             overrides["environment_guidance"] = self.config.environment_guidance
         return Gen.load_config(EnvGenConfig, self.config.env_gen_config_path, **overrides)
 
-    async def _build_member(self, spec, row, *, research_report=""):
+    async def _build_member(self, spec, row, *, research_report="", offline_research=False):
         """One member's normal admission/retry path, in the caller's library."""
         base, name = self._env_config(), row["name"]
+        edges = spec.get("handoffs", [])
+        surface = (acceptance_interface(spec.get("acceptance_cases", []), spec["environments"], edges)
+                   if not spec.get("workflow") else {})
+        prefix = name.lower() + "_"
+        operations = {tool.removeprefix(prefix): {"inputs": sorted(fields["inputs"]),
+                      "returns": [json.loads(path) for path in sorted(fields["returns"])]}
+                      for tool, fields in surface.items() if tool.startswith(prefix)}
         guidance = "\n\n".join(filter(None, (
-            base.environment_guidance, self._guidance(), render_ecosystem(spec),
+            base.environment_guidance, self._guidance(), render_ecosystem(spec, member=name, surface=surface),
             f"Build ONLY the environment named {name}. Its exact responsibility is: "
             f"{spec['environments'][name]}. Do not implement or rename any other system.",
+            ("Implement your steps in the shared workflow through public tools. An operator must be able "
+             "to obtain the upstream business fact, identify the same case downstream and observe the effect. "
+             "Choose local tool and argument names that suit this member; an operator may map public values."
+             if spec.get("workflow") else ""),
             HANDOFF_BUILD_RULES if spec.get("handoffs") else "",
         )))
-        research, offline_research = research_report, False
+        research = research_report
+        remaining = base.member_case_limit
+        retry_feedback = ""
         for attempt in range(self.config.max_env_retries + 1):
             generator = None
             try:
-                generator = EnvGen(replace(base, expected_name=name, environment_guidance=guidance,
+                generator = EnvGen(replace(base, expected_name=name, environment_guidance=guidance + retry_feedback,
+                    public_operations=operations, member_case_limit=remaining,
                     research_guidance="\n\n".join(filter(None, (
                         getattr(base, "research_guidance", None), spec.get("research_guidance", {}).get(name)))) or None,
                     expected_initial_time=spec.get("initial_time"),
@@ -971,8 +1067,11 @@ class EcoGen(Gen):
                 result = await generator.gen(research_report=research,
                     **({"offline_research": True} if research and offline_research else {}))
                 if result != name:
-                    raise RuntimeError(f"Requested {name}, EnvGen returned {result!r}: "
-                                       f"{getattr(generator, 'failure_reason', '') or 'no reason recorded'}")
+                    reason = getattr(generator, "failure_reason", "") or "no reason recorded"
+                    # 成员重建时带回最后一次实际未通过的审查，避免再次提交同一缺陷。
+                    if reason.startswith("ended in state="):
+                        retry_feedback = "\n\nPrevious build of this member ended without admission. Address its evidence:\n" + reason
+                    raise RuntimeError(f"Requested {name}, EnvGen returned {result!r}: {reason}")
             except asyncio.CancelledError:
                 row["attempts"].append({"attempt": attempt + 1, "error": "CancelledError"})
                 raise
@@ -1003,6 +1102,8 @@ class EcoGen(Gen):
                 row["admitted"] = True
                 return row
             finally:
+                # 额度跟随这个成员，换一个构建尝试也不能重新领取。
+                remaining -= getattr(generator, "member_cases_used", 0)
                 if row["attempts"] and getattr(generator, "last_report", None):
                     row["attempts"][-1]["artifact"] = generator.last_report
                 research = getattr(generator, "research_report", research)
@@ -1038,10 +1139,22 @@ class EcoGen(Gen):
                                 snapshot=None, frozen=None, publish=True):
         """Freeze current bytes, replay useful evidence, and certify only that snapshot."""
         from src.gen.eco_gen.grade import _capture, _handoff_reports, _known_blockers, regression_requirements
-        from src.gen.eco_gen.repair_evidence import regressions_passed
         saved = load_ecosystems(self.config.ecosystem_config_path).get(spec["name"])
         if saved is None:
-            return await self._operation(self.audit_handoffs, spec, base, report_path=folder / "handoff.json")
+            declared = spec.get("acceptance_cases", [])
+            proof = None
+            if declared:
+                proof = await self._operation(self.audit_handoffs, spec, base,
+                    regression_cases=declared, report_path=folder / "regressions.json")
+                if not regressions_passed(declared, proof):
+                    return proof
+            audit = await self._operation(self.audit_handoffs, spec, base, report_path=folder / "handoff.json")
+            if proof is not None:
+                if proof["source_hashes"] != audit.get("source_hashes"):
+                    raise RuntimeError("Member sources changed between acceptance and joint validation.")
+                audit["regression_audit"] = audit_reference(proof)
+                write_ecosystem_json(Path(audit["artifact"]), audit)
+            return audit
         with TemporaryDirectory(prefix="toolagent-native-audit-") as temporary:
             if snapshot is None:
                 snapshot, frozen = await settle_commit(_capture, self, base, spec["name"], Path(temporary),
@@ -1056,14 +1169,23 @@ class EcoGen(Gen):
                 original_binding = {"source_hashes": {name: hashes.get(name) for name in original["environments"]},
                                     "contract_hash": handoff_fingerprint(original)}
                 blockers += await settle_commit(_known_blockers, self, base, snapshot, original_binding)
-            cases = await settle_commit(regression_requirements, self, spec["name"])
+            history = await settle_commit(regression_requirements, self, spec["name"])
+            cases = required_cases(spec, history)
             regression = None
             if cases:
                 regression = await self._operation(self.audit_handoffs, spec, frozen,
                     regression_cases=cases, report_path=folder / "regressions.json")
-                covered = {path for case in cases for path in case.get("blocker_artifacts", [])}
+                covered = {path for case in history for path in case.get("blocker_artifacts", [])}
                 if regressions_passed(cases, regression, source_hashes=hashes):
                     blockers = [row for row in blockers if row["artifact"] not in covered]
+                elif original is None and spec.get("acceptance_cases"):
+                    failed = [r["id"] for r in regression.get("regressions", []) if not r["passed"]]
+                    regression["error"] = regression.get("error") or f"Required business cases failed: {failed}"
+                    write_ecosystem_json(Path(regression["artifact"]), regression)
+                    if publish:
+                        await self._record_handoff_validation(spec, regression, snapshot=snapshot, base=base,
+                                                              regression_cases=history)
+                    return regression
             catalog = load_sketches_from_config(frozen.environment_config_path, frozen.sketch_folder,
                                                env_names=list(spec["environments"]))
             audited = None
@@ -1079,6 +1201,13 @@ class EcoGen(Gen):
                         audited = await self._operation(self.audit_handoffs, spec, frozen,
                             replay_events=old["ledger"], report_path=folder / "replay.json")
                         break
+            if audited is None and regression and spec.get("acceptance_cases"):
+                for row in regression.get("regressions", []):
+                    candidate = {**audit_reference(regression), "checks": row.get("checks", [])}
+                    if row.get("passed") and row.get("ledger") and native_handoff_passed(spec, candidate):
+                        audited = await self._operation(self.audit_handoffs, spec, frozen,
+                            replay_events=row["ledger"], report_path=folder / "replay.json")
+                        break
             if (not native_handoff_passed(spec, audited)
                     and (audited is None or audited.get("status") not in {"defect", "invalid_sources"})):
                 audited = await self._operation(self.audit_handoffs, spec, frozen,
@@ -1093,15 +1222,15 @@ class EcoGen(Gen):
             if blockers and audited.get("status") == "passed":
                 audited.update(status="incomplete", error="Known native blockers still need recovery witnesses.",
                                known_blockers=blockers)
-            audited["required_regressions"] = cases
+            audited["required_regressions"] = history
             write_ecosystem_json(Path(audited["artifact"]), audited)
             if publish and (original is None or native_handoff_passed(spec, audited)):
-                await self._record_handoff_validation(spec, audited, snapshot=snapshot, base=base, regression_cases=cases)
+                await self._record_handoff_validation(spec, audited, snapshot=snapshot, base=base, regression_cases=history)
             elif original is not None and not native_handoff_passed(spec, audited):
                 witness = audited if self._original_material_violation(original, audited) else regression
                 if witness is not None and self._original_material_violation(original, witness):
                     await self._record_handoff_validation(spec, witness, snapshot=snapshot, base=base,
-                                                          invalidated_spec=original, regression_cases=cases)
+                                                          invalidated_spec=original, regression_cases=history)
             return audited
 
 
@@ -1119,6 +1248,8 @@ class EcoGen(Gen):
                   "contract_hash": handoff_fingerprint(spec), "published": False, "error": None,
                   "environments": [], "handoff_checks": []}
         write_ecosystem_json(folder / "spec.json", spec)
+        if spec.get("workflow") or requires_joint_validation(spec):
+            (folder / "interface.md").write_text((spec.get("workflow") or render_ecosystem(spec)) + "\n", encoding="utf-8")
         tasks = []
         try:
             baseline = folder / "baseline"
@@ -1147,13 +1278,15 @@ class EcoGen(Gen):
             if failures := [name for name, row in rows.items() if not row["admitted"]]:
                 raise RuntimeError(f"Ecosystem system(s) failed or returned an unexpected name after retries: {failures}")
             validated = await settle_commit(_candidate_files, config)
-            audited = await self._recover_handoffs(spec, base, folder, original=original,
-                snapshot=snapshot, frozen=config, publish=False)
-            report["handoff_audit"] = audit_reference(audited)
-            report["handoff_checks"] = [{key: value for key, value in check.items() if key != "witnesses"}
-                                        for check in audited["checks"]]
-            if not native_handoff_passed(spec, audited):
-                raise HandoffValidationError(spec["name"], report["handoff_audit"])
+            audited = None
+            if not spec.get("workflow"):
+                audited = await self._recover_handoffs(spec, base, folder, original=original,
+                    snapshot=snapshot, frozen=config, publish=False)
+                report["handoff_audit"] = audit_reference(audited)
+                report["handoff_checks"] = [{key: value for key, value in check.items() if key != "witnesses"}
+                                            for check in audited["checks"]]
+                if not native_handoff_passed(spec, audited):
+                    raise HandoffValidationError(spec["name"], report["handoff_audit"])
             entries = json.loads(config.environment_config_path.read_text())
             replacements = {name: {"source": Path(entries[name]["path"]).read_bytes(),
                 "sketch": json.loads((config.sketch_folder / f"{name}.json").read_text()),
@@ -1161,8 +1294,8 @@ class EcoGen(Gen):
             consumer_result = await validate_consumers(self, consumers, replacements, folder / "consumers")
             if not consumer_result.get("passed"):
                 raise RuntimeError(consumer_result.get("reason") or "Affected verified consumers did not pass")
-            required_cases = audited["required_regressions"]
-            await settle_commit(_publish, self, base, snapshot, config, spec, missing, report, required_cases, validated,
+            required_cases = audited["required_regressions"] if audited is not None else None
+            await settle_commit(_publish, self, base, snapshot, config, spec, missing, report, required_cases or [], validated,
                 consumers, consumer_result, audited, action="extension", reserved_members=reserved_members,
                 existing_cases=required_cases)
             return report
@@ -1183,6 +1316,11 @@ class EcoGen(Gen):
         spec = self._spec(spec)
         if original is not None:
             return await self._extend_environments(spec, original, reserved_members)
+        if spec.get("workflow"):
+            document = self.config.interface_folder / f"{spec['name']}.md"
+            if not document.is_file():
+                # 注册表先落盘。若上次在导出 Markdown 前中断，续跑可恢复同一份文档。
+                atomic_bytes(document, (spec["workflow"] + "\n").encode())
         base = self._env_config()
         recover_pending_publication(base.environment_config_path, base.tool_folder)
         registry = json.loads(base.environment_config_path.read_text()) if base.environment_config_path.exists() else {}
@@ -1213,7 +1351,10 @@ class EcoGen(Gen):
         report.update(artifact=str(report_path), operation_id=operation_id,
                       contract_hash=handoff_fingerprint(spec))
         write_ecosystem_json(report_path.parent / "spec.json", spec)
-        if spec.get("handoffs"):
+        if spec.get("workflow") or requires_joint_validation(spec):
+            (report_path.parent / "interface.md").write_text((spec.get("workflow") or render_ecosystem(spec)) + "\n", encoding="utf-8")
+        needs_audit = requires_joint_validation(spec)
+        if needs_audit:
             if not missing:
                 saved = load_ecosystems(self.config.ecosystem_config_path).get(spec["name"])
                 if (saved and handoff_fingerprint(saved) == handoff_fingerprint(spec)
@@ -1236,12 +1377,12 @@ class EcoGen(Gen):
             if failures:
                 raise RuntimeError(f"Ecosystem system(s) failed or returned an unexpected name after retries: {failures}")
             report["handoff_checks"] = []
-            if spec.get("handoffs"):
+            if needs_audit:
                 audited = await self._recover_handoffs(spec, base, report_path.parent)
                 report["handoff_audit"] = audit_reference(audited)
                 report["handoff_checks"] = [{key: value for key, value in check.items() if key != "witnesses"}
                                             for check in audited["checks"]]
-            if spec.get("handoffs") and not native_handoff_passed(spec, audited):
+            if needs_audit and not native_handoff_passed(spec, audited):
                 raise HandoffValidationError(spec["name"], report["handoff_audit"])
         except BaseException as exc:
             report["error"] = f"{type(exc).__name__}: {exc}"
@@ -1285,8 +1426,9 @@ class EcoGen(Gen):
         if name is not None:
             if name not in choices:
                 raise ValueError(
-                    f"Ecosystem {name!r} is absent, exceeds max_ecosystem_envs, has unavailable members, or lacks current handoff validation. "
-                    "Run scripts/gen/run_ecogen.py --ecosystem NAME or repair its members."
+                    f"Ecosystem {name!r} is absent, exceeds max_ecosystem_envs, has unavailable members, or lacks a current review. "
+                    "For a workflow ecosystem, build its members then run scripts/gen/run_ecogen.py --ecosystem NAME --grade. "
+                    "For a legacy handoff ecosystem, run scripts/gen/run_ecogen.py --ecosystem NAME."
                 )
             spec = choices[name]
         else:

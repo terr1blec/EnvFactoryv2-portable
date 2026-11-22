@@ -12,6 +12,7 @@ class EcoGenConfig(GenConfig):
     agent_names = ("ecosystem", "grade")
     log_folder: str | None = None
     report_folder: str | None = None
+    interface_folder: str | Path | None = None
 
     ecosystem_guidance: str | None = None
     environment_guidance: str | None = None
@@ -38,11 +39,17 @@ class EcoGenConfig(GenConfig):
                 self.sketch_folder = base.sketch_folder if base else "envs/sketches"
             if self.ecosystem_config_path is None:
                 self.ecosystem_config_path = base.ecosystem_config_path if base else "configs/ecosystem_config.json"
+        self.interface_folder = (Path(self.interface_folder) if self.interface_folder is not None
+                                 else Path(self.sketch_folder).parent / "interface")
         if self.report_folder is None:
             self.report_folder = Path(self.sketch_folder).parent / "reports"
         self.report_folder = Path(self.report_folder)
         if self.log_folder is None:
             self.log_folder = Path(self.sketch_folder).parent / "logs" / "ecosystem"
+        self.agent_settings = {
+            **self.agent_settings,
+            "grade": {"effort": "low", "max_tokens": 16384, **self.agent_settings.get("grade", {})},
+        }
         super().__post_init__()
         if type(self.enable_envs_extension) is not bool:
             raise ValueError("enable_envs_extension must be a boolean")

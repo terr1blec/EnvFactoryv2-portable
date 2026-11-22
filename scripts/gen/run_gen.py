@@ -27,7 +27,7 @@ from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
 from src.gen.eco_gen import EcoGen, EcoGenConfig, HandoffValidationError
-from src.gen.eco_gen.registry import load_ecosystems
+from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems
 from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
 from src.utils.query_sample import load_query_sample
 
@@ -363,29 +363,60 @@ async def run_scengen(args) -> None:
         return replace(config, max_ecosystem_envs=min(
             config.max_ecosystem_envs, scen_config.max_ecosystem_envs))
 
+    async def require_workflow_grade(generator, spec):
+        if not spec.get("workflow"):
+            return
+        # 建好成员只说明可运行；进入任务生成前才需要这份源码对应的协作评分。
+        saved = load_ecosystems(generator.config.ecosystem_config_path)[spec["name"]]
+        receipt = saved.get("workflow_grade", {})
+        if (receipt.get("contract_hash") == handoff_fingerprint(saved)
+                and set(receipt["source_hashes"]) == set(saved["environments"])
+                and receipt["source_hashes"] == await asyncio.to_thread(generator._library_hashes, saved["environments"])):
+            if receipt["passed"]:
+                return
+            raise RuntimeError(f"Workflow Grade failed for {spec['name']}: {receipt.get('artifact', '')}")
+        grade = await generator.grade(name=saved["name"])
+        if grade["status"] != "passed":
+            raise RuntimeError(f"Workflow Grade {grade['status']} for {spec['name']}: {grade.get('artifact', '')}")
+
     async def create_ecosystem(scen_config):
         # Each design sees earlier saved briefs and uses the batch's resolved library.
         async with ecosystem_lock:
-            return await EcoGen(ecosystem_config(scen_config)).gen()
+            generator = EcoGen(ecosystem_config(scen_config))
+            spec = await generator.gen()
+            await require_workflow_grade(generator, spec)
+            return spec
 
     async def extend_ecosystem(scen_config):
         config = ecosystem_config(scen_config)
-        if not config.enable_envs_extension:
+        if not config.enable_envs_extension and not scen_config.ecosystem_name:
             return None
         async with ecosystem_lock:
-            generator = EcoGen(config)
-            admitted, _ = await asyncio.to_thread(generator._admit)
             registry = load_ecosystems(config.ecosystem_config_path)
-            hashes = await asyncio.to_thread(generator._library_hashes, admitted)
-            spec, _ = EcoGen.select(
-                registry, admitted, max_envs=config.max_ecosystem_envs,
-                name=scen_config.ecosystem_name,
-                rng=random.Random(f"ecosystem:{scen_config.seed}" if scen_config.seed is not None else None),
-                source_hashes=hashes,
-            )
+            requested = registry.get(scen_config.ecosystem_name, {})
+            if requested.get("workflow") and len(requested["environments"]) > config.max_ecosystem_envs:
+                raise ValueError(f"Ecosystem {requested['name']!r} exceeds the scenario member cap")
+            if not config.enable_envs_extension:
+                if requested.get("workflow"):
+                    await require_workflow_grade(EcoGen(config), requested)
+                return None
+            generator = EcoGen(config)
+            if requested.get("workflow"):
+                # 指名的生态先完成扩员，再验收最终版本，避免扩员前后各评一次。
+                spec = requested
+            else:
+                admitted, _ = await asyncio.to_thread(generator._admit)
+                hashes = await asyncio.to_thread(generator._library_hashes, admitted)
+                spec, _ = EcoGen.select(
+                    registry, admitted, max_envs=config.max_ecosystem_envs,
+                    name=scen_config.ecosystem_name,
+                    rng=random.Random(f"ecosystem:{scen_config.seed}" if scen_config.seed is not None else None),
+                    source_hashes=hashes,
+                )
             logger.info("Reusing ecosystem %s (%d environments); Design will assess extension",
                         spec["name"], len(spec["environments"]))
             prepared = await generator.gen(name=spec["name"])
+            await require_workflow_grade(generator, prepared)
             return prepared, sorted(set(prepared["environments"]) - set(spec["environments"]))
 
     base_seed = args.seed

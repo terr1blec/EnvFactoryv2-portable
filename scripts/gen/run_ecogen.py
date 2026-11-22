@@ -48,6 +48,7 @@ def parser(*, binding=False):
                             help="Repair all existing ecosystems, or only --ecosystem NAME.")
         result.add_argument("--dry-run", action="store_true", help="With --repair, validate without changing library files or receipts.")
         result.add_argument("--allow-contract-update", action="store_true", help="Allow reviewed, scoped facts/handoff corrections during repair.")
+        result.add_argument("--repair-cases", type=Path, help="JSON list of public-call reproductions for --repair --ecosystem NAME.")
         result.add_argument("--enable-envs-extension", action=argparse.BooleanOptionalAction, default=None,
                             help="Let Design optionally add members to the saved --ecosystem; defaults to config (true).")
         result.add_argument("--environment-guidance")
@@ -60,12 +61,22 @@ def parser(*, binding=False):
 
 def load_settings(args):
     overrides = {key: value for key, value in vars(args).items()
-                 if key not in {"config", "ecosystem", "environments", "count", "grade", "repair", "dry_run", "allow_contract_update"}
+                 if key not in {"config", "ecosystem", "environments", "count", "grade", "repair", "dry_run", "allow_contract_update", "repair_cases"}
                  and value is not None}
     return Gen.load_config(EcoGenConfig, args.config, **overrides)
 
 
+async def grade_saved(generator, config, name):
+    spec = load_ecosystems(config.ecosystem_config_path).get(name, {})
+    if spec.get("workflow"):
+        return await generator.grade(name=name)
+    cached = latest_grades(generator._env_config(), spec.get("environments", []), ecosystems={name: spec})
+    return await generator.grade(name=name, member_grades=cached)
+
+
 async def main(args):
+    if args.repair_cases and not (args.repair and args.ecosystem):
+        raise SystemExit("--repair-cases requires --repair and a named --ecosystem")
     if (args.dry_run or args.allow_contract_update) and not args.repair:
         raise SystemExit("--dry-run and --allow-contract-update require --repair")
     if (args.ecosystem or args.grade or args.repair) and args.count != 1:
@@ -76,8 +87,9 @@ async def main(args):
     with recorded("ecogen", config, ecosystem=args.ecosystem, count=args.count,
                   mode="grade" if args.grade else "repair" if args.repair else "gen") as record:
         if args.repair:
+            cases = json.loads(args.repair_cases.read_bytes()) if args.repair_cases else []
             report = await EcoGen(config).repair(name=args.ecosystem, dry_run=args.dry_run,
-                                                allow_contract_update=args.allow_contract_update)
+                                                allow_contract_update=args.allow_contract_update, cases=cases)
             record.update(repair=report["artifact"], outcome=report["outcome"])
             print(f"Ecosystem repair: {report['ecosystem']} — {report['outcome']} ({report['artifact']})")
             if report["status"] != "passed":
@@ -85,9 +97,7 @@ async def main(args):
             return
         if args.grade:
             generator = EcoGen(config)
-            members = load_ecosystems(config.ecosystem_config_path).get(args.ecosystem, {}).get("environments", [])
-            report = await generator.grade(name=args.ecosystem,
-                                           member_grades=latest_grades(generator._env_config(), members))
+            report = await grade_saved(generator, config, args.ecosystem)
             record.update(grade=report["artifact"], outcome=report["status"])
             print(f"Ecosystem grade: {report['ecosystem']} — {report['status']} ({report['artifact']})")
             if report["status"] != "passed":
@@ -106,7 +116,7 @@ async def main(args):
                 print(f"Ecosystem {index}/{args.count} failed: {failed[-1]}")
                 continue
             built.append({"ecosystem": spec["name"], "environments": list(spec["environments"])})
-            print(f"Ecosystem ready: {spec['name']} ({len(spec['environments'])} environments)")
+            print(f"Ecosystem built: {spec['name']} ({len(spec['environments'])} environments)")
         if failed:
             record["outcome"] = "partial" if built else "failed"
             raise RuntimeError(f"{len(failed)} of {args.count} ecosystems failed; {len(built)} completed")
@@ -124,9 +134,7 @@ async def run_maintenance(args, config):
                     report = await generator.repair(name=name, dry_run=args.dry_run,
                                                     allow_contract_update=args.allow_contract_update)
                 else:
-                    base = generator._env_config()
-                    cached = latest_grades(base, load_ecosystems(config.ecosystem_config_path)[name]["environments"])
-                    report = await generator.grade(name=name, member_grades=cached)
+                    report = await grade_saved(generator, config, name)
             except Exception as exc:
                 report = {"ecosystem": name, "status": "incomplete", "outcome": "error", "reason": str(exc)}
             print(json.dumps(report, ensure_ascii=False), flush=True)
