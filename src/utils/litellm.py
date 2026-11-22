@@ -140,6 +140,12 @@ class _DegenGuard:
         timeout = (getattr(settings, "extra_args", None) or {}).get("timeout")
         if timeout is not None:
             timeout = max(timeout, (getattr(settings, "max_tokens", None) or 0) / _SLOWEST_DECODE_TPS)
+            # The SDK's own request deadline must not expire before this outer guard.
+            settings = replace(settings, extra_args={**settings.extra_args, "timeout": timeout})
+            if "model_settings" in kwargs:
+                kwargs = {**kwargs, "model_settings": settings}
+            else:
+                args = (*args[:2], settings, *args[3:])
         response = None
         for attempt in range(_DEGEN_MAX_RETRIES + 1):
             try:
@@ -166,10 +172,47 @@ class _DegenGuard:
         return response
 
 
+def _hpc4_sse_text(value):
+    # The HPC4 relay puts UTF-8 bytes in Latin-1 code points inside SSE JSON.
+    if not isinstance(value, str) or value.isascii():
+        return value
+    try:
+        return value.encode("latin-1").decode("utf-8")
+    except UnicodeError:
+        return value
+
+
+def _decode_hpc4_message(message):
+    for field in ("content", "reasoning_content", "refusal"):
+        if isinstance(value := getattr(message, field, None), str):
+            setattr(message, field, _hpc4_sse_text(value))
+    extra = getattr(message, "provider_specific_fields", None)
+    if isinstance(extra, dict) and isinstance(extra.get("reasoning_content"), str):
+        extra["reasoning_content"] = _hpc4_sse_text(extra["reasoning_content"])
+    for call in getattr(message, "tool_calls", None) or ():
+        fn = getattr(call, "function", None)
+        if fn and isinstance(fn.arguments, str):
+            fn.arguments = _hpc4_sse_text(fn.arguments)
+
+
+async def _hpc4_deltas(stream):
+    try:
+        async for item in stream:
+            for choice in item.choices:
+                _decode_hpc4_message(choice.delta)
+            yield item
+    finally:
+        if close := getattr(stream, "aclose", None):
+            await close()
+
+
 class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
+    hpc4_sse = False
+
     async def _fetch_response(self, system_instructions, input, model_settings, *args, stream=False, **kwargs):
         if stream:
-            return await super()._fetch_response(system_instructions, input, model_settings, *args, stream=True, **kwargs)
+            response, chunks = await super()._fetch_response(system_instructions, input, model_settings, *args, stream=True, **kwargs)
+            return response, _hpc4_deltas(chunks) if self.hpc4_sse else chunks
         # Stream internally: gateways drop long non-streamed generations (malformed body after ~6 min)
         settings = replace(model_settings, include_usage=True)
         try:
@@ -211,6 +254,9 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
         response = litellm.stream_chunk_builder(collected)
         if response is None:
             raise litellm.InternalServerError("Stream ended without chunks", "litellm", self.model)
+        if self.hpc4_sse:
+            for choice in response.choices:
+                _decode_hpc4_message(choice.message)
         if not getattr(getattr(response, "usage", None), "prompt_tokens", 0):
             logging.getLogger(__name__).warning("Stream from %s reported no usage; spend is undercounted", self.model)
         return response

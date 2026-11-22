@@ -2156,6 +2156,7 @@ async def test_lifecycle_logs_move_into_its_task_folder(tmp_path):
 
     name = await Gen.dump_log(SimpleNamespace(logger=logger), "abc", "design")
     assert name.endswith("_design.json")
+    assert await Gen.dump_log(SimpleNamespace(logger=logger), "abc", "design") is None
     assert json.loads((tmp_path / "task/t/logs/QueryGen" / name).read_text())["PlanAgent"] == [{"output": "plan"}]
     assert not list(tmp_path.rglob("in_progress/*.json"))
 

@@ -4,9 +4,10 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Literal, Optional
 import asyncio
+import inspect
 import json
 
-from agents import Agent, RunConfig, SQLiteSession
+from agents import Agent, ModelSettings, RunConfig, SQLiteSession
 from agents.exceptions import MaxTurnsExceeded
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.items import ModelResponse
@@ -25,6 +26,7 @@ from src.tools.tool_manager import ToolManager
 from src.tools.tool_schema import build_schema_from_fn
 from src.tools.tool_template import NativeToolTemplate, get_template
 from src.tools.tool_validation import _is_allowed_param_type
+from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 
 
@@ -72,6 +74,23 @@ def test_native_tools_do_not_select_the_responses_transport(monkeypatch, family,
         assert settings.parallel_tool_calls is False
 
 
+def test_decorated_tool_only_advertises_public_signature():
+    def list_notices(learner_id: str, **kwargs: Optional[str]) -> dict:
+        """List notices by learner.
+
+        Args:
+            learner_id: Learner identifier.
+            kwargs: Unrecognized filters, refused by the tool.
+        """
+        return {}
+
+    sig = inspect.signature(list_notices)
+    list_notices.__signature__ = sig.replace(parameters=[sig.parameters["learner_id"]])
+    schema = build_schema_from_fn(list_notices).function.parameters
+    assert list(schema.properties) == ["learner_id"]
+    assert schema.required == ["learner_id"]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["deepseek", "openai"])
 async def test_sdk_serializes_dynamic_function_schemas_to_litellm_tools(monkeypatch, provider):
@@ -111,7 +130,7 @@ async def test_sdk_serializes_dynamic_function_schemas_to_litellm_tools(monkeypa
     assert parameters["properties"]["ids"]["items"] == {"type": "string"}
     assert parameters["properties"]["weights"]["additionalProperties"] == {"type": "number"}
     assert parameters["properties"]["rows"]["items"] == {"type": "array", "items": {"type": "integer"}}
-    assert parameters["properties"]["extra"]["type"] == "array"
+    assert parameters["properties"]["extra"]["type"] == ["array", "null"]
     assert parameters["properties"]["extra"]["nullable"] is True
     assert parameters["required"] == ["ids", "weights", "rows"]
     assert "return" not in function
@@ -458,9 +477,30 @@ def test_allowed_complex_unions_preserve_their_schema_branches(optional):
     assert value["anyOf"] == [
         {"type": "string", "enum": ["food", "craft"]},
         {"type": "array", "items": {"type": "string"}},
-    ]
+    ] + ([{"type": "null"}] if optional else [])
     assert value.get("nullable", False) is optional
     assert function["parameters"]["required"] == ["value"]
+
+
+def test_nested_optional_wire_values_pass_standard_json_schema():
+    from jsonschema import Draft202012Validator
+
+    def receive_quote(terms: dict[str, int | list[str] | None], service: Optional[Literal["table"]]) -> dict:
+        """Receive the restaurant's terms.
+
+        Args:
+            terms: Prices, applicable diets and optional table data.
+            service: Selected service, or null for a delivery.
+        """
+        return {}
+
+    schema = build_schema_from_fn(receive_quote).function.parameters.model_dump(exclude_none=True)
+    validator = Draft202012Validator(schema)
+    wire = {"terms": {"diet_codes": ["vegan"], "table_id": None, "food_minor": 8400}, "service": None}
+    assert validator.is_valid(wire)
+    assert not validator.is_valid({"terms": wire["terms"]})  # 可传 null 的必填参数仍不能省略。
+    assert not validator.is_valid({**wire, "service": "delivery"})
+    assert not validator.is_valid({**wire, "terms": {"diet_codes": [7]}})
 
 
 
@@ -482,3 +522,34 @@ def test_text_null_for_a_nullable_parameter_arrives_as_json_null():
     assert result == {"record_id": "null", "supersedes_id": None} # Only nullable parameters change
 
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("provider", ["deepseek", "deepseek-hpc4"])
+async def test_hpc4_relay_sse_text_and_tool_arguments(monkeypatch, stream, provider):
+    text = "é—中"
+    on_wire = text.encode("utf-8").decode("latin-1")
+    expected = text if provider == "deepseek-hpc4" else on_wire
+    args = json.dumps({"label": on_wire}, ensure_ascii=False)
+    value = SimpleNamespace(content=on_wire, reasoning_content=on_wire,
+                            tool_calls=[SimpleNamespace(function=SimpleNamespace(arguments=args))])
+    async def chunks():
+        yield SimpleNamespace(choices=[SimpleNamespace(delta=value)])
+    async def fetch(*args, **kwargs):
+        return None, chunks()
+    monkeypatch.setattr(LitellmModel, "_fetch_response", fetch)
+    monkeypatch.setattr(litellm, "stream_chunk_builder", lambda items: SimpleNamespace(
+        choices=[SimpleNamespace(message=items[0].choices[0].delta)], usage=SimpleNamespace(prompt_tokens=1)))
+    model_key, api_key, url_key = PROVIDER_MAPPING[provider]
+    for k, v in ((model_key, "openai/example"), (api_key, "test"), (url_key, "http://localhost")):
+        monkeypatch.setenv(k, v)
+    model = _gen()._load_model(provider)
+    result = await model._fetch_response(None, [], ModelSettings(), stream=stream)
+    if stream:
+        _, events = result
+        tested = [item.choices[0].delta async for item in events][0]
+    else:
+        tested = result.choices[0].message
+    assert tested.content == tested.reasoning_content == expected
+    assert json.loads(tested.tool_calls[0].function.arguments)["label"] == expected

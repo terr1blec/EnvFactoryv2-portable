@@ -79,6 +79,25 @@ def _temporal_format(annotation):
     return None
 
 
+def _declare_json_null(schema: dict) -> None:
+    # transformers 用 nullable 标记 Optional。JSON Schema 校验器只认显式的 null 类型。
+    for child in (schema.get("items"), schema.get("additionalProperties"), *schema.get("anyOf", []),
+                  *schema.get("prefixItems", []), *schema.get("properties", {}).values()):
+        if isinstance(child, dict):
+            _declare_json_null(child)
+    if schema.get("nullable") is not True:
+        return
+    kind = schema.get("type")
+    if isinstance(kind, str) and kind != "null":
+        schema["type"] = [kind, "null"]
+    elif isinstance(kind, list) and "null" not in kind:
+        kind.append("null")
+    if "anyOf" in schema and {"type": "null"} not in schema["anyOf"]:
+        schema["anyOf"].append({"type": "null"})
+    if "enum" in schema and None not in schema["enum"]:
+        schema["enum"].append(None)
+
+
 def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenAIFunctionToolSchema:
     """Infer the OpenAI tool schema for *fn* via ``transformers``.
 
@@ -106,16 +125,24 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
         )
 
     raw = get_json_schema(fn)
+    # Transformers also reads annotations for arguments omitted from a decorated public signature.
+    parameters = raw["function"]["parameters"]
+    properties = parameters.get("properties", {})
+    for name in properties.keys() - sig.parameters.keys():
+        del properties[name]
+    if "required" in parameters:
+        parameters["required"] = [name for name in parameters["required"] if name in properties]
     # transformers renders a bare `list` as an object; the model must see an array
     try:
         hints = typing.get_type_hints(fn, include_extras=True)
     except Exception:
         hints = {}
-    for name, prop in raw["function"]["parameters"].get("properties", {}).items():
+    for name, prop in properties.items():
         if prop.get("type") == "object" and _bare_list(hints.get(name)):
             prop["type"] = "array"
         if temporal_format := _temporal_format(hints.get(name)):
             prop["format"] = temporal_format
+        _declare_json_null(prop)
     # OpenAI function tools describe inputs only. Carry the public result contract
     # in description so both native tools and text templates expose Returns docs.
     result_description = raw["function"].pop("return", {}).get("description")

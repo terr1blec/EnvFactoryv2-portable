@@ -1,6 +1,7 @@
 """Idle/total request timeouts, valid tool-call JSON in history, Advance block parsing, bare grade code, grader errors."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import litellm
@@ -12,6 +13,7 @@ from agents.models.openai_responses import OpenAIResponsesModel
 
 from src.gen import Gen, GenContextManager, _final_blocked_reason, runtime_overrides
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel, _sanitize_tool_arguments
+from src.utils.parser import parse_bare_json
 
 
 class _BareGen(Gen):
@@ -79,6 +81,32 @@ async def test_the_total_cap_is_raised_to_fit_max_tokens(monkeypatch):
     await model.get_response(None, [], ModelSettings(max_tokens=3, extra_args={"timeout": 0.01}), [], None, [], None)
     with pytest.raises(litellm.Timeout):
         await model.get_response(None, [], ModelSettings(max_tokens=0, extra_args={"timeout": 0.01}), [], None, [], None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model_class,parent_class", [
+    (DegenGuardLitellmModel, LitellmModel),
+    (DegenGuardResponsesModel, OpenAIResponsesModel),
+])
+@pytest.mark.parametrize("keyword_settings", [False, True])
+async def test_token_budget_timeout_reaches_the_sdk_without_changing_shared_settings(
+        monkeypatch, model_class, parent_class, keyword_settings):
+    observed = []
+
+    async def parent(self, *args, **kwargs):
+        observed.append(kwargs["model_settings"] if keyword_settings else args[2])
+        return SimpleNamespace(usage=None, output=[])
+
+    monkeypatch.setattr(parent_class, "get_response", parent)
+    model = object.__new__(model_class)
+    settings = ModelSettings(max_tokens=3, extra_args={"timeout": 0.01, "num_retries": 0})
+    if keyword_settings:
+        await model.get_response(model_settings=settings)
+    else:
+        await model.get_response(None, [], settings, [], None, [], None)
+    assert observed[0].extra_args == {"timeout": pytest.approx(0.2), "num_retries": 0}
+    assert settings.extra_args == {"timeout": 0.01, "num_retries": 0}
+    assert observed[0].max_tokens == settings.max_tokens == 3
 
 
 def test_tool_call_arguments_are_valid_json_before_they_enter_history():
@@ -247,6 +275,23 @@ async def test_stage_tags_inside_a_bare_code_fence_are_stripped(reply):
         build_prompt=lambda: "contract", tags=("grade",), bare_code_tag="grade",
     )
     assert result["grade"].strip() == "SUBGOALS = []" and "<" not in result["grade"]
+
+
+def test_grade_wrapper_recovery_preserves_verdicts_and_missing_rubrics():
+    from src.gen.rubrics import parse_grade
+
+    row = {"id": "workflow", "status": "failed", "reason": "Queued revision refused", "findings": [
+        {"message": "Cannot complete delivery", "members": ["DiningDesk"], "scope": ["Desk.receive"],
+         "evidence": ["A queued correction blocks the next delivered revision."]}]}
+    raw = json.dumps({"rubrics": [row]})[:-2]
+    recovered = parse_bare_json(raw, "grade")
+    assert recovered == {"rubrics": [row]}
+    report = parse_grade(recovered, "ecosystem", ["DiningDesk"], partial=True)
+    assert report["status"] == "failed"
+    assert {r["id"] for r in report["rubrics"] if r["status"] == "unassessed"} == {"handoffs", "consistency"}
+    for tag, broken in (("repair", raw), ("grade", raw[:-1]), ("grade", '{"rubrics":[{"reason":"unfinished')):
+        with pytest.raises(json.JSONDecodeError):
+            parse_bare_json(broken, tag)
 
 
 @pytest.mark.parametrize("report, crashed", [

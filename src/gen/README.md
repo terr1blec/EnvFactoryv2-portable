@@ -34,6 +34,17 @@ The shared config uses `model: deepseek`. Configure
 identifier with its provider prefix. Launch variables take precedence over `.env`.
 Run `.venv/bin/python scripts/gen/run_gen.py`.
 
+On HPC4, select `deepseek-hpc4` for the cluster's DeepSeek Flash gateway.
+The HPC4 checkout links `.env` to `../deepseek/.env`. Set `HPC4_DEEPSEEK_BASE_URL`
+to the relay's `/internal/v1` URL, `HPC4_DEEPSEEK_MODEL=openai/internal/deepseek-v4.1-flash`,
+and supply `DS_API_KEY`. LiteLLM uses the `openai/` prefix to select Chat
+Completions and sends `internal/deepseek-v4.1-flash` to the relay.
+The `Native` configuration's 131,072-token request cap passed a short tool round trip.
+
+```bash
+GEN_MODEL=deepseek-hpc4 .venv/bin/python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
+```
+
 For the internal gateway, set `model: internal` in `gen.yaml` and `INTERNAL_MODEL_ID`
 in `.env`, then run `.venv/bin/python scripts/gen/run_gen_internal.py`. The launcher
 uses the host gateway in the sibling `benchmark` checkout (`BENCHMARK_ROOT`
@@ -57,6 +68,9 @@ budgets are unchanged.
 within one SDK run. `max_interaction_steps` limits host interaction rounds, while
 `max_plan_calls` limits public calls in the final reference plan. QueryGen may allow
 one additional in-place repair beyond `max_repairs` for a fixable failure.
+Each request's effective total timeout is at least the selected agent's `max_tokens / 15`
+seconds; the SDK transport and outer guard use that same deadline. `idle_timeout`
+separately limits silence between streamed chunks.
 `max_evidence_item_chars` bounds rendered evidence; `max_tool_result_chars` bounds
 live tool results. `max_history_chars` triggers session compaction. Zero disables
 the last two limits. Compaction preserves user instructions and the latest tool

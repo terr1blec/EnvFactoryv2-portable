@@ -24,6 +24,22 @@ def strip_code_fences(text: str) -> str:
     return text
 
 
+def parse_bare_json(text: str, tag: str):
+    try:
+        return json.loads(text, strict=False)
+    except json.JSONDecodeError as exc:
+        # 有些 Grade 回答写完了最后一项，却漏了最外层的 ]}。所有判词仍由 rubric 校验。
+        if tag == "grade" and exc.pos == len(text) and text.endswith("}"):
+            try:
+                closed = json.loads(text + "]}", strict=False)
+            except json.JSONDecodeError:
+                pass
+            else:
+                if isinstance(closed, dict) and closed.keys() == {"rubrics"} and isinstance(closed["rubrics"], list):
+                    return closed
+        raise
+
+
 def parse_iso_time(text, *, require_timezone: bool = False) -> Optional[str]:
     """Normalize an ISO 8601 timestamp, optionally requiring an explicit UTC offset."""
     try:
