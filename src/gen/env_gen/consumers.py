@@ -73,7 +73,7 @@ def _suites(config, name):
 def capture_consumers(config, members, *, exclude=()):
     """Freeze every shared promise; exclude only scopes independently audited by the caller."""
     from src.gen.eco_gen.grade import _handoff_reports, regression_requirements
-    from src.gen.eco_gen.registry import load_ecosystems, native_handoff_passed
+    from src.gen.eco_gen.registry import load_ecosystems, native_handoff_passed, requires_joint_validation
 
     members = tuple(sorted(set(members)))
     excluded = tuple(sorted(set(exclude)))
@@ -83,8 +83,9 @@ def capture_consumers(config, members, *, exclude=()):
         registry = json.loads(Path(config.environment_config_path).read_text())
         ecosystems = load_ecosystems(config.ecosystem_config_path)
         dependencies = _dependencies(ecosystems, members)
-        consumers = {name: ecosystems[name] for name in dependencies
-                     if name not in excluded and ecosystems[name].get("handoffs") and _verified(ecosystems[name], registry)}
+        consumers = {name: ecosystems[name] for name in dependencies if name not in excluded
+                     and requires_joint_validation(ecosystems[name])
+                     and _verified(ecosystems[name], registry)}
         names = set(members) | {member for spec in consumers.values() for member in spec["environments"]}
         entries = {name: deepcopy(registry.get(name)) for name in names}
         captured, source_paths, file_targets, problems = {}, {}, {}, []
@@ -197,7 +198,7 @@ def _stage(snapshot, replacements, root):
 async def validate_consumers(generator, snapshot, replacements, folder):
     """Validate exact private candidates against each affected native promise and recovery case."""
     from src.gen.eco_gen.registry import native_handoff_passed
-    from src.gen.eco_gen.repair_evidence import regressions_passed
+    from src.gen.eco_gen.repair_evidence import regressions_passed, required_cases
 
     if not set(replacements) <= set(snapshot.members):
         return {"passed": False, "reason": "Consumer capture omitted a changed member", "members": [],
@@ -248,7 +249,7 @@ async def validate_consumers(generator, snapshot, replacements, folder):
                 result["reason"] = f"Verified consumer {name} did not pass complete native validation: " + str(
                     audit.get("error") or audit.get("status"))
                 return result
-            cases = snapshot.regressions[name]
+            cases = required_cases(spec, snapshot.regressions[name])
             if cases:
                 regression = await auditor._operation(auditor.audit_handoffs, spec, config,
                     regression_cases=cases, report_path=artifacts / "regressions.json")
@@ -281,8 +282,8 @@ def merge_consumer_receipts(config, snapshot, result, files):
 
 def _merge_consumer_receipts(config, snapshot, result, files):
     from src.gen.eco_gen.grade import _brief, regression_requirements
-    from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, native_handoff_passed
-    from src.gen.eco_gen.repair_evidence import regressions_passed
+    from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, native_handoff_passed, requires_joint_validation
+    from src.gen.eco_gen.repair_evidence import regressions_passed, required_cases
 
     if result.get("passed") is not True:
         return result.get("reason") or "Verified consumer validation did not pass"
@@ -292,7 +293,7 @@ def _merge_consumer_receipts(config, snapshot, result, files):
     if dependencies != snapshot.dependencies:
         return "stale_snapshot: shared ecosystem contract or membership changed during revision"
     consumers = {name: latest[name] for name in dependencies
-                 if name not in snapshot.excluded_consumers and latest[name].get("handoffs")
+                 if name not in snapshot.excluded_consumers and requires_joint_validation(latest[name])
                  and _verified(latest[name], registry)}
     if consumers != snapshot.consumers:
         return "stale_snapshot: verified dependent ecosystem receipt changed during revision"
@@ -340,7 +341,8 @@ def _merge_consumer_receipts(config, snapshot, result, files):
                     for member in spec["environments"]}
         if not native_handoff_passed(spec, audit) or audit.get("source_hashes") != expected:
             return "Verified consumer lacks complete source-bound native proof: " + name
-        cases = snapshot.regressions[name]
+        history = snapshot.regressions[name]
+        cases = required_cases(spec, history)
         if cases:
             regression_artifact = str(Path(row.get("regressions", {}).get("artifact", "")).resolve())
             if regression_artifact not in evidence:
@@ -352,9 +354,9 @@ def _merge_consumer_receipts(config, snapshot, result, files):
         destination = operation_folder(snapshot.config, "ecosystem", name, identifier)
         audit_path = destination / "handoff.json"
         updates[audit_path] = json_bytes(audit)
-        if cases:
+        if history:
             updates[destination / "regression_suite.json"] = json_bytes({
-                "published": True, "ecosystem": name, "source_hashes": expected, "cases": cases})
+                "published": True, "ecosystem": name, "source_hashes": expected, "cases": history})
         receipt = {"passed": True, "contract_hash": handoff_fingerprint(spec), "source_hashes": expected,
                    "artifact": str(audit_path.resolve())}
         latest[name]["handoff_validation"] = receipt

@@ -15,8 +15,10 @@ names. In an ecosystem build the member name is already fixed; do not rename it.
 
 CONTRACT_CONFLICT_PROMPT = """
 # Shared Opening Facts and Contract Conflicts
-The shared facts and initial_time determine opening presence, not the existence of a
-literal wire example. Preserve the stated existing records and their shared values.
+Keep the opening records and values fixed by the shared facts and initial_time.
+A wire example alone does not establish an opening record. If it uses a closed
+shared catalogue, implement its full documented set on both sides. Local research may
+add private choices only if they cannot be emitted on that wire.
 An unsent record is absent from the recipient; valid source prerequisites and unfinished
 drafts may exist without their later exports, approvals or receipts having occurred.
 Later examples do not establish actual events; create later records through the normal
@@ -25,7 +27,7 @@ Future schedules, deadlines and expiry dates remain legitimate future attributes
 Never invent clock skew or a future-event tolerance to process an example early.
 Uninstantiated model-proposed operational IDs, quantities and event times in future wire
 examples are illustrative unless fixed by explicit user requirements, admitted contracts
-or opening facts. Use feasible fresh cases; preserve the wire keys/tools/payload_path,
+or opening facts. Use feasible fresh cases. When a structured wire contract is supplied, preserve its keys/tools/payload_path,
 JSON types/nullability, protocol tags, units/enums, fixed references, field meanings and
 declared identity/version/correction rules. Actual produced/received values stay unchanged.
 Never weaken grounded business rules or rewrite explicit user requirements, admitted
@@ -60,7 +62,7 @@ Gather evidence for the supplied direction; identify a useful gap only when none
 # Mode: REAL — Reproduction of Real-world APIs
 Ground the selected workflows and native API semantics in authentic sources. Identify the source product/version where verified; label simulator-local records or operations as adaptations, not vendor endpoints. Do not invent unsupported source behavior.
 
-When an ecosystem member is supplied, its name, responsibility and handoffs are already chosen; skip gap/direction discovery while preserving the one-operator scope.
+When an ecosystem member is supplied, its name, responsibility and role in the shared workflow are already chosen; skip gap/direction discovery while preserving the one-operator scope.
 Treat supplied wire fields and business/version identity as fixed inputs; reference that contract once instead of redesigning or repeating its payloads.
 A fixed ecosystem member does not need an assigned vendor product to justify its business workflow.
 If targeted discovery finds no verifiable public API specification, state that limitation and stop switching vendors or searching for an arbitrary response envelope.
@@ -210,15 +212,19 @@ Settle core business decisions in the sketch so Code can implement them without 
 
 """
 
-DRAFT_AGENT_PROMPT_REAL = """# Role
-You are an expert tool-use environment designer.
-You are given a research report; distill it into a sketch: a CLEAR, self-contained specification of the environment's entities and tools.
-
-# Research Handoff
-The complete local Research supplies the business basis; supplied peer contracts add handoff constraints without replacing it. Select one coherent scope and settle behavior in the sketch. Preserve relevant source types, units, vocabularies and wire shapes; label simulator choices. Explicit user requirements and admitted-member contracts are fixed. Omit unsupported peripheral operations.
-Use only the reference data needed by that scope and preserve the prerequisites for a reachable opening world. If ecosystem guidance declares a handoff, include its native receiving tool, accepting the producer's literal IDs, fields, units, measurement basis and enums without caller reinterpretation. Retain source identity and values, refuse duplicate imports without writes, and support later new records through the same tool. Separate databases do not synchronize automatically.
-Structured handoffs fix operation names, wire keys and payload_path. The declared producing
-tool must emit normal records and corrections or withdrawals supported by its handoff
+STRUCTURED_HANDOFF_DRAFT_PROMPT = """
+# Supplied structured handoff contracts
+Refer to shared rules by endpoint. Preserve their exact predicates wherever a local validation restates them.
+Show each endpoint's own arguments and return wrapper in its output example. A receiver's receipt is
+local to that receiver; a producer's getter returns the documented wrapper with its own fields.
+For versioned snapshots distinguish which event can change each value and what it must preserve.
+Retain incoming IDs, values, units and enums. Exact repeats never write. Follow the handoff's duplicate.mode:
+reject gives a native duplicate refusal; return_existing returns the original receipt identifier at its
+declared path. Omitted mode means reject. Separate databases do not synchronize automatically.
+Structured handoffs fix operation names, wire keys and payload_path. Use each shared rule's exact
+record status and block reason in both entity definitions and tool behavior. A successful empty lookup
+uses the declared no_transfer result and leaves state unchanged. The producing tool emits normal
+records and corrections or withdrawals supported by its handoff
 through that same edge, using the shared contract's identity, version and status rules.
 A separate local tool returning the same shape does not satisfy the declared edge.
 Keep local audit/routing detail outside the payload; do not independently add or drop wire fields. State the precision of decision inputs and exact endpoint/rounding policy.
@@ -226,7 +232,20 @@ Show a structured success example for each producing tool whose projection throu
 declared payload_path has exactly the agreed wire keys. A flat receiving contract uses
 those wire keys as top-level parameters, not one payload object; require no extra fields.
 Provide a normal public read or list of an imported record retaining every wire field.
+Specify one returned object per received record, including its parent identifiers when it is a history row.
 Use the documented API parameters; generic getters need no aliases solely for the wire.
+"""
+
+
+DRAFT_AGENT_PROMPT_REAL = """# Role
+You are an expert tool-use environment designer.
+You are given a research report; distill it into a sketch: a CLEAR, self-contained specification of the environment's entities and tools.
+
+# Research Handoff
+The complete local Research supplies the business basis; supplied peer contracts add handoff constraints without replacing it. Select one coherent scope and settle behavior in the sketch. Preserve relevant source types, units, vocabularies and wire shapes; label simulator choices. Explicit user requirements and admitted-member contracts are fixed. Omit unsupported peripheral operations.
+When this member must run an ordinary analysis command or evaluate a caller-supplied program, query or formula, specify the supported operations over simulated data. A caller must be able to vary a valid computation and read its resulting values or errors. Treat example commands as examples unless the brief defines a closed catalog.
+Use the shared opening facts. The interface owns cross-member rules; Draft owns the local entities and actions.
+For a prose workflow, choose local tool names and argument shapes. Describe how an operator gets each business value a peer needs and can observe the outcome.
 
 # Mode: REAL — Reproduction of Real-world APIs
 Preserve verified source-API semantics. When no public API is verified, settle explicitly
@@ -442,11 +461,27 @@ new permitted code; do not migrate the whole environment or fix unrelated baseli
 2. The guidelines define cross-call invariants that every implementation and revision must preserve.
 3. The research report supplies grounded details only where the sketch is silent; it must not expand or contradict the sketch.
 Use each tool's `goal` to preserve workflow connectivity, never to invent public surface or behavior. Required/optional, explicit null, and actual defaults are separate decisions; implement the Draft's declared `required`, `nullable` and `default` semantics. Only date-valued inputs require calendar parsing; do not impose embedded-date or whitespace restrictions on opaque identifiers unless the Draft requires them. If the Draft is inconsistent, report the conflict instead of silently changing its rules.
+When a calendar date must be YYYY-MM-DD, require the parsed date to serialize back to the exact input
+before any write. Unpadded dates and ISO week dates do not satisfy this contract.
 For a Draft `format: date-time` string parameter, retain that format in the public schema
 using `Annotated[str, Field(json_schema_extra={{"format": "date-time"}})]` (import
 `Annotated` from typing and `Field` from pydantic). Preserve the instant on readback;
-timezone offset spelling need not be verbatim. Other wire strings and IDs stay exact.
-When ecosystem guidance declares a handoff, implement its native receiving tool for later producer records, accepting and retaining producer IDs, values, units, measurement basis and enums unchanged. Refuse duplicate imports atomically. Keep each member self-contained; authoring support does not replace the declared public receiving tool, and databases do not synchronize automatically.
+timezone offset spelling need not be verbatim. Preserve other wire strings and IDs exactly. Required,
+non-null, non-empty and non-blank are distinct. Use the public writer's predicates when validating retained
+requests so every accepted value, including a permitted empty or space-only string, can be read back.
+Implement the shared interface and local Draft. Check a peer's request at the stage the contract assigns:
+a preferred time may be recorded before a feasible slot is offered. Preserve wire values and readback
+paths. Accept the shared text formats without inferring a closed grammar from one example.
+Record provenance when its event occurs. Compare a received version with its predecessor: approval,
+payment, amendment and fulfillment each authorize specific changes. Balanced totals alone cannot prove
+the missing event. A draft withdrawn before publication has no published record.
+Report both clauses if the two specifications conflict. Validate the declared JSON types before looking up
+a repeat receipt because Python treats True and 1 as equal. An exact repeat never writes. For duplicate.mode
+reject (the default), refuse it. For return_existing
+return the original identifier at the receiver's declared path. Keep the documented wrappers for both
+members' reads, including exactly the fields each one promises.
+When run_member_case is available, use it on a saved candidate to check a doubtful return path or a
+business branch, inspect the actual result and edit. Self-tests are optional and share a two-run ceiling.
 
 {TOOL_RUNTIME_NOTE}
 
@@ -477,10 +512,12 @@ When ecosystem guidance declares a handoff, implement its native receiving tool 
   `counter_pattern` only qualify a declared `counter`; omit all of them when the collection has no
   counter. Declare `counter_prefix` when only IDs with one exact prefix
   participate in that allocator. If the environment differs, declare `counter_base` (2-36) and
-  `counter_offset` (0 for a last-issued counter, 1 for a next-ID counter). For structured IDs such
+  `counter_offset` (0 for a last-issued counter, 1 for a next-ID counter). A legal unrelated Seed edit
+  between two public allocations must produce the same next ID as allocating twice directly. For structured IDs such
   as deterministic UUID-shaped values, declare `counter_pattern` with exactly one captured numeric
   group; unrelated IDs must not affect the counter. Counters and clocks are
-  runtime-owned.
+  runtime-owned. When only a public tool may emit or receive a wire, protect its delivery
+  history from Seed and Advance, including histories nested inside writable records.
   Writable prefixes alone do not enable upsert. Every inbound/external keyed table that
   Advance must populate with new rows needs its exact pointer in `collections`, plus an
   applicable `advance` prefix; initialize that table even when empty. `replace` changes
@@ -488,9 +525,9 @@ When ecosystem guidance declares a handoff, implement its native receiving tool 
   remain valid for replacing existing fields; do not misdeclare singleton objects or
   composite-version-keyed history as keyed collections merely to satisfy this guidance.
   Add pure `validate_authoring(before: dict, after: dict, mode: str) -> None` that raises ValueError
-  for invalid links, conflicting identity copies, incomplete domain effects or changed committed
-  history. It must not mutate inputs. Keep policy narrow and domain-specific; do not invent
-  generic transition frameworks. Missing policy means author inspection only, not unrestricted edits.
+  for invalid links, conflicting copies, incomplete effects or changed committed history. Honor the Draft in Seed as well:
+  preserve closed reference sets and immutable fields on existing rows; when a new version requires
+  a revision, validate its predecessor and matching history row. Allow legitimate new fixtures.
   The host WorldAuthor owns path permissions, protected fields, clock ownership, and automatic
   counter maintenance; this hook owns only domain invariants. Do not reject the host's permitted
   counter increment as a protected edit. Its authors cannot call tools, so each error names the
@@ -562,6 +599,8 @@ The same tool calls on the same state must always yield the same result and stat
 - Revisions: fix the reported issues with `edit_code`; use `write_code` only when most of the file must change.
 - Put the code in tool calls; keep ordinary reply text to one line. An unresolved contract conflict uses the conflict block below instead of an edit.
 - Write only the implementation, including `DATABASE_SCHEMA` and `TOOL_CLASS`; do not add test code.
+- For a receiving tool, the public reader must return all fields of each received wire together in one object.
+  A history row carries its parent IDs even if the response also contains a separate parent record.
 
 """ + CONTRACT_CONFLICT_PROMPT
 
@@ -641,8 +680,12 @@ Keep intermediate prose brief; use filters, paging or targeted gets when a resul
   promised receiving/prerequisite path is a FAIL; unavailable valid audit input is Not tested
   and cannot support that leg's PASS. Exercise predecessor-late delivery where the brief permits it, and check malformed
   revision links cannot create a cycle or let a lower revision supersede a higher one.
-  The automatic duplicate must be refused without writes, not accepted as a no-op.
+  The automatic duplicate must leave state unchanged. With reject (or a legacy missing mode), require
+  native duplicate refusal. With return_existing, verify the same public receipt identifier and record.
+  Report a Draft rule that contradicts the ecosystem's declared mode.
   Read every wire field through a nonmutating public read/list, not the import response.
+  Inspect one returned record for the complete wire. If the documented readers split fields across a parent
+  and its history rows, exercise those lookups and cite the missing keys when none returns the complete wire.
   Readback may follow other writes in the continuous chain; preserve types, with instant
   normalization only for schema-declared date-time fields.
   Every audit, including after repair, needs fresh receipt/probe/readback evidence.
@@ -681,6 +724,7 @@ Each [L*] PASS needs relevant current-audit calls, except explicit rejudge reuse
     - An error/refusal response or no-op call must leave the complete state unchanged. Repeated calls follow the Draft's record-identity and retry semantics; a contract-defined new record with identical arguments is legal.
 [L4] Return Integrity: Tool results must accurately reflect the resulting state without exposing hidden solutions or exploitable progress signals.
     - Recompute at least one non-trivial returned ID, status, total, or derived value from before/after reads.
+    - For a requested caller-supplied computation, vary a legal expression, query or analysis command beyond the examples and check its output against the inputs. If the member guidance requires that capability and the Draft only permits preset answers or scripts, report the missing behavior as a Draft defect.
     - For money, check a reversal end to end: after a refund, void or cancellation, balances and totals return to the values the original action changed, and nothing is counted twice.
     - Exercise a relevant legal numeric boundary when values are rounded or normalized; success must not store a value the schema cannot reload. After a terminal action, retrieve any result, time or reason the contract promises remains auditable through a public read path.
     - When money is split among several shares, include a tiny positive total smaller than the number of shares; check exact cent conservation, nonnegative rows and refusal atomicity.
@@ -718,7 +762,7 @@ When verification is complete, return exactly one `<results>` block:
 </results>
 - Include every S*, L*, G* item, including reused passes: `id`, boolean `decision` (true=PASS), and nonempty `evidence`. Order is free; omissions are invalid. Omit `feedback` on PASS.
 - Keep PASS evidence to 1-3 sentences (normally under 500 characters), naming decisive tools/record IDs and outcomes. Describe shared sequences once and cross-reference their item; omit copied payloads, field inventories and audit narration. FAIL may use more detail to preserve reproduction and repair.
-- For FAIL, add nonempty `feedback`: defect, contract-grounded expectation and smallest fix. Use `"target":"draft"` only when its specific rule/omission must change; name that rule and the governing invariant/Research fact. Otherwise repair Code. Preserve promised workflows; do not request clock, reset or audit-only fixture tools.
+- For FAIL, give the defect, governing rule and smallest fix in `feedback`. Use `"target":"draft"` when the sketch itself must change. For example, a sketch that describes a native refusal yet requires saving that refused command as a receipt violates failure atomicity. Route this to Draft and keep the shared wire fixed. A completed negative business record may be saved. Repair Code when the sketch is coherent. Preserve promised workflows without adding fixture tools.
 - Observed contract contradictions, impossible recovery, unreachable seeded workflows, late prerequisite checks and unreadable retained values FAIL their relevant item, even if Draft prescribes them. A domain exception must satisfy the Workflow Invariants. Evidence gaps alone do not prove an implementation defect.
 - For core invariants cite the executed sequence, positive control and contract/Research expectation. Distinguish observations, inference and untested branches. Check IDs, counts, amounts and transitions against actual results; one path cannot prove all writers or waive a known counterexample. Uncertain source facts establish neither a new requirement nor an exception.
 """
@@ -978,8 +1022,9 @@ lines no witness, reference or probe ran. Behavior covers recorded calls only: a
 sent, and every new tool, show no change there, so read the diff for them.
 
 A finding is blocking when it shows one of these concrete defects:
-- diagnosis: the evidence shows a Seed, design or solver fault rather than an environment one (for example
-  a seeded value outside the environment's own vocabulary), so the edit bends the environment to fit it.
+- diagnosis: the edit treats a Seed, design or solver fault as an environment bug, or the witness freezes
+  a success contrary to the shared contract. For a preserved approval, check the required evidence has
+  arrived in the opening or an earlier call. A missing prerequisite belongs to the witness author.
 - loosening: a guard, validation or business rule removed or weakened so invalid input or a wrong
   transition is accepted, or a newly_accepted call that should still be refused. A rule the research or sketch
   states stays blocking even when a docstring in the source says otherwise.

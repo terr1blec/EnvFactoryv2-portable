@@ -2016,6 +2016,7 @@ async def test_revision_review_follows_configuration(fixture, monkeypatch, confi
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verdict, outcome", [("reject", "rejected"), ("failure", "incomplete")])
 async def test_review_blocks_without_whole_source_candidate_grade(fixture, monkeypatch, verdict, outcome):
+    fixture.candidate.admission.update(env_name="Counter", code_sha256=hashlib.sha256(fixture.candidate.source).hexdigest())
     gen = _generator(fixture, monkeypatch)
     gen.config = replace(gen.config, evolve_review=True)
     calls = []
@@ -2042,6 +2043,25 @@ async def test_review_blocks_without_whole_source_candidate_grade(fixture, monke
     assert validation["failure_stage"] == "review" and not validation["passed"]
     assert (logs / "candidate.py").read_bytes() == fixture.candidate.source
     assert (logs / "revision.diff").is_file()
+
+    async def no_regeneration(**kwargs):
+        pytest.fail("Resuming an interrupted review should reuse its saved candidate")
+
+    gen.revise = no_regeneration
+    resumed_logs = fixture.folder / "reports/resumed-review"
+    if verdict == "reject":
+        with pytest.raises(ValueError, match="interrupted independent review"):
+            await gen._revise_and_validate(fixture.folder, resumed_logs, fixture.decision,
+                environments, entries, baselines, resume_review=logs)
+        return
+    verdict = "reject"  # A fresh, completed review still blocks publication.
+    resumed = await gen._revise_and_validate(fixture.folder, resumed_logs, fixture.decision,
+        environments, entries, baselines, resume_review=logs)
+    assert resumed.outcome == "rejected" and len(calls) == 2
+    repeated = json.loads((resumed_logs / "validation.json").read_text())
+    assert repeated["regression"]["candidate"]["assertions"] and repeated["consumers"]["passed"]
+    assert repeated["review"]["verdict"] == "reject" and fixture.source_path.read_text() == SOURCE
+    assert (resumed_logs / "candidate.py").read_bytes() == (logs / "candidate.py").read_bytes()
 
 
 def _evidence_json(folder, name, value):

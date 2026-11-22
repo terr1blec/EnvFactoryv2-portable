@@ -303,7 +303,7 @@ async def test_real_match_validation_keeps_old_roles_and_rejects_duplicates(gen)
 async def test_design_enforces_requested_name(gen):
     gen.design_agent = SimpleNamespace(name="Design")
     async def stage(*args, **kwargs):
-        return {"ecosystem": spec("WrongName", "NewDesk")}
+        return {"ecosystem": {**spec("WrongName", "NewDesk"), "workflow": "NewDesk files the request."}}
     gen._run_stage = stage
     with pytest.raises(AssertionError, match="requested ecosystem name"):
         await EcoGen.design.__wrapped__(gen, EcoGenContext("test"), {}, [], "Hospital")
@@ -440,8 +440,9 @@ async def test_reused_member_clock_is_checked_during_design_before_persistence(g
     gen.design_agent = SimpleNamespace(name="Design")
     proposed = {**spec("Campus", "EnvA", "NewDesk"),
                 "facts": "Iowa; America/Chicago; summer 2026; USD", "initial_time": "2026-07-20T09:00:00-05:00",
-                "handoffs": [{"producer": "EnvA", "recipient": "NewDesk", "produce_tool": "export_record",
-                              "receive_tool": "import_record", "payload_path": [], "payload": {"id": "R1"}}]}
+                "workflow": "## Workflow\nAn operator reads the record in EnvA and brings its reference to NewDesk.\n"
+                            "## Member cooperation\nEnvA identifies the record. NewDesk files its decision against it.\n"
+                            "## Observable outcomes\nThe operator can read the filed decision in NewDesk."}
     gen._run_stage = AsyncMock(return_value={"ecosystem": proposed})
     monkeypatch.setattr("src.gen.eco_gen.ToolManager", lambda *_: SimpleNamespace(
         default_world=lambda _: {"current_time": actual}, shutdown=lambda: None))

@@ -20,7 +20,7 @@ from src.gen.query_gen.execute import _decode_tool_result, replay_public_calls, 
 from src.tools.world_author import WorldAuthor
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager, _snapshot_sources
 from src.tools.tool_parser import DeepSeek_V4ToolParser
-from src.tools.world_author import read as read_pointer, resolve_pointer, validate_authoring_compatibility
+from src.tools.world_author import parts, read as read_pointer, resolve_pointer, validate_authoring_compatibility
 from src.utils.query_sample import load_query_sample
 from src.utils.tool_result import is_tool_error
 
@@ -241,7 +241,7 @@ def regression_opening(manager: ToolManager, regression: dict) -> dict:
     return opening
 
 
-def witness_spec(regression: dict, *, members=None):
+def witness_spec(regression: dict, *, members=None, new_plan=False):
     """Check the declarative shape even when an extension's new calls cannot run yet."""
     calls, assertions = regression.get("calls"), regression.get("assertions")
     if not isinstance(calls, list) or not 1 <= len(calls) <= 20:
@@ -259,7 +259,10 @@ def witness_spec(regression: dict, *, members=None):
                     or call.get("mode") not in ("seed", "advance") or set(call["arguments"]) != {"edits"}
                     or not isinstance(edits, list) or not edits
                     or any(not isinstance(e, dict) or e.get("env") != env for e in edits)):
-                raise ValueError("Authoring witness needs a bound member, mode and scoped edits")
+                raise ValueError(f"Use mode seed or advance and set each authoring edit's env to the bound member {env!r}")
+            # 缺少 key 的 upsert 连数据行都没写到，不能用来证明业务规则拒绝了它。
+            if new_plan and any(e.get("op") == "upsert" and "key" not in e for e in edits):
+                raise ValueError("Authoring upsert needs the declared collection root as path and a separate row key")
     for item in assertions:
         if not isinstance(item, dict) or "equals" not in item:
             raise ValueError("Regression assertion needs equals")
@@ -349,7 +352,12 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
                     results.append({"applied": True})
                 continue
             # Lists come back as str(list), not JSON; a JSON-only decode hides every field behind "<absent>"
-            results.append(_decode(manager.call_tool(clients[env], name, resolve_arguments(call["arguments"], results))))
+            try:
+                arguments = resolve_arguments(call["arguments"], results)
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                raise ValueError(f"Call {len(results)} ({name}) could not read the earlier result: {exc}; "
+                                 f"last public return: {str(results[-1:])[:450]}") from exc
+            results.append(_decode(manager.call_tool(clients[env], name, arguments)))
     finally:
         for env, client in clients.items():
             state[env] = manager.close_client(client)
@@ -386,6 +394,34 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
 
 def _decode(result):
     return _decode_tool_result(result) if isinstance(result, str) else result
+
+
+def try_member_case(name, path, source, calls, assertions):
+    """在独立的初态运行当前源码，只把公开调用的观测结果交还给作者。"""
+    if not 1 <= len(calls) <= 6 or not 1 <= len(assertions) <= 6:
+        raise ValueError("Use 1..6 local calls and 1..6 result assertions")
+    if any(call.get("tool") == "author_apply_changes" for call in calls) or any(
+            check.get("target") != "result" for check in assertions):
+        raise ValueError("Use only this member's public calls and result assertions")
+    manager = ToolManager(builtin_config_path=None, check_determinism=False)
+    try:
+        if not manager.register_server(name, str(path), source_code=source):
+            raise ValueError("The saved module could not load; check its state model, TOOL_CLASS and public methods")
+        public_tools = manager.tools
+        for index, step in enumerate(calls):
+            if step["tool"] not in public_tools:
+                return {"passed": False, "call": index, "tool": step["tool"],
+                        "error": "Use the exact public tool name.", "public_tools": list(public_tools)}
+        trial = _witness(manager, {"calls": calls, "assertions": assertions}, {name: manager.default_world(name)})
+        for check, ok, observed in zip(assertions, trial["assertions"], trial["observed"]):
+            if not ok:
+                index = check["call"]
+                return {"passed": False, "call": index, "tool": calls[index]["tool"], "path": check.get("path", []),
+                        "expected": check["equals"], "observed": observed, "returned": trial["results"][index]}
+        return {"passed": trial["passed"], "last_public_return": trial["results"][-1],
+                **({"world_error": trial["world_error"]} if trial.get("world_error") else {})}
+    finally:
+        manager.shutdown()
 
 
 def _values(value) -> set:
@@ -544,7 +580,8 @@ def _resolver_parameter(name: str, arguments: dict, resolver: str, required: lis
                or [param for param in properties if param not in arguments])
     if len(missing) != 1 or set(required) - set(arguments) - set(missing):
         raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} already takes")
-    return missing[0], properties[missing[0]].get("type") == "array"
+    kind = properties[missing[0]].get("type")
+    return missing[0], kind == "array" or isinstance(kind, list) and set(kind) == {"array", "null"}
 
 
 def _constructor_fields(source: bytes) -> set:
@@ -965,6 +1002,24 @@ def replay_retained_regressions(before, after, regressions, *, report=None):
 
 
 
+def _changed_counter_offsets(before, after):
+    """Return the affected counter pointers, or None when any permission or other metadata changed."""
+    adjusted = deepcopy(after)
+    counters = set()
+    for path, old in before.get("collections", {}).items():
+        new = adjusted.get("collections", {}).get(path)
+        if not isinstance(new, dict) or not old.get("counter"):
+            continue
+        offsets = old.get("counter_offset", 1), new.get("counter_offset", 1)
+        if all(type(value) is int for value in offsets) and set(offsets) == {0, 1}:
+            counters.add(tuple(parts(old["counter"])))
+            if "counter_offset" in old:
+                new["counter_offset"] = old["counter_offset"]
+            else:
+                new.pop("counter_offset", None)
+    return counters if adjusted == before else None
+
+
 def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decision, staging: Path,
                        accepted: list[str], *, regressions=()) -> dict:
     """A required incomplete check is a rejection, never an empty pass; ``accepted`` are baseline findings."""
@@ -1001,8 +1056,19 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         if targets and (not targets <= set(old["tools"]) or not all(
                 is_read_tool(name.split("_", 1)[-1], writers) for name in [*targets, *added])):
             raise ValueError("Decompose changes existing read tools and may add read tools only")
-        if before.authoring_policy(env) != after.authoring_policy(env):
-            raise ValueError("Repair changes state authoring permissions")
+        old_policy, new_policy = before.authoring_policy(env), after.authoring_policy(env)
+        counters = set()
+        if old_policy != new_policy:
+            regression = decision.regression or {}
+            if decision.action == "repair" and regression.get("authoring_member") == env:
+                counters = _changed_counter_offsets(old_policy, new_policy)
+            # “上次已发”与“下次可用”只影响编号，读写权限仍须逐项相同。
+            if not counters:
+                if "validate_authoring" in regression.get("scope", []):
+                    report["owner"] = "code"
+                raise ValueError("Repair changes state authoring permissions")
+            if "AUTHORING_POLICY" not in regression.get("scope", []):
+                raise ValueError(f"To repair counter_offset, scope AUTHORING_POLICY and append numeric state assertions for {sorted(counters)}")
         if (scope := revision_scope(env, baseline, decision)) is not None and (
                 outside := out_of_scope(baseline, candidate.source, scope, exact=decision.action == "repair")):
             if decision.action == "repair":
@@ -1057,6 +1123,17 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                 raise ValueError(problem)
             if not after_result["passed"]:
                 raise ValueError(f"{decision.action.capitalize()} witness must fail before and pass after")
+            if counters:
+                # 每个改过的计数器都要在真实 Seed/Advance 后，有旧版失败、新版通过的终态断言。
+                corrected = set()
+                for assertion, passed_before in zip(decision.regression["assertions"], before_result["assertions"]):
+                    if not passed_before and assertion["target"] == "state" and type(assertion["equals"]) is int:
+                        path = assertion["path"]
+                        corrected.add(tuple(parts(path) if isinstance(path, str) else path))
+                applied = any(call["tool"] == "author_apply_changes" and result.get("applied") is True
+                              for call, result in zip(decision.regression["calls"], after_result["results"]))
+                if not applied or any((env, *path) not in corrected for path in counters):
+                    raise ValueError("Repair of counter_offset needs a successful author edit and a fail-before/pass-after state assertion on each counter")
             if decision.action == "extend" and not any(
                     call["tool"] in added and not is_tool_error(json.dumps(result) if not isinstance(result, str) else result)
                     for call, result in zip(decision.regression["calls"], after_result["results"])):

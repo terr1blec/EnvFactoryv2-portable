@@ -13,6 +13,67 @@ from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, nativ
 from src.gen.evidence import admitted_handoff_payloads, contains_wire_payload, handoff_payload, scan_handoff_receipts, wire_type_conflict
 
 
+def with_design_cases(spec, edges=None):
+    """Supply viable public-interface fixtures to tests whose focus is a different design constraint."""
+    edges = spec.get("handoffs", []) if edges is None else edges
+    if edges:
+        for edge in edges:
+            edge["rules"] = "The producer owns the decision. The recipient records it once and exposes its current status."
+            edge.setdefault("duplicate", {"mode": "reject"})
+        edge = edges[0]
+        prefix = edge["recipient"].lower() + "_"
+        spec["acceptance_cases"] = [
+            {"id": status, "calls": [
+                {"tool": edge["producer"].lower() + "_" + edge["produce_tool"], "arguments": {"status": status}},
+                {"tool": prefix + edge["receive_tool"], "arguments": {"$result": 0, "path": edge["payload_path"]}},
+                {"tool": prefix + "lookup", "arguments": {"id": "E1"}}],
+             "assertions": [{"target": "result", "call": 2, "path": ["status"], "equals": status}]}
+            for status in ("accepted", "withdrawn")]
+    return spec
+
+
+def quantity_case(expected):
+    return {"id": "private_quantity_probe", "calls": [
+        {"tool": "producer_emit", "arguments": {"quantity": 3}},
+        {"tool": "recipient_prepare", "arguments": {"record_id": {"$result": 0, "path": ["record_id"]}}},
+        {"tool": "recipient_receive", "arguments": {"$result": 0, "path": []}},
+        {"tool": "recipient_lookup", "arguments": {"business_id": {"$result": 0, "path": ["record_id"]}}}],
+        "assertions": [{"target": "result", "call": 3, "path": ["record", "value"], "equals": expected}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("expected", [6, 7])
+async def test_design_cases_gate_normal_publication_and_replay_real_wire(tmp_path, monkeypatch, expected):
+    from src.gen.eco_gen.grade import regression_requirements
+    from src.gen.eco_gen.registry import render_ecosystem
+    from tests.test_ecosystem_grade import library
+
+    gen, original, base, seen, entries = library(tmp_path, monkeypatch)
+    spec = deepcopy(original)
+    spec["handoffs"][0]["rules"] = "Producer owns the quantity. Recipient stores the doubled result against its order."
+    spec["acceptance_cases"] = [quantity_case(expected)]
+    interface = render_ecosystem(spec)
+    assert "recipient_lookup" in interface and "private_quantity_probe" not in interface
+    assert "`producer_emit` → `recipient_receive`" in interface
+    assert 'Exact repeat, with no writes: {"mode": "reject"}' in interface
+    assert "recipient_receive: named arguments ['record_id', 'value']" in interface
+    assert handoff_fingerprint(original) != handoff_fingerprint(spec)
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
+    folder = tmp_path / "acceptance"
+    folder.mkdir()
+    audit = await gen._recover_handoffs(spec, base, folder)
+    receipt = load_ecosystems(gen.config.ecosystem_config_path)["Linked"]["handoff_validation"]
+    assert native_handoff_passed(spec, audit) == receipt["passed"] == (expected == 6)
+    rows = json.loads((folder / "regressions.json").read_text())["regressions"]
+    assert rows[0]["observed"] == [6] and rows[0]["passed"] == (expected == 6)
+    assert not seen and not regression_requirements(gen, "Linked")
+    if expected == 6:
+        assert (folder / "replay.json").is_file()
+        spec["acceptance_cases"][0]["assertions"][0]["equals"] = 7
+        assert not usable_ecosystems({"Linked": {**spec, "handoff_validation": receipt}}, list(entries), 2,
+                                     {m: e["code_sha256"] for m, e in entries.items()})
+
+
 
 NATIVE_SOURCE = r'''from copy import deepcopy
 from pydantic import BaseModel, Field
@@ -212,6 +273,99 @@ def receipt_ledger(wire):
     ]
 
 
+@pytest.mark.parametrize("change", ["valid", "wrong_id", "changed_record", "empty", "second_write", "refused", "unrelated_read"])
+def test_return_existing_requires_the_original_public_receipt(change):
+    wire = contract()["payload"]
+    ledger = receipt_ledger(wire)
+    first, repeat, read = ledger
+    first["result"] = json.dumps({"receipt_id": "R1", "record": wire})
+    repeat.update(outcome="success", result=first["result"])
+    read["result"] = json.dumps({"items": [{"receipt_id": "R1", "wire": wire}]})
+    if change == "wrong_id":
+        repeat["result"] = '{"receipt_id":"R2"}'
+    elif change == "changed_record":
+        repeat["result"] = json.dumps({"receipt_id": "R1", "record": {**wire, "lot": "another"}})
+    elif change == "empty":
+        repeat["result"] = '{}'
+    elif change == "second_write":
+        repeat["after_state_hash"] = "edited"
+    elif change == "refused":
+        repeat.update(outcome="rejected", result='{"error":"duplicate"}')
+    elif change == "unrelated_read":
+        read["result"] = json.dumps({"items": [{"receipt_id": "R1"}, {"receipt_id": "R2", "wire": wire}]})
+    witnesses, defects = scan_handoff_receipts(ledger, first["tool_name"], set(wire), {},
+        duplicate={"mode": "return_existing", "receipt_path": ["receipt_id"]})
+    assert bool(witnesses) == (change == "valid")
+    assert bool(defects) == (change not in ("valid", "unrelated_read"))
+
+
+@pytest.mark.parametrize("late_id", ["RCPT-A", "WRONG"])
+def test_two_senders_to_one_endpoint_preserve_each_others_state_transitions(late_id):
+    edges = [{"producer": name, "produce_tool": "export", "recipient": "Cashier", "receive_tool": "pay",
+              "payload_path": [], "payload": {"order_id": name},
+              "duplicate": {"mode": "return_existing", "receipt_path": ["receipt_id"]}} for name in ("A", "B")]
+    audit = HandoffAudit(edges)
+    before = "initial"
+    for name in ("A", "B"):
+        payload = {"order_id": name}
+        receipt = {"receipt_id": "RCPT-" + name}
+        audit.record(name, name.lower() + "_export", {}, json.dumps(payload), "source", "source", None)
+        audit.record("Cashier", "cashier_pay", payload, json.dumps(receipt), before, name, None)
+        audit.record("Cashier", "cashier_pay", payload, json.dumps(receipt), name, name, None)
+        audit.record("Cashier", "cashier_get", {}, json.dumps({**receipt, **payload}), name, name, None)
+        before = name
+    audit.record("Cashier", "cashier_pay", {"order_id": "A"}, json.dumps({"receipt_id": late_id}), "B", "B", None)
+    first, second = audit.results()
+    assert first["fresh_receipts"] == second["fresh_receipts"] == 1
+    assert second["passed"]
+    assert first["passed"] == (late_id == "RCPT-A")
+
+
+def test_each_design_transfer_uses_its_own_export_and_member_view_hides_answers():
+    from src.gen.eco_gen.registry import render_ecosystem
+    from src.gen.eco_gen.repair_evidence import validate_case_routes
+    design = with_design_cases(spec())
+    edge = design["handoffs"][0]
+    design["environments"]["Store"] = "Archives a copy."
+    design["handoffs"].append({**edge, "producer": "Plant", "recipient": "Store", "rules": "Store-only details."})
+    design["environments"]["Records"] = "Archives historic records."
+    case = design["acceptance_cases"][0]
+    full = render_ecosystem(design)
+    for member in ("Lab", "Plant"):
+        view = render_ecosystem(design, member=member)
+        assert edge["rules"] in view and case["id"] not in view.split("Public operations used")[1]
+        assert ("Store-only details." in view) == (member == "Plant")
+    assert "Store-only details." in full
+    validate_case_routes([case], design["handoffs"])
+    bad = deepcopy(case)
+    bad["calls"].insert(1, {"tool": "lab_preview", "arguments": {}})
+    bad["calls"][2]["arguments"]["$result"] = 1
+    bad["assertions"][0]["call"] += 1
+    with pytest.raises(ValueError, match="call 2"):
+        validate_case_routes([case, bad], design["handoffs"])
+    bad["assertions"].append({"target": "result", "call": 2, "path": ["error"], "equals": None})
+    with pytest.raises(ValueError, match="call 2"):
+        validate_case_routes([bad], design["handoffs"])
+    bad["assertions"][-1].update(path=["error", "code"], equals="invalid_record")
+    validate_case_routes([bad], design["handoffs"])
+    bad["assertions"][-1].update(path=["status"], equals="error")
+    validate_case_routes([bad], design["handoffs"])
+    bad["assertions"][-1].update(equals="closed")
+    with pytest.raises(ValueError, match="call 2"):
+        validate_case_routes([bad], design["handoffs"])
+
+
+def test_only_original_receipt_contracts_invalidate_older_audits():
+    from src.gen.eco_gen.registry import handoff_validation_version
+    design = with_design_cases(spec())
+    edge = design["handoffs"][0]
+    assert handoff_validation_version(design) == 4
+    edge["terminal_replay"] = {}
+    assert handoff_validation_version(design) == 5
+    edge["duplicate"] = {"mode": "return_existing", "receipt_path": ["id"]}
+    assert handoff_validation_version(design) == 6
+    edge["payload"]["terms"] = {"diet_codes": ["vegan"]}
+    assert handoff_validation_version(design) == 8
 
 
 @pytest.mark.parametrize("expected,actual,equal", [
@@ -222,6 +376,23 @@ def receipt_ledger(wire):
 ])
 def test_readback_equality_respects_json_types(expected, actual, equal):
     assert contains_wire_payload({"response": {"value": actual}}, {"value": expected}) is equal
+
+
+def test_member_code_checks_nested_terms_in_the_public_receiver_schema():
+    from types import SimpleNamespace
+    from src.gen.env_gen.checks import check_receiver_examples
+
+    item_values = [{"type": "string"}, {"type": "array", "items": {"type": "object"}}]
+    schema = {"type": "object", "additionalProperties": {"anyOf": item_values}}
+    manager = SimpleNamespace(filter_tools=lambda _: [{"function": {
+        "name": "office_receive", "parameters": {"properties": {"terms": schema}}}}])
+    edge = {"producer": "Dining", "recipient": "Office", "produce_tool": "export", "receive_tool": "receive",
+            "payload": {"terms": {"diet_codes": ["vegan"], "table": None}}}
+    assert check_receiver_examples(manager, "Office", [edge])
+    item_values.append({"type": "array", "items": {"type": "string"}})
+    assert check_receiver_examples(manager, "Office", [edge])
+    item_values.append({"type": "null"})
+    assert check_receiver_examples(manager, "Office", [edge]) == []
 
 
 @pytest.mark.parametrize("corrupt", [None, "missing", "changed", "reordered", "short", "extra", "boolean"])
@@ -494,6 +665,40 @@ def test_nonfinite_producer_wire_is_rejected():
     raw = json.dumps({"wire": {**contract()["payload"], "revision": {"values": [float("inf")]}}, "local": "audit"})
     with pytest.raises(ValueError):
         handoff_payload(edge, raw)
+
+
+def test_producer_no_transfer_requires_exact_return_unchanged_state_and_a_separate_real_wire(tmp_path):
+    empty = {"status": "no_options", "options": [], "batch": None}
+    real = {"status": "ok", "batch": contract()["payload"]}
+    edge, config, _ = source_fixture(tmp_path, [empty, real], path=("batch",))
+    edge["no_transfer"] = empty
+    validated = validate_ecosystem({**spec(), "handoffs": [edge]})
+    assert validated["handoffs"][0]["no_transfer"] == empty
+    with pytest.raises(ValueError, match="explicit null"):
+        validate_ecosystem({**spec(), "handoffs": [{**edge, "no_transfer": {"status": "no_options"}}]})
+
+    log = tmp_path / "Lab.json"
+    doc = json.loads(log.read_bytes())
+    events = doc["scenarios"][0]["tool_ledger"]
+    assert check_handoff_sources([edge], config)[0]["status"] == "needs_evidence"
+    events[0].update(before_state_hash="held", after_state_hash="held")
+    log.write_text(json.dumps(doc))
+    assert check_handoff_sources([edge], config)[0]["observed_outputs"] == 1
+    assert admitted_handoff_payloads([edge], config)["plant_import_result"] == [edge["payload"]]
+    audit = HandoffAudit([edge])
+    audit.record("Lab", "lab_issue_result", {}, json.dumps(empty), "held", "held", None)
+    assert not audit.errors() and not audit.results()[0]["passed"]
+    assert audit.receiver_error("Plant", "plant_import_result", edge["payload"])
+    events.pop()
+    log.write_text(json.dumps(doc))
+    assert check_handoff_sources([edge], config)[0]["status"] == "needs_evidence"
+    for response, after in [(empty, "changed"), ({**empty, "status": "ok"}, "held"),
+                            ({"status": "no_options"}, "held")]:
+        events[0].update(result=json.dumps(response), after_state_hash=after)
+        log.write_text(json.dumps(doc))
+        assert check_handoff_sources([edge], config)[0]["status"] == "incompatible"
+    with pytest.raises(ValueError):
+        handoff_payload({**contract(), "payload_path": ["batch"]}, json.dumps(empty))
 
 
 def test_interleaved_receipts_keep_immediate_duplicate_proof_and_allow_later_reads():
@@ -1217,6 +1422,33 @@ async def test_passing_partial_native_regression_is_not_complete_joint_proof(tmp
     assert audit["status"] == "passed" and audit["regressions"][0]["passed"]
     assert audit["ledger"] and seen == []
     assert not native_handoff_passed(current, audit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("behavior", ["refuses", "accepts", "writes_then_refuses"])
+async def test_fixed_negative_wire_reaches_native_receiver_without_granting_handoff_credit(tmp_path, monkeypatch, behavior):
+    from tests.test_ecosystem_development import _joint_generator
+    source = NATIVE_SOURCE
+    if behavior == "writes_then_refuses":
+        source = source.replace('return {"error": {"code": "PREREQUISITE_REQUIRED"}}',
+                                'self.config.prepared.append(record_id)\n            return {"error": {"code": "PREREQUISITE_REQUIRED"}}')
+    gen, spec, base, *_ = _joint_generator(tmp_path, monkeypatch, [], source=source)
+    calls = [{"tool": "recipient_prepare", "arguments": {"record_id": "other"}}] if behavior == "accepts" else []
+    calls.append({"tool": "recipient_receive", "arguments": {"record_id": "other", "value": 42}})
+    case = {"id": "refuse_unmatched", "calls": calls, "assertions": [
+        {"target": "result", "call": len(calls) - 1, "path": ["error", "code"], "equals": "PREREQUISITE_REQUIRED"}]}
+    audit = await gen._operation(gen.audit_handoffs, spec, base, regression_cases=[case])
+    row = audit["regressions"][0]
+    assert not row["blocked_attempts"]
+    assert row["passed"] == (behavior == "refuses")
+    event = row["ledger"][-1]
+    assert event["expected_refusal"] and not event["source_events"]
+    assert all(check["completed_receipts"] == 0 for check in audit["checks"])
+    if behavior != "refuses":
+        assert row["native_errors"]
+    replay = await gen._operation(gen.audit_handoffs, spec, base, replay_events=row["ledger"])
+    assert replay["ledger"][-1]["result"] == event["result"]
+    assert not native_handoff_passed(spec, replay)
 
 
 @pytest.mark.asyncio

@@ -90,6 +90,34 @@ async def test_standalone_grade_reports_source_defect_without_generation(fixture
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("deferred", [{"F2": "Peer must supply the upstream order."},
+                                    {"unknown": "Missing owner"}, {"F2": ""}, {"F1": "Peer", "F2": "Peer"}])
+async def test_local_repair_keeps_deferred_findings_open(fixture, monkeypatch, deferred):
+    gen, _ = offline(fixture, monkeypatch)
+    async def assess(_gen, level, packet):
+        raw = verdict(failed=True)
+        raw["rubrics"][0]["findings"].append({"message": "The upstream owner must preserve order sequence",
+            "members": ["Counter"], "scope": ["Counter.get"], "evidence": ["Counter.get returns the received total"]})
+        return parse_grade(raw, level, ["Counter"])
+    monkeypatch.setattr(grading, "judge", assess)
+    original = gen._run_stage
+    async def stage(*args, **kwargs):
+        answer = await original(*args, **kwargs)
+        answer["repair"]["deferred"] = deferred
+        return answer
+    gen._run_stage = stage
+    report = await gen.repair(name="Counter")
+    assert report["status"] != "passed"
+    if set(deferred) == {"F2"} and deferred["F2"]:
+        assert report["published"] and report["deferred_findings"] == deferred
+        assert fixture.source_path.read_text() == FIXED
+        baseline = json.loads(Path(report["baseline_grade"]).read_bytes())
+        assert baseline["status"] == "failed" and len(baseline["findings"]) == 2
+    else:
+        assert not report["published"] and fixture.source_path.read_text() == SOURCE
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dry_run", [False, True])
 async def test_grade_repair_uses_evolver_and_appends_standard_history(fixture, monkeypatch, dry_run):
     gen, calls = offline(fixture, monkeypatch)
@@ -106,6 +134,22 @@ async def test_grade_repair_uses_evolver_and_appends_standard_history(fixture, m
         assert revision["action"] == "repair" and revision["reason"] == fixture.decision.reason
         assert revision["before_sha256"] != revision["after_sha256"]
         assert revision["validation"]["passed"] is True and revision["report"]
+
+
+def test_new_member_witness_fills_only_omitted_opening_fields(fixture):
+    source = SOURCE.replace("    value: int = 0", "    value: int = 0\n    venues: List[str] = []")
+    source = source.replace("self.config = CounterState(**(config or {}))",
+                            'self.config = CounterState(**(config or {"venues": ["V-BIRCH"]}))')
+    for fresh, fields, expected in (
+        (True, {"value": 0}, {"value": 0, "venues": ["V-BIRCH"]}),
+        (True, {"venues": []}, {"value": 0, "venues": []}),
+        (False, {"value": 0}, {"value": 0}),
+    ):
+        witness = {**deepcopy(fixture.decision.regression), "initial_state": {"Counter": fields}}
+        problem = grading._witness_problem(fixture.folder, "Counter", source.encode(), witness, "repair",
+                                           member_overrides=fresh)
+        assert not problem, problem
+        assert witness["initial_state"]["Counter"] == expected
 
 
 @pytest.mark.asyncio
@@ -306,7 +350,7 @@ async def test_module_helper_scope_is_corrected_before_witness(fixture, monkeypa
         binding = "_parse_instant" if corrected and len(attempts) > 1 else "Counter._parse_instant"
         result["repair"]["scope"].append(binding)
         return result
-    def witness(*args):
+    def witness(*args, **kwargs):
         witnesses.append(args)
         return ""
     gen._run_stage = stage
@@ -390,6 +434,27 @@ async def test_failed_grade_with_unassessed_rubric_is_not_reused(fixture, monkey
     if baseline:
         assert result["baseline_grade"] == baseline["artifact"]
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_repair_reuses_concrete_gateway_failure_without_certifying_missing_rubrics(fixture, monkeypatch):
+    gen, calls = offline(fixture, monkeypatch)
+
+    async def partial_judge(_gen, level, packet):
+        calls.append(packet)
+        raw = verdict(failed=True)
+        raw["rubrics"][-1].update(status="unassessed", reason=grading.GATEWAY_RUBRIC_ERROR)
+        report = parse_grade(raw, level, ["Counter"])
+        report["errors"] = {"usability": grading.GATEWAY_RUBRIC_ERROR}
+        return report
+
+    monkeypatch.setattr(grading, "judge", partial_judge)
+    previous = await gen.grade(name="Counter")
+    assert previous["status"] == "failed"
+    assert not grading.latest_grades(gen.config, ["Counter"])
+    result = await gen.repair(name="Counter")
+    assert result["outcome"] == "published", result
+    assert result["baseline_grade"] == previous["artifact"] and len(calls) == 1
 
 
 @pytest.mark.asyncio
@@ -538,6 +603,64 @@ async def test_llm_schema_correction_is_bounded_and_closes_session(valid_after):
     else:
         assert (await judge(gen, "environment", {"name": "Counter", "members": ["Counter"]}))["status"] == "passed"
     assert len(closed) == len(dumped) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", [False, True])
+@pytest.mark.parametrize("retry_saved", [False, True])
+async def test_gateway_split_preserves_source_effort_and_completed_verdicts(interrupt, retry_saved):
+    from src.gen.rubrics import judge
+
+    class GatewayError(Exception):
+        status_code = 502
+
+    prompts = []
+    async def stage(*args, **kwargs):
+        packet = json.loads(kwargs["build_prompt"]())
+        prompts.append(packet)
+        if (not retry_saved and len(prompts) == 1) or (interrupt and list(packet["rubrics"]) == ["integrity"]):
+            raise GatewayError("upstream unavailable")
+        return {"grade": {"rubrics": [row for row in verdict(failed=interrupt)["rubrics"]
+                                      if row["id"] in packet["rubrics"]]}}
+
+    async def dump(*args):
+        pass
+
+    gen = SimpleNamespace(config=SimpleNamespace(model_alias=lambda _: "test"), _load_model=lambda *a, **kw: "test",
+        agent_model_settings=lambda _: {}, _load_model_setting=lambda **kw: pytest.fail("changed grading effort"),
+        _run_stage=stage, dump_log=dump, context_manager=SimpleNamespace(close_session=lambda _: None))
+    report = await judge(gen, "environment", {"name": "Counter", "members": ["Counter"], "source": "same source"},
+                         single_rubrics=retry_saved)
+    groups = [["contract"], ["workflow"], ["integrity"], ["usability"]]
+    assert report["gateway_rubric_groups"] == groups
+    calls = prompts if retry_saved else prompts[1:]
+    assert [list(p["rubrics"]) for p in calls] == report["gateway_rubric_groups"]
+    assert all(p["source"] == "same source" for p in prompts)
+    assert all(list(p) == ["name", "members", "source", "rubrics"] for p in prompts)
+    assert report["status"] == ("failed" if interrupt else "passed")
+    assert [r["status"] for r in report["rubrics"]] == (
+        ["failed", "passed", "unassessed", "passed"] if interrupt else ["passed"] * 4)
+    if interrupt:
+        row = next(r for r in report["rubrics"] if r["id"] == "integrity")
+        assert row["reason"] == report["errors"]["integrity"] and "502" in row["reason"]
+
+
+def test_retry_starts_with_single_rubrics_only_after_matching_empty_gateway_assessment(tmp_path):
+    from src.gen.rubrics import gateway_retry_options
+
+    record = {"artifact": str(tmp_path/"current/grade.json"), "source_hash": "current", "contract_hash": "same",
+              "grade_version": 4}
+    prior = tmp_path/"previous/grade.json"
+    prior.parent.mkdir()
+    prior.write_text(json.dumps({**record, "error": "BadGatewayError", "rubrics": []}))
+    assert gateway_retry_options(record) == {"single_rubrics": True}
+    assert gateway_retry_options({**record, "source_hash": "other"}) == {}
+    prior.write_text(json.dumps({**record, "error": "BadGatewayError", "rubrics": [{"status": "failed"}]}))
+    assert gateway_retry_options(record) == {}
+    prior.write_text(json.dumps({**record, "gateway_rubric_groups": [["contract"], ["workflow"]],
+        "rubrics": [{"status": "passed"}, {"status": "unassessed"}]}))
+    assert gateway_retry_options(record) == {"single_rubrics": True}
+    assert gateway_retry_options({**record, "contract_hash": "changed"}) == {}
 
 
 @pytest.mark.parametrize("path", [["missing"], "/missing"])
@@ -754,6 +877,16 @@ def _catalog_setup(tmp_path):
     return private_revision_generator, folder, sketch
 
 class TestPrivateRevision:
+    def test_code_edits_last_candidate_while_original_stays_the_baseline(self, private_revision_generator, tmp_path):
+        baseline, candidate, corrected = b"value = 'old'\n", b"value = 'partial'\n", b"value = 'corrected'\n"
+        async def stage(_agent, *, context, **_kwargs):
+            assert context.code.encode() == context.code_path.read_bytes() == candidate
+            assert context.baseline_code.encode() == baseline
+            context.code_path.write_bytes(corrected)
+        private_revision_generator._run_stage = stage
+        result = _revise_private(private_revision_generator, tmp_path, source=baseline, starting_source=candidate)
+        assert result.admission["admitted"] and result.source == corrected
+
     def test_admitted_revision_is_returned_without_publishing_and_cleans_private_runtime(self, private_revision_generator, tmp_path):
         originals = _private_revision_files(private_revision_generator)
         config, manager, contexts = private_revision_generator.config, private_revision_generator.tool_manager, private_revision_generator.context_manager
@@ -1212,19 +1345,34 @@ class TestGradeRefinement:
         assert seen[0]["shared_contracts"]["Linked"]["facts"] == "Do not accept negative increments"
 
     @pytest.mark.asyncio
-    async def test_critique_owned_review_rejection_replans_within_the_bounded_loop(self, fixture, monkeypatch):
+    @pytest.mark.parametrize("owner,expected_plans", [("critique", 2), ("code", 1)])
+    async def test_review_owner_routes_bounded_correction(self, fixture, monkeypatch, owner, expected_plans):
         gen, _ = offline(fixture, monkeypatch)
         gen.config = replace(gen.config, evolve_review=True, max_evolve_repairs=1)
         calls = []
+        plans = []
+        edits = []
+        original_code = gen.revise
+        async def code(**kwargs):
+            edits.append((kwargs["source"], kwargs["starting_source"]))
+            return await original_code(**kwargs)
+        gen.revise = code
+        original_stage = gen._run_stage
+        async def stage(*args, **kwargs):
+            plans.append(kwargs["sub_id"])
+            return await original_stage(*args, **kwargs)
+        gen._run_stage = stage
 
         async def review(*args, **kwargs):
             calls.append(kwargs)
-            return {"verdict": "reject", "owner": "critique", "reason": "Unsupported diagnosis",
+            return {"verdict": "reject", "owner": owner, "reason": "Unresolved defect",
                     "findings": [{"claim": "Original behavior is required", "cite": "sketch", "blocking": True}]}
 
         gen._review = review
         result = await gen.repair(name="Counter")
         assert result["outcome"] == "rejected" and len(result["attempts"]) == len(calls) == 2
+        assert len(plans) == expected_plans
+        assert edits == [(SOURCE.encode(), None), (SOURCE.encode(), FIXED.encode())]
         assert fixture.source_path.read_text() == SOURCE
 
     @pytest.mark.asyncio
@@ -1278,9 +1426,74 @@ def test_scoped_authoring_witness_replays_approved_and_refused_edits(tmp_path, m
             manager.shutdown()
 
 
+def test_authoring_upsert_witness_requires_separate_key():
+    from src.gen.env_gen.validation import witness_spec
+
+    edit = {"env": "Counter", "op": "upsert", "path": "/records/R1", "value": {"id": "R1"}}
+    call = {"tool": "author_apply_changes", "mode": "seed", "arguments": {"edits": [edit]}}
+    case = {"authoring_member": "Counter", "calls": [call], "assertions": [
+        {"target": "result", "call": 0, "path": ["applied"], "equals": False}]}
+    with pytest.raises(ValueError, match="separate row key"):
+        witness_spec(case, members=["Counter"], new_plan=True)
+    witness_spec(case, members=["Counter"])  # 已保存的回放沿用当时的请求形状。
+    edit.update(path="/records", key="R1")
+    witness_spec(case, members=["Counter"], new_plan=True)
+
+
+@pytest.mark.parametrize("counter_assertion,widen,expected", [(True, False, True), (False, False, False),
+                                                            (True, True, False)])
+def test_counter_offset_repair_requires_its_own_witness_and_fixed_permissions(fixture, counter_assertion, widen, expected):
+    baseline = FIXED.replace("value: int = 0", 'value: int = 0\n    seq: int = 0\n    rows: dict = {}')
+    baseline = baseline.replace("self.config.value += amount", 'self.config.rows["R1"] = {"id": "R1"}\n'
+                                '        self.config.seq = 1\n        self.config.value += amount + 1')
+    baseline += ('\nAUTHORING_POLICY = {"seed":["/value"], "advance":[], "collections":'
+                 '{"/rows":{"key":"id", "counter":"/seq", "counter_prefix":"R"}}}\n')
+    candidate = baseline.replace('"counter_prefix":"R"', '"counter_prefix":"R", "counter_offset":0')
+    candidate = candidate.replace("self.config.value += amount + 1", "self.config.value += amount")
+    if widen:
+        candidate = candidate.replace('"advance":[]', '"advance":["/value"]')
+    decision = deepcopy(fixture.decision)
+    regression = decision.regression
+    regression.update(scope=["Counter.add", "AUTHORING_POLICY"], authoring_member="Counter")
+    regression["calls"].append({"tool": "author_apply_changes", "mode": "seed", "arguments": {"edits": [
+        {"env": "Counter", "op": "replace", "path": "/value", "value": 2}]}})
+    if counter_assertion:
+        regression["assertions"].append({"target": "state", "path": ["Counter", "seq"], "equals": 1})
+    staging = fixture.tmp / "offset"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", baseline.encode(),
+                                replace(fixture.candidate, source=candidate.encode()), decision, staging, [])
+    assert report["passed"] is expected, report
+    if not expected:
+        assert ("permissions" if widen else "state assertion on each counter") in report["reason"]
+
+
+def test_counter_proof_can_extend_only_the_unchanged_authoring_witness(fixture):
+    from dataclasses import asdict
+    from src.gen.env_gen.evolve import parse_decision
+
+    previous = deepcopy(fixture.decision)
+    previous.regression["authoring_member"] = "Counter"
+    previous.regression["calls"].append({"tool": "author_apply_changes", "mode": "seed", "arguments": {"edits": [
+        {"env": "Counter", "op": "replace", "path": "/value", "value": 2}]}})
+    amended = asdict(previous)
+    amended["regression"]["scope"].append("AUTHORING_POLICY")
+    amended["regression"]["assertions"].append({"target": "state", "path": ["Counter", "seq"], "equals": 1})
+    existing = (SOURCE + '\nAUTHORING_POLICY = {"seed": ["/value"], "advance": []}\n').encode()
+    def parse():
+        return parse_decision(amended, fixture.folder, {"Counter": existing}, ("repair",),
+                              previous=previous, allow_authoring=True)
+    assert parse().regression == amended["regression"]
+    amended["regression"]["assertions"][0]["equals"] = 3
+    with pytest.raises(ModelOutputValidationError, match="validation correction"):
+        parse()
+
+
 @pytest.mark.asyncio
-async def test_standalone_repair_publishes_authoring_only_correction(fixture, monkeypatch):
+@pytest.mark.parametrize("changed_permissions", [False, True])
+async def test_standalone_repair_publishes_authoring_only_correction(fixture, monkeypatch, changed_permissions):
     gen, _ = offline(fixture, monkeypatch)
+    gen.config = replace(gen.config, max_evolve_repairs=int(changed_permissions))
     policy = '\nAUTHORING_POLICY = {"seed":["/value"],"advance":["/value"]}\n'
     baseline = FIXED + policy + 'def validate_authoring(before, after, mode):\n    pass\n'
     corrected = baseline.replace('    pass\n', '    if after["value"] < 0: raise ValueError("negative")\n')
@@ -1295,7 +1508,10 @@ async def test_standalone_repair_publishes_authoring_only_correction(fixture, mo
                                                   scope=["validate_authoring"])
         return parse_grade(rows, level, ["Counter"])
 
+    plans = []
     async def stage(*args, **kwargs):
+        plans.append(kwargs["sub_id"])
+        assert '"env":"Counter"' in args[0].instructions
         def edit(value):
             return {"tool": "author_apply_changes", "mode": "seed", "arguments": {"edits": [
                 {"env": "Counter", "op": "replace", "path": "/value", "value": value}]}}
@@ -1304,13 +1520,15 @@ async def test_standalone_repair_publishes_authoring_only_correction(fixture, mo
                     {"target": "result", "call": 0, "path": ["applied"], "equals": True, "preserve": True},
                     {"target": "result", "call": 1, "path": ["applied"], "equals": False}]}}}
 
+    candidates = [corrected.replace('"advance":["/value"]', '"advance":[]'), corrected] if changed_permissions else [corrected]
     async def revise(**kwargs):
-        return replace(fixture.candidate, source=corrected.encode())
+        return replace(fixture.candidate, source=candidates.pop(0).encode())
 
     monkeypatch.setattr(grading, "judge", judge)
     gen._run_stage, gen.revise = stage, revise
     result = await gen.repair(name="Counter")
     assert result["outcome"] == "published", result
+    assert len(plans) == 1 and not candidates
     assert fixture.source_path.read_text() == corrected
     history = json.loads((fixture.shared / "evolution/Counter.json").read_text())
     assert history["revisions"][-1]["regression"]["authoring_member"] == "Counter"

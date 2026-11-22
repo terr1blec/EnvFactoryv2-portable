@@ -5,7 +5,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 import requests
 from agents import function_tool, RunContextWrapper
@@ -544,12 +544,31 @@ def _apply_edits(
 # Code Agent Tools
 # ═══════════════════════════════════════════════════════════════════════════
 
+@function_tool
+async def save_draft_items(ctx: RunContextWrapper, section: Literal["entities", "tools"], items_json: str) -> str:
+    """Save a JSON array of complete, named Draft entries. Repeat a name to correct its definition."""
+    try:
+        entries = json.loads(items_json)
+    except ValueError as exc:
+        return f"Invalid JSON array: {exc}"
+    if not isinstance(entries, list) or not entries:
+        return "Supply a nonempty JSON array."
+    saved = {}
+    for entry in entries:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not name.strip() or name in saved:
+            return "Each entry in this batch needs a unique nonempty name. No changes saved."
+        saved[name] = entry
+    ctx.context.draft_parts[section].update(saved)
+    return f"Saved {section}: {', '.join(saved)}"
+
+
 @function_tool(timeout=10.0)
 async def write_code(
     ctx: RunContextWrapper,
-    code: Annotated[str, Field(description="The complete Python implementation — the database schema and the tool class — as one self-contained module.")],
+    code: Annotated[str, Field(description="The current text of the Python module. When working in stages, save the schema and class declarations first, then add methods with edit_code.")],
 ) -> str:
-    """Write and save the complete Python implementation, replacing any previous version."""
+    """Save a syntactically valid Python module, replacing the file. Finish the implementation before submitting it."""
     guard = _over_budget(ctx, "write_code", "The implementation is already saved this round; make further changes with a targeted edit, or finalize your output.")
     if guard:
         return guard
@@ -564,6 +583,27 @@ async def write_code(
     except Exception as e:
         return f"Error saving implementation: {e}"
     return "Implementation saved; syntax is valid." + _record_call(ctx, "write_code")
+
+@function_tool(strict_mode=False, is_enabled=lambda ctx, _agent: ctx.context.member_cases_used < ctx.context.config.member_case_limit)
+async def run_member_case(ctx: RunContextWrapper, calls: list[dict], assertions: list[dict]) -> str:
+    """Try the saved candidate from its opening state. Use 1–6 calls {tool,arguments} with runtime names like inventory_get_item
+    and 1–6 checks {target:"result",call:0,path:["field"],equals:value}. Forward an earlier result with
+    {"$result":0,"path":[]}. Returns the first discrepancy or the last public result. Stop testing when runs_left is zero."""
+    from src.gen.env_gen.validation import try_member_case
+
+    state = ctx.context
+    if state.member_cases_used >= state.config.member_case_limit:
+        return "This member's self-test budget is spent. Use the previous result and finish the implementation."
+    # 先扣额度再执行，失败和同一轮并发调用也计入同一个成员的预算。
+    state.member_cases_used += 1
+    try:
+        path = state.code_path
+        result = await asyncio.to_thread(try_member_case, state.env_name, path, path.read_bytes(), calls, assertions)
+    except Exception as exc:
+        result = {"passed": False, "error": f"Self-test failed: {type(exc).__name__}: {exc}"}
+    return json.dumps({"runs_left": state.config.member_case_limit - state.member_cases_used, **result},
+                      ensure_ascii=False, default=str)[:1200]
+
 
 @function_tool(timeout=10.0)
 async def read_code(

@@ -238,10 +238,248 @@ def _draft_env(tmp_path, packet, guidelines):
     return env, context
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["valid", "missing_entry", "invalid_wire"])
+async def test_interrupted_native_draft_submits_complete_entries(tmp_path, case):
+    import litellm
+    from agents import Agent
+    from agents.tool_context import ToolContext
+    from src.utils.agent_tools import save_draft_items
+
+    packet = _draft_packet()
+    declaration = deepcopy(packet["tools"][0])
+    if case == "invalid_wire":
+        declaration["parameters"][0]["type"] = "string"
+    wire = {"producer": "Other", "recipient": "Portal", "produce_tool": "send_lot", "receive_tool": "record_lot",
+            "payload_path": [], "payload": {"batch_id": 7}}
+    outline = {**packet, "tools": ["missing" if case == "missing_entry" else "record_lot"]}
+    env, ctx = _draft_env(tmp_path, outline, {"guidelines": ["A held lot remains readable."]})
+    env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
+    env.config.handoff_contracts = (wire,)
+    env.draft_agent = Agent(name="DraftAgent")
+    ctx.state = EnvGenState.Drafting
+    attempts = 0
+
+    async def stage(context):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            assert ctx.draft_parts is None
+            raise litellm.BadGatewayError("Upstream unavailable", model="test", llm_provider="openai")
+        assert ctx.draft_parts == {"entities": {}, "tools": {}}
+        args = json.dumps({"section": "tools", "items_json": json.dumps([declaration])})
+        tool_context = ToolContext(context=ctx, tool_name=save_draft_items.name, tool_call_id="save", tool_arguments=args)
+        assert "Saved tools" in await save_draft_items.on_invoke_tool(tool_context, args)
+        return await EnvGen.draft.__wrapped__(env, context)
+
+    if case == "valid":
+        assert await env._enter(stage, ctx, "DraftAgent") == EnvGenState.Coding
+        assert ctx.sketch == packet and ctx.draft_parts is None
+    else:
+        with pytest.raises(AssertionError, match="Unsaved|wire JSON type"):
+            await env._enter(stage, ctx, "DraftAgent")
+        assert not ctx.sketch and not ctx.env_name
+    assert env._run_stage.call_args.args[0].tools == [save_draft_items]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("draft_hpc4,code_hpc4", [(True, True), (False, False), (True, False)])
+async def test_named_member_uses_parts_from_first_hpc4_request(tmp_path, draft_hpc4, code_hpc4):
+    from agents import Agent
+    from src.utils.agent_tools import save_draft_items
+
+    packet = _draft_packet()
+    env, ctx = _draft_env(tmp_path, packet, {"guidelines": ["retain receipts"]})
+    env.config.expected_name, env.config.environment_guidance = "Portal", "Manage lots."
+    env.config.model_family = "Native"
+    env.config.agent_settings = {stage: {"model": "deepseek-hpc4" if selected else "other"}
+                                 for stage, selected in (("draft", draft_hpc4), ("code", code_hpc4))}
+    env.draft_agent = Agent(name="DraftAgent")
+    assert await EnvGen.draft.__wrapped__(env, ctx) == EnvGenState.Coding
+    assert (save_draft_items in env._run_stage.call_args.args[0].tools) == draft_hpc4
+    assert ctx.sketch == packet and ctx.draft_parts is None
+
+    async def write_initial(agent, *, build_prompt, **kwargs):
+        prompt = build_prompt()
+        assert ("first portion" in prompt) == code_hpc4
+        assert "Manage lots." in prompt and "record_lot" in prompt and "retain receipts" in prompt
+        ctx.code_path.write_text("class Portal:\n    pass\n")
+        return {}
+
+    env._run_stage = write_initial
+    env._check_written_code = AsyncMock(return_value=EnvGenState.Judging)
+    assert await EnvGen.code.__wrapped__(env, ctx) == EnvGenState.Judging
+    env._check_written_code.assert_awaited_once_with(ctx)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved_portion", [False, True])
+async def test_initial_code_gateway_retry_keeps_the_sketch_and_any_saved_module(tmp_path, saved_portion):
+    import litellm
+
+    env, ctx = _draft_env(tmp_path, _draft_packet(), {"guidelines": ["retain receipts"]})
+    env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
+    ctx.state, ctx.env_name, ctx.sketch, ctx.guidelines = EnvGenState.Coding, "Portal", _draft_packet(), ["retain receipts"]
+    if saved_portion:
+        ctx.code_path.write_text("class Portal:\n    pass\n")
+    seen = []
+    async def stage(context):
+        prompt = env.context_manager.get_prompt(context.id, env.code_agent.name)
+        seen.append(prompt)
+        if len(seen) == 1:
+            raise litellm.BadGatewayError("Upstream unavailable", model="test", llm_provider="openai")
+        return EnvGenState.Judging
+
+    assert await env._enter(stage, ctx, "CodeAgent") == EnvGenState.Judging
+    assert seen[0] is None and "record_lot" in seen[1] and "retain receipts" in seen[1]
+    assert "existing edit budget" in seen[1] and "all declared operations" in seen[1]
+    if saved_portion:
+        assert "already on disk" in seen[1] and ctx.code_path.read_text() == "class Portal:\n    pass\n"
+    else:
+        assert "first portion" in seen[1] and not ctx.code_path.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", ["", "guidance", "research_target", "judged", "source",
+                                    "reused_study", "missing_log", "different_study", "unrelated_run",
+                                    "supplied_study", "supplied_other_study", "supplied_other_scope"])
+async def test_named_code_outage_revalidates_only_the_matching_settled_draft(tmp_path, changed, monkeypatch):
+    from agents import RunContextWrapper
+    from src.gen.env_gen.instructions import get_research_agent_instructions
+    from src.gen.env_gen.prompts import DRAFT_AGENT_USER_PROMPT, RESEARCH_AGENT_USER_PROMPT
+    from src.utils.mapping import AVAILABLE_DOMAINS
+
+    packet = _draft_packet()
+    env, ctx = _draft_env(tmp_path, packet, {"guidelines": ["retain receipts"]})
+    env.config.expected_name, env.config.environment_guidance = "Portal", "Manage lots."
+    env.config.research_guidance = "Review the receipt schema."
+    env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
+    env.research_agent = SimpleNamespace(name="ResearchAgent")
+    ctx.offline_research = True
+    folder = env.config.report_folder/"environments"/"Portal"/"interrupted"
+    folder.mkdir(parents=True)
+    study, trace = folder/"research.md", folder/"agent.json"
+    study.write_text("Saved report")
+    trace.write_text(json.dumps({"ResearchAgent": [{
+        "system": get_research_agent_instructions(RunContextWrapper(context=ctx), env.research_agent),
+        "input": RESEARCH_AGENT_USER_PROMPT.format(current_sketches="Earlier catalog", available_domains=", ".join(AVAILABLE_DOMAINS),
+                                                  environment_guidance=env.config.environment_guidance)
+                 + "\n\nResearch guidance (source targets and questions):\nReview the receipt schema."
+    }], "DraftAgent": [{"input": env._with_guidance(DRAFT_AGENT_USER_PROMPT.format(research_report=study.read_text()))}]}))
+    report = {"outcome": "aborted", "registered": False, "env_name": "Portal", "requested_name": "Portal",
+              "judge_rounds": int(changed=="judged"), "code_sha256": "present" if changed=="source" else "",
+              "reason": "BadGatewayError: upstream", "draft_sketch": packet, "guidelines": ["retain receipts"],
+              "artifacts": {"research": str(study)}, "agent_log": str(trace)}
+    (folder/"judge.json").write_text(json.dumps(report))
+    if changed in {"reused_study", "missing_log", "different_study", "unrelated_run"}:
+        import os
+
+        prior = json.loads(trace.read_text())
+        prior_study, prior_trace = folder/"first.md", folder/"first.json"
+        prior_study.write_text("Different report" if changed == "different_study" else study.read_text())
+        prior_trace.write_text(json.dumps({"ResearchAgent": prior.pop("ResearchAgent")}))
+        trace.write_text(json.dumps(prior))
+        first = folder.parent/"first"
+        first.mkdir()
+        (first/"judge.json").write_text(json.dumps({**report, "run_id": "earlier" if changed=="unrelated_run" else "same",
+            "agent_log": str(prior_trace), "artifacts": {"research": str(prior_study)},
+            "draft_sketch": {**packet, "tools": []}}))
+        (folder/"judge.json").write_text(json.dumps({**report, "run_id": "same"}))
+        os.utime(first/"judge.json", (1, 1))
+        if changed == "missing_log":
+            missing = folder.parent/"before_first"
+            missing.mkdir()
+            (missing/"judge.json").write_text(json.dumps({**report, "run_id": "same",
+                "agent_log": str(missing/"absent.json")}))
+            os.utime(missing/"judge.json", (1, 1))
+            glob = type(folder).glob
+            monkeypatch.setattr(type(folder), "glob", lambda path, pattern: iter(sorted(glob(path, pattern))))
+    supplied = changed.startswith("supplied_")
+    if supplied:
+        log = json.loads(trace.read_text())
+        del log["ResearchAgent"]
+        trace.write_text(json.dumps(log))
+    if changed in {"guidance", "supplied_other_scope"}:
+        env.config.environment_guidance += " Changed."
+    elif changed == "research_target":
+        env.config.research_guidance += " Changed."
+    study_input = study.read_text() if supplied else ""
+    if supplied:
+        env.config.agent_settings["code"] = {"model": "internal"}
+    if changed == "supplied_other_study":
+        study_input = "another study"
+    retry = EnvGenContext(config=env.config, id="second", research_report=study_input, offline_research=supplied)
+    env._recover_precode_draft(retry)
+    if changed not in {"", "reused_study", "missing_log", "supplied_study"}:
+        assert retry.state == EnvGenState.Researching and not retry.saved_draft
+        return
+    assert retry.state == EnvGenState.Drafting and retry.offline_research and retry.research_report == study.read_text()
+    assert await EnvGen.draft.__wrapped__(env, retry) == EnvGenState.Coding
+    env._run_stage.assert_not_awaited()
+    assert retry.sketch == packet and retry.guidelines == ["retain receipts"]
+    assert retry.resumed_draft_from == str(folder/"judge.json")
+    assert "first portion" in env.context_manager.get_prompt(retry.id, env.code_agent.name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["", "outside_scope", "same_source", "different_guidance", "registered"])
+async def test_prepared_named_source_uses_normal_checks_and_no_prior_verdict(tmp_path, change):
+    packet = _draft_packet()
+    env, ctx = _draft_env(tmp_path, packet, {"guidelines":["retain receipts"]})
+    env.config.expected_name, env.config.environment_guidance = "Portal", "Track portal lots."
+    env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
+    folder = env.config.report_folder/"environments"/"Portal"/"first"
+    folder.mkdir(parents=True)
+    before, after, study = folder/"before.py", folder/"after.py", folder/"study.md"
+    before.write_text("class Portal:\n    def read(self):\n        return {}\n")
+    after.write_text(before.read_text() if change=="same_source" else
+                     before.read_text().replace("return {}", "return {'id': 1}") +
+                     ("\nother = 3\n" if change=="outside_scope" else ""))
+    study.write_text("Saved report")
+    record = dict(operation_id="first",outcome="judge_round_limit",requested_name="Portal",env_name="Portal",
+                  registered=change=="registered",judge_rounds=4,code_sha256=hashlib.sha256(before.read_bytes()).hexdigest(),
+                  artifacts={"research":str(study),"source":str(before)},draft_sketch=packet,guidelines=["retain receipts"])
+    (folder/"judge.json").write_text(json.dumps(record))
+    note = dict(reason="Read the linked lot ID",operation_id="first",initial_time=env.config.expected_initial_time,
+                handoffs=list(env.config.handoff_contracts),research_guidance=env.config.research_guidance,
+                environment_guidance="Other scope" if change=="different_guidance" else env.config.environment_guidance,
+                corrected_source=str(after),changed_definitions=["Portal.read"],offline_research=True)
+    (folder/"source_correction.json").write_text(json.dumps(note))
+    env._recover_precode_draft(ctx)
+    if change:
+        assert ctx.prepared_source is None and ctx.correction_from==""
+        return
+    assert ctx.judge_round==0 and ctx.verdict is None and ctx.prepared_source==after.read_text()
+    assert await EnvGen.draft.__wrapped__(env,ctx)==EnvGenState.Coding
+    env._check_written_code=AsyncMock(return_value=EnvGenState.Judging)
+    assert await EnvGen.code.__wrapped__(env,ctx)==EnvGenState.Judging
+    env._run_stage.assert_not_called()
+    env._check_written_code.assert_awaited_once_with(ctx)
+    assert ctx.code_path.read_text()==after.read_text() and ctx.prepared_source is None
+
+
+@pytest.mark.asyncio
+async def test_exhausted_incomplete_judge_reports_the_current_missing_receipt(tmp_path):
+    env = _generator(tmp_path)
+    env.logger.logger.error = lambda *_: None
+    env.terminate = AsyncMock()
+    async def exhaust(ctx):
+        ctx.state = EnvGenState.Judging
+        ctx.judge_round = 4
+        ctx.judge_incomplete = True
+        ctx.verdict = SimpleNamespace(feedback="An older fixed filter failed.")
+        ctx.judge_attempts = [{"error":"incomplete audit: receipt still needs a full public readback"}]
+    env._drive = exhaust
+    assert await env.gen() is None
+    assert "receipt still needs a full public readback" in env.failure_reason
+    assert "older fixed filter" not in env.failure_reason
+    assert env.terminate.await_args.kwargs["outcome"]=="judge_round_limit"
+
+
 @pytest.mark.parametrize("unique_endpoints,repeats,local_tools,accepted", [
-    (20, 1, 6, True),
-    (20, 1, 7, False),
-    (1, 20, 20, False), # Reusing one endpoint on many edges does not inflate headroom.
+    (30, 1, 6, True),
+    (30, 1, 7, False),
+    (1, 30, 30, False), # Reusing one endpoint on many edges does not inflate headroom.
 ])
 def test_hub_draft_reserves_only_unique_endpoints_and_modest_local_headroom(
     tmp_path, unique_endpoints, repeats, local_tools, accepted,
@@ -266,7 +504,7 @@ def test_hub_draft_reserves_only_unique_endpoints_and_modest_local_headroom(
     env.config.handoff_contracts = tuple(contracts)
     if accepted:
         assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
-        assert len(context.sketch["tools"]) == 26
+        assert len(context.sketch["tools"]) == unique_endpoints + local_tools
     else:
         with pytest.raises(AssertionError, match="Too many tools"):
             asyncio.run(EnvGen.draft.__wrapped__(env, context))
@@ -542,6 +780,109 @@ def _draft_handoff(*, receiver=False, path=(), payload=None):
             "payload": payload if payload is not None else {"lot_code": "shared example"}}
 
 
+@pytest.mark.parametrize("change", ["valid", "tool", "argument", "path"])
+def test_draft_checks_the_readback_promised_to_callers(tmp_path, change):
+    packet = _draft_packet()
+    packet["tools"].append({"name": "get_bill", "writes": False,
+        "parameters": [{"name": "bill_id", "type": "string", "required": True}],
+        "outputs": [{"label": "found", "return": {"bill": {"outstanding": 5}}}]})
+    env, ctx = _draft_env(tmp_path, packet, {"guidelines": ["Read back the outstanding balance."]})
+    env.config.public_operations = {"get_bill": {"inputs": ["bill_id"], "returns": [["bill", "outstanding"]]}}
+    getter = packet["tools"][-1]
+    if change == "tool":
+        packet["tools"].pop()
+    elif change == "argument":
+        getter["parameters"][0]["name"] = "invoice_id"
+    elif change == "path":
+        getter["outputs"][0]["return"] = {"outstanding": 5}
+    if change == "valid":
+        assert asyncio.run(EnvGen.draft.__wrapped__(env, ctx)) == EnvGenState.Coding
+    else:
+        with pytest.raises(AssertionError, match="get_bill"):
+            asyncio.run(EnvGen.draft.__wrapped__(env, ctx))
+
+
+def test_draft_returns_all_missing_public_operations_in_one_retry():
+    operations = {name: {"inputs": [], "returns": []} for name in ("export_object_record", "revise_attribution")}
+    with pytest.raises(AssertionError) as rejected:
+        EnvGen._validate_draft_handoffs({"name": "CollectionCatalog", "tools": []}, (), operations=operations)
+    assert all(name in str(rejected.value) for name in operations)
+
+
+def test_prefixed_draft_and_publication_use_one_method_name(tmp_path):
+    from src.gen.env_gen import _published_sketch
+    packet = _draft_packet()
+    packet["tools"][0]["name"] = "portal_record_lot"
+    env, ctx = _draft_env(tmp_path, packet, {"guidelines": ["Read the stored lot code."]})
+    env.config.public_operations = {"record_lot": {"inputs": ["lot_code"], "returns": [["lot_code"]]}}
+    assert asyncio.run(EnvGen.draft.__wrapped__(env, ctx)) == EnvGenState.Coding
+    assert ctx.sketch["tools"][0]["name"] == "record_lot"
+    legacy = {**ctx.sketch, "tools": [{**ctx.sketch["tools"][0], "name": "portal_record_lot"}]}
+    published = _published_sketch(legacy, [{"function": {"name": "portal_record_lot"}}])
+    assert published["tools"][0]["outputs"] == ctx.sketch["tools"][0]["outputs"]
+    assert published["tools"][0]["name"] == "record_lot"
+
+
+@pytest.mark.parametrize("body,accepted", [
+    ({"revision": {"source_request": {"id": "x", "requested_at": "y"}}}, True),
+    ({"revision": {"id": "x", "applied_at": "y"}}, False),
+    ({"rows": [{"id": "x"}, {"requested_at": "y"}]}, False),
+    ({"error": "refused", "record": {"id": "x", "requested_at": "y"}}, False),
+])
+def test_receiving_draft_can_read_back_the_original_request(body, accepted):
+    wire = {"id": "A", "requested_at": "B"}
+    edge = {**_draft_handoff(receiver=True, payload=wire), "duplicate": {"mode": "reject"}}
+    sketch = {"name": "Portal", "tools": [
+        {"name": "record_lot", "writes": True,
+         "parameters": [{"name": key, "type": "string", "required": True} for key in wire]},
+        {"name": "lookup", "writes": False, "outputs": [{"return": body}]},
+    ]}
+    if accepted:
+        EnvGen._validate_draft_handoffs(sketch, (edge,))
+    else:
+        with pytest.raises(AssertionError, match="requested_at"):
+            EnvGen._validate_draft_handoffs(sketch, (edge,))
+
+
+def test_author_case_runs_saved_candidate_in_fresh_private_world(tmp_path):
+    from src.gen.env_gen.validation import try_member_case
+    from tests.test_ecosystem_handoffs import NATIVE_SOURCE
+    source = NATIVE_SOURCE.encode()
+    path = tmp_path / "Producer.py"
+    path.write_bytes(source)
+    calls = [{"tool": "producer_emit", "arguments": {"quantity": 3}}]
+    checks = [{"target": "result", "call": 0, "path": ["value"], "equals": 6}]
+    first = try_member_case("Producer", path, source, calls, checks)
+    assert first["passed"] and try_member_case("Producer", path, source, calls, checks) == first
+    checks[0]["equals"] = 8
+    failed = try_member_case("Producer", path, source, calls, checks)
+    assert failed["observed"] == 6 and failed["expected"] == 8 and failed["tool"] == "producer_emit"
+    failed = try_member_case("Producer", path, source, [{"tool": "Producer.producer_emit", "arguments": {}}], checks)
+    assert failed["passed"] is False and failed["call"] == 0 and "producer_emit" in failed["public_tools"]
+    with pytest.raises(ValueError, match="public"):
+        try_member_case("Producer", path, source, [{"tool":"author_apply_changes","arguments":{}}], checks)
+
+
+@pytest.mark.asyncio
+async def test_author_case_budget_survives_code_rounds_and_parallel_calls(tmp_path):
+    from agents.tool_context import ToolContext
+    from src.utils.agent_tools import run_member_case
+    from tests.test_ecosystem_handoffs import NATIVE_SOURCE
+    env = _generator(tmp_path)
+    ctx = EnvGenContext(config=env.config, env_name="Producer", id="budget")
+    args = json.dumps({"calls": [{"tool": "producer_emit", "arguments": {"quantity": 2}}],
+                       "assertions": [{"target": "result", "call": 0, "path": ["value"], "equals": 4}]})
+    tool_ctx = ToolContext(context=ctx, tool_name=run_member_case.name, tool_call_id="case", tool_arguments=args)
+    missing = json.loads(await run_member_case.on_invoke_tool(tool_ctx, args))
+    assert "failed" in missing["error"] and missing["runs_left"] == 1  # 尚未写源码也要扣一次。
+    ctx.code_path.write_text(NATIVE_SOURCE)
+    ctx.tool_calls.clear()
+    a, b = await asyncio.gather(*(run_member_case.on_invoke_tool(tool_ctx, args) for _ in range(2)))
+    assert any('"passed": true' in response and '"runs_left": 0' in response for response in (a, b))
+    assert any("budget is spent" in response for response in (a, b))
+    assert ctx.member_cases_used == 2
+
+
 @pytest.mark.parametrize("path,body,label", [
     ((), {"lot_code": "a fresh producer value"}, "success"),
     ((), {"lot_code": 17}, "published"), # Values are not constrained by the opening example.
@@ -555,6 +896,24 @@ def test_draft_handoff_preserves_declared_root_or_explicit_envelope(tmp_path, pa
     env.config.handoff_contracts = (_draft_handoff(path=path),)
     assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
     assert context.sketch is packet
+
+
+@pytest.mark.parametrize("variant", ["both", "empty_only", "undeclared_empty"])
+def test_draft_no_transfer_does_not_replace_a_real_producer_example(variant):
+    empty = {"status": "no_matches", "batch": None}
+    edge = {**_draft_handoff(path=("batch",)), "no_transfer": empty}
+    packet = _draft_packet()
+    bodies = [empty]
+    if variant != "empty_only":
+        bodies.append({"status": "ok", "batch": edge["payload"]})
+    if variant == "undeclared_empty":
+        del edge["no_transfer"]
+    packet["tools"][0]["outputs"] = [{"label": "success", "return": body} for body in bodies]
+    if variant == "both":
+        EnvGen._validate_draft_handoffs(packet, [edge])
+    else:
+        with pytest.raises(AssertionError, match="Shared producer"):
+            EnvGen._validate_draft_handoffs(packet, [edge])
 
 
 def test_draft_handoff_accepts_optional_receiver_metadata_without_requiring_it(tmp_path):
@@ -690,11 +1049,20 @@ async def test_draft_handoff_failure_uses_the_existing_bounded_output_retry(tmp_
 
 def test_draft_handoff_does_not_mistake_a_negative_business_outcome_for_a_refusal(tmp_path):
     packet = _draft_packet()
-    packet["tools"][0]["outputs"] = [{"label": "failed business outcome", "return": {
+    packet["tools"][0]["outputs"] = [{"label": "failed business outcome", "writes": True, "return": {
         "record_id": "fresh", "status": "denied"}}]
     env, context = _draft_env(tmp_path, packet, {"guidelines": ["Every completed outcome is retained."]})
     env.config.handoff_contracts = (_draft_handoff(payload={"record_id": "opening", "status": "approved"}),)
     assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
+
+
+def test_draft_cannot_record_a_receipt_for_a_native_refusal(tmp_path):
+    packet = _draft_packet()
+    packet["tools"][0]["outputs"].append({"label": "refused command", "writes": True,
+        "return": {"success": False, "status": "rejected", "reason": "unavailable", "receipt_recorded": True}})
+    env, context = _draft_env(tmp_path, packet, {"guidelines": ["Preserve received commands."]})
+    with pytest.raises(AssertionError, match="native refusal cannot store a receipt"):
+        asyncio.run(EnvGen.draft.__wrapped__(env, context))
 
 
 @pytest.mark.parametrize("compatible", [False, True])
@@ -1103,6 +1471,7 @@ def _admission_context(folder="."):
     return SimpleNamespace(
         id="run", env_name="Example", code_path=Path(folder) / "Example_code.py", code="old", code_prev="", check_findings=[], check_bounces=0,
         sketch={}, guidelines=[], draft_guidelines="None", tool_calls={},
+        draft_parts=None, saved_draft=None, prepared_source=None,
         strict_checks=False, accepted_findings=[], frozen_contract=None, scope=None,
     )
 

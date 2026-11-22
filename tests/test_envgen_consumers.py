@@ -146,6 +146,27 @@ async def test_published_recovery_case_blocks_otherwise_native_safe_divergence(t
 
 
 @pytest.mark.asyncio
+async def test_shared_member_must_preserve_consumers_design_cases(tmp_path, monkeypatch):
+    from tests.test_ecosystem_handoffs import quantity_case
+    gen, config, entries, _ = await _setup(tmp_path, monkeypatch)
+    gen._env_base = config
+    spec = load_ecosystems(config.ecosystem_config_path)["Linked"]
+    spec.pop("handoff_validation")
+    spec["acceptance_cases"] = [quantity_case(6)]
+    save_ecosystems(config.ecosystem_config_path, {"Linked": spec})
+    folder = tmp_path / "certify"
+    folder.mkdir()
+    audit = await gen._recover_handoffs(spec, config, folder)
+    assert audit["status"] == "passed"
+    snapshot = capture_consumers(config, ["Producer"])
+    assert not snapshot.regressions["Linked"]
+    result = await validate_consumers(gen, snapshot, _replacement(config, entries, divergent=True),
+                                      tmp_path / "case-check")
+    assert not result["passed"]
+    assert result["consumers"]["Linked"]["regressions"]["regressions"][0]["observed"] == [9]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("descriptive", [False, True])
 async def test_unbound_or_descriptive_source_change_performs_no_ecosystem_audit(tmp_path, monkeypatch, descriptive):
     gen, config, entries, seen = await _setup(tmp_path, monkeypatch)

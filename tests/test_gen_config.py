@@ -77,6 +77,25 @@ def test_process_model_override_keeps_shared_yaml_unchanged(config_dir, monkeypa
     assert parent.read_text() == "model: deepseek\nmodel_family: Native\n"
 
 
+def test_hpc4_deepseek_requires_its_own_api_key(monkeypatch):
+    monkeypatch.setenv("HPC4_DEEPSEEK_MODEL", "deepseek-test")
+    monkeypatch.setenv("HPC4_DEEPSEEK_BASE_URL", "http://localhost:8787/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "unrelated-test-key")
+    monkeypatch.delenv("DS_API_KEY", raising=False)
+    gen = object.__new__(QueryGen)
+    with pytest.raises(ValueError, match="DS_API_KEY"):
+        gen._load_model("deepseek-hpc4")
+
+
+def test_hpc4_deepseek_cap_applies_to_the_selected_agent_provider():
+    gen = object.__new__(QueryGen)
+    gen.config = GenConfig(
+        model="openai", max_tokens=262144, agent_settings={"design": {"model": "deepseek-hpc4"}},
+    )
+    assert gen.agent_model_settings("design").max_tokens == 131072
+    assert gen.agent_model_settings("propose").max_tokens == 262144
+
+
 def test_env_agent_overrides_retain_distinct_default_token_budgets(config_dir):
     path = config_dir / "env.yaml"
     path.write_text("agent_settings:\n  code: {effort: low}\n")
@@ -218,7 +237,8 @@ def test_generic_generation_entrypoints_share_the_current_library(config_dir, mo
         assert config.max_concurrent_agent_runs == common.max_concurrent_agent_runs
     assert environment.tool_folder == pipeline.tool_folder == Path("envs_new/tools")
     assert not environment.evolve and not pipeline.evolve
-    assert environment.max_guidelines == pipeline.max_guidelines == 6
+    assert environment.max_tools == pipeline.max_tools == 30
+    assert environment.max_guidelines == pipeline.max_guidelines == 8
     assert ecosystem.concurrency == 2 and ecosystem.max_env_retries == 1
     assert scenario.seed == 30 and scenario.max_phases == 3
     assert list(ecosystem.catalog_paths) == ["docs/2026-11-11/config_archive/ecosystem_config.json"]

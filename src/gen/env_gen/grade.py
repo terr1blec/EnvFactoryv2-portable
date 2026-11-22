@@ -12,9 +12,9 @@ from agents import Agent
 
 from src.gen.artifacts import operation_folder
 from src.gen.evidence import last_payload
-from src.gen.rubrics import GRADE_VERSION, judge
+from src.gen.rubrics import GATEWAY_RUBRIC_ERROR, GRADE_VERSION, RUBRICS, gateway_retry_options, judge
 from src.gen.env_gen.evolve import EvolutionDecision, _witness_problem, parse_decision, prior_publications
-from src.gen.env_gen.library import atomic_bytes, json_bytes, library_lock, pending_receipt, settle_commit, sha256_bytes
+from src.gen.env_gen.library import atomic_bytes, json_bytes, pending_receipt, settle_commit, sha256_bytes
 from src.gen.env_gen.validation import _definitions, witness_spec
 from src.gen.env_gen.consumers import _locks
 from src.gen.env_gen.evidence import research_excerpt
@@ -29,18 +29,30 @@ weaken gates or edit unrelated code. Return only a JSON object:
 {"reason":"specific root cause","scope":["Class.method"],
 "regression":{"initial_state":{},"calls":[{"tool":"environmentlowercase_publicmethod","arguments":{}}],
 "assertions":[{"target":"result","call":0,"path":["field"],"equals":expected,"preserve":false}]}}.
-Copy exact bindings, including module helpers and any needed new private helpers. Use public calls
+Copy exact bindings, including any new private helpers. A class name allows its header only.
+Repair the findings you can demonstrate from this member's public interface. When a separate
+finding needs a shared-contract decision, a peer change, a new field in the frozen schema, or an
+independent witness outside the 20-call limit, add "deferred":{"F2":"specific owner or next witness"}.
+Use exact finding IDs from the grade. Defer a whole finding and keep its changes out of this plan;
+keep unrelated review or release work out of this map. Prefer one reproducible root cause per witness.
+If every finding is blocked, return blocked. Use public calls
 with the supplied prefix, e.g. counter_add, and forward IDs with {"$result":0,"path":["id"]}.
 For a finding about validate_authoring or AUTHORING_POLICY, you may also use
 {"tool":"author_apply_changes","mode":"seed|advance","arguments":{"edits":[{"env":"ExactMember",
 "op":"replace","path":"/field","value":"..."}]}}. It returns {"applied":true|false}; assert normal permitted
 edits as well as the illegal edit. These scoped calls run the actual WorldAuthor policy and invariant checks.
-The witness must fail on baseline in corrected behavior and preserve normal behavior with preserve:true
-assertions that already pass. Include legal neighboring cases and history/correction paths affected by
-the changed guard. The host derives behavior requirements from the diagnosis; do not restate them.
+To insert a row, use op "upsert", the declared collection root as path, the row ID as "key", and the
+complete row as "value". Check that a reported domain refusal reaches the relevant rule on baseline.
+For a wrong ID counter convention, scope AUTHORING_POLICY and assert its numeric end state after a legal
+Seed/Advance edit. When amending an existing witness, keep its calls and assertions verbatim, then append
+the counter state assertion. Preserve permissions and the behavior of the public allocator.
+The correction must fail on baseline. For each preserve:true assertion, justify the expected behavior from
+the contract and establish its prerequisites in the opening or earlier calls. A current success alone does
+not authorize a positive control. Include legal neighboring cases and affected correction/history paths.
 Use 1..20 public calls and 1..20 assertions, including normal-behavior assertions marked preserve:true.
-initial_state is {} for the unchanged default or {"ExactMember":{"state_field":value}} for authentic
-prerequisites. State assertion paths start with ExactMember; all paths use literal JSON arrays.
+initial_state is {} for the unchanged default or {"ExactMember":{"state_field":value}} to replace
+named top-level fields in the real opening. Omitted fields keep their fixtures. State assertion paths
+start with ExactMember; all paths use literal JSON arrays.
 Return {"blocked":"specific conflict or unavailable public witness"} when unsupported.
 Native correction and preservation witnesses plus an independent review gate publication.
 """
@@ -49,8 +61,17 @@ class RepairBlocked(ValueError):
     """A deliberate, validated planning refusal rather than an output/provider failure."""
 
 
-def contract_hash(sketch, guidelines, research=""):
-    return sha256_json({"sketch": sketch, "guidelines": list(guidelines), "research": research}, strict=True)
+def contract_hash(sketch, guidelines, research="", *, interface=""):
+    return sha256_json({"sketch": sketch, "guidelines": list(guidelines), "research": research,
+                        **({"shared_interface": interface} if interface else {})}, strict=True)
+
+
+def grade_interface(specs, member=None):
+    from src.gen.eco_gen.registry import render_ecosystem
+    # 成员评分也读取设计时的协作指南；旧生态继续只读原接口里的规则。
+    return "\n\n".join(render_ecosystem(spec, rules_only=True) for name, spec in sorted(specs.items())
+                       if (not member or member in spec["environments"])
+                       and (spec.get("workflow") or spec.get("facts") or spec.get("handoffs")))
 
 
 def _research(config, name):
@@ -67,18 +88,26 @@ def shared_contracts(config, name):
     return _dependencies(load_ecosystems(config.ecosystem_config_path), [name])
 
 
-def reusable_grade(report, source_hash, expected_contract):
-    from src.gen.rubrics import RUBRICS
+def reusable_grade(report, source_hash, expected_contract, *, for_repair=False):
     if not isinstance(report, dict):
         return False
     rows = report.get("rubrics", [])
     if not isinstance(rows, list) or any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in rows):
         return False
-    return (report.get("grade_version") == GRADE_VERSION and report.get("status") in {"passed", "failed"}
-            and not report.get("errors") and {row.get("id") for row in rows} == set(RUBRICS["environment"])
-            and len(rows) == len(RUBRICS["environment"])
-            and all(row.get("status") in ("passed", "failed") for row in rows)
-            and report.get("source_hash") == source_hash and report.get("contract_hash") == expected_contract)
+    if (report.get("grade_version") != GRADE_VERSION or report.get("status") not in {"passed", "failed"}
+            or report.get("source_hash") != source_hash or report.get("contract_hash") != expected_contract
+            or {row["id"] for row in rows} != set(RUBRICS["environment"]) or len(rows) != len(RUBRICS["environment"])
+            or any(row.get("status") not in ("passed", "failed", "unassessed") for row in rows)):
+        return False
+    pending = {row["id"] for row in rows if row["status"] == "unassessed"}
+    if not pending:
+        return not report.get("errors")
+    # 同版报告里已定位的缺陷可以直接修，502 留空的维度仍须在独立整评中补齐。
+    failed = {row["id"] for row in rows if row["status"] == "failed"}
+    return (for_repair and report["status"] == "failed"
+            and report.get("errors") == dict.fromkeys(pending, GATEWAY_RUBRIC_ERROR)
+            and any(isinstance(f, dict) and f.get("rubric") in failed and f.get("status") == "failed"
+                    and f.get("scope") and f.get("evidence") for f in report.get("findings") or []))
 
 
 @retry("critique_agent")
@@ -104,39 +133,52 @@ async def _plan(generator, context, folder, name, source, sketch, diagnosis, *, 
     try:
         if not isinstance(plan, dict):
             raise ValueError("Repair plan must be an object")
-        failed = [f["message"] for f in diagnosis["findings"] if f["status"] == "failed"]
+        findings = {f["id"]: f for f in diagnosis["findings"] if f["status"] == "failed"}
+        deferred = plan.get("deferred", {})
+        if (not isinstance(deferred, dict) or set(deferred) - findings.keys()
+                or any(not isinstance(reason, str) or not reason.strip() for reason in deferred.values())):
+            raise ValueError(f"deferred accepts only these failed finding IDs: {', '.join(findings)}. "
+                             "Use a nonempty ownership or witness reason for each ID; omit other keys.")
+        selected = [f for key, f in findings.items() if key not in deferred]
+        if not selected:
+            raise ValueError("A repair must address at least one failed finding; otherwise return blocked")
         regression = {**plan["regression"], "scope": plan["scope"]}
         if any(isinstance(c, dict) and c.get("tool") == "author_apply_changes" for c in regression["calls"]):
             if not any(binding.split(".")[-1] in {"validate_authoring", "AUTHORING_POLICY"}
-                       for f in diagnosis["findings"] if f["status"] == "failed" for binding in f.get("scope", [])):
+                       for f in selected for binding in f.get("scope", [])):
                 raise ValueError("Authoring witnesses require a failed authoring finding")
             regression["authoring_member"] = name
         else:
             regression.pop("authoring_member", None)
         decision = parse_decision({
             "action": "repair", "environment": name, "reason": plan["reason"],
-            "evidence": [{"path": "diagnosis.json", "detail": "Frozen failed rubric findings"}],
-            "required_behavior": failed,
+            "evidence": [{"path": "diagnosis.json", "detail": "Repair frozen findings " + ", ".join(f["id"] for f in selected)}],
+            "required_behavior": [f["message"] for f in selected],
             "preserve": ["Preserve the original interface, authoring permissions, fixtures and all unrelated behavior."],
             "regression": regression}, folder, {name: source}, ("repair",), previous=previous,
             allow_authoring=True, scope_may_grow=((feedback or {}).get("validation") or {}).get("failure_stage") == "review")
-        witness_spec(decision.regression, members=[name])
+        witness_spec(decision.regression, members=[name], new_plan=True)
         if not any(item.get("preserve") for item in decision.regression["assertions"]):
             raise ValueError("Repair witness needs normal behavior preservation assertions")
-        if problem := await asyncio.to_thread(_witness_problem, folder, name, source, decision.regression, "repair"):
+        if problem := await asyncio.to_thread(_witness_problem, folder, name, source, decision.regression, "repair",
+                                               member_overrides=True):
             raise ValueError(problem)
+        context.deferred_findings = deferred
         return decision
     except (ValueError, TypeError, KeyError) as exc:
         raise ModelOutputValidationError(
-            f"{exc}\nCorrect the public-call witness against the same source and ALL rubric findings. "
+            f"{exc}\nCorrect the public-call witness against the same source and every finding in the repair scope. "
             "Use independent records when one defect's baseline behavior breaks another defect's prerequisites. "
             "Preserve the required behavior, fixtures and business gates; choose blocked if unsupported.") from exc
 
 
-def latest_grades(config, names):
-    """Find the newest completed grade matching current metadata; callers recheck their frozen snapshot."""
+def latest_grades(config, names, *, for_repair=False, ecosystems=None):
+    """Find usable judgments on current metadata; callers recheck their frozen snapshot."""
     from src.gen.artifacts import report_root
+    from src.gen.eco_gen.registry import load_ecosystems
     result = {}
+    if ecosystems is None:
+        ecosystems = load_ecosystems(config.ecosystem_config_path)
     registry = json.loads(config.environment_config_path.read_text())
     for name in names:
         try:
@@ -146,7 +188,7 @@ def latest_grades(config, names):
             if not isinstance(sketch, dict) or not isinstance(prior, dict):
                 continue
             expected_contract = contract_hash(sketch, prior.get("guidelines") or sketch.get("guidelines") or [],
-                                              _research(config, name))
+                                             _research(config, name), interface=grade_interface(ecosystems, name))
             source_hash = registry[name]["code_sha256"]
         except (OSError, ValueError, TypeError, KeyError):
             continue
@@ -157,7 +199,7 @@ def latest_grades(config, names):
                 report = json.loads(path.read_text())
             except (OSError, ValueError):
                 continue
-            if isinstance(report, dict) and reusable_grade(report, source_hash, expected_contract):
+            if reusable_grade(report, source_hash, expected_contract, for_repair=for_repair):
                 result[name] = report
                 break
     return result
@@ -191,19 +233,21 @@ def _capture(generator, name, *, shared=None, for_repair=False):
         return entry, files, files[paths[0]], sketch, prior.get("guidelines") or sketch.get("guidelines") or []
 
 
-async def grade_source(generator, name, source, sketch, guidelines=(), *, research=None):
+async def grade_source(generator, name, source, sketch, guidelines=(), *, research=None, interface=""):
     """Source-bound static diagnosis; never publishes admission or execution readiness."""
     artifact = operation_folder(generator.config, "environments", name, uuid4().hex) / "grade.json"
     research = _research(generator.config, name) if research is None else research
     report = {"environment": name, "grade_version": GRADE_VERSION, "source_hash": sha256_bytes(source),
-              "contract_hash": contract_hash(sketch, guidelines, research),
+              "contract_hash": contract_hash(sketch, guidelines, research, interface=interface),
               "artifact": str(artifact), "started_at": utc_now(), "status": "incomplete",
               "rubrics": [], "findings": [], "assessment": "llm_source_judgment"}
     try:
-        report.update(await judge(generator, "environment", {"name": name, "members": [name],
+        report.update(await judge(generator, "environment", {**({"shared_interface": interface} if interface else {}),
+            "name": name, "members": [name],
             "source": source.decode("utf-8"), "sketch": sketch, "guidelines": list(guidelines),
             "research": research_excerpt(research, [t["name"] for t in sketch.get("tools", [])],
-                                         getattr(generator.config, "max_evidence_chars", 60000) // 6)}))
+                                         getattr(generator.config, "max_evidence_chars", 60000) // 6)},
+                                  **gateway_retry_options(report)))
     except Exception as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
     finally:
@@ -213,13 +257,16 @@ async def grade_source(generator, name, source, sketch, guidelines=(), *, resear
 
 
 async def grade(generator, name):
-    entry, files, source, sketch, guidelines = await settle_commit(_capture, generator, name)
+    shared = {}
+    entry, files, source, sketch, guidelines = await settle_commit(_capture, generator, name, shared=shared)
+    interface = grade_interface(shared)
     research = files[(generator.config.research_folder / f"{name}.md").resolve()]
     report = await grade_source(generator, name, source, sketch, guidelines,
-                                research=research.decode() if research else "")
-    with library_lock(generator.config.tool_folder):
+                                research=research.decode() if research else "", interface=interface)
+    with _locks(generator.config):
         registry = json.loads(generator.config.environment_config_path.read_text())
-        if registry.get(name) != entry or any((p.read_bytes() if p.is_file() else None) != b for p, b in files.items()):
+        if (registry.get(name) != entry or grade_interface(shared_contracts(generator.config, name)) != interface
+                or any((p.read_bytes() if p.is_file() else None) != b for p, b in files.items())):
             report.update(status="incomplete", error="stale_snapshot: environment changed during grade")
             atomic_bytes(Path(report["artifact"]), json_bytes(report))
     return report
@@ -242,10 +289,11 @@ async def repair(generator, name, *, dry_run=False):
                        "research": research, "guidelines": guidelines,
                        "publications": prior_publications(files[generator._evolution_path(name).resolve()])}
         environment["shared_contracts"] = shared
-        digest, expected = sha256_bytes(source), contract_hash(sketch, guidelines, research)
-        diagnosis = latest_grades(generator.config, [name]).get(name)
-        if not reusable_grade(diagnosis, digest, expected):
-            diagnosis = await grade_source(generator, name, source, sketch, guidelines, research=research)
+        interface = grade_interface(shared)
+        digest, expected = sha256_bytes(source), contract_hash(sketch, guidelines, research, interface=interface)
+        diagnosis = latest_grades(generator.config, [name], for_repair=True, ecosystems=shared).get(name)
+        if not reusable_grade(diagnosis, digest, expected, for_repair=True):
+            diagnosis = await grade_source(generator, name, source, sketch, guidelines, research=research, interface=interface)
         report["baseline_grade"] = diagnosis["artifact"]
         if diagnosis["status"] == "passed":
             report.update(status="passed", outcome="unchanged")
@@ -265,13 +313,18 @@ async def repair(generator, name, *, dry_run=False):
         worker.config = replace(generator.config, evolve_mode="dry_run" if dry_run else "publish",
                                 evolve_review=True, max_evolve_actions=1)
         worker.critique_agent = Agent(name="EnvironmentRepairPlanAgent", model=generator.critique_model,
-                                     model_settings=generator.agent_model_settings("critique"), instructions=REPAIR_PROMPT)
+                                     model_settings=generator.agent_model_settings("critique"),
+                                     instructions=REPAIR_PROMPT.replace("ExactMember", name))
         context = SimpleNamespace(id=folder.name)
         planning = {key: environment[key] for key in ("research", "guidelines", "publications", "shared_contracts")}
         decision = await _plan(worker, context, folder, name, source, sketch, diagnosis,
                                sub_id=worker.critique_agent.name, environment=planning)
 
         async def correct(feedback, previous):
+            validation = feedback["validation"]
+            # 实现改坏了权限，或发布审查已指明应改代码时，原用例直接交回作者。
+            if validation.get("owner") == "code" or (validation.get("review") or {}).get("owner") == "code":
+                return [previous]
             try:
                 return [await _plan(worker, context, folder, name, source, sketch, diagnosis,
                                     sub_id=worker.critique_agent.name, environment=planning,
@@ -291,6 +344,11 @@ async def repair(generator, name, *, dry_run=False):
                       published=outcome == "published", reason=record["reason"],
                       evolution=record, attempts=[{**row, "artifact_path": str(folder / row["artifact_path"])}
                                                   for row in record["attempts"]])
+        if deferred := getattr(context, "deferred_findings", {}):
+            # 局部修复可发布，剩余问题仍归完整生态评分验收。
+            report["deferred_findings"] = deferred
+            if report["status"] == "passed":
+                report["status"] = "incomplete"
         return report
     except asyncio.CancelledError:
         report.update(outcome="cancelled")
@@ -308,9 +366,10 @@ async def repair(generator, name, *, dry_run=False):
         report["finished_at"] = utc_now()
         try:
             log_name = await generator.dump_log(folder.name, name, "repair")
-            log_path = generator.logger.folder(folder.name) / log_name
-            if log_path.is_file():
-                report["agent_log"] = str(log_path)
+            if log_name:
+                log_path = generator.logger.folder(folder.name) / log_name
+                if log_path.is_file():
+                    report["agent_log"] = str(log_path)
         except Exception:
             generator.logger.logger.exception("Could not flush repair agent logs for %s", folder)
         finally:

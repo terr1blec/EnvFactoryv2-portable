@@ -333,6 +333,25 @@ def _interface(env: str, source: str):
     return tree, tools, methods, tool_class
 
 
+def peer_tool_excerpts(sources: dict[str, bytes], names: list[str], limit: int = 16000) -> dict:
+    """按计划顺序摘取冻结的对端公开方法，共用一个字符预算。"""
+    excerpts = {}
+    for env, source in sources.items():
+        requested = [name for name in names if name.startswith(env.lower() + "_")]
+        if not requested:
+            continue
+        code = source.decode()
+        _, methods, _, _ = _interface(env, code)
+        lines = code.splitlines(keepends=True)
+        excerpts.update({name: _segment(lines, methods[name]) for name in requested if name in methods})
+    result = {}
+    for name in names:
+        if name in excerpts and limit > 0:
+            result[name] = truncate(excerpts[name], limit)
+            limit -= len(result[name])
+    return result
+
+
 def reach(tree, methods: dict, start: list[str], owner: str = "") -> dict:
     """Methods of the tool class and module functions reachable from ``start``, by name.
 

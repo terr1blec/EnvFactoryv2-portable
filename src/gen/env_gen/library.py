@@ -90,7 +90,9 @@ def _ecosystem_path(path, registry_path, tool_folder):
     return target
 
 
-def _recoverable_destination(path, registry_path, library_root, batch_run, ecosystem):
+def _recoverable_destination(path, registry_path, library_root, batch_run, ecosystem, interface_doc=None):
+    if interface_doc and ecosystem and path == Path(interface_doc).resolve():
+        return path.suffix == ".md" and path.stem.casefold() != "interface"
     return path in (registry_path, batch_run, ecosystem) or path.is_relative_to(library_root)
 
 
@@ -103,7 +105,7 @@ def _restore(receipt: dict, registry_path: Path, tool_folder: Path) -> None:
     # Validate every restore target and every backup before writing anything.
     for entry in receipt["files"]:
         path = Path(entry["path"]).resolve()
-        if not _recoverable_destination(path, registry_path.resolve(), library_root, batch_run, ecosystem):
+        if not _recoverable_destination(path, registry_path.resolve(), library_root, batch_run, ecosystem, receipt.get("interface_doc")):
             raise ValueError(f"Invalid recovery destination: {path}")
         value = None if entry["before"] is None else base64.b64decode(entry["before"], validate=True)
         if value is not None and sha256_bytes(value) != entry["before_sha256"]:
@@ -160,7 +162,7 @@ def recover_pending_publication(environment_config_path, tool_folder="envs/tools
 def commit(
     tool_folder, registry_path, files: dict[Path, bytes], update_registry: Callable[[dict], dict], *,
     guard: Optional[Callable[[dict], str]] = None, batch_folder: Optional[Path] = None,
-    edit_id: Optional[str] = None, ecosystem_config_path: Optional[Path] = None,
+    edit_id: Optional[str] = None, ecosystem_config_path: Optional[Path] = None, interface_doc: Optional[Path] = None,
 ) -> str:
     """Write ``files`` and the updated registry together under the library lock; return "" or the guard's refusal.
 
@@ -179,11 +181,11 @@ def commit(
         with lock:
             return _commit_locked(tool_folder, registry_path, files, update_registry,
                                   guard=guard, batch_folder=batch_folder, edit_id=edit_id,
-                                  ecosystem_config_path=ecosystem_config_path)
+                                  ecosystem_config_path=ecosystem_config_path, interface_doc=interface_doc)
 
 
 def _commit_locked(tool_folder, registry_path, files, update_registry, *, guard, batch_folder, edit_id,
-                   ecosystem_config_path):
+                   ecosystem_config_path, interface_doc=None):
     registry_bytes = registry_path.read_bytes() if registry_path.is_file() else b"{}"
     try:
         registry = json.loads(registry_bytes)
@@ -198,7 +200,7 @@ def _commit_locked(tool_folder, registry_path, files, update_registry, *, guard,
     library_root = tool_folder.resolve().parent
     batch_run = (Path(batch_folder) / "run.json").resolve() if batch_folder else None
     for path in replacements:
-        if not _recoverable_destination(path, registry_path, library_root, batch_run, ecosystem_config_path):
+        if not _recoverable_destination(path, registry_path, library_root, batch_run, ecosystem_config_path, interface_doc):
             raise ValueError(f"Invalid publication destination: {path}")
     previous = {path: (path.read_bytes() if path.is_file() else None) for path in replacements}
     previous[registry_path] = registry_bytes if registry_path.is_file() else None
@@ -207,6 +209,7 @@ def _commit_locked(tool_folder, registry_path, files, update_registry, *, guard,
         raise RuntimeError("A pending publication requires recovery before another commit")
     receipt = {"version": 2, "edit_id": edit_id or uuid4().hex,
                "batch_folder": str(batch_folder) if batch_folder else None,
+               "interface_doc": str(Path(interface_doc).resolve()) if interface_doc else None,
                "ecosystem_registry": str(Path(ecosystem_config_path).resolve()) if ecosystem_config_path else None,
                "files": [{"path": str(path), "before": None if old is None else base64.b64encode(old).decode(),
                           "before_sha256": None if old is None else sha256_bytes(old)}

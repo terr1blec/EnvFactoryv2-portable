@@ -52,15 +52,21 @@ def check_handoff_sources(contracts, config, receiver_schemas=None):
             row["status"] = "needs_evidence"
             properties = (receiver_schemas or {}).get(row["receive_tool"], {}).get("properties", {})
             errors = []
+            missing = bound[producer][1] if bound[producer][0] is None else None
             for index, entry in enumerate(bound[producer][0] or []):
                 if entry.get("tool_name") != produce or entry.get("outcome") != "success":
                     continue
                 try:
                     if is_tool_error(entry["result"]):
                         raise ValueError("The producer audit labels a rejected producing call as successful.")
-                    payload = handoff_payload(contract, entry["result"])
+                    payload = handoff_payload(contract, entry["result"], event=entry)
+                except evidence.MissingSourceEvidence as problem:
+                    missing = str(problem)
+                    continue
                 except (KeyError, TypeError, ValueError) as problem:
                     errors.append(f"Producer observed event {index}: {problem}")
+                    continue
+                if payload is None:
                     continue
                 row["observed_outputs"] += 1
                 for key, value in payload.items():
@@ -75,9 +81,8 @@ def check_handoff_sources(contracts, config, receiver_schemas=None):
             if errors:
                 row.update(status="incompatible", error="; ".join(errors))
                 continue
-            if bound[producer][0] is None or not row["observed_outputs"]:
-                raise evidence.MissingSourceEvidence(bound[producer][1] if bound[producer][0] is None else
-                                                    "The current producer audit did not exercise its declared producing tool.")
+            if missing or not row["observed_outputs"]:
+                raise evidence.MissingSourceEvidence(missing or "The current producer audit did not exercise a wire-emitting result.")
         except (OSError, KeyError, TypeError, ValueError) as problem:
             row["error"] = str(problem)
         else:
@@ -136,14 +141,17 @@ class HandoffAudit:
                     event["source_events"][str(index)] = source
                     if event["outcome"] == "rejected" and (before_hash != after_hash or not _native_refusal(result)):
                         self._errors[index].append(f"Receiver event {sequence} crashed or did not refuse the error atomically.")
-                    elif event["outcome"] == "success" and before_hash == after_hash:
+                    elif (event["outcome"] == "success" and before_hash == after_hash
+                          and contract.get("duplicate", {}).get("mode", "reject") == "reject"):
                         self._errors[index].append(f"Receiver event {sequence} acknowledged a source payload without a fresh receipt or native refusal.")
             if env == contract["producer"] and tool == produce and event["outcome"] == "success":
                 try:
-                    payload = handoff_payload(contract, result)
+                    payload = handoff_payload(contract, result, event=event)
                 except (TypeError, ValueError) as problem:
                     self._errors[index].append(f"Producer event {sequence}: {problem}")
                 else:
+                    if payload is None:
+                        continue
                     properties = self.receiver_schemas.get(receive, {}).get("properties", {})
                     for key, value in payload.items():
                         prefix = f"Producer wire field {key!r}: "
@@ -209,10 +217,10 @@ class HandoffAudit:
         rows = []
         for index, contract in enumerate(self.contracts):
             produce, receive = self._tools(contract)
-            local = [event for event in self.ledger if event["environment"] == contract["recipient"]
-                     and (event["tool_name"] != receive or str(index) in event["source_events"])]
+            local = [event for event in self.ledger if event["environment"] == contract["recipient"]]
             completed, violations = scan_handoff_receipts(
-                local, receive, set(contract["payload"]), self.receiver_schemas.get(receive, {}))
+                local, receive, set(contract["payload"]), self.receiver_schemas.get(receive, {}),
+                duplicate=contract.get("duplicate"), source_edge=str(index))
             witnesses = []
             for witness in completed:
                 receipt = local[witness["receipt"]]
@@ -223,12 +231,13 @@ class HandoffAudit:
                                   "duplicate_event": local[witness["duplicate"]]["sequence"]})
             fresh = []
             for event in local:
-                if (event["tool_name"] == receive and event["outcome"] == "success"
+                if (str(index) in event["source_events"] and event["outcome"] == "success"
                         and event["before_state_hash"] and event["after_state_hash"]
                         and event["before_state_hash"] != event["after_state_hash"]):
                     fresh.append(event["sequence"])
             errors = self._errors[index] + [
-                f"Receiver event {local[violation['duplicate']]['sequence']} did not refuse a held-state duplicate atomically."
+                f"Receiver event {local[violation['duplicate']]['sequence']} violated the duplicate "
+                f"policy {contract.get('duplicate', {}).get('mode', 'reject')} in the held state."
                 for violation in violations]
             rows.append({"producer": contract["producer"], "recipient": contract["recipient"],
                          "produce_tool": produce, "receive_tool": receive,
@@ -248,6 +257,8 @@ class HandoffAudit:
         for event in self.ledger:
             if is_tool_crash(event["result"]):
                 errors.append(f"Call {event['sequence']} {event['tool_name']} crashed: {event['result']}")
+            elif event.get("expected_refusal") and not _native_refusal(event["result"]):
+                errors.append(f"Call {event['sequence']} {event['tool_name']} did not return the expected native refusal")
             elif event["outcome"] == "rejected" and event["before_state_hash"] != event["after_state_hash"]:
                 errors.append(f"Rejected call {event['sequence']} changed state")
         return errors

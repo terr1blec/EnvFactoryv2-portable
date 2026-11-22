@@ -49,7 +49,9 @@ MAX_DECOMPOSE_FAILURES = 2 # Per run and baseline source; repair evidence remain
 WITNESSED = ("repair", "extend")
 SCOPES = {
     "repair": "Change only definitions named by regression.scope; declare new private helpers there too. "
-              "Change no other tables or helpers. Keep every tool, parameter and the state schema.",
+              "Keep every tool, parameter, state schema and authoring permission. A scoped AUTHORING_POLICY "
+              "may correct counter_offset (last-issued=0, next-free=1) only with a failing counter-state witness. "
+              "Enforce record invariants in validate_authoring when it is in scope.",
     "clarify": "Edit docstrings only; keep imports, annotations, schemas and executable behavior unchanged.",
     "extend": "Add the read or write tools the decision requires; keep every existing tool, parameter and the state "
               "schema. A new write tool changes only existing state fields and enforces the same rules, validations "
@@ -293,7 +295,8 @@ def revision_metadata(env, prior, history_content, *, action, reason, before_sha
     return history, judge
 
 
-def _witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str) -> str:
+def _witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str, *,
+                     member_overrides=False) -> str:
     """Check the critique's witness on the edit baseline in an isolated world before asking Code to edit."""
     try:
         witness_spec(regression)
@@ -304,6 +307,10 @@ def _witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, 
             manager = _manager(folder, env, path, staging, "witness")
             executed = _ExecutedLines(path)
             try:
+                initial = regression.get("initial_state", {})
+                if member_overrides and isinstance(initial.get(env), dict):
+                    # 新成员用例只写需要覆盖的顶层字段，存下完整开局供以后原样重放。
+                    initial[env] = {**manager.default_world(env), **initial[env]}
                 opening = regression_opening(manager, regression)
                 executed.start()
                 result = _witness(manager, regression, opening, repair_env=env if action == "repair" else None)
@@ -469,8 +476,18 @@ def parse_decision(raw, folder: Path, environments, actions: tuple[str, ...], *,
                for key in ("action", "environment", "required_behavior", "preserve", "decompose")):
             raise ModelOutputValidationError("A validation correction must keep the action, environment, required "
                                              "behavior, preserved contracts and decomposition; choose unchanged to withdraw")
-        if (not _kept_assertions(prior, corrected)
-                or not (scope_may_grow or set(corrected.get("scope") or []) <= set(prior.get("scope") or []))
+        added_scope = set(corrected.get("scope") or []) - set(prior.get("scope") or [])
+        # 编号约定可能在合法 Seed 触发后才暴露；只允许给原用例追加计数器终态断言。
+        original = prior.get("assertions") or []
+        assertions = corrected.get("assertions") or []
+        extra = assertions[len(original):] if isinstance(assertions, list) else []
+        counter_proof = (extra and allow_authoring and decision.action == "repair"
+                         and prior.get("authoring_member") == corrected.get("authoring_member") == decision.environment
+                         and "AUTHORING_POLICY" in (corrected.get("scope") or []) and added_scope <= {"AUTHORING_POLICY"}
+                         and corrected.get("calls") == prior.get("calls") and assertions[:len(original)] == original
+                         and all(isinstance(a, dict) and a.get("target") == "state" and type(a.get("equals")) is int
+                                 for a in extra))
+        if (not (counter_proof or (_kept_assertions(prior, corrected) and (not added_scope or scope_may_grow)))
                 or corrected.get("initial_state") not in (prior.get("initial_state"), "saved")):
             raise ModelOutputValidationError('A validation correction may move an assertion\'s path, follow its call past an '
                                              'inserted prerequisite, or append preserve assertions, but cannot change '
@@ -822,7 +839,7 @@ class EnvEvolution:
     async def _revise_and_validate(self, folder: Path, logs: Path, decision: EvolutionDecision, environments: dict,
                                    entries: dict, baseline_metadata: dict, *, previous: list[dict] = (),
                                    attempts: list[dict] = (), validation_feedback: dict | None = None,
-                                   packet: dict | None = None) -> EvolutionResult:
+                                   packet: dict | None = None, resume_review: Path | None = None) -> EvolutionResult:
         env = decision.environment
         before = _baseline(folder, environments, env)
         artifact = _artifact_path(folder, logs)
@@ -841,6 +858,14 @@ class EnvEvolution:
         if rejected := earlier_rejections(folder, {env: before}, decision=decision).get(env):
             feedback += "\nEarlier revisions of this environment were rejected; avoid their causes:\n" + "\n".join(
                 f"- {reason}" for reason in rejected)
+        working_copy = None
+        if (decision.action == "repair" and attempts and validation_feedback
+                and validation_feedback.get("validation", {}).get("checks", {}).get("runtime") == "passed"):
+            last = folder / attempts[-1]["artifact_path"]
+            if (last / "candidate.py").is_file() and (last / "baseline.py").read_bytes() == before:
+                # 在刚刚实测过的候选上改；冻结的已发布源码仍负责契约、差异、回放和最终发布。
+                working_copy = (last / "candidate.py").read_bytes()
+                validation_feedback = {k: v for k, v in validation_feedback.items() if k != "revision_diff"}
         if validation_feedback:
             feedback += ("\nPrevious validation failed. Correct the implementation against the same intended behavior; "
                          "do not weaken the witness or preserved contracts.\n"
@@ -871,12 +896,27 @@ class EnvEvolution:
         with TemporaryDirectory(prefix="toolagent-envevo-") as temporary:
             staging = Path(temporary)
             accepted = await asyncio.to_thread(baseline_findings, folder, env, before, sketch, staging)
-            candidate = await self.revise(env_name=env, source=before, sketch=deepcopy(sketch), feedback=feedback,
-                                          staging_folder=staging,
-                                          research_report=research,
-                                          guidelines=guidelines, accepted_findings=accepted,
-                                          additive=decision.action in ("extend", "decompose"),
-                                          scope=revision_scope(env, before, decision), scope_exact=decision.action == "repair")
+            if resume_review is None:
+                candidate = await self.revise(env_name=env, source=before, sketch=deepcopy(sketch), feedback=feedback,
+                                              starting_source=working_copy,
+                                              staging_folder=staging,
+                                              research_report=research,
+                                              guidelines=guidelines, accepted_findings=accepted,
+                                              additive=decision.action in ("extend", "decompose"),
+                                              scope=revision_scope(env, before, decision), scope_exact=decision.action == "repair")
+            else:
+                from . import CandidateRevision
+                prior = json.loads((resume_review / "validation.json").read_bytes())
+                if (not self.config.evolve_review or prior.get("failure_stage") != "review"
+                        or prior.get("incomplete") is not True or prior.get("review")):
+                    raise ValueError("Only an interrupted independent review can resume a saved candidate")
+                if (resume_review / "baseline.py").read_bytes() != before:
+                    raise ValueError("The published baseline for this saved revision has changed")
+                source = (resume_review / "candidate.py").read_bytes()
+                admission = json.loads((resume_review / "admission.json").read_bytes())
+                if admission.get("env_name") != env or admission.get("code_sha256") != sha256_bytes(source):
+                    raise ValueError("The saved candidate does not match its native admission")
+                candidate = CandidateRevision(env, source, json.loads((resume_review / "candidate_sketch.json").read_bytes()), admission)
             for filename, value in (("baseline.py", before), ("candidate.py", candidate.source),
                                     ("candidate_sketch.json", json_bytes(candidate.sketch)),
                                     ("admission.json", json_bytes(candidate.admission))):
@@ -1047,7 +1087,7 @@ class EnvEvolution:
             report, diff = attempt_logs / "validation.json", attempt_logs / "revision.diff"
             validation = json.loads(report.read_text()) if report.is_file() else {}
             feedback = {"previous_decision": prior, "reason": current.reason,
-                        "validation": {key: validation[key] for key in ("checks", "failure_stage", "reason", "review")
+                        "validation": {key: validation[key] for key in ("checks", "failure_stage", "reason", "review", "owner")
                                        if key in validation},
                         "regression": {name: _excerpt(value, self.config.max_evidence_chars // 6)
                                        for name, value in validation.get("regression", {}).items()},

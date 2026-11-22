@@ -34,8 +34,8 @@ from src.tools.tool_manager import AUTHOR_ENV
 from src.tools.world_author import WorldAuthor
 from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
-from src.utils.mapping import PROVIDER_MAPPING
-from src.utils.parser import json_error_context, json_object, parse_structured_output, strip_code_fences
+from src.utils.mapping import PROVIDER_MAPPING, PROVIDER_MAX_TOKENS
+from src.utils.parser import json_error_context, json_object, parse_bare_json, parse_structured_output, strip_code_fences
 from src.utils.pricing import estimate_cost
 
 def runtime_overrides() -> dict:
@@ -575,6 +575,10 @@ class Gen(ABC):
             model = os.environ.get(MODEL_KEY)
             api_key = os.environ.get(API_KEY)
             base_url = os.environ.get(URL_KEY)
+            if model_name == "deepseek-hpc4":
+                missing = [name for name in (MODEL_KEY, API_KEY, URL_KEY) if not os.environ.get(name)]
+                if missing:
+                    raise ValueError(f"{model_name} requires {', '.join(missing)}")
         else:
             model = os.environ.get("BASE_MODEL")
             api_key = os.environ.get("BASE_API")
@@ -589,7 +593,7 @@ class Gen(ABC):
             )
         else:
             # Custom OpenAI aliases may be unknown to LiteLLM's model-name inference.
-            if model_name == "openai" and model and "/" not in model:
+            if model_name in ("openai", "deepseek-hpc4") and model and "/" not in model:
                 model = f"openai/{model}"
             loaded = DegenGuardLitellmModel(
                 model = model,
@@ -599,6 +603,7 @@ class Gen(ABC):
                 should_replay_reasoning_content = None if replay_reasoning or self.template.native_tool_calls
                 else (lambda ctx: False),
             )
+            loaded.hpc4_sse = model_name == "deepseek-hpc4"
         loaded.idle_timeout = self.config.idle_timeout
         self.logger.track_model(loaded)
         return loaded
@@ -606,7 +611,10 @@ class Gen(ABC):
     def agent_model_settings(self, name: str) -> ModelSettings:
         """Settings for one agent from config.agent_settings, falling back to the defaults."""
         setting = self.config.agent_settings.get(name, {})
-        return self._load_model_setting(effort=setting.get("effort"), max_tokens=setting.get("max_tokens"))
+        max_tokens = setting.get("max_tokens", self.config.max_tokens)
+        if cap := PROVIDER_MAX_TOKENS.get(self.config.model_alias(name)):
+            max_tokens = min(max_tokens, cap)
+        return self._load_model_setting(effort=setting.get("effort"), max_tokens=max_tokens)
 
     def _load_model_setting(self, effort: Optional[str] = None, max_tokens: Optional[int] = None) -> ModelSettings:
         """Build settings for the selected transport and reasoning effort ("none" disables thinking)."""
@@ -799,6 +807,7 @@ class Gen(ABC):
         alternative_tag: Optional[str] = None,
         bare_json_tag: Optional[str] = None,
         bare_code_tag: Optional[str] = None,
+        max_turns: Optional[int] = None,
     ) -> dict:
         """Run one contract-bound agent turn: retry prompt or built prompt, run, log, tag checks.
 
@@ -832,7 +841,7 @@ class Gen(ABC):
             ):
                 try:
                     bare = strip_code_fences(output.final_output.strip()) # A ```json fence is still bare JSON
-                    bare_payload = json.loads(bare, strict=False)
+                    bare_payload = parse_bare_json(bare, bare_json_tag)
                 except json.JSONDecodeError as exc:
                     if bare.startswith("{"):
                         raise AssertionError(
@@ -855,9 +864,10 @@ class Gen(ABC):
                         rf"\A\s*<{bare_code_tag}>[ \t]*\n?|\n?[ \t]*</{bare_code_tag}>\s*\Z", "", blocks[0],
                     )
 
+        turn_limit = self.config.max_sdk_turns if max_turns is None else max_turns
         output = await self._run_agent(
             agent, input=prompt, session=session, context=context,
-            max_turns=self.config.max_sdk_turns,
+            max_turns=turn_limit,
         )
         output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output)
         fill_bare(output, output_json)
@@ -869,7 +879,7 @@ class Gen(ABC):
             # A reply that reasoned up to its answer but never wrote the block gets one nudge, not a full retry
             output = await self._run_agent(
                 agent, input=MISSING_TAG_PROMPT.format(tags=", ".join(f"<{tag}>...</{tag}>" for tag in missing)),
-                session=session, context=context, max_turns=self.config.max_sdk_turns,
+                session=session, context=context, max_turns=turn_limit,
             )
             output_json.update(await self.log(id=id, sub_id=sub_id, agent=agent, output=output))
             fill_bare(output, output_json)
@@ -1066,13 +1076,14 @@ class Gen(ABC):
         summary = str(output_json.get("summary") or "").strip() or str(output.final_output or "").strip()[:4000]
         return summary, author.state, calls
 
-    async def dump_log(self, id: str, *tags: str) -> str:
-        """Dump one run's agent logs to `{timestamp}_{tags}.json`, plus `_id{id[:8]}` outside a task folder."""
+    async def dump_log(self, id: str, *tags: str) -> Optional[str]:
+        """Write a run's pending agent logs and return the filename when written."""
+        if id not in self.logger.logs:
+            return None
         suffix = () if id in self.logger.task_logs else (f"id{id[:8]}",)
         name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), *tags, *suffix)) + ".json"
-        if id in self.logger.logs:
-            await self.logger.dump_log(id, name)
-            self.logger.logger.info("💾 Logs dumped to %s", name)
+        await self.logger.dump_log(id, name)
+        self.logger.logger.info("💾 Logs dumped to %s", name)
         return name
 
     async def dump_pending_logs(self, *tags: str) -> None:

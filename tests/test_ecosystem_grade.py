@@ -81,6 +81,25 @@ async def test_unchanged_local_grades_are_reused_and_joint_grade_is_fresh(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_shared_wire_rule_reaches_member_grades_and_expires_old_local_verdicts(tmp_path, monkeypatch):
+    from src.gen.eco_gen.registry import save_ecosystems
+    gen, _, _, _, _ = library(tmp_path, monkeypatch)
+    before = await gen.grade(name="Linked")
+    specs = load_ecosystems(gen.config.ecosystem_config_path)
+    rule = "All recipients use classification declaration order, including downstream manifests."
+    specs["Linked"]["handoffs"][0]["rules"] = rule
+    save_ecosystems(gen.config.ecosystem_config_path, specs)
+    gen.rubric_calls.clear()
+    after = await gen.grade(name="Linked", member_grades=before["member_grades"])
+    local = [packet for level, packet in gen.rubric_calls if level == "environment"]
+    assert len(local) == 2 and all(rule in packet["shared_interface"] for packet in local)
+    assert all("Receiver wire example" not in packet["shared_interface"] for packet in local)
+    assert before["snapshot_hash"] != after["snapshot_hash"]
+    assert all(before["member_grades"][name]["contract_hash"] != row["contract_hash"]
+               for name, row in after["member_grades"].items())
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["incomplete", "unassessed", "pending", None])
 async def test_nonterminal_cached_member_grade_requires_fresh_judgment(tmp_path, monkeypatch, status):
     gen, _, _, seen, _ = library(tmp_path, monkeypatch)
@@ -134,6 +153,21 @@ async def test_source_change_during_grade_marks_the_static_report_stale(tmp_path
     report = await gen.grade(name="Linked")
     assert report["status"] == "incomplete" and "receipt_published" not in report
     assert report["findings"][-1]["code"] == "stale_snapshot" and receipt(gen) is None
+
+
+@pytest.mark.asyncio
+async def test_member_grade_retained_and_no_more_requests_for_superseded_source(tmp_path, monkeypatch):
+    import src.gen.env_gen.grade as env_grade
+    gen, _, _, _, entries = library(tmp_path, monkeypatch)
+    original = env_grade.judge
+    async def supersede(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        Path(entries["Producer"]["path"]).write_text("# replacement published during member grade")
+        return result
+    monkeypatch.setattr(env_grade, "judge", supersede)
+    report = await gen.grade(name="Linked")
+    assert report["status"] == "incomplete" and report["findings"][-1]["code"] == "stale_snapshot"
+    assert len(report["member_grades"]) == 1 and [level for level, _ in gen.rubric_calls] == ["environment"]
 
 
 
@@ -206,7 +240,7 @@ async def test_ecosystem_maintenance_limits_entire_operation_to_three(tmp_path, 
         active -= 1
         return {"ecosystem": kwargs["name"], "status": "passed"}
     monkeypatch.setattr(run_ecogen, "EcoGen", lambda _: SimpleNamespace(_env_config=lambda: base, repair=repair))
-    monkeypatch.setattr(run_ecogen, "latest_grades", lambda *args: {})
+    monkeypatch.setattr(run_ecogen, "latest_grades", lambda *args, **kwargs: {})
     monkeypatch.setattr(run_ecogen, "recorded", lambda *args, **kwargs: nullcontext({}))
     args = SimpleNamespace(repair=True, dry_run=False, allow_contract_update=False)
     task = asyncio.create_task(run_ecogen.run_maintenance(args, config))
@@ -230,7 +264,7 @@ async def test_grade_cli_returns_status_code(tmp_path, monkeypatch, status, exit
     monkeypatch.setattr(run_ecogen, "recorded", lambda *a, **kw: nullcontext(record))
     monkeypatch.setattr(run_ecogen, "load_ecosystems", lambda _: {"A": {"environments": ["M"]}})
     cached = {"M": {"status": "passed"}}
-    monkeypatch.setattr(run_ecogen, "latest_grades", lambda _base, members: cached if members == ["M"] else {})
+    monkeypatch.setattr(run_ecogen, "latest_grades", lambda _base, members, *, ecosystems: cached if members == ["M"] and "A" in ecosystems else {})
     monkeypatch.setattr(run_ecogen, "EcoGen", lambda _: SimpleNamespace(grade=grade, _env_config=lambda: None))
     call = run_ecogen.main(run_ecogen.parser().parse_args(["--ecosystem", "A", "--grade"]))
     if exit_code:

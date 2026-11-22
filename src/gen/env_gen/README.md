@@ -8,8 +8,14 @@ it to the shared library. Settings live in
 [env_gen.yaml](../../../configs/gen/env_gen.yaml).
 
 Canonical generation settings use the configured DeepSeek Native model, request cap 4,
-Draft ceilings of 20 tools / 10 entities / 6 guidelines, and four Judge rounds with
+Draft ceilings of 30 tools / 10 entities / 8 guidelines, and four Judge rounds with
 80 interaction steps per round. Code does not reapply the Draft surface ceilings.
+Code may call `run_member_case(calls, assertions)` while writing. It runs the saved member
+from an isolated default world, with up to six public calls and 1,200 characters of feedback.
+`member_case_limit` defaults to two invocations per member build across coding rounds and
+construction retries. Each result gives the remaining allowance. Zero disables this tool.
+The submitted candidate still goes through Judge.
+
 Ecosystem members reserve six local tool slots beyond their **unique** mandatory
 producer/receiver endpoint names: the effective Draft ceiling is
 `max(max_tools, unique_handoff_endpoints + 6)`. Reused endpoints count once; standalone
@@ -48,8 +54,11 @@ python scripts/gen/run_envgen.py --repair --concurrency 3
 
 `await gen.grade(name=...)` judges frozen source and the original contract against
 four fixed LLM rubrics: contract, workflow, integrity and usability. Each rubric has
-its own verdict and findings; judges do not execute tools. Valid rubric evidence survives
-malformed neighboring output. A single citation string is normalized to a one-item
+its own verdict and findings; judges do not execute tools. A bound member's grade includes
+the shared facts and handoff rules. The grade cache includes that same interface. A local
+Draft that conflicts with it needs a finding that cites both clauses and the business consequence.
+Complete rubric rows survive a missing final `]}` on the reply. Missing rows stay unassessed.
+A single citation string is normalized to a one-item
 evidence list without another model call. One bounded correction requests unaccepted rubrics only,
 using at most low reasoning effort and 32,768 completion tokens without raising a lower
 configured budget. Accepted rubrics are never re-requested or discarded; missing rubrics remain
@@ -63,8 +72,12 @@ For failed findings scoped to `validate_authoring` or `AUTHORING_POLICY`, a witn
 `author_apply_changes` in seed or advance mode for the affected member. Each step runs a scoped
 WorldAuthor invocation; ordinary calls can read its resulting state. Accepted and refused edits
 remain replayable as part of the published regression.
-It reuses a completed grade only when its version, source, sketch/guidelines and saved research match.
-Concrete failed findings authorize repair even when another rubric is unassessed; a judgment with no
+Reuse requires the same grade version, source, sketch/guidelines and saved research. A repair may
+also reuse concrete failed findings in a matching report when HTTP 502 accounts for every missing
+rubric. A member repair can publish a witnessed local fix while recording other frozen
+finding IDs and their owners or remaining witnesses in `deferred_findings`. The repair report
+records `incomplete`. A fresh grade assesses the published source.
+Eco Grade still requires complete member judgments. A judgment with no
 failed finding (incomplete or passed) never reaches planning. Static source grading is not admission or
 execution readiness. Repair runs the evolver's own action loop (`_run_action`): `revise`, deterministic
 validation, a mandatory independent review, publication, and up to `max_evolve_repairs` corrections in
@@ -74,6 +87,8 @@ Successful publication appends a standard `repair` revision to `evolution/<Env>.
 candidates and dry runs retain private evidence. Code and review receive frozen research,
 guidelines, shared contracts and diagnosis. Published local witnesses stay in evolution history
 (or, for unmigrated libraries, the admission record) and replay on later revisions without model calls.
+New member repairs may override individual top-level opening fields. The witness saves the complete
+validated opening, including fixtures supplied by the environment's constructor.
 Ecosystem repair replays the same published member-local witnesses before group publication.
 
 Currently native-verified structured consumers are captured before Code and validated
@@ -113,6 +128,10 @@ local adaptations. Research checks the selected environment's models, implementa
 and tests within its existing retrieval budget; its findings reach later stages in the
 normal research report, without repeating raw research directions in each stage.
 
+When guidance asks for caller-supplied calculations or analysis commands, the real-mode
+Draft defines the operations supported on simulated data. Judge uses a legal input
+outside the examples to check whether its result follows from the computation.
+
 Research supplies source facts and candidate workflows; Draft selects the public surface
 and settles the simulator's behavior. The seven report sections stay compatible in both
 modes. Shared fields, rules, reference values and response shapes are defined once, with
@@ -150,12 +169,13 @@ facts still use the existing `contract_conflict` exit.
 Producer Judge audits must exercise the named operation on an in-scope record reached
 through public tools, using a new subject when the opening record is consumed or terminal,
 and correct it when corrections exist. After each tool batch, successful producer outputs
-use the same exact-path/key/finite-JSON check as EcoGen's source check. A definite violation
+use the same exact-path/key/finite-JSON check as EcoGen's source check. An exact `no_transfer`
+response with unchanged producer state is a successful empty lookup. Delivery evidence still requires a real wire. A definite violation
 preserves partial evidence and routes to the existing Code repair path before another
 Judge request. Refused prerequisites and tools outside the declared handoffs are unaffected.
 The normal post-repair Judge path and round limits remain; no checklist or admission is
 fabricated from the partial audit. Recipient audits require
-fresh receipt, public readback and native atomic duplicate refusal; a generic getter
+fresh receipt, public readback and a repeat matching the handoff policy; a generic getter
 with documented arguments is valid. A refusal the shared facts do not authorize fails
 even when the Draft prescribes it. After construction, EcoGen separately prepares one
 bounded joint native workflow in separate member worlds, with legitimate local
@@ -247,10 +267,25 @@ conflict output remains subject to normal output retries. Standalone `gen()` ret
 `None` and records `contract_conflict` and `failure_reason`; EcoGen also stops local
 retries against the unchanged brief. Reuse a saved report with
 `gen(research_report=report, offline_research=previous.offline_research)` so model-only
-research is not relabeled on retry.
+research retains its original provenance. On the native HPC4 route, an explicitly named, guided
+member can save complete entity and tool definitions from its first Draft request. The assembled
+sketch must pass the wire, schema and business checks. Code writes the initial module in
+syntactically valid portions using the existing write/edit tools. An interrupted initial Draft
+or Code request can also use this protocol on its fresh-session retry. Each stage uses its own
+model setting. A named member interrupted by HTTP 502 before writing any code can recover its
+settled Draft on the next invocation. Recovery matches the full member prompt and revalidates the Draft.
+For a recorded Research turn it also verifies the original research scope. If the caller supplied the
+study, the same text and its declared offline status can be passed again. The new admission records
+the originating Draft and runs its own Judge.
+For native handoffs, the full received payload identifies an immediate repeat. Draft and Judge follow
+`duplicate.mode`. The default `reject` requires native refusal. `return_existing` requires the original
+receipt ID at the declared path. Both require unchanged recipient state.
+A scoped source correction supplied for the latest Judge-round-limit rejection can reuse that
+proposal's Draft. The corrected module passes the usual source checks and starts a fresh Judge
+without any prior verdict credit.
 
 At admission, the published sketch's callable names and input parameters come from the
-registered tools. Matching Draft business descriptions stay intact; the Judge artifact
+registered tools. Decorated tools expose the parameters in their public Python signature. Matching Draft business descriptions stay intact; the Judge artifact
 retains `draft_sketch` and added/removed names in `tool_catalog_changes`. Catalog alignment
 does not certify a removed capability or replace the original business contract.
 The same reconciliation is applied to an admitted evolution revision and published
@@ -266,6 +301,8 @@ Declared handoff producers still require structured examples with the agreed wir
 The guidelines block must be present and non-empty. Draft is installed only after all
 structural checks pass; a failed Draft cannot make its report eligible for reuse.
 Fresh environment names use the shared routing grammar and cannot shadow host environments.
+Draft output examples may declare `writes: true` alongside `return` for a recorded negative business
+outcome. A native refusal cannot write, even to an audit log. The marker stays in the sketch.
 Judge receives the complete current Draft, including entity fields and output examples,
 and fresh-build Code repair prompts retain that contract across session restarts.
 An ordinary implementation repair cannot redefine it. A failed Judge item may explicitly
@@ -286,9 +323,9 @@ The canonical EnvGen config carries both registry paths and the curated library 
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `max_tools` | 20 | Draft-only ceiling on sketched public tools |
+| `max_tools` | 30 | Draft-only ceiling on sketched public tools |
 | `max_entities` | 10 | Draft-only ceiling on sketch entities |
-| `max_guidelines` | 6 | Draft-only ceiling on guidelines; most environments need about 4 |
+| `max_guidelines` | 8 | Draft-only ceiling on guidelines; most environments need about 4 |
 | `max_iterations` | 20 | Code and Judge stages; research and draft spend only their own output retries |
 | `max_judge_rounds` | 4 | Started Judge audits per attempt, including incomplete/provider-failed audits; exhausting it rejects the attempt |
 | `max_interaction_steps` | 80 | Tool rounds per Judge audit; the Judge is told when 4 remain |
@@ -326,7 +363,11 @@ are insufficient. Readback and causal chronology remain semantic
 Judge checks: a missing string in sampled output or acceptance of a historical date alone
 does not prove a defect.
 
-The Judge receives the complete current sketch and saved Research alongside the code.
+For members generated from a workflow guide, Judge receives the role, shared guidance, local Draft, guidelines and candidate code. It checks public reads and writes, local prerequisites, visible results and invalid inputs. Eco Grade assesses cooperation with the other members. The default Judge effort for a workflow member is `low`; `agent_settings.judge.effort` takes precedence. Research remains available to the author.
+
+On a workflow rejudge the host replays the previous call sequence in a separate fresh world, comparing each result and state transition. A changed result stops reuse at that step. Only an earlier directly tested PASS with fully reproduced evidence is eligible for item reuse after diff review. For partial L1 coverage, matching calls to unchanged tools may be combined with fresh calls to the remaining tools. A changed Draft, earlier failure or untested obligation needs a fresh check. A workflow Judge can mark an item `decision: null` when the required call is still missing. That keeps the audit incomplete; only concrete failures are sent for repair.
+
+Standalone and structured-handoff Judges receive the complete current sketch and saved Research alongside the code.
 The Draft defines scope and specific rules, but cannot waive the workflow invariants.
 Research-stated consequences of selected workflows remain expected unless explicitly excluded
 with a grounded scope reason. It tests applicable amendments, recovery across records, effective-time boundaries,
@@ -349,8 +390,9 @@ still reviews indirect business effects; aliases, indirect method references and
 method definitions also fall back to fresh coverage. Mixed L1 never exempts fresh L3/L5 probes.
 Ecosystem builds pass their relevant shared handoffs internally as `handoff_contracts`.
 Every admitted audit, including a rejudge, needs fresh producer calls or a recipient's
-fresh receipt, full public readback and native atomic duplicate refusal in the original
-accepting state. Readback may follow other writes through a continuous hash chain;
+fresh receipt, full public readback and an exact repeat with no write in the original
+accepting state. A legacy or explicit `reject` contract requires native refusal.
+A `return_existing` contract requires the original identifier and its public record. Readback may follow other writes through a continuous hash chain;
 later expiry/prerequisite refusals never establish duplicate safety. Only explicitly
 schema-declared date-time fields may normalize offset spelling while preserving the
 instant and its full fractional-second precision. Source forwarding, other wire fields
@@ -639,7 +681,10 @@ reference's replay. So were new business rules: they change outcomes of old traj
   adds a whole-file candidate rubric grade. Each finding is marked `blocking`; any blocking finding
   rejects the edit (the verdict is derived, so a defect cannot publish as a note, as 0026 and 0076 did in
   run 224521). A reject names its owner (critique or code); it becomes `failure_stage: "review"` and takes
-  the correction path below. Non-blocking findings publish with the revision as `review_notes`, and later
+  the correction path below. An interrupted review with no verdict can resume using its saved action
+  directory. The repair caller checks the original guidance and contract. The revision worker checks
+  the baseline and admitted candidate, repeats validation, and requests a fresh independent verdict
+  before publishing. Non-blocking findings publish with the revision as `review_notes`, and later
   critiques see them in `prior_publications`. The checks prove
   an edit meets its own witness; the review asks whether the diagnosis and semantics are right, which
   no check can (run 235040 published 5 harmful edits among 33 that every check passed).

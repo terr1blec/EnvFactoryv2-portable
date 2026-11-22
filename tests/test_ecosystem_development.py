@@ -18,6 +18,7 @@ from src.gen.env_gen.instructions import get_draft_agent_instructions
 import src.gen.env_gen as env_module
 from src.gen.env_gen.library import json_bytes, pending_receipt, sha256_bytes
 import src.gen.eco_gen as module
+from tests.test_ecosystem_handoffs import with_design_cases
 
 
 def spec():
@@ -231,6 +232,7 @@ async def test_save_brief_before_build_failure_and_resume_without_redesign(gen, 
     gen.config.enable_envs_extension = False
     from src.gen import GenContextManager
     proposed = {**spec(), "environments": {"New": "Owns payroll."},
+        "workflow": "New records the payroll decision for an employee.",
         "facts": "Iowa; summer 2026; USD", "initial_time": "2026-07-20T14:00:00+00:00"}
     gen.context_manager = GenContextManager()
     gen.design_agent = SimpleNamespace(name="EcosystemDesignAgent")
@@ -566,6 +568,29 @@ async def test_build_keeps_member_targets_isolated_and_stable_across_retries(gen
 
 
 @pytest.mark.asyncio
+async def test_member_build_retries_share_the_self_test_allowance(gen, monkeypatch):
+    budgets = []
+    guidance = []
+
+    class Attempt:
+        def __init__(self, config):
+            budgets.append(config.member_case_limit)
+            guidance.append(config.environment_guidance)
+
+        async def gen(self, research_report=""):
+            self.member_cases_used = 1
+            if len(budgets) == 1:
+                self.failure_reason = "ended in state=code; last verdict: receipt lost requested_at"
+                return None
+            return "New"
+
+    monkeypatch.setattr(module, "EnvGen", Attempt)
+    row = await gen._build_member(spec(), {"name": "New", "attempts": []})
+    assert row["admitted"] and budgets == [2, 1]
+    assert "receipt lost requested_at" not in guidance[0] and "receipt lost requested_at" in guidance[1]
+
+
+@pytest.mark.asyncio
 async def test_match_preserves_saved_targets_instead_of_accepting_model_rewrites(gen):
     old = {**spec(), "environments": {"Existing": "Owns enrollment."},
            "research_guidance": {"Existing": "Keep this saved source."}}
@@ -676,7 +701,7 @@ def _extension_candidate(old):
         "receive_tool": "receive_result", "payload_path": ["result"],
         "payload": {"id": "E1", "decision": "APPROVED"},
     })
-    return proposed
+    return with_design_cases(proposed, proposed["handoffs"][-1:])
 
 
 @pytest.mark.asyncio
@@ -685,7 +710,7 @@ async def test_enabled_flag_keeps_new_ecosystem_design_when_name_is_unsaved(gen)
     proposed = {
         "name": "Fresh", "description": "A new campus service.", "keywords": ["campus"],
         "facts": "Iowa; America/Chicago; summer 2026; USD", "initial_time": "2026-07-20T14:00:00+00:00",
-        "environments": {"New": "Owns new requests."},
+        "environments": {"New": "Owns new requests."}, "workflow": "New registers the incoming request.",
     }
     gen.design_agent = SimpleNamespace(name="Design")
     gen._run_stage = AsyncMock(return_value={"ecosystem": proposed})
@@ -727,7 +752,8 @@ async def test_extension_publishes_expanded_scope_only_after_complete_native_pro
         brief, frozen = args
         assert load_ecosystems(gen.config.ecosystem_config_path)["Campus"] == _saved_extension
         assert set(json.loads(gen.config.environment_config_path.read_text())) == set(_saved_extension["environments"])
-        audits.append(brief["handoffs"])
+        if "regression_cases" not in kwargs:
+            audits.append(brief["handoffs"])
         entries = json.loads(frozen.environment_config_path.read_text())
         return _extension_audit(brief, {name: entry["code_sha256"] for name, entry in entries.items()}, kwargs["report_path"])
 
@@ -746,6 +772,33 @@ async def test_extension_publishes_expanded_scope_only_after_complete_native_pro
     new_entry = json.loads(gen.config.environment_config_path.read_text())["New"]
     assert "repair_operation" not in new_entry
     assert not (gen._env_base.tool_folder.parent / "evolution/New.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_workflow_extension_publishes_guide_and_requires_new_grade(gen, _saved_extension, monkeypatch):
+    old = deepcopy(_saved_extension)
+    old.pop("handoffs")
+    old["workflow"] = "Existing confirms enrollment. Peer reviews the case under the same reference."
+    hashes = old.pop("handoff_validation")["source_hashes"]
+    old["workflow_grade"] = {"passed": True, "contract_hash": handoff_fingerprint(old), "source_hashes": hashes}
+    save_ecosystems(gen.config.ecosystem_config_path, {"Campus": old})
+    document = gen.config.interface_folder / "Campus.md"
+    document.parent.mkdir(parents=True, exist_ok=True)
+    document.write_text(old["workflow"] + "\n")
+    assert "Campus" in gen._usable({"Campus": old}, list(hashes))
+
+    expanded = deepcopy(old)
+    expanded.pop("workflow_grade")
+    expanded["workflow"] += "\n\nNew uses the decision from Peer to issue an enrollment letter."
+    expanded["environments"]["New"] = "Issues letters for approved enrollments."
+    gen._run_stage.return_value = {"ecosystem": {**expanded, "workflow_grade": old["workflow_grade"]}}
+    calls = builds(gen, monkeypatch, ["New"])
+    assert await gen.gen(name="Campus") == expanded
+    registry = load_ecosystems(gen.config.ecosystem_config_path)
+    assert registry["Campus"] == expanded
+    assert document.read_text().strip() == expanded["workflow"]
+    assert [c.expected_name for c in calls] == ["New"] and expanded["workflow"] in calls[0].environment_guidance
+    assert "Campus" not in gen._usable(registry, list(expanded["environments"]))
 
 
 @pytest.mark.asyncio
@@ -793,8 +846,10 @@ async def test_invalid_extensions_never_change_the_saved_registry(gen, _saved_ex
         proposed["handoffs"][0]["payload"]["version"] = True
     elif change == "disconnected":
         proposed["handoffs"].pop()
+        proposed.pop("acceptance_cases")
     elif change == "invented_tool":
         proposed["handoffs"][-1]["receive_tool"] = "invented_receiver"
+        with_design_cases(proposed, proposed["handoffs"][-1:])
     else:
         gen.config.max_ecosystem_envs = 2
     before = gen.config.ecosystem_config_path.read_bytes()
@@ -850,6 +905,7 @@ async def test_reused_producer_wire_is_checked_before_construction(gen, _saved_e
         "receive_tool": "import_record", "payload_path": path,
         "payload": {key: actual[key] for key in keys},
     }
+    with_design_cases(proposed, proposed["handoffs"][-1:])
     gen._run_stage.return_value = {"ecosystem": proposed}
     gen.build_environments = AsyncMock()
     before = gen.config.ecosystem_config_path.read_bytes()
@@ -866,6 +922,8 @@ async def test_reused_producer_wire_is_checked_before_construction(gen, _saved_e
 
 def _extension_audit(spec, hashes, artifact):
     return {"ecosystem": spec["name"], "status": "passed", "error": None,
+            **({"regressions": [{"id": c["id"], "passed": True} for c in spec["acceptance_cases"]]}
+               if artifact.name == "regressions.json" else {}),
             "contract_hash": handoff_fingerprint(spec), "source_hashes": hashes, "ledger": [], "artifact": str(artifact),
             "checks": [{"producer": edge["producer"], "recipient": edge["recipient"],
                         "produce_tool": f"{edge['producer'].lower()}_{edge['produce_tool']}",
@@ -1050,25 +1108,44 @@ async def test_binding_keeps_shared_setting_when_model_omits_or_changes_it(tmp_p
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("missing", [None, "facts", "initial_time"])
+@pytest.mark.parametrize("missing", [None, "facts", "initial_time", "workflow"])
 async def test_fresh_design_requires_shared_setting_without_rejecting_legacy_registries(tmp_path, missing):
     generator = EcoGen.__new__(EcoGen)
     generator.config = EcoGenConfig(log_folder=tmp_path / "logs")
     generator._catalog = lambda names: str(names)
     generator.design_agent = SimpleNamespace(name="Design")
     candidate = _spec("Enrollment", "Payroll", facts="Iowa City; America/Chicago; autumn 2026; USD")
-    candidate["handoffs"] = [{"producer": "Enrollment", "recipient": "Payroll", "produce_tool": "export_record",
-                             "receive_tool": "import_record", "payload_path": [], "payload": {"id": "E1"}}]
+    candidate["workflow"] = "Enrollment issues an employee record. Payroll uses its business reference to open payroll."
     if missing:
         candidate.pop(missing)
     generator._run_stage = AsyncMock(return_value={"ecosystem": candidate})
     registry = {"Legacy": {**_spec("Records"), "name": "Legacy"}}
     call = EcoGen.design.__wrapped__(generator, EcoGenContext("test"), registry, [])
     if missing:
-        with pytest.raises(AssertionError, match="include.*" + missing):
+        with pytest.raises((AssertionError, ValueError), match=missing):
             await call
     else:
         assert await call == candidate
+
+
+@pytest.mark.asyncio
+async def test_hpc4_named_design_accepts_inline_workflow_without_section_tool(gen):
+    from agents import Agent
+
+    gen.config.model, gen.config.model_family = "deepseek-hpc4", "Native"
+    gen.design_agent = Agent(name="EcosystemDesignAgent", instructions="Design a workflow.")
+    candidate = _spec("Enrollment", "Payroll", facts="Iowa City, USD, fall 2026")
+    candidate["workflow"] = "Enrollment confirms the employee identity. Payroll uses it to open a payroll record."
+    gen._save_new = AsyncMock()
+
+    async def stage(agent, **kwargs):
+        assert "save_ecosystem_section" not in {tool.name for tool in agent.tools}
+        return {"ecosystem": candidate}
+
+    gen._run_stage = stage
+    context = EcoGenContext("named-workflow", gen.config)
+    assert await EcoGen.design.__wrapped__(gen, context, {}, [], candidate["name"], save_new=True) == candidate
+    gen._save_new.assert_awaited_once_with([candidate])
 
 
 @pytest.mark.asyncio
@@ -1112,10 +1189,8 @@ async def test_retry_can_discard_a_previously_reused_research_report(tmp_path, m
 def _domain_spec(name, members, facts=None):
     return {"name": name, "description": "A setting.", "keywords": ["k"],
             **({"facts": facts, "initial_time": "2026-07-20T09:00:00-05:00",
-                "handoffs": [{"producer": producer, "recipient": recipient,
-                             "produce_tool": "export_record", "receive_tool": "import_record",
-                             "payload_path": [], "payload": {"id": "R1"}}
-                             for producer, recipient in zip(members, members[1:])]} if facts else {}),
+                "workflow": "An operator follows an application through " + ", then ".join(members) + "."}
+               if facts else {}),
             "environments": {m: f"{m} work" for m in members}}
 
 
@@ -1216,26 +1291,21 @@ async def test_admission_scan_leaves_event_loop_responsive(gen):
 
 
 
-@pytest.mark.parametrize("members,edges,accepted", [
-    (["A"], [], True),
-    (["A", "B", "C", "D"], [("A", "B"), ("B", "C"), ("C", "D")], True),
-    (["A", "B", "C", "D"], [("A", "B"), ("C", "B"), ("D", "C")], True),
-    (["A", "B", "C", "D"], [("A", "B"), ("C", "D")], False),
-    (["A", "B", "C"], [("A", "B")], False),
+@pytest.mark.parametrize("workflow,accepted", [
+    ("Intake issues an applicant reference; Payroll opens a pay record against that reference.", True),
+    ("Payroll processes an application independently.", False),
 ])
-def test_new_design_handoffs_connect_every_member(tmp_path, members, edges, accepted):
+def test_new_workflow_design_accounts_for_each_member(tmp_path, workflow, accepted):
     generator = _ecogen(tmp_path)
-    proposed = _domain_spec("NewCore", members, facts="Iowa; America/Chicago; summer 2026; USD")
-    proposed["handoffs"] = [{"producer": a, "recipient": b, "produce_tool": "export_record",
-                            "receive_tool": "import_record", "payload_path": [], "payload": {"id": "R1"}}
-                           for a, b in edges]
+    proposed = _domain_spec("NewCore", ["Intake", "Payroll"], facts="Iowa; America/Chicago; summer 2026; USD")
+    proposed["workflow"] = workflow
     generator.design_agent = SimpleNamespace(name="EcosystemDesignAgent")
     generator._run_stage = AsyncMock(return_value={"ecosystem": proposed})
     call = EcoGen.design.__wrapped__(generator, SimpleNamespace(id="design"), {}, [])
     if accepted:
-        assert asyncio.run(call)["environments"] == proposed["environments"]
+        assert asyncio.run(call) == proposed
     else:
-        with pytest.raises(AssertionError, match="one connected workflow"):
+        with pytest.raises((ValueError, AssertionError), match="Intake"):
             asyncio.run(call)
 
 
@@ -1641,7 +1711,7 @@ async def test_new_design_corrects_late_reservations_within_existing_budget(gen,
     attempts = []
     proposed = {"name": "Fresh", "description": "A new care setting.", "keywords": ["care"],
         "facts": "Iowa; summer 2026; USD", "initial_time": "2026-07-20T14:00:00+00:00",
-        "environments": {"CareDesk": "Owns new care requests."}}
+        "environments": {"CareDesk": "Owns new care requests."}, "workflow": "CareDesk records a care request."}
 
     async def run_stage(agent, *, id, sub_id, build_prompt, **kwargs):
         gen.context_manager.remember_prompt_contract(id, sub_id, build_prompt())
@@ -1652,7 +1722,8 @@ async def test_new_design_corrects_late_reservations_within_existing_budget(gen,
                 "environments": {"caredesk": "Reserved care operations."}}
             save_ecosystems(gen.config.ecosystem_config_path, {competing["name"]: competing})
             return {"ecosystem": proposed}
-        return {"ecosystem": {**proposed, "name": "Corrected", "environments": {"NewCareDesk": "Owns new requests."}}}
+        return {"ecosystem": {**proposed, "name": "Corrected", "environments": {"NewCareDesk": "Owns new requests."},
+                              "workflow": "NewCareDesk records the request."}}
 
     gen._run_stage = run_stage
     async def operation(method, *args, **kwargs):

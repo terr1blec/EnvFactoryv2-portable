@@ -6,17 +6,18 @@ from dataclasses import replace
 import difflib
 import json
 from pathlib import Path
+import re
 from uuid import uuid4
 
 from src.gen.artifacts import operation_folder, report_root
 from src.gen.eco_gen.grade import (_brief, _capture, _handoff_reports, _known_blockers, _locks, _now,
                                     grade, matching_grades, regression_requirements)
-from src.gen.eco_gen.registry import (handoff_fingerprint, load_ecosystems, native_handoff_passed,
+from src.gen.eco_gen.registry import (handoff_fingerprint, load_ecosystems, native_handoff_passed, render_ecosystem,
     save_ecosystems, validate_ecosystem, write_ecosystem_json)
-from src.gen.eco_gen.repair_evidence import case_spec, regressions_passed
+from src.gen.eco_gen.repair_evidence import case_spec, regressions_passed, required_cases, validate_case_routes
 from src.gen.env_gen import EnvGen
 from src.gen.env_gen.evolve import revision_metadata
-from src.gen.env_gen.evidence import environment_context
+from src.gen.env_gen.evidence import environment_context, peer_tool_excerpts
 from src.gen.env_gen.grade import _research
 from src.gen.env_gen.checks import public_contract, run_checks, declared_effects
 from src.gen.env_gen.library import commit, json_bytes, settle_commit, sha256_bytes
@@ -24,6 +25,8 @@ from src.gen.env_gen.validation import (_definitions, validate_scope_bindings, w
     replay_retained_regressions)
 from src.gen.env_gen.consumers import capture_consumers, validate_consumers, merge_consumer_receipts
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
+from src.utils.parser import truncate
+from src.utils.tool_result import is_tool_error
 from types import MethodType, SimpleNamespace
 from src.gen.patch import apply_delta, same_json
 from src.tools.tool_manager import ToolManager
@@ -138,27 +141,78 @@ def _saved_diagnosis(config, spec, snapshot_key):
     return diagnosis
 
 
+def _prior_review(folder, snapshot_key, cases):
+    """保留同一发布基线上被实跑或终审退回的工作稿，下轮仍须完整验收。"""
+    for path in sorted(folder.glob("*/repair.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True):
+        try:
+            operation = path.parent
+            prior = json.loads(path.read_bytes())
+            key = prior.get("snapshot_hash")
+            if not key and prior.get("baseline_grade"):
+                key = json.loads(Path(prior["baseline_grade"]).read_bytes()).get("snapshot_hash")
+            if key != snapshot_key or prior.get("published"):
+                continue
+            if prior.get("outcome") == "candidate_rejected":
+                replay = json.loads((operation / "candidate_regressions.json").read_bytes())
+                failed = _planning_joint_evidence(replay).get("failed_cases")
+                if not failed:
+                    continue
+                review = {"kind": "candidate_execution", "reason": "Private candidate failed native regressions.",
+                          "failed_cases": failed}
+            elif prior.get("outcome") == "refused":
+                review = json.loads((operation / "final_review.json").read_bytes())
+                if review.get("approved") is not False:
+                    continue
+            else:
+                continue
+            plan = json.loads((operation / "plan.json").read_bytes())
+            submitted = operation / "submitted_cases.json"
+            witnesses = json.loads(submitted.read_bytes()) if submitted.is_file() else []
+            if all(case in cases for case in [*witnesses, *plan.get("regressions", [])]):
+                return operation, {"review": review, "members": plan["members"]}
+        except (OSError, ValueError, KeyError):
+            continue
+    return None, {}
+
+
 def _prior_failures(generator, base, snapshot):
     failures = {}
-    for name, entry in snapshot.entries.items():
-        if entry is not None:
+    linked = {name: set() for name, entry in snapshot.entries.items() if entry is None}
+    if not linked:
+        return failures
+    history = report_root(generator.config) / "ecosystem" / snapshot.spec["name"]
+    # A Research conflict can precede naming the environment. The build still
+    # records the requested member and its canonical, operation-ID-based report.
+    for build_path in history.glob("*/build.json"):
+        try:
+            build = json.loads(build_path.read_bytes())
+            spec = json.loads(build_path.with_name("spec.json").read_bytes())
+        except (OSError, ValueError):
             continue
+        if (not isinstance(build, dict) or build.get("ecosystem") != snapshot.spec["name"]
+                or not isinstance(spec, dict) or _brief(spec) != _brief(snapshot.spec)):
+            continue
+        for row in build.get("environments", []):
+            if row.get("name") in linked and not row.get("admitted"):
+                linked[row["name"]].update(Path(a["artifact"]) for a in row.get("attempts", []) if a.get("artifact"))
+    for name in linked:
         paths = list(Path(base.rejected_folder).glob(f"{name}.*.judge.json"))
-        paths += list((report_root(generator.config) / "ecosystem" / snapshot.spec["name"]).glob(
-            f"*/candidate/rejected/{name}.*.judge.json"))
+        paths += list(history.glob(f"*/candidate/rejected/{name}.*.judge.json"))
+        paths += [path for path in linked[name] if path.is_file()]
         for path in sorted(paths, key=lambda p: p.stat().st_mtime_ns, reverse=True):
             try:
                 item = json.loads(snapshot.read(path))
             except (OSError, ValueError):
                 continue
-            if isinstance(item, dict) and item.get("outcome") == "contract_conflict":
+            if (isinstance(item, dict) and item.get("outcome") == "contract_conflict"
+                    and (path not in linked[name] or item.get("requested_name") == name)):
                 failures[name] = {"artifact": str(path), "reason": item.get("reason", ""),
                                   "outcome": item["outcome"]}
                 break
     return failures
 
 
-def _surfaces(config, names, findings=()):
+def _surfaces(config, names, findings=(), contract_findings=()):
     manager = ToolManager(builtin_config_path="")
     entries = json.loads(config.environment_config_path.read_text())
     try:
@@ -179,6 +233,25 @@ def _surfaces(config, names, findings=()):
                             "source_context": environment_context(name, source.decode(), sketch,
                                 json.dumps(relevant, ensure_ascii=False), config.max_evidence_chars,
                                 _research(config, name), bindings=bindings)}
+            cited = [f for f in contract_findings if name in f.get("members", ())
+                     and f.get("rubric") in {"contract", "handoffs"} and f.get("status") == "failed"]
+            tools = {binding.rsplit(".", 1)[-1] for f in cited for binding in f.get("scope", ())}
+            if clauses := {t["name"]: t["behavior"] for t in sketch.get("tools", ())
+                           if t.get("name") in tools and isinstance(t.get("behavior"), str)}:
+                citations = json.dumps(cited, ensure_ascii=False)
+                # 评分常写业务字段 focus，而草稿定位用 Session.focus。把原句交给修复者逐字修改。
+                mentioned = set(re.findall(r"\b\w+\b", " ".join(f["message"] for f in cited)))
+                field_text = {key: field["description"] for key, field in _draft_fields(sketch).items()
+                              if (key in citations or field["name"] in mentioned) and isinstance(field.get("description"), str)}
+                result[name]["draft_review"] = {"behaviors": clauses, "field_descriptions": field_text,
+                    "callable_parameters": {t["name"] + "." + p["name"]: p["description"]
+                        for t in sketch["tools"] if t["name"] in tools for p in t.get("parameters", [])
+                        if isinstance(p, dict) and p.get("name") in mentioned and isinstance(p.get("description"), str)},
+                    "guidelines": json.loads((config.judge_folder / f"{name}.json").read_bytes()).get("guidelines", []),
+                    "read_examples": {t["name"]: {o["label"]: list(o["return"]) for o in t.get("outputs", [])
+                                      if isinstance(o.get("return"), dict) and o.get("label")}
+                                      for t in sketch["tools"] if t["name"] in tools and t.get("writes") is False},
+                    "findings": list(dict.fromkeys(f["message"] for f in cited))}
         return result
     finally:
         manager.shutdown()
@@ -191,6 +264,8 @@ def _contract_candidate(spec, delta):
             raise RepairRefused("Contract repair can change only facts/handoffs; membership, clock and "
                                 "responsibilities stay fixed")
     candidate = validate_ecosystem(candidate)
+    if delta:
+        validate_case_routes(candidate.get("acceptance_cases", []), candidate.get("handoffs", []))
     old_edges = spec.get("handoffs", [])
     new_edges = candidate.get("handoffs", [])
     for edge in old_edges:
@@ -199,6 +274,77 @@ def _contract_candidate(spec, delta):
         if len(matches) != 1 or not set(edge["payload"]) <= set(matches[0]["payload"]):
             raise RepairRefused("Contract repair cannot remove/redirect an existing edge or wire field")
     return candidate
+
+
+def _draft_fields(sketch):
+    fields = {}
+    for entity in sketch.get("entities", ()):
+        if not isinstance(entity, dict) or not entity.get("name"):
+            continue
+        for field in entity.get("fields", ()):
+            if isinstance(field, dict) and field.get("name"):
+                fields[f"{entity['name']}.{field['name']}"] = field
+    return fields
+
+
+def _align_read_example(env, tool, edit, cases):
+    """删除草稿读回示例的多余外层字段；保留原示例数据，完整返回必须有用例逐项验收。"""
+    matches = [o for o in tool.get("outputs", ()) if o.get("label") == edit["output_label"]]
+    body = matches[0].get("return") if len(matches) == 1 else None
+    key = edit["remove_key"]
+    if (tool.get("writes") is not False or not isinstance(body, dict) or key not in body
+            or is_tool_error(json.dumps(body))):
+        raise RepairRefused("An output correction must name an existing field in a single read-only example")
+    expected_keys = set(body) - {key}
+    name = env.lower() + "_" + tool["name"]
+    if not any(a["target"] == "result" and a["path"] == [] and case["calls"][a["call"]]["tool"] == name
+               and isinstance(a["equals"], dict) and set(a["equals"]) == expected_keys
+               for case in cases for a in case["assertions"]):
+        raise RepairRefused("A read example correction needs a whole-result assertion for the same public tool")
+    del body[key]
+
+
+def _align_draft(sketch, guidelines, edits, spec, *, allow_contract_update, cases=()):
+    """按原接口逐字修正草稿与成员判据中的冲突条款。"""
+    if not allow_contract_update or not isinstance(edits, list):
+        raise RepairRefused("Draft edits require contract-update permission and a list of literal replacements")
+    amended = deepcopy(sketch)
+    criteria = list(guidelines)
+    tools = {t["name"]: t for t in amended["tools"]}
+    fields = _draft_fields(amended)
+    rules = [spec.get("facts", ""), *(e.get("rules", "") for e in spec.get("handoffs", ()))]
+    required = {"tool", "before", "after", "shared_rule"}
+    for edit in edits:
+        if (not isinstance(edit, dict) or not isinstance(edit.get("shared_rule"), str) or not edit["shared_rule"].strip()
+                or not any(edit["shared_rule"] in rule for rule in rules)):
+            raise RepairRefused("Draft alignment must cite an existing shared fact or handoff rule verbatim")
+        if set(edit) == {"tool", "output_label", "remove_key", "shared_rule"}:
+            if not all(isinstance(v, str) and v.strip() for v in edit.values()) or edit["tool"] not in tools:
+                raise RepairRefused("A read example correction needs an existing tool, label and key")
+            _align_read_example(sketch["name"], tools[edit["tool"]], edit, cases)
+            continue
+        if (set(edit) - required not in (set(), {"field"}, {"guideline"})
+                or not all(isinstance(edit.get(k), str) and edit[k].strip() for k in required)):
+            raise RepairRefused("Draft edits need tool, before, after and an exact shared_rule quotation")
+        if "guideline" in edit:
+            number = edit["guideline"]
+            if type(number) is not int or not 1 <= number <= len(criteria):
+                raise RepairRefused("Draft guideline must name an existing one-based criterion")
+            target, key = criteria, number - 1
+            clause = target[key]
+        else:
+            target, key = tools.get(edit["tool"]), "behavior"
+            if "field" in edit:
+                target = fields.get(edit["field"]) if isinstance(edit["field"], str) else None
+                key = "description"
+            clause = target.get(key) if target else None
+        before, after = edit["before"], edit["after"]
+        if edit["tool"] not in tools or not isinstance(clause, str) or clause.count(before) != 1 or before == after:
+            raise RepairRefused(f"Draft edit must replace one exact clause of {edit.get('field', edit['tool'])}.{key}")
+        target[key] = clause.replace(before, after, 1)
+    if "guidelines" in amended:
+        amended["guidelines"] = criteria
+    return amended, criteria
 
 
 def _requiredness(old, new, *, allow_additions=False):
@@ -234,6 +380,30 @@ def _authoring_candidate(policy, delta, *, allow_contract_update=False, contract
     return apply_delta(policy, delta)
 
 
+def _shared_reference_addition(edit, recipient, surfaces, spec):
+    """接收方可以补录发送方已有、且接口文档明确列出的静态目录行。"""
+    path, row = edit["path"], edit["after"]
+    if (edit["before_present"] or not edit["after_present"] or len(path) != 2
+            or not isinstance(row, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                and (k.endswith("_id") or k in {"name", "display_name"}) for k, v in row.items())):
+        return False
+    collection, key = path
+    label = row.get("display_name") or row.get("name")
+    facts = spec.get("facts", "")
+    if not isinstance(collection, str) or not isinstance(key, str) or not label or key not in facts or label not in facts:
+        return False
+    local = surfaces[recipient]["opening"].get(collection)
+    if not isinstance(local, dict) or not any(isinstance(v, dict) and v.keys() == row.keys() for v in local.values()):
+        return False
+    for edge in spec.get("handoffs", ()):
+        if edge["recipient"] != recipient or not any(field.endswith("_id") and row.get(field) == key for field in edge["payload"]):
+            continue
+        catalogue = surfaces.get(edge["producer"], {}).get("opening", {}).get(collection)
+        if isinstance(catalogue, dict) and same_json(catalogue.get(key), row):
+            return True
+    return False
+
+
 def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases, *, allow_contract_update=False,
                    construction=False):
     if not isinstance(plan, dict) or plan.get("action") not in {"repair", "evidence", "contract_update_required", "blocked"}:
@@ -250,6 +420,7 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
     members, cases = plan.get("members", []), plan.get("regressions", [])
     if not isinstance(members, list) or len(members) > len(snapshot.entries) or not isinstance(cases, list) or len(cases) > 12:
         raise RepairRefused("Repair exceeds the member/regression budget")
+    candidate_spec = _contract_candidate(snapshot.spec, plan.get("contract_delta", []))
     seen = set()
     for member in members:
         if not isinstance(member, dict):
@@ -259,11 +430,16 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
             raise RepairRefused("Only distinct members with authoritative source baselines may be revised")
         seen.add(name)
         if (not isinstance(member.get("instruction"), str) or not member["instruction"].strip()
-                or not isinstance(member.get("scope"), list) or not member["scope"]
+                or not isinstance(member.get("scope"), list)
                 or any(not isinstance(n, str) or not n or any(not s.isidentifier() for s in n.split("."))
                        for n in member["scope"])):
             raise RepairRefused("Member repair requires exact AST bindings and an actionable instruction")
-        if not set(member["scope"]) & set(surfaces[name]["bindings"]):
+        if not member["scope"] and any(member.get(key) for key in ("schema_delta", "opening_delta", "authoring_delta")):
+            raise RepairRefused("A declaration does not change runtime code. Include the existing binding that implements "
+                                "the change in scope (for an opening row, the constructor or default factory that seeds it).")
+        if not member["scope"] and not member.get("draft_edits"):
+            raise RepairRefused("Provide an existing code binding to revise or an explicit Draft edit")
+        if member["scope"] and not set(member["scope"]) & set(surfaces[name]["bindings"]):
             raise RepairRefused("Repair scope must include an existing defective binding")
         try:
             validate_scope_bindings(member["scope"], surfaces[name]["bindings"])
@@ -275,10 +451,16 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
         _requiredness(surfaces[name]["public_contract"], expected,
                       allow_additions=allow_contract_update and bool(plan.get("contract_delta")))
         for edit in member.get("schema_delta", []):
-            new_schema = (len(edit["path"]) == 2 and edit["path"][0] in {"tools", "state"}
+            path = edit["path"]
+            new_schema = (len(path) == 2 and path[0] in {"tools", "state"}
                           and not edit["before_present"] and allow_contract_update and bool(plan.get("contract_delta")))
-            if not new_schema and (len(edit["path"]) < 3 or edit["path"][0] not in {"tools", "state"}):
+            if not new_schema and (len(path) < 3 or path[0] not in {"tools", "state"}):
                 raise RepairRefused("Schema delta must name a precise tool/state field")
+            if (not edit["before_present"] and edit["after_present"] and len(path) >= 6 and path[0] == "state"
+                    and path[-4] == "$defs" and path[-2] == "properties" and path[-3] in member["scope"]
+                    and not any(s.startswith(path[-3] + ".") and s not in surfaces[name]["bindings"] for s in member["scope"])):
+                raise RepairRefused(f"Adding {path[-3]}.{path[-1]} requires its new Python field in scope; "
+                                    f"{path[-3]} alone covers only the class header")
         _authoring_candidate(surfaces[name]["authoring_policy"], member.get("authoring_delta", []),
                              allow_contract_update=allow_contract_update, contract_delta=plan.get("contract_delta", []))
         apply_delta(surfaces[name]["opening"], member.get("opening_delta", []))
@@ -288,10 +470,15 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
             reference_alignment = (edit["before_present"] and edit["after_present"]
                     and isinstance(edit["before"], str) and isinstance(edit["after"], str)
                     and str(edit["path"][-1]).endswith(("_id", "_ref", "reference_id")))
-            if not neutral_addition and not reference_alignment:
-                raise RepairRefused("Opening deltas may only align a reference ID or add explicitly approved empty contract state")
+            shared_reference = allow_contract_update and _shared_reference_addition(edit, name, surfaces, candidate_spec)
+            if not (neutral_addition or reference_alignment or shared_reference):
+                raise RepairRefused("Opening deltas may only align a reference ID, copy a documented producer reference row, "
+                                    "or add explicitly approved empty contract state")
     ids = set()
     known = {case["id"]: case for case in published_cases}
+    replayed = {f["id"]: [known[key] for key in f["replayed_cases"]] for f in findings
+                if f.get("code") == "recovery_regression" and f.get("replayed_cases")
+                and set(f["replayed_cases"]) <= known.keys()}
     for case in cases:
         case_spec(case, members=snapshot.entries)
         if case["id"] in ids or (case["id"] in known and known[case["id"]] != case):
@@ -301,10 +488,10 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
             raise RepairRefused("Regression must reference actual findings")
         if not any(check.get("preserve") for check in case["assertions"]):
             raise RepairRefused("A repair witness needs normal behavior preservation assertions")
-    if members and not cases:
+    if members and not cases and not replayed:
         raise RepairRefused("Source changes require executable fail-before/pass-after cases")
     required = {f["id"] for f in findings if f["status"] == "failed"}
-    if not required <= {identifier for case in cases for identifier in case.get("finding_ids", [])}:
+    if not required <= replayed.keys() | {identifier for case in cases for identifier in case.get("finding_ids", [])}:
         raise RepairRefused("Repair witnesses must address every failed rubric and native finding")
     if required and not members and not plan.get("contract_delta"):
         raise RepairRefused("Failed findings require a witnessed source or approved contract correction")
@@ -312,20 +499,33 @@ def _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases
         if finding["status"] != "failed":
             continue
         related = [case for case in cases if finding["id"] in case.get("finding_ids", [])]
-        if not any(any(not check.get("preserve") for check in case["assertions"]) for case in related):
+        related.extend(replayed.get(finding["id"], []))
+        if finding["id"] not in replayed and not any(
+                any(not check.get("preserve") for check in case["assertions"]) for case in related):
             raise RepairRefused(f"Finding {finding['id']} needs a correction witness, not only preservation controls")
         if not plan.get("contract_delta") and not seen.intersection(finding.get("members", [])):
             raise RepairRefused(f"Finding {finding['id']} has no affected member correction")
         if not any(any(call["tool"].startswith(name.lower() + "_")
                        for call in case["calls"] for name in finding.get("members", [])) for case in related):
             raise RepairRefused(f"Finding {finding['id']} has no affected public workflow witness")
-    for member in seen:
-        if not any(any(call["tool"].startswith(member.lower() + "_") for call in case["calls"]) for case in cases):
-            raise RepairRefused(f"No public regression exercises {member}")
+    executed_cases = [*cases, *(case for group in replayed.values() for case in group)]
+    used_tools = {call["tool"] for case in executed_cases for call in case["calls"]}
+    for member in members:
+        name = member["name"]
+        if not any(tool.startswith(name.lower() + "_") for tool in used_tools):
+            raise RepairRefused(f"No public regression exercises {name}")
+        if "read_peer_tools" in member:
+            tools = member["read_peer_tools"]
+            public = {tool for peer, surface in surfaces.items() if peer != name for tool in surface["public_contract"]["tools"]}
+            allowed = public & used_tools
+            if (not isinstance(tools, list) or len(tools) > 2
+                    or any(not isinstance(tool, str) or tool not in allowed for tool in tools)
+                    or len(set(tools)) != len(tools)):
+                raise RepairRefused("read_peer_tools accepts up to two witnessed public tools from other members")
     addressed = {path for case in cases for path in case.get("blocker_artifacts", [])}
     if not {b["artifact"] for b in blockers} <= addressed:
         raise RepairRefused("Every historical business blocker needs a fixed recovery regression")
-    return _contract_candidate(snapshot.spec, plan.get("contract_delta", []))
+    return candidate_spec
 
 
 async def _review(generator, packet, artifact):
@@ -346,16 +546,62 @@ async def _review(generator, packet, artifact):
     return result
 
 
-def _regression_summary(report):
+def _regression_summary(report, baseline=None):
+    previous = {case["id"]: case for case in baseline["cases"]} if baseline else {}
     cases = []
     for row in report.get("regressions", []):
         summary = {k: row.get(k) for k in ("id", "passed", "assertions", "observed", "native_errors",
                                           "state_errors", "blocked_attempts", "unresolved_calls")}
         summary["executed_calls"] = [{k: event[k] for k in ("sequence", "environment", "tool_name", "arguments", "outcome")}
                                      for event in row.get("ledger", []) if not event.get("duplicate_probe")]
-        cases.append(summary)
+        # 两份实跑记录逐项完全相同时，审阅者可以按用例 ID 直接读基线那份。
+        cases.append({"id": row["id"], "passed": row["passed"], "same_as_baseline": True}
+                     if row["id"] in previous and same_json(summary, previous[row["id"]]) else summary)
     return {"artifact": report["artifact"], "source_hashes": report["source_hashes"], "status": report["status"],
             "cases": cases}
+
+
+def _shared_prefixes(rows, anchors, key):
+    """给审阅者引用原设计用例的相同步骤，所有断言和发生分歧后的步骤仍逐项提供。"""
+    result = []
+    anchor_ids = {case["id"] for case in anchors}
+    for row in rows:
+        if row["id"] in anchor_ids or key not in row:
+            result.append(row)
+            continue
+        best, length = None, 0
+        steps = row[key]
+        for anchor in anchors:
+            prefix = anchor[key]
+            n = next((i for i, (a, b) in enumerate(zip(steps, prefix)) if not same_json(a, b)),
+                     min(len(steps), len(prefix)))
+            if n > length:
+                best, length = anchor["id"], n
+        result.append({**row, "prefix_from": {"case": best, "length": length}, key: steps[length:]}
+                      if length >= 3 else row)
+    return result
+
+
+def _planning_joint_evidence(report):
+    evidence = {key: report.get(key) for key in ("artifact", "error", "source_checks")}
+    if "regressions" not in report:
+        return {**evidence, "checks": report.get("checks", []), "recent_calls": report.get("ledger", [])[-30:]}
+    # 回归套件的顶层 ledger 只属于最后一个用例。用各失败用例的实录区分实际拒收和未送达。
+    failures = []
+    for row in report["regressions"]:
+        if row["passed"]:
+            continue
+        calls = [e for e in row.get("ledger", ()) if not e.get("duplicate_probe")]
+        responses = [e for e in calls if e.get("outcome") == "rejected" or e.get("expected_refusal")]
+        failures.append({"id": row["id"],
+            "failed_assertions": [{"index": i, "observed": truncate(json.dumps(value, ensure_ascii=False), 700)}
+                                  for i, (ok, value) in enumerate(zip(row["assertions"], row["observed"])) if not ok],
+            "native_errors": row.get("native_errors", []), "state_errors": row.get("state_errors", {}),
+            "executed_tools": list(dict.fromkeys(e["tool_name"] for e in calls)),
+            "blocked_before_execution": list(dict.fromkeys(e["tool_name"] for e in row.get("blocked_attempts", ()))),
+            "responses": [{"sequence": e["sequence"], "tool": e["tool_name"], "outcome": e["outcome"],
+                           "result": truncate(e["result"], 700)} for e in responses[:6]]})
+    return {**evidence, "failed_cases": failures}
 
 
 def _check_baseline(cases, result, findings=()):
@@ -374,10 +620,11 @@ def _check_baseline(cases, result, findings=()):
         if all(row["assertions"][i] for i in intended) and not row.get("native_errors") and not row.get("state_errors"):
             raise RepairRefused("The proposed defect did not reproduce on the baseline")
         reproduced = True
-    if not reproduced:
+    replayed = {f["id"] for f in findings if f.get("code") == "recovery_regression" and f.get("replayed_cases")}
+    if not reproduced and not replayed:
         raise RepairRefused("Source changes require a reproduced correction, not only preservation controls")
     for finding in findings:
-        if finding["status"] != "failed":
+        if finding["status"] != "failed" or finding["id"] in replayed:
             continue
         covered = False
         for case in cases:
@@ -393,23 +640,23 @@ def _check_baseline(cases, result, findings=()):
             raise RepairRefused(f"Finding {finding['id']} did not reproduce in its correction witnesses")
 
 
-async def _native_audit(generator, spec, config, folder, *, replay_from=None):
-    if replay_from is not None:
-        paths = _handoff_reports(*replay_from, spec["name"])
-        for path in sorted(paths, key=lambda path: path.stat().st_mtime_ns, reverse=True):
-            try:
-                prior = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            if (not isinstance(prior, dict) or prior.get("contract_hash") != handoff_fingerprint(spec)
-                    or "regressions" in prior
-                    or not isinstance(prior.get("ledger"), list) or not prior["ledger"]):
-                continue
-            replay = await generator._operation(generator.audit_handoffs, spec, config,
-                replay_events=prior["ledger"], report_path=folder / "handoff_replay.json")
-            if native_handoff_passed(spec, replay) or replay.get("status") in {"defect", "invalid_sources"}:
-                return replay
-            break
+async def _native_audit(generator, spec, config, folder, *, replay_paths=()):
+    for path in replay_paths:
+        try:
+            prior = json.loads(path.read_text())
+            # 普通生成直接登记联测报告，修复发布登记的是持有联测报告路径的 repair.json。
+            if isinstance(prior, dict) and prior.get("published") and prior.get("candidate_native"):
+                prior = json.loads(Path(prior["candidate_native"]).read_bytes())
+        except (OSError, ValueError):
+            continue
+        if (not isinstance(prior, dict) or prior.get("contract_hash") != handoff_fingerprint(spec)
+                or "regressions" in prior or not isinstance(prior.get("ledger"), list) or not prior["ledger"]):
+            continue
+        replay = await generator._operation(generator.audit_handoffs, spec, config,
+            replay_events=prior["ledger"], report_path=folder / "handoff_replay.json")
+        if native_handoff_passed(spec, replay) or replay.get("status") in {"defect", "invalid_sources"}:
+            return replay
+        break
     return await generator._operation(generator.audit_handoffs, spec, config,
         report_path=folder / "handoff.json")
 
@@ -433,6 +680,17 @@ async def _planned_repair(generator, context, packet, snapshot, surfaces, findin
             raise RepairRefused("Repair plan must retain every approved construction contract delta")
         candidate_spec = _validate_plan(plan, snapshot, surfaces, findings, blockers, published_cases,
             allow_contract_update=allow_contract_update, construction=construction)
+        for member in plan.get("members", []):
+            if edits := member.get("draft_edits"):
+                name = member["name"]
+                sketch = json.loads((config.sketch_folder / f"{name}.json").read_bytes())
+                prior = json.loads((config.judge_folder / f"{name}.json").read_bytes())
+                _align_draft(sketch, prior.get("guidelines") or sketch.get("guidelines", []), edits,
+                             snapshot.spec, allow_contract_update=allow_contract_update,
+                             cases=[*published_cases, *plan.get("regressions", [])])
+                exercised = {c["tool"] for case in [*published_cases, *plan.get("regressions", [])] for c in case["calls"]}
+                if any(name.lower() + "_" + e["tool"] not in exercised for e in edits):
+                    raise RepairRefused("Each edited Draft operation must run in the candidate's public regressions")
         new_cases = plan.get("regressions", [])
         if new_cases:
             before = await generator.audit_handoffs(context, packet.get("current_spec", snapshot.spec), config,
@@ -455,7 +713,7 @@ async def _planned_repair(generator, context, packet, snapshot, surfaces, findin
 def _verify_member(name, config, member, candidate, original_surface, *, allow_contract_update=False, contract_delta=()):
     """revise() already enforces exact scope, compatibility, schema drift, checks and admission hashes."""
     if not candidate.admission.get("admitted"):
-        raise RepairRefused(f"{name} candidate was not mechanically admitted")
+        raise RepairRefused(f"{name} candidate was not mechanically admitted: {candidate.admission.get('reason') or 'no reason recorded'}")
     manager = ToolManager(builtin_config_path="")
     try:
         entry = json.loads(config.environment_config_path.read_text())[name]
@@ -591,20 +849,26 @@ def _publish(generator, base, snapshot, config, spec, changed, report, cases, va
             content = snapshot.files[history_path.resolve()]
             prior = json.loads(files[Path(base.judge_folder) / f"{name}.json"]) if files.get(Path(base.judge_folder) / f"{name}.json") else {}
             history, admission = revision_metadata(name, prior, content, action="repair",
-                reason=report.get("reason", "Resolve ecosystem rubric and native blockers"), before_sha256=entry.get("code_sha256") if entry else None,
+                reason=report.get("plan_reason") or report.get("reason", "Resolve ecosystem rubric and native blockers"),
+                before_sha256=entry.get("code_sha256") if entry else None,
                 after_sha256=digest, edit_id=report["operation_id"], report=report["artifact"],
                 validation={"passed": True, "path": report["artifact"]}, trigger_ecosystem=spec["name"],
                 artifact_path=str(Path(report["artifact"]).parent))
             files[history_path] = json_bytes(history)
             files[Path(base.judge_folder) / f"{name}.json"] = json_bytes(admission)
     hashes = {n: e["code_sha256"] for n, e in staged.items() if n in spec["environments"]}
-    if not native_handoff_passed(spec, native) or native["source_hashes"] != hashes:
+    interface_doc = None
+    if action == "extension" and spec.get("workflow") and native is None:
+        # 新版扩展与接口文档同时发布，变更后的成员组合需重新取得 Eco Grade。
+        interface_doc = (Path(generator.config.interface_folder) / f"{spec['name']}.md").resolve()
+        files[interface_doc] = (spec["workflow"].rstrip() + "\n").encode()
+    elif not native_handoff_passed(spec, native) or native["source_hashes"] != hashes:
         raise RepairRefused("Full current native proof is required for publication")
     if cases:
         files[Path(report["artifact"]).parent / "regression_suite.json"] = json_bytes({
             "published": True, "ecosystem": spec["name"], "source_hashes": hashes, "cases": cases})
-    published = {**report, "status": "passed", "outcome": "published", "published": True,
-                 "receipt_published": True, "finished_at": _now()}
+    published = {**report, "outcome": "published", "published": True,
+                 "receipt_published": interface_doc is None, "finished_at": _now()}
     files[Path(report["artifact"])] = json_bytes(published)
     # Dependency receipts are merged inside the commit guard under both locks.
     def guard(_registry):
@@ -622,28 +886,31 @@ def _publish(generator, base, snapshot, config, spec, changed, report, cases, va
                     for member in other["environments"]}
         if reserved & {name.casefold() for name in reserved_members}:
             return "stale_snapshot: new member names were reserved by another ecosystem"
-        latest[spec["name"]] = {**_brief(spec), "handoff_validation": {
-            "passed": True, "contract_hash": handoff_fingerprint(spec), "source_hashes": hashes,
-            "artifact": str(Path(report["artifact"]).resolve())}}
+        definition = _brief(spec)
+        if interface_doc is None:
+            definition["handoff_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(spec),
+                "source_hashes": hashes, "artifact": str(Path(report["artifact"]).resolve())}
+        latest[spec["name"]] = definition
         files[destination] = json_bytes(latest)
         files[Path(report["artifact"])] = json_bytes(published)
         return ""
     for path in files:
         target = Path(path).resolve()
-        if target != destination and not target.is_relative_to(Path(base.tool_folder).resolve().parent):
+        if target not in (destination, interface_doc) and not target.is_relative_to(Path(base.tool_folder).resolve().parent):
             raise RepairRefused(f"Repair publication target is outside the recoverable library: {target}")
     refusal = commit(base.tool_folder, base.environment_config_path, files,
         lambda registry: {**registry, **replacements}, guard=guard, edit_id=report["operation_id"],
-        ecosystem_config_path=destination)
+        ecosystem_config_path=destination, interface_doc=interface_doc)
     if refusal:
         raise RepairRefused(refusal)
     report.update(published)
 
 
-async def repair(generator, name, *, dry_run=False, allow_contract_update=False):
+async def repair(generator, name, *, dry_run=False, allow_contract_update=False, cases=()):
     if type(dry_run) is not bool or type(allow_contract_update) is not bool:
         raise TypeError("Repair flags must be booleans")
-    if name not in load_ecosystems(generator.config.ecosystem_config_path):
+    spec = load_ecosystems(generator.config.ecosystem_config_path).get(name)
+    if spec is None:
         raise ValueError(f"Unknown ecosystem {name!r}; repair requires an existing ecosystem")
     identifier = uuid4().hex
     folder = operation_folder(generator.config, "ecosystem", name, identifier)
@@ -655,18 +922,37 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
         "log_folder": str(generator.config.log_folder)}
     snapshot, base = None, None
     try:
+        if spec.get("workflow"):
+            report.update(outcome="workflow_review_required", reason=(
+                "Run --grade to review this workflow. Address any reported interaction in the affected "
+                "member, then regrade. Automatic ecosystem repair currently uses structured handoff cases."))
+            return report
         base = generator._env_config()
         baseline = folder / "baseline"
         baseline.mkdir()
         snapshot, frozen = await settle_commit(_capture, generator, base, name, baseline)
         grade_key = snapshot.grade_key()
+        report["snapshot_hash"] = grade_key
         write_ecosystem_json(folder / "spec.json", snapshot.spec)
         isolated, config = await settle_commit(_isolated, generator, base, snapshot, frozen, folder)
         validated = await settle_commit(_candidate_files, config)
         member_regressions = await settle_commit(_member_history_regressions, base, snapshot)
         original_hashes = {n: e["code_sha256"] for n, e in snapshot.entries.items() if e}
         report["source_hashes"] = original_hashes
-        published_cases = regression_requirements(generator, name)
+        history = regression_requirements(generator, name)
+        if not isinstance(cases, (list, tuple)):
+            raise RepairRefused("Repair cases must be a list of public-call regressions")
+        published_cases = required_cases(snapshot.spec, history)
+        submitted = [case for case in cases if case not in published_cases]
+        for case in submitted:
+            case_spec(case, members=snapshot.spec["environments"])
+            if not any(item.get("preserve") for item in case["assertions"]):
+                raise RepairRefused("A submitted reproducer needs a normal preservation assertion")
+        validate_case_routes(submitted, snapshot.spec.get("handoffs", []))
+        # 外部复现与原有用例一起冻结。只有修复后全部通过并正式发布，才进入长期回归。
+        if submitted:
+            published_cases = required_cases(snapshot.spec, [*history, *submitted])
+            write_ecosystem_json(folder / "submitted_cases.json", submitted)
         with _locks(generator, base):
             prior_failures = _prior_failures(generator, base, snapshot)
         consumers = await settle_commit(capture_consumers, base, list(snapshot.entries), exclude=(name,))
@@ -707,22 +993,43 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                 raise RepairRefused(f"Missing member {member}: {row['attempts'][-1]['error']}")
             report["changed_members"].append(member)
         validated = await settle_commit(_candidate_files, config)
-        baseline_hashes = {n: e["code_sha256"] for n, e in json.loads(validated[config.environment_config_path.resolve()]).items()}
+        baseline_entries = json.loads(validated[config.environment_config_path.resolve()])
+        baseline_hashes = {n: e["code_sha256"] for n, e in baseline_entries.items()}
         diagnostic_sources = {Path(entry["path"]).resolve(): validated[Path(entry["path"]).resolve()]
-                              for entry in json.loads(validated[config.environment_config_path.resolve()]).values()}
-        native = await _native_audit(isolated, candidate_spec, config, baseline,
-            replay_from=(generator, base) if not missing and candidate_spec == snapshot.spec else None)
+                              for entry in baseline_entries.values()}
+        baseline_regressions = None
+        if published_cases:
+            # 固定业务用例已能复现失败时，直接用这份账本规划修复，省下一轮联测 agent。
+            baseline_regressions = await isolated._operation(isolated.audit_handoffs, candidate_spec, config,
+                regression_cases=published_cases, report_path=folder / "published_regressions.json")
+            if baseline_regressions.get("source_hashes") != baseline_hashes or not (
+                    baseline_regressions["status"] == "defect" or regressions_passed(published_cases, baseline_regressions)):
+                report.update(outcome="evidence_incomplete", reason="Published recovery regression assessment is incomplete")
+                return report
+            if submitted:
+                _check_baseline(submitted, baseline_regressions)
+        failed_regression = baseline_regressions is not None and baseline_regressions["status"] == "defect"
+        if failed_regression:
+            native = baseline_regressions
+        else:
+            paths = _handoff_reports(generator, base, name) if not missing and candidate_spec == snapshot.spec else ()
+            native = await _native_audit(isolated, candidate_spec, config, baseline,
+                replay_paths=sorted(paths, key=lambda path: path.stat().st_mtime_ns, reverse=True))
         report["baseline_native"] = native["artifact"]
         saved = (await settle_commit(_saved_diagnosis, generator.config, snapshot.spec, grade_key)
                  if not missing and candidate_spec == snapshot.spec else None)
         if saved:
-            diagnosis = saved
             report["baseline_grade"] = saved["artifact"]
+        if saved and not failed_regression:
+            diagnosis = saved
         elif native["status"] in {"defect", "invalid_sources"}:
             # Concrete current native failures already authorize witnessed repair. Static
             # member/ecosystem rubrics add no prerequisite to fixing this exact blocker.
             diagnosis = {"status": "failed", "rubrics": [], "findings": [], "usage": None,
                          "artifact": native["artifact"], "intake": "native"}
+            if saved and saved["status"] != "passed":
+                # 先修固定用例中能重放的缺陷，原独立评分继续保留，换版后必须重评。
+                report["deferred_grade"] = saved["artifact"]
         else:
             diagnosis = await grade(isolated, name)
             report["baseline_grade"] = diagnosis["artifact"]
@@ -747,29 +1054,32 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
             concrete = native["status"] in {"defect", "invalid_sources"}
             if diagnosis["status"] != "failed":
                 diagnosis["status"] = "failed" if concrete else "incomplete"
-            add_finding(code="native_blocker" if concrete else "native_evidence",
+            code = "native_blocker" if concrete else "native_evidence"
+            detail = native.get("error")
+            proof = {}
+            if failed_regression:
+                code = "recovery_regression"
+                rows = [row for row in native.get("regressions", []) if not row["passed"]]
+                failed = [row["id"] for row in rows]
+                detail = detail or "Required business cases failed" + (": " + ", ".join(failed) if failed else "")
+                # 真实失败且同一用例中有通过的对照断言，原用例本身就能验收这次修正。
+                if rows and all(any(row["assertions"]) and not row.get("unresolved_calls") for row in rows):
+                    proof["replayed_cases"] = failed
+            add_finding(code=code,
                 owner="member" if concrete else "evidence", status="failed" if concrete else "incomplete",
-                message=native.get("error") or json.dumps(native.get("checks", [])),
+                message=detail or json.dumps(native.get("checks", [])),
                 members=list(snapshot.entries), evidence=native["artifact"],
-                source_checks=native.get("source_checks", []), native_checks=native.get("checks", []))
+                source_checks=native.get("source_checks", []), native_checks=[] if failed_regression else native.get("checks", []),
+                **proof)
         blockers = await settle_commit(_known_blockers, generator, base, snapshot,
             {"source_hashes": original_hashes, "contract_hash": handoff_fingerprint(snapshot.spec)}, exclude=(folder,))
         report["known_blockers"] = blockers
-        if published_cases:
-            baseline_regressions = await isolated._operation(isolated.audit_handoffs, candidate_spec, config,
-                regression_cases=published_cases,
-                report_path=folder / "published_regressions.json")
-            if regressions_passed(published_cases, baseline_regressions) and baseline_regressions["source_hashes"] == baseline_hashes:
-                covered = {path for case in published_cases for path in case.get("blocker_artifacts", [])}
-                blockers = [blocker for blocker in blockers if blocker["artifact"] not in covered]
-            elif baseline_regressions["status"] != "defect":
-                report.update(outcome="evidence_incomplete", reason="Published recovery regression assessment is incomplete")
-                return report
-            else:
-                diagnosis["status"] = "failed"
-                add_finding(code="recovery_regression", owner="member", status="failed",
-                    message="A published recovery witness failed.", members=list(snapshot.entries),
-                    evidence=baseline_regressions["artifact"])
+        if baseline_regressions:
+            # 已在本轮重放的收据用例会在候选上再次强制运行。其他历史阻断仍须另给复现。
+            witnessed = {row["id"] for row in baseline_regressions["regressions"] if row["passed"]}
+            witnessed.update(case for finding in diagnosis["findings"] for case in finding.get("replayed_cases", []))
+            covered = {path for case in published_cases if case["id"] in witnessed for path in case.get("blocker_artifacts", [])}
+            blockers = [blocker for blocker in blockers if blocker["artifact"] not in covered]
         report["pending_blockers"] = blockers
         for blocker in blockers:
             add_finding(code="known_blocker_requires_regression", owner="evidence", status="incomplete",
@@ -787,7 +1097,9 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                 report.update(outcome="evidence_incomplete", reason="Fresh joint evidence remains incomplete; no implementation defect established")
                 return report
             report["usage"] = None # Missing-member, planning, Code and review costs live in linked raw logs.
-            surfaces = await settle_commit(_surfaces, config, snapshot.entries, diagnosis["findings"])
+            surfaces = await settle_commit(_surfaces, config, snapshot.entries, diagnosis["findings"],
+                (saved or {}).get("findings", ()) if allow_contract_update else ())
+            prior_folder, reviewed = await settle_commit(_prior_review, folder.parent, grade_key, published_cases)
             packet = {"spec": _brief(snapshot.spec), "findings": diagnosis["findings"], "blockers": blockers,
                 "grade": obligations, "published_regressions": published_cases, "members": surfaces,
                 "member_regressions": member_regressions,
@@ -795,9 +1107,10 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                 "allow_contract_update": allow_contract_update, "prior_member_failures": prior_failures,
                 "missing_member_research": {n: (config.research_folder / f"{n}.md").read_text()[:12000]
                     for n in missing if (config.research_folder / f"{n}.md").is_file()},
-                "joint_evidence": {"artifact": native["artifact"], "error": native.get("error"),
-                    "source_checks": native.get("source_checks", []), "checks": native.get("checks", []),
-                    "recent_calls": native.get("ledger", [])[-30:]}}
+                "joint_evidence": _planning_joint_evidence(native)}
+            if reviewed:
+                report["continued_from"] = str(prior_folder / "repair.json")
+                packet["previous_private_attempt"] = reviewed
             focused = {n for f in diagnosis["findings"] for n in f.get("members", []) if n in surfaces}
             if focused and not missing:
                 packet["members"] = {n: surfaces[n] for n in focused}
@@ -805,6 +1118,8 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                 if n != snapshot.spec["name"]}
             plan, candidate_spec, before = await isolated._operation(planner, packet, snapshot, surfaces,
                 diagnosis["findings"], blockers, published_cases, config, folder, allow_contract_update)
+            if before is None and failed_regression:
+                before = baseline_regressions
             report["reason"] = plan["reason"]
             if plan.get("contract_delta") and not allow_contract_update:
                 report.update(outcome="contract_update_required", reason=plan.get("reason", "Shared contract update required"))
@@ -813,27 +1128,57 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                 raise RepairRefused(plan["reason"])
             new_cases = plan.get("regressions", [])
             cases = [*published_cases, *(c for c in new_cases if c["id"] not in {p["id"] for p in published_cases})]
+            replayed_ids = {key for finding in diagnosis["findings"] for key in finding.get("replayed_cases", [])}
+            repair_cases = [c for c in cases if c["id"] in replayed_ids or c in new_cases or c in submitted]
+            interface = render_ecosystem(candidate_spec)
             editor = None
             for member in plan.get("members", []):
                 env = member["name"]
-                if editor is None:
-                    editor = EnvGen.for_evolution(config)
-                    editor._request_gate = generator._request_gate
                 entries = json.loads(config.environment_config_path.read_text())
                 path = Path(entries[env]["path"])
                 source = path.read_bytes()
-                sketch = json.loads((config.sketch_folder / f"{env}.json").read_text())
-                prior = json.loads((config.judge_folder / f"{env}.json").read_text())
+                sketch_path = config.sketch_folder / f"{env}.json"
+                sketch = json.loads(sketch_path.read_bytes())
+                judge_path = config.judge_folder / f"{env}.json"
+                prior = json.loads(judge_path.read_bytes())
+                guidelines = prior.get("guidelines") or sketch.get("guidelines") or []
+                if edits := member.get("draft_edits"):
+                    sketch, amended = _align_draft(sketch, guidelines, edits, snapshot.spec,
+                                                   allow_contract_update=allow_contract_update, cases=cases)
+                    if amended != guidelines:
+                        prior["guidelines"] = guidelines = amended
+                        write_ecosystem_json(judge_path, prior)
+                    if not member["scope"]:
+                        # 已经执行正确的成员只更新草稿；整组仍走原用例、联测与独立审阅。
+                        write_ecosystem_json(sketch_path, sketch)
+                        if env not in report["changed_members"]:
+                            report["changed_members"].append(env)
+                        continue
+                if editor is None:
+                    editor = EnvGen.for_evolution(config)
+                    editor._request_gate = generator._request_gate
                 accepted = await settle_commit(_baseline_findings, config, env, source, sketch)
+                starting = None
+                prior_member = next((item for item in reviewed.get("members", ()) if item["name"] == env), None)
+                if prior_member and set(prior_member["scope"]) <= set(member["scope"]):
+                    draft = prior_folder / "members" / env / "candidate.py"
+                    if draft.is_file():
+                        starting = draft.read_bytes()
                 candidate = await editor.revise(env_name=env, source=source, sketch=sketch,
-                    feedback=member["instruction"] + "\nFixed repair plan and public witnesses:\n" + json.dumps({
-                        "spec": _brief(candidate_spec), "member": member, "regressions": new_cases,
+                    feedback=member["instruction"] + "\nShared interface.md:\n" + interface
+                    + "\nFixed repair plan and public witnesses:\n" + json.dumps({
+                        "member": member, "regressions": repair_cases,
+                        **({"frozen_peer_tools": peer_tool_excerpts({
+                            n: diagnostic_sources[Path(e["path"]).resolve()] for n, e in baseline_entries.items()
+                        }, member["read_peer_tools"])} if member.get("read_peer_tools") else {}),
+                        **({"previous_private_review": reviewed["review"]} if reviewed else {}),
+                        "research_guidance": candidate_spec.get("research_guidance", {}).get(env, ""),
                         "findings": diagnosis["findings"],
                         "required_behavior": [f["message"] for f in diagnosis["findings"]
                                               if f["status"] == "failed" and env in f.get("members", [])],
-                        "member_regressions": member_regressions[env]}, ensure_ascii=False),
-                    staging_folder=folder / "revisions", scope=set(member["scope"]), scope_exact=True,
-                    guidelines=prior.get("guidelines") or sketch.get("guidelines") or [],
+                        "member_regressions": member_regressions[env]}, ensure_ascii=False, separators=(",", ":")),
+                    staging_folder=folder / "revisions", starting_source=starting, scope=set(member["scope"]), scope_exact=True,
+                    guidelines=guidelines,
                     accepted_findings=accepted, schema_delta=member.get("schema_delta", []),
                     research_report=(config.research_folder / f"{env}.md").read_text()
                         if (config.research_folder / f"{env}.md").is_file() else "")
@@ -859,7 +1204,7 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                 write_ecosystem_json(config.sketch_folder / f"{env}.json", candidate.sketch)
                 prior.update(registered=True, code_sha256=entries[env]["code_sha256"], repair_report=report["artifact"],
                              validation={"passed": True, "kind": "ecosystem_repair", "artifact": report["artifact"]})
-                write_ecosystem_json(config.judge_folder / f"{env}.json", prior)
+                write_ecosystem_json(judge_path, prior)
                 if env not in report["changed_members"]:
                     report["changed_members"].append(env)
             save_ecosystems(config.ecosystem_config_path, {snapshot.spec["name"]: candidate_spec})
@@ -884,7 +1229,11 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
                 return report
         final = native if not report["changed_members"] and candidate_spec == snapshot.spec else None
         if final is None:
-            final = await _native_audit(isolated, candidate_spec, config, folder / "candidate_audit")
+            # 用候选源码实跑上次发布的整条轨迹。真实违规直接拦截，轨迹漂移才重新探索。
+            receipt = snapshot.spec.get("handoff_validation") or {}
+            previous = receipt.get("artifact") if receipt.get("passed") else None
+            final = await _native_audit(isolated, candidate_spec, config, folder / "candidate_audit",
+                replay_paths=[Path(previous)] if previous else ())
         report["candidate_native"] = final["artifact"]
         report["stages"].append({"phase": "candidate_native", "status": final["status"], "artifact": final["artifact"]})
         if final["source_hashes"] != expected_hashes:
@@ -905,14 +1254,25 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
         if not consumer_result.get("passed"):
             raise RepairRefused(consumer_result.get("reason") or "Affected verified consumers did not pass")
         if diagnosis["status"] != "passed" or blockers or report["changed_members"]:
-            await _review(isolated, {"phase": "final", "spec": _brief(candidate_spec),
-                "baseline_spec": _brief(snapshot.spec),
-                "baseline_diagnosis": obligations, "candidate_native": final, "blockers": blockers, "regressions": cases,
+            original, proposed = _brief(snapshot.spec), _brief(candidate_spec)
+            prior_cases = _regression_summary(before) if before else None
+            candidate_cases = _regression_summary(regression, baseline=prior_cases) if regression else None
+            design = proposed.get("acceptance_cases", [])
+            design_ids = {case["id"] for case in design}
+            if prior_cases:
+                anchors = [case for case in prior_cases["cases"] if case["id"] in design_ids]
+                for summary in (prior_cases, candidate_cases):
+                    if summary:
+                        summary["cases"] = _shared_prefixes(summary["cases"], anchors, "executed_calls")
+            await _review(isolated, {"phase": "final", "spec": proposed,
+                **({"baseline_spec": original} if not same_json(original, proposed) else {}),
+                "baseline_diagnosis": obligations, "candidate_native": final, "blockers": blockers,
+                "regressions": _shared_prefixes([case for case in cases if case["id"] not in design_ids], design, "calls"),
                 "plan": plan or {"missing_members": missing},
                 "shared_consumers": packet.get("shared_consumers", {}),
                 "consumer_validation": consumer_result,
-                "baseline_regressions": _regression_summary(before) if before else None,
-                "candidate_regressions": _regression_summary(regression) if regression else None,
+                "baseline_regressions": prior_cases,
+                "candidate_regressions": candidate_cases,
                 "member_regressions": retained,
                 "diffs": {p.parent.name: p.read_text() for p in folder.glob("members/*/revision.diff")},
                 "new_sources": {n: Path(staged[n]["path"]).read_text() for n in missing}}, folder / "final_review.json")
@@ -920,11 +1280,19 @@ async def repair(generator, name, *, dry_run=False, allow_contract_update=False)
             # Publication re-runs this guard under both locks inside commit.
             await settle_commit(_check_current, generator, base, snapshot, validated,
                 consumers, consumer_result, consumer_replacements)
-        report.update(status="passed", outcome="dry_run" if dry_run else "ready", validated_source_hashes=expected_hashes)
+        if plan:
+            report["plan_reason"] = plan["reason"]
+        # 规划理由描述旧版缺陷。验收结果应说明候选通过了什么，以及还差哪项评分。
+        report.update(status="incomplete" if report.get("deferred_grade") else "passed",
+                      reason="Candidate passed the required regressions and joint acceptance."
+                          + (" A fresh independent grade is pending." if report.get("deferred_grade") else ""),
+                      outcome="dry_run" if dry_run else "ready", validated_source_hashes=expected_hashes)
         if not dry_run:
+            design_ids = {case["id"] for case in candidate_spec.get("acceptance_cases", [])}
+            recovery_cases = [case for case in cases if case["id"] not in design_ids]
             await settle_commit(_publish, generator, base, snapshot, config, candidate_spec,
-                                report["changed_members"], report, cases, validated, consumers, consumer_result, final,
-                                existing_cases=published_cases)
+                                report["changed_members"], report, recovery_cases, validated, consumers, consumer_result, final,
+                                existing_cases=history)
         return report
     except (RepairRefused, ModelOutputError, ModelOutputValidationError) as exc:
         report.update(status="incomplete", outcome="stale_snapshot" if str(exc).startswith("stale_snapshot") else "refused", reason=str(exc))

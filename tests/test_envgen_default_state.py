@@ -134,6 +134,7 @@ def test_new_judge_round_preserves_prior_verdict_until_replacement_is_valid():
     with pytest.raises(RuntimeError, match="judge crashed"):
         asyncio.run(env.judge(context))
 
+    assert context.judge_incomplete is True
     assert context.default_state == {"version": 1}
     assert context.verdict.decision
     assert context.verdict.trajectory == [
@@ -1536,6 +1537,19 @@ class TestPipelineBudgets:
         assert asyncio.run(EnvGen.gen(env, research_report="prior research")) is None
         assert env.research_report == ""
         assert "No valid sketch" in env.failure_reason
+
+    @pytest.mark.parametrize("complete", [True, False])
+    def test_draft_gateway_failure_preserves_only_complete_research(self, complete):
+        env = _loop_env(1)
+        env.config.mode = envgen_module.EnvGenMode.Real
+        sections = envgen_module.REPORT_SECTIONS[env.config.mode]
+        report = "\n".join(f"## {title}\nSupplier settlement records." for title in (sections if complete else sections[:-1]))
+        env.draft = AsyncMock(side_effect=litellm.BadGatewayError(message="Upstream unavailable", model="m", llm_provider="openai"))
+        env.terminate = AsyncMock()
+        assert asyncio.run(env.gen(research_report=report, offline_research=True)) is None
+        assert env.research_report == (report if complete else "")
+        assert env.offline_research is complete
+        assert env.terminate.await_args.kwargs["success"] is False
 
     def test_revision_only_content_rejection_preserves_the_provider_error(self):
         env = _loop_env(1)
