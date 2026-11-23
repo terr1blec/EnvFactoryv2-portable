@@ -1,0 +1,1354 @@
+{
+  "name": "NorthlandDentalPlan",
+  "description": "Adjudication workspace for Northland Dental Plan (PLAN-021), a dental claims adjuster. It receives versioned dental claims from Riverview Dental, applies the PLAN-021 fee schedule, deductible, coinsurance and annual maximum, issues versioned PAID or DENIED decisions, and maintains decision amendments and local payment reversals. Simulator-local payer adjudication shapes.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "ReceivedClaim",
+      "role": "Payer-held verbatim copy of each claim wire version from Riverview Dental; the only source of adjudication inputs.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_claim; each claim_id plus claim_version is immutable. The highest claim_version for a claim_id is current; lower versions remain history and never become current. Consumed by preview_adjudication and export_claim_decision; read by list_claims and get_claim.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Contract claim identifier; fixed for a claim thread and preserved exactly from the wire."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for a claim_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately prior claim_version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED, CORRECTED, or WITHDRAWN as received."
+        },
+        {
+          "name": "practice_id",
+          "type": "string",
+          "description": "Declared submitting practice ID; PRAC-014 in this network."
+        },
+        {
+          "name": "patient_ref",
+          "type": "string",
+          "description": "Pseudonymous practice-assigned patient reference; used only for benefit-year accumulation."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Declared restoration case identifier; one patient/tooth restoration."
+        },
+        {
+          "name": "case_version",
+          "type": "integer",
+          "description": "Declared version of the case work order on which the claim is based."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Declared courier shipment_id from the delivery confirmation."
+        },
+        {
+          "name": "procedure_code",
+          "type": "string",
+          "description": "CDT procedure code; D2740 is the covered porcelain/ceramic crown code."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Calendar date of service in America/Chicago, format YYYY-MM-DD."
+        },
+        {
+          "name": "billed_amount_usd",
+          "type": "number",
+          "description": "Submitted charge in USD, greater than 0, exact to cents."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC source submission timestamp; preserved unchanged and not replaced by receipt time."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Payer-local ISO 8601 UTC receipt timestamp set to current_time by import_claim; drives the 30-day decision due date."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True when this claim_version is the highest for its claim_id."
+        },
+        {
+          "name": "decision_due_date",
+          "type": "string",
+          "description": "America/Chicago calendar date 30 days after received_at; used to flag late decisions."
+        },
+        {
+          "name": "current_decision_id",
+          "type": "string",
+          "description": "Decision_id of the highest decision version for this exact claim version, or null."
+        },
+        {
+          "name": "current_decision_version",
+          "type": "integer",
+          "description": "Highest decision_version for this exact claim version, or null."
+        },
+        {
+          "name": "current_decision_status",
+          "type": "string",
+          "description": "PAID or DENIED for the highest decision version for this exact claim version, or null."
+        }
+      ]
+    },
+    {
+      "name": "ClaimDecision",
+      "role": "Versioned PAID or DENIED wire record exported to Riverview Dental; never deleted.",
+      "visibility": "direct",
+      "lifecycle": "Created and amended only by export_claim_decision. decision_version starts at 1 and increments on amendment; highest version per decision_id is current. Effective for benefit accumulation only when PAID, current decision version, current claim version, and not reversed. Read by list_decisions and get_decision.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Payer-generated decision thread ID in DEC-2026-###### form; reused on amendment."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Starts at 1; increments on amendment; highest version for a decision_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the prior decision_version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PAID or DENIED."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim thread this decision references; fixed on amendment."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Exact claim version this decision references; fixed on amendment."
+        },
+        {
+          "name": "payer_id",
+          "type": "string",
+          "description": "PLAN-021."
+        },
+        {
+          "name": "patient_ref",
+          "type": "string",
+          "description": "Patient reference copied from the referenced claim; fixed on amendment."
+        },
+        {
+          "name": "allowed_amount_usd",
+          "type": "number",
+          "description": "Plan-recognized allowed amount in USD, exact to cents; plan payment plus patient responsibility."
+        },
+        {
+          "name": "patient_responsibility_usd",
+          "type": "number",
+          "description": "Patient responsibility in USD, exact to cents; allowed minus plan payment."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "America/Chicago calendar date of decided_at."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC export timestamp set to current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True when this decision_version is the highest for its decision_id."
+        },
+        {
+          "name": "is_effective",
+          "type": "boolean",
+          "description": "True only when PAID, current decision version, current claim version, and no PaymentReversal; a PAID decision with zero plan payment because the deductible absorbed the allowed amount is still effective."
+        },
+        {
+          "name": "decision_due_date",
+          "type": "string",
+          "description": "Computed from the referenced claim's received_at plus 30 days; local readback only."
+        },
+        {
+          "name": "is_late",
+          "type": "boolean",
+          "description": "True when decision_date is after decision_due_date; local readback only."
+        },
+        {
+          "name": "reversal_id",
+          "type": "string",
+          "description": "Reversal ID when this decision version has a local PaymentReversal, else null."
+        }
+      ]
+    },
+    {
+      "name": "ClaimAdjudication",
+      "role": "Payer-local audit basis for each exported decision version; holds fee-schedule allowed, write-off, deductible, coinsurance, annual-maximum cap, plan payment, and CARC/group basis.",
+      "visibility": "indirect",
+      "lifecycle": "Created by export_claim_decision for each decision version; historical versions remain readable. preview_adjudication computes the same shape without writing. Read through get_decision and list_decisions; never travels on the decision wire.",
+      "fields": [
+        {
+          "name": "adjudication_id",
+          "type": "string",
+          "description": "Payer-generated audit ID in ADJ-2026-###### form."
+        },
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Decision thread this basis explains."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Exact decision version this basis explains."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim thread adjudicated."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Exact claim version adjudicated."
+        },
+        {
+          "name": "billed_amount_usd",
+          "type": "number",
+          "description": "Submitted charge from the claim, exact to cents."
+        },
+        {
+          "name": "allowed_amount_usd",
+          "type": "number",
+          "description": "Plan-recognized allowed amount used in the decision."
+        },
+        {
+          "name": "contractual_write_off_usd",
+          "type": "number",
+          "description": "Billed minus allowed for covered fee-schedule claims; 0 for denials with no allowed amount."
+        },
+        {
+          "name": "deductible_applied_usd",
+          "type": "number",
+          "description": "Deductible amount applied to this claim; equals the allowed amount when the remaining deductible absorbed the whole allowance."
+        },
+        {
+          "name": "coinsurance_usd",
+          "type": "number",
+          "description": "Patient coinsurance amount after deductible; 0 when the deductible absorbed the allowance."
+        },
+        {
+          "name": "annual_maximum_cap_usd",
+          "type": "number",
+          "description": "Additional patient responsibility when plan payment was capped by a positive remaining annual maximum; CARC 119 is recorded only when this is greater than 0."
+        },
+        {
+          "name": "plan_paid_usd",
+          "type": "number",
+          "description": "Allowed minus patient responsibility; 0 for deductible-absorbed PAID decisions and for every DENIED decision."
+        },
+        {
+          "name": "patient_responsibility_usd",
+          "type": "number",
+          "description": "Patient responsibility in the decision."
+        },
+        {
+          "name": "annual_maximum_before_usd",
+          "type": "number",
+          "description": "Remaining annual maximum for the patient_ref and benefit year before this decision."
+        },
+        {
+          "name": "annual_maximum_after_usd",
+          "type": "number",
+          "description": "Remaining annual maximum after this decision."
+        },
+        {
+          "name": "denial_reason_code",
+          "type": "string",
+          "description": "Primary CARC for DENIED decisions; null for PAID."
+        },
+        {
+          "name": "adjustment_group_code",
+          "type": "string",
+          "description": "Primary X12 group code CO, PR, or OA for DENIED decisions; null for PAID."
+        },
+        {
+          "name": "adjustment_codes",
+          "type": "array",
+          "description": "Applied local audit adjustments; each item has code (CARC string), group_code (CO/PR/OA), and amount_usd (number)."
+        },
+        {
+          "name": "basis_note",
+          "type": "string",
+          "description": "Short human-readable rule explanation for the amounts or denial."
+        }
+      ]
+    },
+    {
+      "name": "BenefitAccumulation",
+      "role": "Derived annual maximum and deductible ledger per patient_ref and benefit year, counted only from effective PAID decisions.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on demand by get_benefit_accumulation and by preview/export; no direct write tool. A decision contributes only while it is PAID, the highest decision_version for its decision_id, tied to the current claim version, and not reversed. Read by get_benefit_accumulation.",
+      "fields": [
+        {
+          "name": "patient_ref",
+          "type": "string",
+          "description": "Pseudonymous patient reference."
+        },
+        {
+          "name": "benefit_year",
+          "type": "integer",
+          "description": "Calendar year of service_date; 2026 for this plan."
+        },
+        {
+          "name": "allowed_total_usd",
+          "type": "number",
+          "description": "Sum of allowed_amount_usd over effective PAID decisions."
+        },
+        {
+          "name": "paid_total_usd",
+          "type": "number",
+          "description": "Sum of plan payments over effective PAID decisions; a deductible-absorbed PAID decision adds 0.00 here."
+        },
+        {
+          "name": "deductible_applied_usd",
+          "type": "number",
+          "description": "Sum of deductible applied over effective PAID decisions, including deductible-absorbed decisions whose plan payment is 0.00."
+        },
+        {
+          "name": "annual_maximum_usd",
+          "type": "number",
+          "description": "PLAN-021 annual maximum, 2000.00 USD."
+        },
+        {
+          "name": "remaining_annual_maximum_usd",
+          "type": "number",
+          "description": "max(0, annual_maximum_usd minus paid_total_usd)."
+        },
+        {
+          "name": "remaining_deductible_usd",
+          "type": "number",
+          "description": "max(0, 50.00 minus deductible_applied_usd)."
+        },
+        {
+          "name": "effective_decision_ids",
+          "type": "array",
+          "description": "Decision IDs and versions currently counted, as strings in decision_id:decision_version form."
+        }
+      ]
+    },
+    {
+      "name": "PaymentReversal",
+      "role": "Payer-local recovery record for a previously PAID decision that is superseded or amended away; excludes that decision from accumulation without changing the exported decision.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by record_payment_reversal; one per decision_id plus decision_version. Read by list_payment_reversals and through decision readback. It never alters or deletes the decision wire record.",
+      "fields": [
+        {
+          "name": "reversal_id",
+          "type": "string",
+          "description": "Payer-generated reversal ID in REV-2026-###### form."
+        },
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Reversed decision thread."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Exact reversed decision version."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim thread referenced by the decision."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Exact claim version referenced by the decision."
+        },
+        {
+          "name": "patient_ref",
+          "type": "string",
+          "description": "Patient reference from the reversed decision."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Exactly one computed reason: CLAIM_WITHDRAWN when the highest claim_version for the decision's claim_id is WITHDRAWN; else CLAIM_CORRECTED when that highest version is greater than the decision's claim_version and not WITHDRAWN; else DECISION_AMENDED when a higher decision_version exists for the decision_id; else DECISION_CORRECTION when both the decision version and its claim_version are current."
+        },
+        {
+          "name": "recovered_amount_usd",
+          "type": "number",
+          "description": "Plan payment recovered, equal to the reversed decision's allowed minus patient responsibility; 0.00 for a deductible-absorbed PAID decision."
+        },
+        {
+          "name": "reversal_date",
+          "type": "string",
+          "description": "America/Chicago calendar date of recorded_at."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC current_time when the reversal was recorded."
+        }
+      ]
+    },
+    {
+      "name": "PlanBenefitReference",
+      "role": "Static PLAN-021 benefit grid, fee schedule, filing and decision windows, and CARC/group catalogs that drive adjudication and explain amounts.",
+      "visibility": "direct",
+      "lifecycle": "Ships read-only with the environment; read by get_benefit_reference and consumed by preview_adjudication and export_claim_decision. No create or update tool.",
+      "fields": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "PLAN-021."
+        },
+        {
+          "name": "plan_name",
+          "type": "string",
+          "description": "Northland Dental Plan."
+        },
+        {
+          "name": "participating_practice_id",
+          "type": "string",
+          "description": "PRAC-014."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "SITE-02."
+        },
+        {
+          "name": "benefit_year",
+          "type": "integer",
+          "description": "2026."
+        },
+        {
+          "name": "benefit_year_start",
+          "type": "string",
+          "description": "2026-01-01."
+        },
+        {
+          "name": "benefit_year_end",
+          "type": "string",
+          "description": "2026-12-31."
+        },
+        {
+          "name": "annual_maximum_usd",
+          "type": "number",
+          "description": "2000.00 USD per patient_ref per benefit year."
+        },
+        {
+          "name": "deductible_usd",
+          "type": "number",
+          "description": "50.00 USD for major restorative; waived for diagnostic/preventive, which are not in this scope."
+        },
+        {
+          "name": "coinsurance_patient_pct",
+          "type": "number",
+          "description": "0.30 patient share for major restorative D27xx; plan pays 0.70."
+        },
+        {
+          "name": "fee_schedule",
+          "type": "array",
+          "description": "Covered procedure entries; each has procedure_code (string), description (string), allowed_amount_usd (number), and category (string). D2740 is 980.00 USD, MAJOR_RESTORATIVE."
+        },
+        {
+          "name": "decision_window_days",
+          "type": "integer",
+          "description": "30 calendar days after local receipt."
+        },
+        {
+          "name": "filing_limit_months",
+          "type": "integer",
+          "description": "6 calendar months after service_date."
+        },
+        {
+          "name": "carc_catalog",
+          "type": "array",
+          "description": "CARC entries used by adjudication; each has code (string), description (string), and group_code (CO/PR/OA). Includes 1 Deductible Amount (PR), 2 Coinsurance Amount (PR), 18 Exact duplicate claim/service (OA), 29 Time limit for filing has expired (CO), 45 Charge exceeds fee schedule (CO), 96 Non-covered charge(s) (CO), 110 Billing date predates service date (CO), 119 Benefit maximum for this time period or occurrence has been reached (PR), 181 Procedure code was invalid on the date of service (CO)."
+        },
+        {
+          "name": "group_codes",
+          "type": "array",
+          "description": "X12 group codes used locally; each has code (CO, PR, OA, PI) and description."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_claim_decision",
+      "goal": "Issue a new versioned PAID or DENIED claim decision to Riverview Dental for the current claim version, or amend the current decision, using the payer's plan rules and local adjudication basis.",
+      "behavior": "claim_id and claim_version must identify the highest claim_version for that claim_id; when a higher version exists the refusal is claim_not_current and its message names the current claim_version; when the current version's status is WITHDRAWN the refusal is claim_withdrawn and its message names the current claim_version together with its WITHDRAWN status (never a lower or differently numbered version). If no decision exists for that claim version, omit decision_id and the tool generates DEC-2026-######, decision_version 1, supersedes_version null. If a decision exists, decision_id is required and must be the decision_id of the existing decision for that exact claim version; omitting it is duplicate_decision, an unknown decision_id is decision_not_found, a decision_id tied to another claim version or patient_ref is decision_mismatch, and amending a decision_version that is not the highest for its decision_id is decision_not_current. An amendment reuses decision_id, increments decision_version from the current highest version of that decision_id, sets supersedes_version to the prior version, and retransmits every wire field. decided_at is set to current_time in ISO 8601 UTC and decision_date is derived as its America/Chicago calendar date; refuse invalid_decision_time if current_time is earlier than the claim received_at. The tool derives status and amounts; it accepts no caller amounts or status.\n\nAdjudication precedence over the resolved state: (1) procedure_code not in the PLAN-021 fee schedule -> DENIED CARC 96 group CO, allowed=0, patient=0, plan=0; (2) service_date year not 2026 -> DENIED CARC 181 group CO, allowed=0, patient=0, plan=0; (3) America/Chicago date of submitted_at before service_date -> DENIED CARC 110 group CO, allowed=0, patient=0, plan=0; (4) America/Chicago date of submitted_at after service_date plus 6 calendar months (clamped to month end) -> DENIED CARC 29 group CO, allowed=0, patient=0, plan=0; (5) another claim_id has a current effective PAID decision for the same case_id and case_version -> DENIED CARC 18 group OA, allowed=0, patient=0, plan=0; (6) allowed = min(billed_amount_usd, fee schedule) fits entirely within the remaining deductible (allowed <= remaining deductible) -> PAID with write-off = billed - allowed, deductible_applied = allowed, coinsurance = 0, plan_paid = 0, patient_responsibility = allowed, adjustment CARC 45 CO for the write-off when > 0 and CARC 1 PR for the full allowed amount; this is the only permitted PAID outcome with plan_paid = 0; (7) remaining annual maximum is 0 -> DENIED CARC 119 group PR with allowed = min(billed_amount_usd, fee schedule), patient = allowed, plan = 0; (8) otherwise PAID: allowed = min(billed_amount_usd, fee schedule), write-off = billed - allowed, remaining deductible = max(0, 50.00 - accumulation.deductible_applied), deductible applied = min(remaining deductible, allowed), coinsurance = round half-up to cents of 0.30 * (allowed - deductible applied), base plan payment = allowed - deductible - coinsurance, plan payment = min(base plan payment, remaining annual maximum), patient responsibility = allowed - plan payment. Add CARC 45 CO for write-off when > 0, CARC 1 PR for deductible when > 0, CARC 2 PR for coinsurance when > 0, and CARC 119 PR only when the remaining annual maximum actually capped the payment (annual_maximum_cap_usd > 0); CARC 119 is never emitted for an uncapped payment merely because annual_maximum_before_usd or annual_maximum_after_usd is positive. Every decision satisfies allowed = plan paid + patient responsibility with plan paid = allowed - patient responsibility, allowed >= patient responsibility >= 0; PAID requires plan payment > 0 except in branch (6), where the full allowed amount is absorbed by the deductible and the applied amount is credited to the deductible ledger. Persist the new ClaimDecision version and a ClaimAdjudication basis; older versions remain readable. Return exactly the twelve decision wire keys. Refuse for claim_not_found, claim_not_current, claim_withdrawn, duplicate_decision, decision_not_found, decision_mismatch, decision_not_current, or invalid_decision_time.\n\nContrast: after CLM-2026-003821 v1 is PAID, importing a v2 CORRECTED version makes the v1 decision non-current for benefit accumulation (remaining maximum returns to 2,000.00) even before v2 is decided; recording a reversal for v1 changes only the local recovery record, not the exported v1 PAID wire body. If v2 is WITHDRAWN and a second claim_id for the same case_id+case_version arrives, it is not denied as duplicate because no current effective PAID decision remains.\n\nContrast: a claim for PAT-88213 with billed_amount_usd 40.00 and procedure_code D2740, received while 50.00 of the deductible is unused, takes branch (6) and returns PAID with allowed 40.00, deductible_applied 40.00, coinsurance 0.00, plan_paid 0.00, patient_responsibility 40.00 and adjustment_codes [{code \"1\", group_code \"PR\", amount_usd 40.00}]; get_benefit_accumulation then reports paid_total_usd 0.00, deductible_applied_usd 40.00 and remaining_deductible_usd 10.00, while a later 200.00 D2740 claim for the same patient is not DENIED by CARC 119 and carries no CARC 119 adjustment because its payment is uncapped.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim thread ID to decide.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current claim version to decide.",
+          "name": "claim_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing decision thread to amend; omit only when creating the first decision for this claim version.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "DEC-2026-000001",
+            "decision_version": 1,
+            "supersedes_version": null,
+            "status": "PAID",
+            "claim_id": "CLM-2026-003821",
+            "claim_version": 1,
+            "payer_id": "PLAN-021",
+            "patient_ref": "PAT-88213",
+            "allowed_amount_usd": 980.0,
+            "patient_responsibility_usd": 329.0,
+            "decision_date": "2026-08-12",
+            "decided_at": "2026-08-12T18:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "claim_withdrawn",
+              "message": "Claim CLM-2026-009002 version 2 is WITHDRAWN; only a current non-WITHDRAWN claim version can be decided.",
+              "field": "claim_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_benefit_accumulation",
+      "goal": "Read the annual maximum and deductible ledger for a patient_ref and benefit year, computed from effective PAID decisions, to explain remaining benefits.",
+      "behavior": "Computes, without writing, the PLAN-021 annual maximum and deductible ledger for the given patient_ref and benefit_year. Counts only effective PAID decisions: status PAID, highest decision_version for its decision_id, claiming the current claim_version for its claim_id, and no PaymentReversal for that decision version. A PAID decision whose plan payment is 0.00 because the deductible absorbed the allowed amount still contributes its deductible_applied_usd. Returns patient_ref, benefit_year, allowed_total_usd, paid_total_usd, deductible_applied_usd, annual_maximum_usd (2000.00), remaining_annual_maximum_usd = max(0, 2000.00 - paid_total_usd), remaining_deductible_usd = max(0, 50.00 - deductible_applied_usd), and effective_decision_ids (array of decision_id:decision_version strings). With no effective decisions, returns zeros and an empty array. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pseudonymous patient reference to total.",
+          "name": "patient_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Calendar benefit year, 2026 for this plan.",
+          "name": "benefit_year",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient_ref": "PAT-88213",
+            "benefit_year": 2026,
+            "allowed_total_usd": 980.0,
+            "paid_total_usd": 651.0,
+            "deductible_applied_usd": 50.0,
+            "annual_maximum_usd": 2000.0,
+            "remaining_annual_maximum_usd": 1349.0,
+            "remaining_deductible_usd": 0.0,
+            "effective_decision_ids": [
+              "DEC-2026-000001:1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_benefit_reference",
+      "goal": "Expose the PLAN-021 benefit grid, fee schedule, filing and decision windows, and CARC/group catalogs so the adjuster can explain a decision.",
+      "behavior": "Returns the static PLAN-021 benefit reference: plan_id, plan_name, participating_practice_id, site_id, benefit_year, benefit_year_start, benefit_year_end, annual_maximum_usd, deductible_usd, coinsurance_patient_pct, decision_window_days, filing_limit_months, fee_schedule (array of procedure_code, description, allowed_amount_usd, category), carc_catalog (array of code, description, group_code), and group_codes (array of code, description). No parameters and no writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_id": "PLAN-021",
+            "plan_name": "Northland Dental Plan",
+            "participating_practice_id": "PRAC-014",
+            "site_id": "SITE-02",
+            "benefit_year": 2026,
+            "benefit_year_start": "2026-01-01",
+            "benefit_year_end": "2026-12-31",
+            "annual_maximum_usd": 2000.0,
+            "deductible_usd": 50.0,
+            "coinsurance_patient_pct": 0.3,
+            "decision_window_days": 30,
+            "filing_limit_months": 6,
+            "fee_schedule": [
+              {
+                "procedure_code": "D2740",
+                "description": "porcelain/ceramic crown",
+                "allowed_amount_usd": 980.0,
+                "category": "MAJOR_RESTORATIVE"
+              }
+            ],
+            "carc_catalog": [
+              {
+                "code": "45",
+                "description": "Charge exceeds fee schedule/maximum allowable or contracted/legislated fee arrangement",
+                "group_code": "CO"
+              }
+            ],
+            "group_codes": [
+              {
+                "code": "CO",
+                "description": "Contractual Obligation"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Read one exact claim version with complete wire values, receipt time, currentness, decision due date, and decision summary.",
+      "behavior": "Returns one exact claim version by claim_id and claim_version with all 13 wire fields plus received_at, is_current, decision_due_date, and current_decision (null or an object with decision_id, decision_version, status, decision_date, decided_at, is_effective, is_reversed). Refuses claim_not_found. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim thread ID to read.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact claim version to read.",
+          "name": "claim_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-003821",
+            "claim_version": 1,
+            "supersedes_version": null,
+            "status": "SUBMITTED",
+            "practice_id": "PRAC-014",
+            "patient_ref": "PAT-88213",
+            "case_id": "CASE-2026-0412",
+            "case_version": 1,
+            "delivery_id": "MDC-2026-5521",
+            "procedure_code": "D2740",
+            "service_date": "2026-08-07",
+            "billed_amount_usd": 1450.0,
+            "submitted_at": "2026-08-07T20:00:00Z",
+            "received_at": "2026-08-07T20:05:00Z",
+            "is_current": true,
+            "decision_due_date": "2026-09-06",
+            "current_decision": {
+              "decision_id": "DEC-2026-000001",
+              "decision_version": 1,
+              "status": "PAID",
+              "decision_date": "2026-08-12",
+              "decided_at": "2026-08-12T18:30:00Z",
+              "is_effective": true,
+              "is_reversed": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_decision",
+      "goal": "Read one decision version, or the current version when omitted, with wire values, lineage, reversal, and local adjudication basis.",
+      "behavior": "Returns one decision version by decision_id and optional decision_version. If decision_version is omitted, returns the highest decision_version for that decision_id. Includes all 12 wire fields plus is_current, is_effective, decision_due_date, is_late, reversal (null or PaymentReversal object), and adjudication (ClaimAdjudication object). Refuses decision_not_found. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decision thread ID to read.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision version to read; omit for the highest version.",
+          "nullable": true,
+          "name": "decision_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "DEC-2026-000001",
+            "decision_version": 1,
+            "supersedes_version": null,
+            "status": "PAID",
+            "claim_id": "CLM-2026-003821",
+            "claim_version": 1,
+            "payer_id": "PLAN-021",
+            "patient_ref": "PAT-88213",
+            "allowed_amount_usd": 980.0,
+            "patient_responsibility_usd": 329.0,
+            "decision_date": "2026-08-12",
+            "decided_at": "2026-08-12T18:30:00Z",
+            "is_current": true,
+            "is_effective": true,
+            "decision_due_date": "2026-09-06",
+            "is_late": false,
+            "reversal": null,
+            "adjudication": {
+              "adjudication_id": "ADJ-2026-000001",
+              "billed_amount_usd": 1450.0,
+              "allowed_amount_usd": 980.0,
+              "contractual_write_off_usd": 470.0,
+              "deductible_applied_usd": 50.0,
+              "coinsurance_usd": 279.0,
+              "annual_maximum_cap_usd": 0.0,
+              "plan_paid_usd": 651.0,
+              "patient_responsibility_usd": 329.0,
+              "annual_maximum_before_usd": 2000.0,
+              "annual_maximum_after_usd": 1349.0,
+              "denial_reason_code": null,
+              "adjustment_group_code": null,
+              "adjustment_codes": [
+                {
+                  "code": "45",
+                  "group_code": "CO",
+                  "amount_usd": 470.0
+                },
+                {
+                  "code": "1",
+                  "group_code": "PR",
+                  "amount_usd": 50.0
+                },
+                {
+                  "code": "2",
+                  "group_code": "PR",
+                  "amount_usd": 279.0
+                }
+              ],
+              "basis_note": "D2740 allowed 980.00; remaining deductible 50.00; 30% patient coinsurance on 930.00; plan paid 651.00."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_claim",
+      "goal": "Receive one complete claim wire version from Riverview Dental, validate the fixed contract, and store it verbatim for adjudication; supports later versions and refusals.",
+      "behavior": "All 13 contract keys are required and are stored verbatim; no extra wire keys are accepted. Reject if claim_id/patient_ref/case_id/delivery_id/procedure_code is empty, claim_version or case_version is not a positive integer, status is not SUBMITTED/CORRECTED/WITHDRAWN, version 1 does not use status SUBMITTED and supersedes_version null, version >1 does not use supersedes_version claim_version-1 with status CORRECTED or WITHDRAWN, billed_amount_usd is not >0 with at most two fractional digits, service_date or submitted_at does not parse, or submitted_at is later than current_time. If a version with the same claim_id and claim_version already exists: identical values return a duplicate error with no write; different values return a conflict error with no write. If the immediately prior claim_version is already held, a CORRECTED or WITHDRAWN version must preserve practice_id, patient_ref, case_id, case_version, delivery_id, and submitted_at; otherwise refuse. Store a new immutable version with received_at = current_time; it is current only when its claim_version is the highest for that claim_id. Missing prior versions do not block a later version; when a missing lower version arrives later it is stored as history and never becomes current. Returns the stored claim with all wire fields plus received_at, is_current, decision_due_date, and current_decision summary (null or an object with decision_id, decision_version, status, decision_date, decided_at, is_effective, is_reversed). decision_due_date is the America/Chicago calendar date of received_at plus 30 calendar days.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Contract claim thread ID, stored exactly as received.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; highest for the thread is current.",
+          "name": "claim_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, CORRECTED, or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared submitting practice ID (PRAC-014 in this network).",
+          "name": "practice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pseudonymous practice-assigned patient reference.",
+          "name": "patient_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared restoration case ID.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Declared case work-order version, a positive integer.",
+          "name": "case_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared courier shipment_id.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CDT code; D2740 is the covered porcelain/ceramic crown.",
+          "name": "procedure_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date of service in America/Chicago, YYYY-MM-DD.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Submitted charge in USD, greater than 0, at most two decimals.",
+          "name": "billed_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC submission timestamp, not later than the payer clock.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-003821",
+            "claim_version": 1,
+            "supersedes_version": null,
+            "status": "SUBMITTED",
+            "practice_id": "PRAC-014",
+            "patient_ref": "PAT-88213",
+            "case_id": "CASE-2026-0412",
+            "case_version": 1,
+            "delivery_id": "MDC-2026-5521",
+            "procedure_code": "D2740",
+            "service_date": "2026-08-07",
+            "billed_amount_usd": 1450.0,
+            "submitted_at": "2026-08-07T20:00:00Z",
+            "received_at": "2026-08-07T20:05:00Z",
+            "is_current": true,
+            "decision_due_date": "2026-09-06",
+            "current_decision": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_claim_version",
+              "message": "Claim CLM-2026-003821 version 1 already exists with identical values.",
+              "field": "claim_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "Discover and read payer-held claim versions with filters, currentness, decision due date, and decision summary.",
+      "behavior": "Returns claim versions matching the filters, ordered by claim_id ascending then claim_version ascending. current_only=true returns only the highest claim_version for each claim_id. Each item contains all 13 wire fields plus received_at, is_current, decision_due_date, and current_decision (null or an object with decision_id, decision_version, status, decision_date, decided_at, is_effective, is_reversed). Pagination uses limit (default 50, 1-200) and offset (default 0). No writes. Invalid filter types or pagination values return the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact claim thread ID filter.",
+          "nullable": true,
+          "name": "claim_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact claim version filter.",
+          "nullable": true,
+          "name": "claim_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, CORRECTED, or WITHDRAWN filter.",
+          "enum": [
+            "SUBMITTED",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact patient reference filter.",
+          "nullable": true,
+          "name": "patient_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact restoration case ID filter.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact CDT procedure code filter.",
+          "nullable": true,
+          "name": "procedure_code",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, return only the highest claim_version per claim_id.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "claim_id": "CLM-2026-003821",
+                "claim_version": 1,
+                "supersedes_version": null,
+                "status": "SUBMITTED",
+                "practice_id": "PRAC-014",
+                "patient_ref": "PAT-88213",
+                "case_id": "CASE-2026-0412",
+                "case_version": 1,
+                "delivery_id": "MDC-2026-5521",
+                "procedure_code": "D2740",
+                "service_date": "2026-08-07",
+                "billed_amount_usd": 1450.0,
+                "submitted_at": "2026-08-07T20:00:00Z",
+                "received_at": "2026-08-07T20:05:00Z",
+                "is_current": true,
+                "decision_due_date": "2026-09-06",
+                "current_decision": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_decisions",
+      "goal": "Discover and read decision versions with wire fields, currentness, reversal, and local adjudication basis.",
+      "behavior": "Returns decision versions matching the filters, ordered by decided_at descending then decision_id ascending. current_only=true returns only the highest decision_version for each decision_id. Each item contains all 12 wire fields plus is_current, is_effective, decision_due_date, is_late, reversal (null or PaymentReversal object), and adjudication (the ClaimAdjudication object with billed_amount_usd, allowed_amount_usd, contractual_write_off_usd, deductible_applied_usd, coinsurance_usd, annual_maximum_cap_usd, plan_paid_usd, patient_responsibility_usd, annual_maximum_before_usd, annual_maximum_after_usd, denial_reason_code, adjustment_group_code, adjustment_codes, basis_note). Pagination uses limit (default 50, 1-200) and offset (default 0). No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact decision thread ID filter.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact claim thread ID filter.",
+          "nullable": true,
+          "name": "claim_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact claim version filter.",
+          "nullable": true,
+          "name": "claim_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "PAID or DENIED filter.",
+          "enum": [
+            "PAID",
+            "DENIED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact patient reference filter.",
+          "nullable": true,
+          "name": "patient_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive decision_date lower bound, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive decision_date upper bound, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, return only the highest decision_version per decision_id.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "decision_id": "DEC-2026-000001",
+                "decision_version": 1,
+                "supersedes_version": null,
+                "status": "PAID",
+                "claim_id": "CLM-2026-003821",
+                "claim_version": 1,
+                "payer_id": "PLAN-021",
+                "patient_ref": "PAT-88213",
+                "allowed_amount_usd": 980.0,
+                "patient_responsibility_usd": 329.0,
+                "decision_date": "2026-08-12",
+                "decided_at": "2026-08-12T18:30:00Z",
+                "is_current": true,
+                "is_effective": true,
+                "decision_due_date": "2026-09-06",
+                "is_late": false,
+                "reversal": null,
+                "adjudication": {
+                  "adjudication_id": "ADJ-2026-000001",
+                  "billed_amount_usd": 1450.0,
+                  "allowed_amount_usd": 980.0,
+                  "contractual_write_off_usd": 470.0,
+                  "deductible_applied_usd": 50.0,
+                  "coinsurance_usd": 279.0,
+                  "annual_maximum_cap_usd": 0.0,
+                  "plan_paid_usd": 651.0,
+                  "patient_responsibility_usd": 329.0,
+                  "annual_maximum_before_usd": 2000.0,
+                  "annual_maximum_after_usd": 1349.0,
+                  "denial_reason_code": null,
+                  "adjustment_group_code": null,
+                  "adjustment_codes": [
+                    {
+                      "code": "45",
+                      "group_code": "CO",
+                      "amount_usd": 470.0
+                    },
+                    {
+                      "code": "1",
+                      "group_code": "PR",
+                      "amount_usd": 50.0
+                    },
+                    {
+                      "code": "2",
+                      "group_code": "PR",
+                      "amount_usd": 279.0
+                    }
+                  ],
+                  "basis_note": "D2740 allowed 980.00; remaining deductible 50.00; 30% patient coinsurance on 930.00; plan paid 651.00."
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payment_reversals",
+      "goal": "Discover and read local payment reversals for audit and benefit release.",
+      "behavior": "Returns local PaymentReversal records matching the filters, ordered by recorded_at descending. Each item contains reversal_id, decision_id, decision_version, claim_id, claim_version, patient_ref, reason, recovered_amount_usd, reversal_date, and recorded_at. Pagination uses limit (default 50, 1-200) and offset (default 0). No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact decision thread ID filter.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact claim thread ID filter.",
+          "nullable": true,
+          "name": "claim_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact patient reference filter.",
+          "nullable": true,
+          "name": "patient_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "CLAIM_WITHDRAWN, CLAIM_CORRECTED, DECISION_AMENDED, or DECISION_CORRECTION filter.",
+          "enum": [
+            "CLAIM_WITHDRAWN",
+            "CLAIM_CORRECTED",
+            "DECISION_AMENDED",
+            "DECISION_CORRECTION"
+          ],
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive reversal_date lower bound, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive reversal_date upper bound, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "reversal_id": "REV-2026-000001",
+                "decision_id": "DEC-2026-000001",
+                "decision_version": 1,
+                "claim_id": "CLM-2026-003821",
+                "claim_version": 1,
+                "patient_ref": "PAT-88213",
+                "reason": "DECISION_AMENDED",
+                "recovered_amount_usd": 651.0,
+                "reversal_date": "2026-08-13",
+                "recorded_at": "2026-08-13T15:00:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_adjudication",
+      "goal": "Compute the candidate PAID or DENIED outcome and local basis for one current claim version without writing, so the adjuster can verify amounts and denial reason before exporting a decision.",
+      "behavior": "Refuses if the claim is not found, is not the highest claim_version for its claim_id, or its current status is WITHDRAWN; a refusal message names the current claim_version where the requested version differs. Uses the same precedence and money rules as export_claim_decision, excluding any existing decision for this exact claim version from benefit accumulation so the result matches an amendment. Returns claim_id, claim_version, status (PAID or DENIED), allowed_amount_usd, patient_responsibility_usd, plan_paid_usd, contractual_write_off_usd, deductible_applied_usd, coinsurance_usd, annual_maximum_cap_usd, annual_maximum_before_usd, annual_maximum_after_usd, denial_reason_code, adjustment_group_code, adjustment_codes (array of code/group_code/amount_usd), and basis_note. A business denial, including a deductible-absorbed zero-payment PAID outcome, is a successful preview response, not a refusal. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim thread ID to preview.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current claim version to preview.",
+          "name": "claim_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-003821",
+            "claim_version": 1,
+            "status": "PAID",
+            "allowed_amount_usd": 980.0,
+            "patient_responsibility_usd": 329.0,
+            "plan_paid_usd": 651.0,
+            "contractual_write_off_usd": 470.0,
+            "deductible_applied_usd": 50.0,
+            "coinsurance_usd": 279.0,
+            "annual_maximum_cap_usd": 0.0,
+            "annual_maximum_before_usd": 2000.0,
+            "annual_maximum_after_usd": 1349.0,
+            "denial_reason_code": null,
+            "adjustment_group_code": null,
+            "adjustment_codes": [
+              {
+                "code": "45",
+                "group_code": "CO",
+                "amount_usd": 470.0
+              },
+              {
+                "code": "1",
+                "group_code": "PR",
+                "amount_usd": 50.0
+              },
+              {
+                "code": "2",
+                "group_code": "PR",
+                "amount_usd": 279.0
+              }
+            ],
+            "basis_note": "D2740 fee schedule 980.00; billed 1450.00; remaining deductible 50.00; 30% patient coinsurance on 930.00; remaining annual maximum 2000.00."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_payment_reversal",
+      "goal": "Record a local recovery when a PAID decision is superseded, amended away, or explicitly identified as mistaken, without altering the exported decision.",
+      "behavior": "Requires decision_id and decision_version of a PAID decision with no existing reversal. Resolve current_claim_version as the highest claim_version held for decision.claim_id and current_claim as that version's record. Compute exactly one reason with a single ordered choice: CLAIM_WITHDRAWN when current_claim.status is WITHDRAWN; else CLAIM_CORRECTED when current_claim_version is greater than decision.claim_version (WITHDRAWN is tested first, so CLAIM_CORRECTED is reserved for a non-withdrawn higher version); else DECISION_AMENDED when a higher decision_version exists for decision_id; else DECISION_CORRECTION when decision_version is the highest for decision_id and decision.claim_version is the highest for claim_id. A reason always resolves for an existing PAID decision; if the supplied reason is not that single computed reason, refuse reversal_reason_mismatch without writing. Creates REV-2026-###### with recovered_amount_usd = decision.allowed_amount_usd - decision.patient_responsibility_usd (0.00 when the deductible absorbed the allowance), reversal_date = America/Chicago calendar date of current_time, and recorded_at = current_time; the reversal releases any deductible credit and annual-maximum contribution of that decision version. The decision's wire fields and status remain unchanged; get_decision shows is_effective=false and the reversal object, and get_benefit_accumulation excludes the reversed decision. Refuse decision_not_found, not_paid, duplicate_reversal, or reversal_reason_mismatch.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decision thread to reverse.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact PAID decision version to reverse.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLAIM_WITHDRAWN, CLAIM_CORRECTED, DECISION_AMENDED, or DECISION_CORRECTION.",
+          "enum": [
+            "CLAIM_WITHDRAWN",
+            "CLAIM_CORRECTED",
+            "DECISION_AMENDED",
+            "DECISION_CORRECTION"
+          ],
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reversal_id": "REV-2026-000001",
+            "decision_id": "DEC-2026-000001",
+            "decision_version": 1,
+            "claim_id": "CLM-2026-003821",
+            "claim_version": 1,
+            "patient_ref": "PAT-88213",
+            "reason": "CLAIM_WITHDRAWN",
+            "recovered_amount_usd": 651.0,
+            "reversal_date": "2026-08-13",
+            "recorded_at": "2026-08-13T15:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

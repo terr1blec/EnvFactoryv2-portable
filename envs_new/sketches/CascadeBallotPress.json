@@ -1,0 +1,1337 @@
+{
+  "name": "CascadeBallotPress",
+  "description": "Ballot printing and mail vendor production manager console for Millbrook County's 2026 vote-by-mail election. It imports versioned county production orders, schedules print and insert jobs, records spoilage, and exports mailing manifests and mail inductions.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "BallotProductionOrder",
+      "role": "Received county order defining ballot-style quantities, production due date, mail window, election, and jurisdiction; it is the authoritative source for quantities and dates used by production jobs.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_ballot_production_order and stored verbatim. The current version is the highest order_version for an order_id; lower versions remain readable but are not used for new jobs. No local edit. Consumed by schedule_production_job.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "County production-order business key; corrections keep the same order_id and increment order_version."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Version integer >= 1; highest version for an order_id is current and lower versions are superseded for use without changing their stored status."
+        },
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "Election reference; must be the seeded ELE-2026-11."
+        },
+        {
+          "name": "jurisdiction_id",
+          "type": "string",
+          "description": "Jurisdiction reference; must be the seeded JUR-MC-01."
+        },
+        {
+          "name": "ballot_styles",
+          "type": "array",
+          "description": "Array of objects with style_code string from BallotStyle and quantity integer >= 0; quantities sum exactly to total_ballots."
+        },
+        {
+          "name": "total_ballots",
+          "type": "integer",
+          "description": "Positive integer total ballots ordered; equals the sum of ballot_styles quantities."
+        },
+        {
+          "name": "mail_window_start",
+          "type": "string",
+          "description": "Inclusive America/Los_Angeles mail-window start date in YYYY-MM-DD format."
+        },
+        {
+          "name": "mail_window_end",
+          "type": "string",
+          "description": "Inclusive America/Los_Angeles mail-window end date in YYYY-MM-DD format."
+        },
+        {
+          "name": "production_due_date",
+          "type": "string",
+          "description": "America/Los_Angeles date in YYYY-MM-DD format by which a new production job must be scheduled to finish."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Received wire status, ISSUED or CANCELED. Stored value is never rewritten to SUPERSEDED; currentness is derived by order_version."
+        }
+      ]
+    },
+    {
+      "name": "ProductionJob",
+      "role": "Press-local print and insert run against one received order version; it reserves the order quantity, records actual completion and spoilage, and backs at most one mailing manifest.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_production_job only for the current ISSUED order version when no non-CANCELED job already reserves that order version. Completion is recorded by record_print_completion and corrected by correct_print_completion; a corrected completed_at later than the current manifest's mailed_at leaves that manifest stale and requires a higher manifest version unless the corrected date cannot fit inside the order mail window. It becomes CLOSED when first cited by a mailing manifest, or CANCELED by cancel_production_job before any manifest. Read via list_production_jobs.",
+      "fields": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "description": "Press-generated vendor job number in JOB-MC-YYYY-NNNN format."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cited county order_id from the production order."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact cited order version produced by this job."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Production line reference from ProductionLine; must be active at scheduling."
+        },
+        {
+          "name": "scheduled_print_date",
+          "type": "string",
+          "description": "Planned America/Los_Angeles print date in YYYY-MM-DD format."
+        },
+        {
+          "name": "scheduled_insert_date",
+          "type": "string",
+          "description": "Planned America/Los_Angeles insert/completion date in YYYY-MM-DD format; cannot exceed the cited order production_due_date."
+        },
+        {
+          "name": "planned_ballot_styles",
+          "type": "array",
+          "description": "Array of objects with style_code and quantity exactly matching the cited order version ballot_styles."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while scheduled or completed but not manifested, CLOSED after first manifest export, or CANCELED if voided before any manifest."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC completion timestamp; absent until record_print_completion. Must be at or before current_time and its Pacific date not after the cited order mail_window_end. A current manifest is stale when this value is later than that manifest's mailed_at."
+        },
+        {
+          "name": "good_packets_produced",
+          "type": "integer",
+          "description": "Good ballot packets produced; when present must equal the cited order total_ballots."
+        },
+        {
+          "name": "spoiled_ballots",
+          "type": "integer",
+          "description": "Non-negative count of additional printed packets destroyed, misprinted, or rejected and not mailed."
+        },
+        {
+          "name": "completion_revision",
+          "type": "integer",
+          "description": "0 before completion, 1 after first completion, and incremented by each correct_print_completion."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Mailing manifest business key once this job is cited by a manifest; a job may link to only one manifest_id."
+        }
+      ]
+    },
+    {
+      "name": "EnvelopeAllocation",
+      "role": "County-owned envelope serial block recorded locally against a production job; supplies the serial range and count used by mailing manifests and inductions without letting the press generate voter-level envelope IDs.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_envelope_allocation for a non-CANCELED job whose order version is current and ISSUED. Immutable; a wrong block is replaced by recording a new allocation_reference and using it in a higher manifest version. Read via list_envelope_allocations. Allocations for CANCELED jobs no longer reserve their serial range.",
+      "fields": [
+        {
+          "name": "allocation_reference",
+          "type": "string",
+          "description": "County-issued allocation reference; unique in the press console and supplied by the operator, not generated by the press."
+        },
+        {
+          "name": "job_id",
+          "type": "string",
+          "description": "ProductionJob receiving this serial block."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cited order_id derived from the job."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Cited order_version derived from the job."
+        },
+        {
+          "name": "envelope_serial_start",
+          "type": "string",
+          "description": "First serial in the county block; same prefix and numeric-suffix format as the end serial."
+        },
+        {
+          "name": "envelope_serial_end",
+          "type": "string",
+          "description": "Last serial in the county block; numeric suffix must be >= the start suffix."
+        },
+        {
+          "name": "serial_count",
+          "type": "integer",
+          "description": "Derived inclusive count end minus start plus one; must equal the cited order total_ballots."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp when the press recorded the county allocation."
+        }
+      ]
+    },
+    {
+      "name": "MailingManifest",
+      "role": "Outbound wire record attesting what was mailed for one completed production job; it is the authoritative press attestation consumed by the election office and cited by mail inductions.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_mailing_manifest for a completed job and current ISSUED order version. Corrections use the same manifest_id and increment manifest_version; lower versions remain readable. Stored status remains MAILED. A current manifest is stale when its cited job is missing, canceled, uncompleted, has different spoilage, has completed_at later than the manifest mailed_at, or no longer cites the current ISSUED order version; stale manifests remain readable but cannot be newly inducted until a higher manifest_version is exported. Read via list_mailing_manifests and consumed by export_mail_induction.",
+      "fields": [
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Mailing manifest business key assigned by the press on first export and reused for corrections."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Version integer >= 1; highest version for a manifest_id is current."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cited county order_id."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order version produced by the cited completed job."
+        },
+        {
+          "name": "job_id",
+          "type": "string",
+          "description": "Completed ProductionJob that backs this manifest version."
+        },
+        {
+          "name": "mailed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC mailing timestamp, normalized to UTC; must be at or after the cited job completed_at, not later than current_time, and its America/Los_Angeles date must fall inside the cited order mail window."
+        },
+        {
+          "name": "envelope_serial_start",
+          "type": "string",
+          "description": "First envelope serial actually mailed, copied from the selected EnvelopeAllocation."
+        },
+        {
+          "name": "envelope_serial_end",
+          "type": "string",
+          "description": "Last envelope serial actually mailed, copied from the selected EnvelopeAllocation."
+        },
+        {
+          "name": "ballots_mailed",
+          "type": "integer",
+          "description": "Integer ballots mailed; derived from the cited order total_ballots."
+        },
+        {
+          "name": "spoiled_ballots",
+          "type": "integer",
+          "description": "Integer spoiled ballots from the cited completed job; additional to ballots_mailed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status MAILED."
+        }
+      ]
+    },
+    {
+      "name": "MailInduction",
+      "role": "Outbound wire record attesting the manifest version and serial range tendered to the postal consolidation hub; consumed by PacificMailConsolidator.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_mail_induction for a current, non-stale mailing manifest version. Corrections use the same induction_id and increment induction_version; lower versions remain readable. Stored status remains INDUCTED. Read via list_mail_inductions; becomes stale when its cited manifest version is not current or is stale.",
+      "fields": [
+        {
+          "name": "induction_id",
+          "type": "string",
+          "description": "Mail induction business key assigned by the press on first export and reused for corrections."
+        },
+        {
+          "name": "induction_version",
+          "type": "integer",
+          "description": "Version integer >= 1; highest version for an induction_id is current."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Cited mailing manifest_id."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Exact cited manifest version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order_id copied from the cited manifest."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Order_version copied from the cited manifest."
+        },
+        {
+          "name": "envelope_serial_start",
+          "type": "string",
+          "description": "First serial copied from the cited manifest."
+        },
+        {
+          "name": "envelope_serial_end",
+          "type": "string",
+          "description": "Last serial copied from the cited manifest."
+        },
+        {
+          "name": "ballots_inducted",
+          "type": "integer",
+          "description": "Integer ballots inducted; copied from the cited manifest ballots_mailed."
+        },
+        {
+          "name": "induction_date",
+          "type": "string",
+          "description": "America/Los_Angeles induction date in YYYY-MM-DD format; not before the manifest mailed local date and not after the current Pacific date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status INDUCTED."
+        }
+      ]
+    },
+    {
+      "name": "Jurisdiction",
+      "role": "Seeded reference row validating imported production-order jurisdiction_id and returned by list_reference_data.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data; read only.",
+      "fields": [
+        {
+          "name": "jurisdiction_id",
+          "type": "string",
+          "description": "Reference code JUR-MC-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Millbrook County, Oregon."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Oregon."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Los_Angeles."
+        }
+      ]
+    },
+    {
+      "name": "Election",
+      "role": "Seeded reference row validating imported production-order election_id and returned by list_reference_data.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data; read only.",
+      "fields": [
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "Reference code ELE-2026-11."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "2026 Millbrook Municipal General Election."
+        },
+        {
+          "name": "election_day",
+          "type": "string",
+          "description": "Election day 2026-11-03 in America/Los_Angeles."
+        }
+      ]
+    },
+    {
+      "name": "BallotStyle",
+      "role": "Seeded reference row validating style codes in imported orders and production-job plans.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data; read only.",
+      "fields": [
+        {
+          "name": "style_code",
+          "type": "string",
+          "description": "One of BS-NORTH, BS-SOUTH, BS-AT-LARGE."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable style name: North District, South District, or At-Large."
+        }
+      ]
+    },
+    {
+      "name": "ProductionLine",
+      "role": "Seeded press-local production line and inserter reference used when scheduling a production job.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data; read only.",
+      "fields": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Reference code LINE-MC-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Millbrook Press/Inserter 1."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "PRESS_INSERT for the combined print and insert line."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the line may be selected for a new production job."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_production_job",
+      "goal": "Voids a scheduled job before any manifest is exported, releasing the reserved order quantity and serial range so a corrected job can be scheduled.",
+      "behavior": "Requires an existing ACTIVE job with no manifest_id; a CLOSED job is refused with JOB_ALREADY_MANIFESTED and an already CANCELED job with JOB_CANCELED. Sets status CANCELED; completion fields and any allocations remain readable for audit but no longer reserve the order quantity or serial range. Returns the canceled job.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE job_id from schedule_production_job or list_production_jobs.",
+          "name": "job_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": "JOB-MC-2026-0001",
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "line_id": "LINE-MC-01",
+            "scheduled_print_date": "2026-09-21",
+            "scheduled_insert_date": "2026-09-25",
+            "planned_ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3220
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "status": "CANCELED",
+            "completion_revision": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "JOB_ALREADY_MANIFESTED",
+              "message": "A job cited by a manifest cannot be canceled.",
+              "field": "job_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_print_completion",
+      "goal": "Corrects previously recorded completion time, good-packet count, or spoilage on a job without erasing the manifest versions that already used the prior values.",
+      "behavior": "Requires an existing job with completion_revision >= 1 and status ACTIVE or CLOSED; a CANCELED job is refused with JOB_CANCELED and an uncompleted job with JOB_NOT_COMPLETED. Applies the same validity checks as record_print_completion for completed_at, good_packets_produced, and spoiled_ballots, including completed_at at or before current_time, its Pacific date on or after scheduled_print_date, and its Pacific date not after the cited order mail_window_end; a completion correction that would place completed_at after mail_window_end is refused with COMPLETION_AFTER_MAIL_WINDOW because no valid later mailed_at can satisfy both chronology and the mail window. Increments completion_revision and updates the completion fields. If the job has a current manifest and the corrected completed_at is later than that manifest's mailed_at, the correction is accepted because the Pacific date remains within the mail window, the current manifest becomes stale, and the job output includes requires_manifest_correction true. If corrected spoiled_ballots differs from that manifest, requires_manifest_correction is also true; otherwise it is false. The manifest remains readable but stale until a higher manifest_version is exported from the corrected job. Returns the job.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed job_id from record_print_completion or list_production_jobs.",
+          "name": "job_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected completion timestamp, ISO 8601 UTC, not later than current_time.",
+          "name": "completed_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected good packets produced; must equal the order total_ballots.",
+          "name": "good_packets_produced",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected additional spoiled-ballot count; must be >= 0.",
+          "name": "spoiled_ballots",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": "JOB-MC-2026-0001",
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "line_id": "LINE-MC-01",
+            "scheduled_print_date": "2026-09-21",
+            "scheduled_insert_date": "2026-09-25",
+            "planned_ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3220
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "status": "CLOSED",
+            "completed_at": "2026-10-05T19:15:00Z",
+            "good_packets_produced": 8340,
+            "spoiled_ballots": 42,
+            "completion_revision": 2,
+            "manifest_id": "MM-2026-0001",
+            "requires_manifest_correction": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "JOB_NOT_COMPLETED",
+              "message": "Completion must be recorded before it can be corrected.",
+              "field": "job_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_mail_induction",
+      "goal": "Produces the declared mail-induction handoff to PacificMailConsolidator from a current, non-stale mailing manifest, and produces later versions through the same tool for corrections.",
+      "behavior": "Requires an existing manifest_id and manifest_version that is the highest version for that manifest_id and is not stale; otherwise UNKNOWN_MANIFEST_VERSION, MANIFEST_VERSION_NOT_CURRENT, or STALE_MANIFEST. induction_date must be a valid America/Los_Angeles date not later than the current Pacific date and not before the manifest mailed_at Pacific date; otherwise INDUCTION_DATE_IN_FUTURE or INDUCTION_BEFORE_MAILING. Omit induction_id to create the first induction for a manifest version; if that manifest version already has an induction_id, provide the existing induction_id to export the next induction_version. A provided induction_id must exist; otherwise UNKNOWN_INDUCTION. A manifest version may not be backed by a different induction_id; otherwise MANIFEST_ALREADY_INDUCTED. A correction whose complete wire record is identical to the current version is refused with NO_INDUCTION_CHANGE. On success, copies manifest_id, manifest_version, order_id, order_version, serial range, and ballots_inducted from the manifest, sets status INDUCTED, and returns the exact flat wire payload.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current manifest_id from export_mailing_manifest.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current manifest_version; must be the highest and not stale.",
+          "name": "manifest_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Los_Angeles induction date in YYYY-MM-DD format.",
+          "name": "induction_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing induction_id to correct; omit to create the first induction for this manifest version.",
+          "nullable": true,
+          "name": "induction_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "induction_id": "IND-2026-0001",
+            "induction_version": 1,
+            "manifest_id": "MM-2026-0001",
+            "manifest_version": 1,
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "envelope_serial_start": "MC-0000001",
+            "envelope_serial_end": "MC-0008340",
+            "ballots_inducted": 8340,
+            "induction_date": "2026-10-06",
+            "status": "INDUCTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INDUCTION_BEFORE_MAILING",
+              "message": "induction_date cannot precede the manifest mailed date in America/Los_Angeles.",
+              "field": "induction_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_mailing_manifest",
+      "goal": "Produces the declared mailing-manifest handoff to MillbrookElectionOffice from a completed job and county serial allocation, and produces later versions through the same tool for corrections.",
+      "behavior": "Requires an existing job not CANCELED with completion_revision >= 1, and a stored allocation that belongs to that job. The job order version must be the current highest for its order_id and the order status must be ISSUED; otherwise ORDER_VERSION_NOT_CURRENT or ORDER_NOT_ISSUED. good_packets_produced must equal the order total_ballots and the allocation serial_count must equal that total. mailed_at must be a valid ISO 8601 UTC timestamp not later than current_time, at or after the job completed_at, and its America/Los_Angeles date must fall inclusively inside the order mail_window_start through mail_window_end; otherwise MAILED_AT_IN_FUTURE, MAILED_BEFORE_COMPLETION, or OUTSIDE_MAIL_WINDOW. Omit manifest_id to create the first manifest for a job; if the job already has a manifest_id, instead provide that existing manifest_id to export the next manifest_version. A provided manifest_id must exist; otherwise UNKNOWN_MANIFEST. A job may not be cited by a different manifest_id; otherwise JOB_ALREADY_MANIFESTED. A correction whose complete wire record is identical to the current version is refused with NO_MANIFEST_CHANGE. On success, derives ballots_mailed from order total_ballots, spoiled_ballots from the job, serial range from the allocation, status MAILED, and sets the job manifest_id and status CLOSED. Returns the exact flat wire payload.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed job_id from record_print_completion or list_production_jobs.",
+          "name": "job_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "County allocation from record_envelope_allocation.",
+          "name": "allocation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual mailing timestamp ISO 8601 UTC, at or after the job's completed_at and inside the order mail window.",
+          "name": "mailed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing manifest_id to correct; omit to create the first manifest for this job.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifest_id": "MM-2026-0001",
+            "manifest_version": 1,
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "job_id": "JOB-MC-2026-0001",
+            "mailed_at": "2026-10-05T18:30:00Z",
+            "envelope_serial_start": "MC-0000001",
+            "envelope_serial_end": "MC-0008340",
+            "ballots_mailed": 8340,
+            "spoiled_ballots": 42,
+            "status": "MAILED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "OUTSIDE_MAIL_WINDOW",
+              "message": "mailed_at is outside the cited order mail window in America/Los_Angeles.",
+              "field": "mailed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_ballot_production_order",
+      "goal": "Receives the county's versioned ballot production order through the declared flat handoff so the press can schedule production and preserve the exact county quantities and dates.",
+      "behavior": "Accepts the exact flat wire keys with no extra payload wrapper. Validates required non-null fields; order_version >= 1; status is ISSUED or CANCELED; election_id and jurisdiction_id exist; every style_code exists; each quantity is an integer >= 0; total_ballots is a positive integer equal to the sum of ballot_styles quantities; dates are valid with mail_window_start <= mail_window_end and production_due_date <= mail_window_start. An exact duplicate of the same order_id and order_version with identical values is refused with DUPLICATE_IMPORT and no write. The same key with different values is refused with VERSION_CONFLICT and no write. A lower version arriving after a higher one is stored but is not current; it is not an error. Stores the wire verbatim and returns it. Currentness is highest order_version per order_id; a replacement after induction uses a new order_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "County production-order business key; corrections keep this value.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; the highest version for the order_id becomes current.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Election reference; must be ELE-2026-11 from list_reference_data.",
+          "name": "election_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Jurisdiction reference; must be JUR-MC-01 from list_reference_data.",
+          "name": "jurisdiction_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {style_code, quantity} objects; style_code is BS-NORTH, BS-SOUTH or BS-AT-LARGE and quantity an integer >= 0.",
+          "name": "ballot_styles",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer total ballots ordered; equals the style quantity sum.",
+          "name": "total_ballots",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/Los_Angeles mail-window start (YYYY-MM-DD).",
+          "name": "mail_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/Los_Angeles mail-window end (YYYY-MM-DD).",
+          "name": "mail_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Los_Angeles date (YYYY-MM-DD) by which a new job must complete; must not be after mail_window_start.",
+          "name": "production_due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Received wire status, ISSUED or CANCELED.",
+          "enum": [
+            "ISSUED",
+            "CANCELED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "election_id": "ELE-2026-11",
+            "jurisdiction_id": "JUR-MC-01",
+            "ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3220
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "total_ballots": 8340,
+            "mail_window_start": "2026-10-05",
+            "mail_window_end": "2026-10-09",
+            "production_due_date": "2026-09-25",
+            "status": "ISSUED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "The same order_id and order_version was already imported with identical values.",
+              "field": "order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ballot_production_orders",
+      "goal": "Provides public readback of every received production-order wire field, including superseded versions, so later scheduling can cite the current order_id and order_version.",
+      "behavior": "Reads stored orders without writing. If order_id is provided, filters to that business key; an unknown key returns empty orders and an empty current_versions map. If include_all_versions is true, returns every stored version for each matching order_id ordered by order_id then order_version; if false, returns only the highest order_version per order_id. current_versions maps each returned order_id to its highest stored order_version. Each order object is the exact stored wire record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional production-order business key; omit to list every received order. An unknown key returns an empty orders array and an empty current_versions map.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) every stored version is returned; when false only the highest order_version per order_id is returned.",
+          "name": "include_all_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_id": "BPO-2026-0001",
+                "order_version": 2,
+                "election_id": "ELE-2026-11",
+                "jurisdiction_id": "JUR-MC-01",
+                "ballot_styles": [
+                  {
+                    "style_code": "BS-NORTH",
+                    "quantity": 4120
+                  },
+                  {
+                    "style_code": "BS-SOUTH",
+                    "quantity": 3220
+                  },
+                  {
+                    "style_code": "BS-AT-LARGE",
+                    "quantity": 1000
+                  }
+                ],
+                "total_ballots": 8340,
+                "mail_window_start": "2026-10-05",
+                "mail_window_end": "2026-10-09",
+                "production_due_date": "2026-09-25",
+                "status": "ISSUED"
+              }
+            ],
+            "current_versions": {
+              "BPO-2026-0001": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_envelope_allocations",
+      "goal": "Provides public readback of recorded county serial allocations so operators can choose the allocation_reference to cite in a mailing manifest.",
+      "behavior": "Reads stored allocations without writing. Filters by allocation_reference and job_id when supplied; unknown filters return an empty allocations array. Returns every allocation field including allocation_reference, job_id, order_id, order_version, envelope_serial_start, envelope_serial_end, serial_count, and recorded_at.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional county allocation reference filter.",
+          "nullable": true,
+          "name": "allocation_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional job_id filter.",
+          "nullable": true,
+          "name": "job_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allocations": [
+              {
+                "allocation_reference": "ALLOC-MC-0001",
+                "job_id": "JOB-MC-2026-0001",
+                "order_id": "BPO-2026-0001",
+                "order_version": 2,
+                "envelope_serial_start": "MC-0000001",
+                "envelope_serial_end": "MC-0008340",
+                "serial_count": 8340,
+                "recorded_at": "2026-09-25T23:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_mail_inductions",
+      "goal": "Provides public readback of every exported mail-induction wire field, including superseded versions, so the postal handoff and later corrections can be audited.",
+      "behavior": "Reads stored inductions without writing. Filters by induction_id and manifest_id when supplied; unknown filters return empty arrays or maps. If include_all_versions is true, returns every stored version; if false, only the highest induction_version per induction_id. Each induction object is the exact stored wire record. current_versions maps each returned induction_id to its highest stored version. stale_induction_ids lists current inductions whose cited manifest version is not current or whose manifest is stale or missing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional induction business key filter.",
+          "nullable": true,
+          "name": "induction_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional cited manifest_id filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) every stored version is returned; when false only the highest induction_version per induction_id.",
+          "name": "include_all_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inductions": [
+              {
+                "induction_id": "IND-2026-0001",
+                "induction_version": 1,
+                "manifest_id": "MM-2026-0001",
+                "manifest_version": 1,
+                "order_id": "BPO-2026-0001",
+                "order_version": 2,
+                "envelope_serial_start": "MC-0000001",
+                "envelope_serial_end": "MC-0008340",
+                "ballots_inducted": 8340,
+                "induction_date": "2026-10-06",
+                "status": "INDUCTED"
+              }
+            ],
+            "current_versions": {
+              "IND-2026-0001": 1
+            },
+            "stale_induction_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_mailing_manifests",
+      "goal": "Provides public readback of every exported mailing-manifest wire field, including superseded versions, so the election office handoff and later inductions can cite the current manifest version.",
+      "behavior": "Reads stored manifests without writing. Filters by manifest_id and job_id when supplied; unknown filters return empty arrays or maps. If include_all_versions is true, returns every stored version; if false, only the highest manifest_version per manifest_id. Each manifest object is the exact stored wire record. current_versions maps each returned manifest_id to its highest stored version. stale_manifest_ids lists current manifests whose cited job is missing, CANCELED, or has no completion, whose job completion no longer matches the manifest spoiled_ballots, whose job completed_at is later than the manifest mailed_at, or whose cited order version is not the current ISSUED version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional manifest business key filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional cited job_id filter.",
+          "nullable": true,
+          "name": "job_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) every stored version is returned; when false only the highest manifest_version per manifest_id.",
+          "name": "include_all_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifests": [
+              {
+                "manifest_id": "MM-2026-0001",
+                "manifest_version": 1,
+                "order_id": "BPO-2026-0001",
+                "order_version": 2,
+                "job_id": "JOB-MC-2026-0001",
+                "mailed_at": "2026-10-05T18:30:00Z",
+                "envelope_serial_start": "MC-0000001",
+                "envelope_serial_end": "MC-0008340",
+                "ballots_mailed": 8340,
+                "spoiled_ballots": 42,
+                "status": "MAILED"
+              }
+            ],
+            "current_versions": {
+              "MM-2026-0001": 1
+            },
+            "stale_manifest_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_production_jobs",
+      "goal": "Provides public readback of press-local jobs so operators can find a job_id, check completion and spoilage, and see whether a job is ACTIVE, CLOSED, or CANCELED.",
+      "behavior": "Reads stored jobs without writing. Filters by job_id, order_id, and status when supplied; unknown filters return an empty jobs array. Valid status values are ACTIVE, CLOSED, and CANCELED; any other status is refused with INVALID_STATUS. Each job object contains job_id, order_id, order_version, line_id, scheduled_print_date, scheduled_insert_date, planned_ballot_styles, status, completion_revision, and any present completed_at, good_packets_produced, spoiled_ballots, and manifest_id. When completed_at is present, completed_after_due_date is a computed boolean comparing the Pacific date of completed_at with the cited order production_due_date.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional press job number filter.",
+          "nullable": true,
+          "name": "job_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional cited order_id filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter; ACTIVE, CLOSED or CANCELED only.",
+          "enum": [
+            "ACTIVE",
+            "CLOSED",
+            "CANCELED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "jobs": [
+              {
+                "job_id": "JOB-MC-2026-0001",
+                "order_id": "BPO-2026-0001",
+                "order_version": 2,
+                "line_id": "LINE-MC-01",
+                "scheduled_print_date": "2026-09-21",
+                "scheduled_insert_date": "2026-09-25",
+                "planned_ballot_styles": [
+                  {
+                    "style_code": "BS-NORTH",
+                    "quantity": 4120
+                  },
+                  {
+                    "style_code": "BS-SOUTH",
+                    "quantity": 3220
+                  },
+                  {
+                    "style_code": "BS-AT-LARGE",
+                    "quantity": 1000
+                  }
+                ],
+                "status": "ACTIVE",
+                "completed_at": "2026-09-25T22:15:00Z",
+                "good_packets_produced": 8340,
+                "spoiled_ballots": 42,
+                "completion_revision": 1,
+                "completed_after_due_date": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STATUS",
+              "message": "The status filter is not one of ACTIVE, CLOSED, or CANCELED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Returns the seeded jurisdiction, election, ballot style, and production line reference rows needed to validate imported orders and schedule jobs.",
+      "behavior": "Reads static reference data without writing. Returns all seeded jurisdictions, elections, ballot_styles, and production_lines. The reference set contains jurisdiction JUR-MC-01, election ELE-2026-11, styles BS-NORTH, BS-SOUTH, and BS-AT-LARGE, and active production line LINE-MC-01.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "jurisdictions": [
+              {
+                "jurisdiction_id": "JUR-MC-01",
+                "name": "Millbrook County, Oregon",
+                "state": "Oregon",
+                "time_zone": "America/Los_Angeles"
+              }
+            ],
+            "elections": [
+              {
+                "election_id": "ELE-2026-11",
+                "name": "2026 Millbrook Municipal General Election",
+                "election_day": "2026-11-03"
+              }
+            ],
+            "ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "name": "North District"
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "name": "South District"
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "name": "At-Large"
+              }
+            ],
+            "production_lines": [
+              {
+                "line_id": "LINE-MC-01",
+                "name": "Millbrook Press/Inserter 1",
+                "kind": "PRESS_INSERT",
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_envelope_allocation",
+      "goal": "Records a county-owned envelope serial block against a production job so manifests and inductions can cite a real serial range without the press generating voter-level envelope IDs.",
+      "behavior": "allocation_reference must be unique; a duplicate is refused with DUPLICATE_ALLOCATION and no write. Requires an existing non-CANCELED job whose cited order version is current and ISSUED; otherwise UNKNOWN_JOB, JOB_CANCELED, ORDER_VERSION_NOT_CURRENT, or ORDER_NOT_ISSUED. Serial strings must share the same prefix and have numeric suffixes with start <= end; otherwise INVALID_SERIAL_RANGE. serial_count is derived as end minus start plus one and must equal the cited order total_ballots; otherwise ALLOCATION_COUNT_MISMATCH. The range must not overlap another allocation for a different non-CANCELED job; otherwise SERIAL_RANGE_ALREADY_ALLOCATED. Stores order_id, order_version, serial range, serial_count, and recorded_at at current_time in UTC. Returns the allocation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "County-issued allocation reference; must be unique here.",
+          "name": "allocation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-CANCELED job_id whose order version is current and ISSUED.",
+          "name": "job_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First county-assigned serial, example MC-0000001.",
+          "name": "envelope_serial_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last county-assigned serial sharing the start prefix.",
+          "name": "envelope_serial_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allocation_reference": "ALLOC-MC-0001",
+            "job_id": "JOB-MC-2026-0001",
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "envelope_serial_start": "MC-0000001",
+            "envelope_serial_end": "MC-0008340",
+            "serial_count": 8340,
+            "recorded_at": "2026-09-25T23:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SERIAL_RANGE_ALREADY_ALLOCATED",
+              "message": "The serial range overlaps an allocation for another non-CANCELED job.",
+              "field": "envelope_serial_start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_print_completion",
+      "goal": "Records actual print/insert completion and spoilage for a scheduled job, providing the completed-run evidence required before a mailing manifest can be exported.",
+      "behavior": "Requires an existing job with status ACTIVE and completion_revision 0; otherwise UNKNOWN_JOB, JOB_NOT_ACTIVE, or JOB_ALREADY_COMPLETED. completed_at must be a valid ISO 8601 UTC timestamp not later than current_time, its America/Los_Angeles date must be on or after scheduled_print_date and not after the cited order mail_window_end; otherwise COMPLETION_IN_FUTURE, COMPLETION_BEFORE_SCHEDULE, or COMPLETION_AFTER_MAIL_WINDOW. good_packets_produced must be an integer equal to the cited order total_ballots; otherwise GOOD_PACKET_MISMATCH. spoiled_ballots must be an integer >= 0; otherwise INVALID_SPOILAGE. Stores the completion fields and sets completion_revision to 1 while leaving status ACTIVE. Late completion after production_due_date is accepted and shown as completed_after_due_date true. Returns the job.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE job_id from schedule_production_job or list_production_jobs.",
+          "name": "job_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual completion timestamp, ISO 8601 UTC, not later than current_time.",
+          "name": "completed_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Good ballot packets produced; must equal the order total_ballots.",
+          "name": "good_packets_produced",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Additional integer packets destroyed, misprinted or rejected; >= 0.",
+          "name": "spoiled_ballots",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": "JOB-MC-2026-0001",
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "line_id": "LINE-MC-01",
+            "scheduled_print_date": "2026-09-21",
+            "scheduled_insert_date": "2026-09-25",
+            "planned_ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3220
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "status": "ACTIVE",
+            "completed_at": "2026-09-25T22:15:00Z",
+            "good_packets_produced": 8340,
+            "spoiled_ballots": 42,
+            "completion_revision": 1,
+            "completed_after_due_date": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "GOOD_PACKET_MISMATCH",
+              "message": "good_packets_produced must equal the order total_ballots.",
+              "field": "good_packets_produced"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_production_job",
+      "goal": "Creates the press-local production job that reserves a current order version and records the planned line, dates, and per-style quantities before printing.",
+      "behavior": "Requires order_id and order_version to identify a stored order version that is the highest for its order_id and whose status is ISSUED; otherwise ORDER_VERSION_NOT_CURRENT or ORDER_NOT_ISSUED. line_id must exist and be active; otherwise UNKNOWN_LINE or INACTIVE_LINE. planned_ballot_styles must contain exactly the same style_code set and quantities as the cited order ballot_styles; otherwise PLAN_MISMATCH. Dates must be valid with scheduled_print_date <= scheduled_insert_date, and scheduled_insert_date must not exceed the order production_due_date; otherwise INVALID_DATE_RANGE or PRODUCTION_DUE_DATE_MISSED. A new job after the due date requires a higher order version with a later due date. If a non-CANCELED job already exists for the same order_id and order_version, refuse with ORDER_VERSION_ALREADY_SCHEDULED because the order quantity is already reserved. Generates job_id JOB-MC-YYYY-NNNN and stores status ACTIVE, completion_revision 0, and no completion or manifest fields. Returns the job.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current order_id from list_ballot_production_orders.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current order_version; must be the highest stored version.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active production line from list_reference_data (LINE-MC-01).",
+          "name": "line_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planned America/Los_Angeles print date (YYYY-MM-DD).",
+          "name": "scheduled_print_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planned America/Los_Angeles insert/completion date (YYYY-MM-DD); cannot exceed the order production_due_date.",
+          "name": "scheduled_insert_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {style_code, quantity} exactly matching the cited order ballot_styles.",
+          "name": "planned_ballot_styles",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": "JOB-MC-2026-0001",
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "line_id": "LINE-MC-01",
+            "scheduled_print_date": "2026-09-21",
+            "scheduled_insert_date": "2026-09-25",
+            "planned_ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3220
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "status": "ACTIVE",
+            "completion_revision": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ORDER_VERSION_ALREADY_SCHEDULED",
+              "message": "A non-CANCELED production job already reserves this order version.",
+              "field": "order_version"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

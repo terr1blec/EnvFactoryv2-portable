@@ -1,0 +1,1475 @@
+{
+  "name": "GraniteShelter",
+  "description": "Granite County Shelter Team coordinator workspace for the 2026 wildfire season, adapted from FEMA ESF#6/NSS and Red Cross shelter practice: import EOC activation wires, open SHL-02, track party-level occupancy, and export versioned shelter-status wires. Counts are integer persons and wire timestamps are exact ISO 8601 UTC.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedShelterActivation",
+      "role": "Immutable local copy of each EOC shelter-activation wire version; the shelter's only authority to open and operate a named site.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_shelter_activation; never edited. Currentness is calculated per shelter_activation_id by highest activation_version and reissue predecessor match; read by list_shelter_activations; consumed by open_shelter and create_shelter_status_draft. Contrast: after receiving SA-2026-0014 v1 ACTIVATION_REQUESTED and then SA-2026-0014 v2 ACTIVE, list_shelter_activations returns v2 is_current=true and v1 is_current=false; open_shelter with activation_version 1 is refused while version 2 succeeds. Re-importing identical v2 is refused with no write, but importing a late v1 is accepted non-current.",
+      "fields": [
+        {
+          "name": "shelter_activation_id",
+          "type": "string",
+          "description": "EOC business identity for the activation."
+        },
+        {
+          "name": "activation_version",
+          "type": "integer",
+          "description": "Integer version starting at 1; the highest version under an ID is current."
+        },
+        {
+          "name": "supersedes_shelter_activation_id",
+          "type": "string",
+          "description": "Prior activation ID for a reissue, or null when the version is not a reissue."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior highest activation version replaced by a reissue, or null when not a reissue."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Granite County operational incident identifier; no incident master record is required."
+        },
+        {
+          "name": "shelter_site_id",
+          "type": "string",
+          "description": "Known county shelter site; SHL-02 is Granite Fairgrounds Exhibit Hall."
+        },
+        {
+          "name": "requested_capacity",
+          "type": "integer",
+          "description": "EOC-requested capacity in persons; non-negative integer; not the shelter's declared operational capacity."
+        },
+        {
+          "name": "opens_at",
+          "type": "string",
+          "description": "Planned opening time in ISO 8601 UTC; may be corrected by a later activation version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "EOC activation status: ACTIVATION_REQUESTED, ACTIVE, CLOSED or CANCELLED."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt time in ISO 8601 UTC, set from current_time; local metadata not on the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True when this is the highest version under its ID and, for a reissue, its named predecessor matches the highest received predecessor version."
+        },
+        {
+          "name": "missing_predecessor",
+          "type": "boolean",
+          "description": "True when a reissue names an absent or non-highest predecessor version and therefore cannot be current yet."
+        }
+      ]
+    },
+    {
+      "name": "ShelterOperation",
+      "role": "Local record that the named shelter is open and operating under a specific received activation version.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_shelter from a current activation; capacity changed by change_shelter_capacity; occupancy entries attach by operation_id; closed by close_shelter only at zero ACTIVE occupancy; read by list_shelter_operations; status drafts and reports reference it by operation_id.",
+      "fields": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "description": "Local operation identifier, not a wire ID."
+        },
+        {
+          "name": "shelter_activation_id",
+          "type": "string",
+          "description": "Activation ID under which the operation opened."
+        },
+        {
+          "name": "activation_version",
+          "type": "integer",
+          "description": "Activation version used to open the operation."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident copied from the opening activation."
+        },
+        {
+          "name": "shelter_site_id",
+          "type": "string",
+          "description": "Shelter site copied from the opening activation; must match."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Actual opening time in ISO 8601 UTC."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Current declared operational capacity in persons; positive integer not exceeding the site planning capacity."
+        },
+        {
+          "name": "shelter_manager",
+          "type": "string",
+          "description": "Local name or reference of the designated shelter manager."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local operation status: OPEN or CLOSED."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Actual closure time in ISO 8601 UTC, or null while open."
+        }
+      ]
+    },
+    {
+      "name": "ShelterOccupancyEntry",
+      "role": "Party-level check-in and check-out ledger whose ACTIVE party sizes sum to the shelter's current occupancy.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_shelter_check_in or correct_occupancy_entry; updated by record_shelter_check_out; voided by void_occupancy_entry or by correction; read by list_occupancy_entries; ACTIVE party_size sums drive check-in capacity and status-draft occupancy. Correction preserves the original via supersedes_entry_id and superseded_by_entry_id.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Local entry identifier."
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "description": "Owning shelter operation."
+        },
+        {
+          "name": "party_reference",
+          "type": "string",
+          "description": "Local pseudonymous party label; not a shared person or patient ID."
+        },
+        {
+          "name": "party_size",
+          "type": "integer",
+          "description": "Number of sheltered persons in the party; integer at least 1."
+        },
+        {
+          "name": "checked_in_at",
+          "type": "string",
+          "description": "Actual check-in time in ISO 8601 UTC."
+        },
+        {
+          "name": "checked_out_at",
+          "type": "string",
+          "description": "Actual check-out time in ISO 8601 UTC, or null while active."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Optional departure destination, or null."
+        },
+        {
+          "name": "access_needs",
+          "type": "boolean",
+          "description": "Local accommodation flag; does not create a wire medical-needs population field."
+        },
+        {
+          "name": "pet_count",
+          "type": "integer",
+          "description": "Local pet count, non-negative; pets are excluded from wire occupancy."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local entry status: ACTIVE, CHECKED_OUT or VOIDED."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Actual void time in ISO 8601 UTC, or null."
+        },
+        {
+          "name": "supersedes_entry_id",
+          "type": "string",
+          "description": "Original entry replaced by this correction, or null."
+        },
+        {
+          "name": "superseded_by_entry_id",
+          "type": "string",
+          "description": "Replacement entry created by correction, or null."
+        }
+      ]
+    },
+    {
+      "name": "ShelterStatusDraft",
+      "role": "Unsent staging record for a shelter-status wire; it is not visible to GraniteEOC until export.",
+      "visibility": "direct",
+      "lifecycle": "Created, updated and discarded by the draft tools; consumed by export_shelter_status, which deletes it after writing a ShelterStatusReport. Unsent drafts are never visible to EOC; occupancy and capacity are derived at create/update and rechecked at export.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier."
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "description": "Local shelter operation supplying incident, site and capacity."
+        },
+        {
+          "name": "shelter_status_id",
+          "type": "string",
+          "description": "Intended status-wire business identity."
+        },
+        {
+          "name": "status_version",
+          "type": "integer",
+          "description": "Intended status version: next version for an existing ID, or 1 for a new/reissued ID."
+        },
+        {
+          "name": "supersedes_shelter_status_id",
+          "type": "string",
+          "description": "Prior status ID for a reissue, or null."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior highest status version for a reissue, or null."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident copied from the operation."
+        },
+        {
+          "name": "shelter_activation_id",
+          "type": "string",
+          "description": "Received activation ID relied on for the observation."
+        },
+        {
+          "name": "shelter_activation_version",
+          "type": "integer",
+          "description": "Received activation version relied on for the observation."
+        },
+        {
+          "name": "shelter_site_id",
+          "type": "string",
+          "description": "Shelter site copied from the operation."
+        },
+        {
+          "name": "occupancy",
+          "type": "integer",
+          "description": "Derived sheltered-person count at status_effective_at; non-negative integer."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Operation capacity copied at draft creation/update; non-negative integer."
+        },
+        {
+          "name": "status_effective_at",
+          "type": "string",
+          "description": "Actual observation time in ISO 8601 UTC; fixed under a status ID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Intended wire status: CURRENT or RETIRED."
+        },
+        {
+          "name": "planned_successor_status_id",
+          "type": "string",
+          "description": "Local-only planned reissued status ID when a RETIRED draft has positive occupancy; null otherwise."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local draft creation time in ISO 8601 UTC."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Local draft update time in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "ShelterStatusReport",
+      "role": "Immutable exported shelter-status wire version; GraniteShelter's authoritative declaration of occupancy and capacity at a point in time.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_shelter_status; immutable. Currentness per shelter_status_id is the highest status_version, including a current RETIRED version; read by list_shelter_statuses. Contrast: SS-2026-0019 v1 CURRENT at 2026-07-21T02:00:00Z, then correcting occupancy to 40 creates SS-2026-0019 v2 with the same status_effective_at and supersedes null; attempting v2 with a new status_effective_at is refused. A wrong effective time requires SS-2026-0019 v2 RETIRED and reissue SS-2026-0020 v1 naming SS-2026-0019/2; a later SS-2026-0019 v3 CURRENT is refused.",
+      "fields": [
+        {
+          "name": "shelter_status_id",
+          "type": "string",
+          "description": "Status-wire business identity."
+        },
+        {
+          "name": "status_version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest under an ID is current."
+        },
+        {
+          "name": "supersedes_shelter_status_id",
+          "type": "string",
+          "description": "Prior status ID replaced by a reissue, or null."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior highest status version replaced by a reissue, or null."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Incident fixed under the status ID."
+        },
+        {
+          "name": "shelter_activation_id",
+          "type": "string",
+          "description": "Activation ID fixed under the status ID."
+        },
+        {
+          "name": "shelter_activation_version",
+          "type": "integer",
+          "description": "Activation version relied on for this observation."
+        },
+        {
+          "name": "shelter_site_id",
+          "type": "string",
+          "description": "Shelter site fixed under the status ID."
+        },
+        {
+          "name": "occupancy",
+          "type": "integer",
+          "description": "Sheltered-person count at status_effective_at; non-negative integer."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Declared operational capacity in persons; non-negative integer."
+        },
+        {
+          "name": "status_effective_at",
+          "type": "string",
+          "description": "Actual observation time in ISO 8601 UTC; immutable under the status ID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status: CURRENT or RETIRED; RETIRED is terminal under that ID."
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "description": "Local operation that produced this report; local metadata not on the wire."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export time in ISO 8601 UTC; local metadata not on the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True when this is the highest version under its status ID."
+        }
+      ]
+    },
+    {
+      "name": "ShelterSite",
+      "role": "County-designated shelter facility reference record used to validate activations and bound declared operational capacity.",
+      "visibility": "direct",
+      "lifecycle": "Static reference catalog; read by list_reference_data; validated by import_shelter_activation, open_shelter and change_shelter_capacity. SHL-02 is the only shared site; planning_capacity is a local planning value, not the declared operational capacity.",
+      "fields": [
+        {
+          "name": "shelter_site_id",
+          "type": "string",
+          "description": "County shelter site identifier; SHL-02 is Granite Fairgrounds Exhibit Hall."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the shelter site."
+        },
+        {
+          "name": "planning_capacity",
+          "type": "integer",
+          "description": "Local planning maximum in persons; operational capacity may be lower and may not exceed this value."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local site status: ACTIVE or INACTIVE; only ACTIVE sites are valid for opening."
+        }
+      ]
+    },
+    {
+      "name": "AgencyRef",
+      "role": "Static display and validation catalog for county agency IDs used in the shelter workflows.",
+      "visibility": "direct",
+      "lifecycle": "Static reference catalog; read by list_reference_data; GCEOC and GCSHL are used by the activation and status handoffs.",
+      "fields": [
+        {
+          "name": "agency_id",
+          "type": "string",
+          "description": "County agency identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Agency display name."
+        },
+        {
+          "name": "workflow_role",
+          "type": "string",
+          "description": "Role in this member: ACTIVATION_PRODUCER, STATUS_RECIPIENT, OPERATOR or CONTEXT."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "change_shelter_capacity",
+      "goal": "Adjust the operation's declared operational capacity within the site planning limit, including the recovery step after a full-shelter check-in refusal.",
+      "behavior": "Requires an OPEN operation. capacity must be an integer >= 1 and no greater than the site planning_capacity. Updates the operation capacity. Lowering capacity below current active occupancy is allowed; list_shelter_operations then shows the over-capacity condition and check-ins remain refused until capacity is sufficient. Unsent status drafts for the operation become stale; export_shelter_status recomputes and refuses until update_shelter_status_draft or discard_shelter_status_draft is used. Returns the updated operation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local operation ID to update.",
+          "name": "operation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "New declared operational capacity in persons; at most the site planning capacity.",
+          "name": "capacity",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operation_id": "OP-2026-0001",
+            "shelter_activation_id": "SA-2026-0014",
+            "activation_version": 1,
+            "incident_id": "INC-2026-0087",
+            "shelter_site_id": "SHL-02",
+            "opened_at": "2026-07-20T22:05:00Z",
+            "capacity": 110,
+            "shelter_manager": "A. Rivera",
+            "status": "OPEN",
+            "closed_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_shelter",
+      "goal": "Close the local operation at an actual time only after all occupants have left, enabling the final zero-occupancy RETIRED status export.",
+      "behavior": "Requires an OPEN operation and zero ACTIVE occupancy entries. closed_at must be ISO 8601 UTC, at or after opened_at and not after current_time. Sets status CLOSED and stores closed_at. Does not emit a status wire or change EOC activation status. The final status must then be created and exported as RETIRED with occupancy 0. If active occupants remain, refuse and require check-outs or voids first.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open operation to close.",
+          "name": "operation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual closure time in ISO 8601 UTC.",
+          "name": "closed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operation_id": "OP-2026-0001",
+            "shelter_activation_id": "SA-2026-0014",
+            "activation_version": 1,
+            "incident_id": "INC-2026-0087",
+            "shelter_site_id": "SHL-02",
+            "opened_at": "2026-07-20T22:05:00Z",
+            "capacity": 100,
+            "shelter_manager": "A. Rivera",
+            "status": "CLOSED",
+            "closed_at": "2026-07-21T12:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_occupancy_entry",
+      "goal": "Repair a mistaken party entry without deleting it, preserving the original and creating a replacement linked by supersession fields.",
+      "behavior": "Replacement-with-void correction. Requires the original entry to exist and not be VOIDED. Validates replacement party_size >= 1, checked_in_at at or after operation opened_at and not after current_time, and checked_out_at null or between checked_in_at and current_time. If the operation is CLOSED, replacement checked_out_at must be non-null. If the replacement is ACTIVE, the operation must be OPEN and resulting active occupancy (current ACTIVE sum minus the original if it was ACTIVE plus the replacement party_size) must not exceed capacity. Creates a new entry with the same operation_id and party_reference, the supplied values, status ACTIVE or CHECKED_OUT, and supersedes_entry_id=original. Marks the original VOIDED with voided_at=current_time and superseded_by_entry_id=new entry. Original values remain readable. Does not rewrite exported wire history; after downstream use, create and export a same-ID status correction or retirement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Original entry to correct.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Replacement party size in persons; integer of at least 1.",
+          "name": "party_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement actual check-in time in ISO 8601 UTC.",
+          "name": "checked_in_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement actual check-out time in ISO 8601 UTC, or null when still staying.",
+          "nullable": true,
+          "name": "checked_out_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement departure destination, or null.",
+          "nullable": true,
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Replacement local accommodation flag.",
+          "name": "access_needs",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Replacement local pet count, a non-negative integer.",
+          "name": "pet_count",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "OE-2026-0002",
+            "operation_id": "OP-2026-0001",
+            "party_reference": "PARTY-0007",
+            "party_size": 5,
+            "checked_in_at": "2026-07-20T22:15:00Z",
+            "checked_out_at": null,
+            "destination": null,
+            "access_needs": true,
+            "pet_count": 1,
+            "status": "ACTIVE",
+            "voided_at": null,
+            "supersedes_entry_id": "OE-2026-0001",
+            "superseded_by_entry_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shelter_status_draft",
+      "goal": "Stage an unsent shelter-status wire from derived current evidence, determining the next version, retirement or reissue path before export.",
+      "behavior": "Does not emit a wire. Requires an operation that is OPEN or, for a RETIRED draft only, CLOSED. shelter_activation_id and shelter_activation_version must identify a received activation version whose incident_id and shelter_site_id match the operation; for a new status series with no supersedes fields the activation version must be current under its activation ID. status_effective_at must be ISO 8601 UTC, at or after operation opened_at and not after current_time. Derives occupancy from non-VOIDED entries active at that instant: checked_in_at <= status_effective_at and (checked_out_at is null or checked_out_at > status_effective_at). Capacity is operation capacity. For an existing shelter_status_id, its current version must not be RETIRED; status_version=highest+1, supersedes fields must be null, and shelter_activation_id plus status_effective_at must equal the existing current report values while incident and site match the operation. For a new shelter_status_id, status_version=1; null supersedes fields start a new series, while non-null supersedes fields are a reissue requiring the named predecessor current version to be RETIRED, supersedes_version equal that highest version, a different new ID, and at least one of incident_id, shelter_activation_id, shelter_site_id or status_effective_at to differ from the predecessor. If status is RETIRED and occupancy > 0, planned_successor_status_id is required. Stores the draft with created_at and updated_at set to current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local operation supplying incident, site and capacity.",
+          "name": "operation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing or new status-wire business identity.",
+          "name": "shelter_status_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Prior status ID for a reissue, or null.",
+          "nullable": true,
+          "name": "supersedes_shelter_status_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior highest status version for a reissue, or null.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Received activation ID relied on for the observation.",
+          "name": "shelter_activation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Received activation version relied on for the observation.",
+          "name": "shelter_activation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual observation time in ISO 8601 UTC.",
+          "name": "status_effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intended wire status: CURRENT or RETIRED.",
+          "enum": [
+            "CURRENT",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local-only planned reissued status ID when a RETIRED draft has positive occupancy; otherwise null.",
+          "nullable": true,
+          "name": "planned_successor_status_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "SD-2026-0001",
+            "operation_id": "OP-2026-0001",
+            "shelter_status_id": "SS-2026-0019",
+            "status_version": 1,
+            "supersedes_shelter_status_id": null,
+            "supersedes_version": null,
+            "incident_id": "INC-2026-0087",
+            "shelter_activation_id": "SA-2026-0014",
+            "shelter_activation_version": 1,
+            "shelter_site_id": "SHL-02",
+            "occupancy": 4,
+            "capacity": 100,
+            "status_effective_at": "2026-07-20T22:30:00Z",
+            "status": "CURRENT",
+            "planned_successor_status_id": null,
+            "created_at": "2026-07-20T22:30:00Z",
+            "updated_at": "2026-07-20T22:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_shelter_status_draft",
+      "goal": "Discard an unsent status draft so it emits nothing and consumes no status ID or version.",
+      "behavior": "Deletes the identified unsent draft. Emits no wire and consumes no status ID or version. A discarded draft cannot be exported. Returns discarded true. Refuses with no write if the draft is not found or already consumed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft to discard.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "SD-2026-0001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_shelter_status",
+      "goal": "Emit the complete versioned shelter-status wire to GraniteEOC from one validated draft, supporting initial, same-ID correction, retirement and reissue paths; this is the declared GraniteShelter-to-GraniteEOC handoff.",
+      "behavior": "Consumes one draft and writes one immutable ShelterStatusReport. Recomputes occupancy at draft status_effective_at and capacity from the operation; refuses if either differs from the stored draft, requiring update or discard first. Requires the operation to exist. If the operation is CLOSED, status must be RETIRED; if OPEN, CURRENT or RETIRED is allowed. Validates that the cited activation ID/version exists and matches the operation incident and site. For an existing status ID, the current version must not be RETIRED, intended status_version is highest+1, supersedes fields are null, and shelter_activation_id plus status_effective_at must equal the current report values. For a new status ID with null supersedes fields, status_version=1 and it starts a new series. For a reissue, status_version=1, the named predecessor current version must be RETIRED, supersedes_version must equal that highest version, the new ID must differ, and at least one of incident_id, shelter_activation_id, shelter_site_id or status_effective_at must differ from the predecessor. Refuses a RETIRED draft with positive occupancy unless planned_successor_status_id is present. Refuses an exact duplicate status ID/version with identical values without writing; same ID/version with different values is illegal. On success creates the report with wire keys plus local operation_id, exported_at and is_current=true, marks prior versions under the same status ID non-current, deletes the draft, and returns only the exact wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Validated unsent draft to export.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shelter_status_id": "SS-2026-0019",
+            "status_version": 1,
+            "supersedes_shelter_status_id": null,
+            "supersedes_version": null,
+            "incident_id": "INC-2026-0087",
+            "shelter_activation_id": "SA-2026-0014",
+            "shelter_activation_version": 1,
+            "shelter_site_id": "SHL-02",
+            "occupancy": 4,
+            "capacity": 100,
+            "status_effective_at": "2026-07-20T22:30:00Z",
+            "status": "CURRENT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_shelter_activation",
+      "goal": "Receive one EOC shelter-activation wire version so GraniteShelter can validate and later open the named site; this is the declared GraniteEOC-to-GraniteShelter handoff.",
+      "behavior": "Accepts the flat activation wire exactly as specified; all wire keys are top-level parameters. Validates non-empty IDs, a known ACTIVE shelter_site_id, non-negative requested_capacity, a valid status, activation_version >= 1 and an ISO 8601 UTC opens_at. Stores every legal version verbatim with received_at=current_time. Same ID and same version with identical values is an exact duplicate and returns the refusal envelope with no write; same ID and same version with different values is illegal and refused with no write. For the same ID, a new higher version becomes current and a late lower version is stored non-current. For a new ID with non-null supersedes fields, it becomes current only when supersedes_shelter_activation_id and supersedes_version match the highest received version of that predecessor; otherwise it is stored with is_current=false and missing_predecessor=true. After every import, re-evaluate pending reissues so one becomes current when its named predecessor highest version matches. Does not open or close local operations by itself. Returns the stored record with all wire keys plus received_at, is_current and missing_predecessor.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "EOC activation business identity, for example SA-2026-0014.",
+          "name": "shelter_activation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "activation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Prior activation ID for a reissue, or null.",
+          "nullable": true,
+          "name": "supersedes_shelter_activation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior activation version replaced by the reissue, or null.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Granite County operational incident identifier.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known ACTIVE county shelter site; SHL-02 is Granite Fairgrounds Exhibit Hall.",
+          "name": "shelter_site_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "EOC-requested capacity in persons, a non-negative integer.",
+          "name": "requested_capacity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planned opening time as an ISO 8601 UTC timestamp.",
+          "name": "opens_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EOC activation status: ACTIVATION_REQUESTED, ACTIVE, CLOSED or CANCELLED.",
+          "enum": [
+            "ACTIVATION_REQUESTED",
+            "ACTIVE",
+            "CLOSED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shelter_activation_id": "SA-2026-0014",
+            "activation_version": 1,
+            "supersedes_shelter_activation_id": null,
+            "supersedes_version": null,
+            "incident_id": "INC-2026-0087",
+            "shelter_site_id": "SHL-02",
+            "requested_capacity": 120,
+            "opens_at": "2026-07-20T22:00:00Z",
+            "status": "ACTIVATION_REQUESTED",
+            "received_at": "2026-07-20T14:20:00Z",
+            "is_current": true,
+            "missing_predecessor": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_ACTIVATION",
+              "message": "Exact activation version already received",
+              "field": "activation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_occupancy_entries",
+      "goal": "Read the party-level ledger, including voided and replacement entries, to verify occupancy and correction history.",
+      "behavior": "Returns matching entries with all fields. Filters are optional and combine with AND. Includes ACTIVE, CHECKED_OUT and VOIDED entries and their supersession links. Read only; derived current occupancy is available from list_shelter_operations.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact owning operation ID filter.",
+          "nullable": true,
+          "name": "operation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact entry ID filter.",
+          "nullable": true,
+          "name": "entry_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local entry status filter: ACTIVE, CHECKED_OUT or VOIDED.",
+          "enum": [
+            "ACTIVE",
+            "CHECKED_OUT",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entries": [
+              {
+                "entry_id": "OE-2026-0001",
+                "operation_id": "OP-2026-0001",
+                "party_reference": "PARTY-0007",
+                "party_size": 4,
+                "checked_in_at": "2026-07-20T22:15:00Z",
+                "checked_out_at": null,
+                "destination": null,
+                "access_needs": true,
+                "pet_count": 1,
+                "status": "ACTIVE",
+                "voided_at": null,
+                "supersedes_entry_id": null,
+                "superseded_by_entry_id": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Return the static agency, shelter-site and enum catalogs used to validate activations, operations and status drafts.",
+      "behavior": "Returns static reference catalogs and fixed enums. SHL-02 is the only shared shelter site; its planning_capacity is a local planning value, not the declared operational capacity. No state change.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "agencies": [
+              {
+                "agency_id": "GCEOC",
+                "name": "Granite County Emergency Operations Center",
+                "workflow_role": "ACTIVATION_PRODUCER_STATUS_RECIPIENT"
+              },
+              {
+                "agency_id": "GCSHL",
+                "name": "Granite County Shelter Team",
+                "workflow_role": "OPERATOR"
+              }
+            ],
+            "shelter_sites": [
+              {
+                "shelter_site_id": "SHL-02",
+                "name": "Granite Fairgrounds Exhibit Hall",
+                "planning_capacity": 120,
+                "status": "ACTIVE"
+              }
+            ],
+            "enums": {
+              "activation_status": [
+                "ACTIVATION_REQUESTED",
+                "ACTIVE",
+                "CLOSED",
+                "CANCELLED"
+              ],
+              "shelter_status": [
+                "CURRENT",
+                "RETIRED"
+              ],
+              "operation_status": [
+                "OPEN",
+                "CLOSED"
+              ],
+              "occupancy_entry_status": [
+                "ACTIVE",
+                "CHECKED_OUT",
+                "VOIDED"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shelter_activations",
+      "goal": "Discover and read every received activation version, including currentness and missing-predecessor state, for opening or status-draft validation.",
+      "behavior": "Returns all matching stored activation versions, newest version first per shelter_activation_id. Filters are optional and combine with AND. Each row includes every wire key plus received_at, is_current and missing_predecessor. No pagination; the coordinator scope is small. Read only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact activation ID filter.",
+          "nullable": true,
+          "name": "shelter_activation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact incident ID filter.",
+          "nullable": true,
+          "name": "incident_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact shelter site ID filter.",
+          "nullable": true,
+          "name": "shelter_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Wire activation status filter.",
+          "enum": [
+            "ACTIVATION_REQUESTED",
+            "ACTIVE",
+            "CLOSED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "activations": [
+              {
+                "shelter_activation_id": "SA-2026-0014",
+                "activation_version": 1,
+                "supersedes_shelter_activation_id": null,
+                "supersedes_version": null,
+                "incident_id": "INC-2026-0087",
+                "shelter_site_id": "SHL-02",
+                "requested_capacity": 120,
+                "opens_at": "2026-07-20T22:00:00Z",
+                "status": "ACTIVATION_REQUESTED",
+                "received_at": "2026-07-20T14:20:00Z",
+                "is_current": true,
+                "missing_predecessor": false
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shelter_operations",
+      "goal": "Read local operations with derived occupancy and reconciliation flags so the coordinator can see open or closed state, fullness, early opening and activation conflicts.",
+      "behavior": "Returns matching local operations. Each row includes all operation fields plus derived occupancy (sum of ACTIVE entry party_size), opened_before_planned_opens_at (comparison with the opening activation version opens_at), reconciliation_conflict and conflict_reason. Conflict is true when an OPEN operation has positive occupancy and the current activation under its opening activation ID is CLOSED or CANCELLED, or when a current reissue for the same incident changes shelter_site_id while the operation remains open. Conflict does not auto-close or alter the operation. Read only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact local operation ID filter.",
+          "nullable": true,
+          "name": "operation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact opening activation ID filter.",
+          "nullable": true,
+          "name": "shelter_activation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact shelter site ID filter.",
+          "nullable": true,
+          "name": "shelter_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local operation status filter: OPEN or CLOSED.",
+          "enum": [
+            "OPEN",
+            "CLOSED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operations": [
+              {
+                "operation_id": "OP-2026-0001",
+                "shelter_activation_id": "SA-2026-0014",
+                "activation_version": 1,
+                "incident_id": "INC-2026-0087",
+                "shelter_site_id": "SHL-02",
+                "opened_at": "2026-07-20T22:05:00Z",
+                "capacity": 100,
+                "shelter_manager": "A. Rivera",
+                "status": "OPEN",
+                "closed_at": null,
+                "occupancy": 4,
+                "opened_before_planned_opens_at": false,
+                "reconciliation_conflict": false,
+                "conflict_reason": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shelter_status_drafts",
+      "goal": "Read unsent status drafts, their derived occupancy and capacity, and any planned successor so the coordinator can update, discard or export.",
+      "behavior": "Returns matching drafts with all draft fields. Filters are optional and combine with AND. Unsent drafts are local only and are not visible to EOC. Read only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact draft ID filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact owning operation ID filter.",
+          "nullable": true,
+          "name": "operation_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "SD-2026-0001",
+                "operation_id": "OP-2026-0001",
+                "shelter_status_id": "SS-2026-0019",
+                "status_version": 1,
+                "supersedes_shelter_status_id": null,
+                "supersedes_version": null,
+                "incident_id": "INC-2026-0087",
+                "shelter_activation_id": "SA-2026-0014",
+                "shelter_activation_version": 1,
+                "shelter_site_id": "SHL-02",
+                "occupancy": 4,
+                "capacity": 100,
+                "status_effective_at": "2026-07-20T22:30:00Z",
+                "status": "CURRENT",
+                "planned_successor_status_id": null,
+                "created_at": "2026-07-20T22:30:00Z",
+                "updated_at": "2026-07-20T22:30:00Z"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shelter_statuses",
+      "goal": "Read every exported status version with currentness, supersession and stale-occupancy flags for correction and audit.",
+      "behavior": "Returns all matching status versions, newest version first per shelter_status_id. Filters are optional and combine with AND. Each row includes every wire key plus operation_id, is_current, exported_at and a derived stale_occupancy flag. stale_occupancy is true when the report occupancy differs from the occupancy derived at its status_effective_at from the current non-VOIDED ledger; later check-ins after that instant do not make it stale. Read only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact status ID filter.",
+          "nullable": true,
+          "name": "shelter_status_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact incident ID filter.",
+          "nullable": true,
+          "name": "incident_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact activation ID filter.",
+          "nullable": true,
+          "name": "shelter_activation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact shelter site ID filter.",
+          "nullable": true,
+          "name": "shelter_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Wire status filter: CURRENT or RETIRED.",
+          "enum": [
+            "CURRENT",
+            "RETIRED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "statuses": [
+              {
+                "shelter_status_id": "SS-2026-0019",
+                "status_version": 1,
+                "supersedes_shelter_status_id": null,
+                "supersedes_version": null,
+                "incident_id": "INC-2026-0087",
+                "shelter_activation_id": "SA-2026-0014",
+                "shelter_activation_version": 1,
+                "shelter_site_id": "SHL-02",
+                "occupancy": 4,
+                "capacity": 100,
+                "status_effective_at": "2026-07-20T22:30:00Z",
+                "status": "CURRENT",
+                "operation_id": "OP-2026-0001",
+                "is_current": true,
+                "exported_at": "2026-07-20T22:31:00Z",
+                "stale_occupancy": false
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_shelter",
+      "goal": "Create the local open operation at a known site from a current EOC activation version; this establishes the capacity and manager used by all later occupancy and status work.",
+      "behavior": "Requires an existing activation version that is current under its ID, has missing_predecessor=false, and has status ACTIVATION_REQUESTED or ACTIVE. The site must exist, be ACTIVE and match the activation shelter_site_id. No open operation may already exist for that activation and site. capacity must be an integer > 0 and no greater than the site planning_capacity. opened_at must be ISO 8601 UTC, at or after the activation received_at and not after current_time; opening before activation opens_at is allowed as a simulator choice and is reported by list_shelter_operations as early. Creates an OPEN operation with copied incident_id and shelter_site_id and records the opening activation ID/version. Does not emit a wire or change EOC activation status. Refuses CLOSED or CANCELLED activations, non-current versions, future opened_at, invalid capacity or duplicate open operations.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current activation ID to open under.",
+          "name": "shelter_activation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current activation version to open under.",
+          "name": "activation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual opening time in ISO 8601 UTC.",
+          "name": "opened_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Declared operational capacity in persons; positive, at most the site planning capacity.",
+          "name": "capacity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local name or reference of the designated shelter manager.",
+          "name": "shelter_manager",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operation_id": "OP-2026-0001",
+            "shelter_activation_id": "SA-2026-0014",
+            "activation_version": 1,
+            "incident_id": "INC-2026-0087",
+            "shelter_site_id": "SHL-02",
+            "opened_at": "2026-07-20T22:05:00Z",
+            "capacity": 100,
+            "shelter_manager": "A. Rivera",
+            "status": "OPEN",
+            "closed_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_shelter_check_in",
+      "goal": "Add an active shelter party to an open operation and enforce the declared capacity; this is the operational source of wire occupancy.",
+      "behavior": "Requires an OPEN operation. party_size must be an integer >= 1. checked_in_at must be ISO 8601 UTC, at or after operation opened_at and not after current_time. access_needs is a boolean local flag; pet_count must be an integer >= 0 and is local only. The resulting active occupancy is the sum of existing ACTIVE entry party_size plus the new party_size; refuse if it exceeds operation capacity (simulator operational policy). Creates an ACTIVE entry with checked_out_at, destination, voided_at, supersedes_entry_id and superseded_by_entry_id null. Staff, volunteers, responders and pets are not included in occupancy. Does not emit a wire; any existing unsent status draft becomes stale and must be refreshed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open operation receiving the party.",
+          "name": "operation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local pseudonymous party label, not a shared person or patient ID.",
+          "name": "party_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of sheltered persons in the party; integer of at least 1.",
+          "name": "party_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual check-in time in ISO 8601 UTC.",
+          "name": "checked_in_at",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Local accommodation flag; never a wire field.",
+          "name": "access_needs",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Local pet count, a non-negative integer excluded from occupancy.",
+          "name": "pet_count",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "OE-2026-0001",
+            "operation_id": "OP-2026-0001",
+            "party_reference": "PARTY-0007",
+            "party_size": 4,
+            "checked_in_at": "2026-07-20T22:15:00Z",
+            "checked_out_at": null,
+            "destination": null,
+            "access_needs": true,
+            "pet_count": 1,
+            "status": "ACTIVE",
+            "voided_at": null,
+            "supersedes_entry_id": null,
+            "superseded_by_entry_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_shelter_check_out",
+      "goal": "Close an active party with an actual departure time and optional destination, reducing derived occupancy.",
+      "behavior": "Requires an entry with status ACTIVE whose owning operation is OPEN. checked_out_at must be ISO 8601 UTC, at or after the entry checked_in_at and not after current_time. destination is nullable text. Sets status to CHECKED_OUT, stores checked_out_at and destination, and reduces active occupancy. Does not emit a wire; any existing unsent status draft becomes stale and an already exported CURRENT snapshot may become visibly stale in list_shelter_statuses until a correction is exported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE occupancy entry to check out.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual check-out time in ISO 8601 UTC.",
+          "name": "checked_out_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Departure destination text, or null when unknown.",
+          "nullable": true,
+          "name": "destination",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "OE-2026-0001",
+            "operation_id": "OP-2026-0001",
+            "party_reference": "PARTY-0007",
+            "party_size": 4,
+            "checked_in_at": "2026-07-20T22:15:00Z",
+            "checked_out_at": "2026-07-21T01:10:00Z",
+            "destination": "Transferred to another shelter",
+            "access_needs": true,
+            "pet_count": 1,
+            "status": "CHECKED_OUT",
+            "voided_at": null,
+            "supersedes_entry_id": null,
+            "superseded_by_entry_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_shelter_status_draft",
+      "goal": "Correct or refresh an unsent status draft without consuming a wire version or exposing a known-wrong value to EOC.",
+      "behavior": "Updates an existing unsent draft. It can change shelter_activation_id, shelter_activation_version, status_effective_at, status and planned_successor_status_id; it cannot change draft_id, operation_id, shelter_status_id, status_version or supersedes fields, so a wrong status identity requires discard and recreate. Revalidates exactly like create_shelter_status_draft, including same-ID fixed activation ID and status_effective_at, activation site/incident match, current activation requirement for a new series, future-time refusal, RETIRED terminal rules and positive-occupancy retirement planning. Recomputes occupancy at status_effective_at and capacity from the operation. Refuses if the draft is not found. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft to update.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Received activation ID relied on for the observation.",
+          "name": "shelter_activation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Received activation version relied on for the observation.",
+          "name": "shelter_activation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual observation time in ISO 8601 UTC.",
+          "name": "status_effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intended wire status: CURRENT or RETIRED.",
+          "enum": [
+            "CURRENT",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local-only planned reissued status ID when a RETIRED draft has positive occupancy; otherwise null.",
+          "nullable": true,
+          "name": "planned_successor_status_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "SD-2026-0001",
+            "operation_id": "OP-2026-0001",
+            "shelter_status_id": "SS-2026-0019",
+            "status_version": 1,
+            "supersedes_shelter_status_id": null,
+            "supersedes_version": null,
+            "incident_id": "INC-2026-0087",
+            "shelter_activation_id": "SA-2026-0014",
+            "shelter_activation_version": 1,
+            "shelter_site_id": "SHL-02",
+            "occupancy": 5,
+            "capacity": 100,
+            "status_effective_at": "2026-07-20T22:30:00Z",
+            "status": "CURRENT",
+            "planned_successor_status_id": null,
+            "created_at": "2026-07-20T22:30:00Z",
+            "updated_at": "2026-07-20T22:35:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_occupancy_entry",
+      "goal": "Void a mistaken active or checked-out party entry while preserving it for audit and recalculating occupancy.",
+      "behavior": "Requires an entry with status ACTIVE or CHECKED_OUT. Marks it VOIDED with voided_at=current_time and leaves superseded_by_entry_id unchanged. If it was ACTIVE, active occupancy falls. Already VOIDED entries are refused. Does not delete the entry. After downstream use, export a same-ID status correction or retirement if the voided entry affected a current status. Returns the updated original entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Occupancy entry to void.",
+          "name": "entry_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "OE-2026-0001",
+            "operation_id": "OP-2026-0001",
+            "party_reference": "PARTY-0007",
+            "party_size": 4,
+            "checked_in_at": "2026-07-20T22:15:00Z",
+            "checked_out_at": null,
+            "destination": null,
+            "access_needs": true,
+            "pet_count": 1,
+            "status": "VOIDED",
+            "voided_at": "2026-07-20T22:25:00Z",
+            "supersedes_entry_id": null,
+            "superseded_by_entry_id": null
+          }
+        }
+      ]
+    }
+  ]
+}

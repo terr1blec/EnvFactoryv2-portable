@@ -1,0 +1,1711 @@
+{
+  "name": "NorthForkFiber",
+  "description": "NorthForkFiber is the fiber-to-the-home subsidiary of North Fork Electric Cooperative in North Fork County, Iowa. Its network operations coordinator owns subscriber service orders, address eligibility, activation, and four outbound wire families, imports contractor, pole-owner, county and carrier evidence, and activates service only when all four current evidences pass. Opening is 2026-04-06T13:00:00Z.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ServiceOrder",
+      "role": "Sold subscriber order that anchors activation and links to the service-drop work order; stores activation attempts and their blocking reasons.",
+      "visibility": "direct",
+      "lifecycle": "Opening fixture: SO-2026-0018 exists for ADDR-1042 with status SOLD and no activation attempts. create_service_order creates a new order for a licensed eligible address that has no non-cancelled order; update_service_order corrects subscriber fields while SOLD and not ACTIVE; cancel_service_order retires a non-ACTIVE order and releases the address for a later create_service_order; record_activation appends ACTIVE or FAILED attempts; list_service_orders and get_service_order read.",
+      "fields": [
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Business ID supplied at create, e.g. SO-2026-0018; unique across service orders."
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Service address from ServiceAddress, e.g. ADDR-1042; immutable after creation."
+        },
+        {
+          "name": "subscriber_name",
+          "type": "string",
+          "description": "Subscriber name; editable while status is SOLD and activation_status is not ACTIVE."
+        },
+        {
+          "name": "subscriber_contact",
+          "type": "string",
+          "description": "Subscriber phone or email; editable while status is SOLD and activation_status is not ACTIVE."
+        },
+        {
+          "name": "ordered_capacity_mbps",
+          "type": "integer",
+          "description": "Retail capacity ordered in Mbps; compared with the current circuit activation capacity at the gate."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SOLD or CANCELLED; SOLD at creation and CANCELLED only through cancel_service_order."
+        },
+        {
+          "name": "activation_status",
+          "type": "string",
+          "description": "Latest activation attempt outcome: null before any attempt, otherwise ACTIVE or FAILED."
+        },
+        {
+          "name": "activation_recorded_at",
+          "type": "string",
+          "description": "UTC timestamp of the latest activation attempt; null before any attempt."
+        },
+        {
+          "name": "activation_attempts",
+          "type": "array",
+          "description": "Ordered attempt objects with activation_status, recorded_at, evidence_versions and blocking_reasons; preserves failed attempts and terminal ACTIVE history."
+        }
+      ]
+    },
+    {
+      "name": "ServiceAddress",
+      "role": "Local licensed-area eligibility and topology for an address; drives wire validation, address discovery for new orders, and the per-address activation gate.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference records, read by list_service_addresses, create_service_order, the four export tools, preview_activation and record_activation; not edited by any tool. Seeded rows: ADDR-1042 '1420 Willow Lane' (poles [POL-4417], no road segments), ADDR-1051 '88 Mill Road' (poles [POL-4420], road segments [RD-31]), and simulator-local seed ADDR-1063 '3157 Quarry Road' (poles [POL-4417], road segments [RD-27]); all three have licensed_area true, eligible true, eligibility_reason null and pop POP-NF-02. ADDR-1063 exists so a licensed eligible address with no non-cancelled order remains available for create_service_order and cancel_service_order after the two shared addresses are delivered; it reuses only shared pole, road-segment and POP IDs and has no opening order, wire or imported record.",
+      "fields": [
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Stable address ID: ADDR-1042, ADDR-1051 or ADDR-1063."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Address display name: 1420 Willow Lane, 88 Mill Road, or 3157 Quarry Road."
+        },
+        {
+          "name": "licensed_area",
+          "type": "boolean",
+          "description": "True when the address is inside NorthForkFiber's licensed North Fork service area."
+        },
+        {
+          "name": "eligible",
+          "type": "boolean",
+          "description": "True when the address is technically eligible for new service."
+        },
+        {
+          "name": "eligibility_reason",
+          "type": "string",
+          "description": "Reason when ineligible; null when eligible."
+        },
+        {
+          "name": "poles",
+          "type": "array",
+          "description": "Attachment poles for the address as objects with pole_id and display_name. ADDR-1042 and ADDR-1063 use POL-4417 'Willow Lane pole 4417'; ADDR-1051 uses POL-4420 'Mill Road pole 4420'."
+        },
+        {
+          "name": "road_segments",
+          "type": "array",
+          "description": "Road segments crossed as objects with road_segment_id and display_name. ADDR-1042 has none; ADDR-1051 has RD-31 'Mill Road'; ADDR-1063 has RD-27 'County Road 27'."
+        },
+        {
+          "name": "pop",
+          "type": "object",
+          "description": "Serving POP as {pop_id, display_name}; all three addresses use POP-NF-02 'North Fork POP 2'."
+        }
+      ]
+    },
+    {
+      "name": "WorkOrder",
+      "role": "Outbound service-drop work-order wire; authorizes contractor construction and the later as-built.",
+      "visibility": "direct",
+      "lifecycle": "Opening fixture: WO-2026-0007 v1 exists for SO-2026-0018 and ADDR-1042 with work_type DROP, fiber_count 12, strand_length_m 185, scheduled_date 2026-04-14, status ISSUED and issued_at 2026-04-06T13:00:00Z. export_work_order ISSUE creates v1, CORRECT creates the next version with status CORRECTED, and WITHDRAW creates the next version with status WITHDRAWN; get_service_order reads every version; activation uses the current non-withdrawn version of the order's own work order.",
+      "fields": [
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Business ID supplied at ISSUE; unique across work orders."
+        },
+        {
+          "name": "service_order_id",
+          "type": "string",
+          "description": "Linked service order; fixed under correction."
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Address from the service order; fixed under correction."
+        },
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "DROP, SPLICE or TRENCH; fixed under correction because a wrong work_type requires a new work_order_id."
+        },
+        {
+          "name": "fiber_count",
+          "type": "integer",
+          "description": "Whole fiber count placed or ordered."
+        },
+        {
+          "name": "strand_length_m",
+          "type": "integer",
+          "description": "Whole meters of strand."
+        },
+        {
+          "name": "scheduled_date",
+          "type": "string",
+          "description": "America/Chicago calendar date; the 2026 construction season is 2026-04-01 through 2026-10-31."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "null for the original version; otherwise the immediately prior version of the same business ID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp for this version."
+        }
+      ]
+    },
+    {
+      "name": "MakeReadyApplication",
+      "role": "Outbound pole-attachment make-ready application wire; authorizes the pole owner's attachment review for one pole of one address.",
+      "visibility": "direct",
+      "lifecycle": "Opening fixture: MR-2026-0003 v1 exists for ADDR-1042 and POL-4417 with attachment_type FIBER_STRAND, requested_height_m 7.2, status SUBMITTED and submitted_at 2026-04-06T13:00:00Z. export_make_ready_application ISSUE, CORRECT and WITHDRAW manage versions; get_service_order reads every version; activation uses the current non-withdrawn application for the order's address and pole and its current response.",
+      "fields": [
+        {
+          "name": "make_ready_id",
+          "type": "string",
+          "description": "Business ID supplied at ISSUE; unique across make-ready applications."
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Address from ServiceAddress; fixed under correction."
+        },
+        {
+          "name": "pole_id",
+          "type": "string",
+          "description": "Pole from ServiceAddress.poles; fixed under correction."
+        },
+        {
+          "name": "attachment_type",
+          "type": "string",
+          "description": "FIBER_STRAND only."
+        },
+        {
+          "name": "requested_height_m",
+          "type": "number",
+          "description": "Requested attachment height in decimal meters; must be greater than zero."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "null for the original version; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp for this version."
+        }
+      ]
+    },
+    {
+      "name": "PermitApplication",
+      "role": "Outbound county right-of-way permit application wire; authorizes permit review for one road segment of one address.",
+      "visibility": "direct",
+      "lifecycle": "No records at opening. export_permit_application ISSUE, CORRECT and WITHDRAW manage versions; get_service_order reads every version; activation uses the current non-withdrawn application for the order's address and road segment and its current decision.",
+      "fields": [
+        {
+          "name": "permit_application_id",
+          "type": "string",
+          "description": "Business ID supplied at ISSUE; unique across permit applications."
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Address from ServiceAddress; fixed under correction."
+        },
+        {
+          "name": "road_segment_id",
+          "type": "string",
+          "description": "Road segment from ServiceAddress.road_segments; fixed under correction."
+        },
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "Permit right-of-way vocabulary; BORE only in this scope and never validated against work-order DROP/SPLICE/TRENCH."
+        },
+        {
+          "name": "length_m",
+          "type": "integer",
+          "description": "Whole meters of right-of-way work; must be greater than zero."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "null for the original version; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp for this version."
+        }
+      ]
+    },
+    {
+      "name": "CircuitOrder",
+      "role": "Outbound wholesale transport circuit-order wire; authorizes carrier circuit provisioning for an address POP.",
+      "visibility": "direct",
+      "lifecycle": "No records at opening. export_circuit_order ISSUE, CORRECT and WITHDRAW manage versions; get_service_order reads every version; activation uses the current non-withdrawn order for the order's address and POP and its current activation.",
+      "fields": [
+        {
+          "name": "circuit_order_id",
+          "type": "string",
+          "description": "Business ID supplied at ISSUE; unique across circuit orders."
+        },
+        {
+          "name": "pop_id",
+          "type": "string",
+          "description": "Serving POP; fixed under correction and must equal ServiceAddress.pop.pop_id."
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Address from ServiceAddress; fixed under correction."
+        },
+        {
+          "name": "capacity_mbps",
+          "type": "integer",
+          "description": "Ordered wholesale capacity in Mbps; must be greater than zero."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "null for the original version; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ORDERED, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "ordered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp for this version."
+        }
+      ]
+    },
+    {
+      "name": "AsBuilt",
+      "role": "Imported contractor as-built and test wire; the sole construction-completion evidence for a work-order version.",
+      "visibility": "indirect",
+      "lifecycle": "No records at opening. import_as_built stores every version verbatim and keeps the highest version current. A correction may preserve completed_at while changing splice_loss_db or strand_length_m; a changed completed_at requires the current version to be WITHDRAWN first, then a COMPLETE replacement version under the same work_order_id. get_service_order reads all versions; activation uses the current COMPLETE or CORRECTED PASS as-built that names the current work_order_version and the order's address.",
+      "fields": [
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Business ID of the work order this as-built authorizes."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Upstream work-order version this as-built authorizes."
+        },
+        {
+          "name": "service_address_id",
+          "type": "string",
+          "description": "Address; must match the work order's service_address_id."
+        },
+        {
+          "name": "fiber_count",
+          "type": "integer",
+          "description": "Installed fiber count as reported by the contractor."
+        },
+        {
+          "name": "strand_length_m",
+          "type": "integer",
+          "description": "Installed strand length in whole meters."
+        },
+        {
+          "name": "splice_loss_db",
+          "type": "number",
+          "description": "Splice loss in decimal dB, stored exactly as received; no gate rounding is applied."
+        },
+        {
+          "name": "test_result",
+          "type": "string",
+          "description": "PASS or FAIL; only PASS can satisfy activation."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "null for the original version; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COMPLETE, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC contractor splice/test event time; causal after the named work-order version."
+        }
+      ]
+    },
+    {
+      "name": "MakeReadyResponse",
+      "role": "Imported pole-owner decision wire; attachment authorization for one pole of one address.",
+      "visibility": "indirect",
+      "lifecycle": "No records at opening. import_make_ready_response stores every version verbatim and keeps the highest version current. get_service_order reads all versions; activation uses the current COMPLETE or CORRECTED response with decision APPROVED or CONDITIONAL and application_version equal to the current version of the address's make-ready application for that pole.",
+      "fields": [
+        {
+          "name": "make_ready_id",
+          "type": "string",
+          "description": "Business ID of the make-ready application this response answers."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Upstream make-ready application version this response authorizes."
+        },
+        {
+          "name": "pole_id",
+          "type": "string",
+          "description": "Pole; must match the application's pole_id."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, DENIED or CONDITIONAL; DENIED blocks activation."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Attachment conditions; null means no conditions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "null for the original version; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COMPLETE, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC decision time; causal after the named application version."
+        }
+      ]
+    },
+    {
+      "name": "PermitDecision",
+      "role": "Imported county right-of-way decision wire; right-of-way authorization for one road segment of one address.",
+      "visibility": "indirect",
+      "lifecycle": "No records at opening. import_permit_decision stores every version verbatim and keeps the highest version current. get_service_order reads all versions; activation uses the current ACTIVE or CORRECTED decision ISSUED or CONDITIONAL with application_version equal to the current version of the address's permit application for that road segment and current_time within valid_from..valid_to inclusive in America/Chicago.",
+      "fields": [
+        {
+          "name": "permit_application_id",
+          "type": "string",
+          "description": "Business ID of the permit application this decision answers."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Upstream permit application version this decision authorizes."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "County-assigned permit identifier; never generated by NorthForkFiber."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ISSUED, DENIED or CONDITIONAL; DENIED blocks activation."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Traffic-control or restoration conditions; null means no conditions."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "Inclusive America/Chicago calendar date when the permit becomes effective."
+        },
+        {
+          "name": "valid_to",
+          "type": "string",
+          "description": "Inclusive America/Chicago calendar date when the permit stops being effective."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "null for the original version; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC decision issuance time; causal after the named application version."
+        }
+      ]
+    },
+    {
+      "name": "CircuitActivation",
+      "role": "Imported carrier circuit activation wire; transport readiness for one circuit order of one address.",
+      "visibility": "indirect",
+      "lifecycle": "No records at opening. import_circuit_activation stores every version verbatim and keeps the highest version current. get_service_order reads all versions; activation uses the current COMPLETE or CORRECTED activation_status ACTIVE that names the current order_version of the address's current circuit order and has capacity_mbps at least the service order's ordered_capacity_mbps.",
+      "fields": [
+        {
+          "name": "circuit_order_id",
+          "type": "string",
+          "description": "Business ID of the circuit order this activation answers."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Upstream circuit-order version this activation authorizes."
+        },
+        {
+          "name": "circuit_id",
+          "type": "string",
+          "description": "Carrier-assigned circuit identifier; never generated by NorthForkFiber."
+        },
+        {
+          "name": "capacity_mbps",
+          "type": "integer",
+          "description": "Activated wholesale capacity in Mbps; compared exactly with the service order's ordered_capacity_mbps."
+        },
+        {
+          "name": "activation_status",
+          "type": "string",
+          "description": "ACTIVE or FAILED; FAILED does not satisfy activation."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "null for the original version; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COMPLETE, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "activated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC activation time; causal after the named circuit-order version."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_service_order",
+      "goal": "Retire a local service order that should not proceed to activation, releasing its address for a replacement order; a wrong address is handled by cancelling and creating a new service order, then withdrawing and reissuing its work order.",
+      "behavior": "Writes. Requires an existing service_order_id. Refuses if activation_status is ACTIVE, because a delivered subscriber order is not cancellable. Sets status CANCELLED; if already CANCELLED, returns the CANCELLED record with no further change. Cancelling frees the address so create_service_order may create a new order there, and existing activation attempts stay readable. Outbound wires are not auto-withdrawn and keep their own business IDs: the operator withdraws a work order, make-ready application, permit application or circuit order separately, and WITHDRAW of a work order remains allowed after its service order is cancelled. Returns the service order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing service order business ID; must not be ACTIVE.",
+          "name": "service_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-2026-0019",
+            "service_address_id": "ADDR-1051",
+            "subscriber_name": "Mill Road Subscriber",
+            "subscriber_contact": "+1-515-555-0199",
+            "ordered_capacity_mbps": 1000,
+            "status": "CANCELLED",
+            "activation_status": null,
+            "activation_recorded_at": null,
+            "activation_attempts": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_service_order",
+      "goal": "Create a local sold service order for a licensed eligible North Fork address; it supplies the service_order_id and address that downstream work-order export and activation use.",
+      "behavior": "Writes. Requires a unique service_order_id, an existing ServiceAddress from list_service_addresses with licensed_area true and eligible true, non-empty subscriber_name and subscriber_contact, ordered_capacity_mbps greater than zero, and no existing SOLD service order for the same service_address_id. Creates status SOLD, activation_status null, activation_recorded_at null and empty activation_attempts. An address whose prior orders are all CANCELLED accepts a new order, so a cancelled order is replaceable; an address holding an ACTIVE order accepts no new order. Refuses duplicate service_order_id, unknown or ineligible address, an address already holding a SOLD order, or invalid capacity with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New unique business ID, e.g. SO-2026-0019.",
+          "name": "service_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Address ID from list_service_addresses, e.g. ADDR-1063; must be licensed and eligible and must not already hold a non-cancelled service order.",
+          "name": "service_address_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Subscriber name; non-empty.",
+          "name": "subscriber_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Subscriber phone or email; non-empty.",
+          "name": "subscriber_contact",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Retail capacity in Mbps; integer greater than zero.",
+          "name": "ordered_capacity_mbps",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-2026-0019",
+            "service_address_id": "ADDR-1051",
+            "subscriber_name": "Mill Road Subscriber",
+            "subscriber_contact": "+1-515-555-0188",
+            "ordered_capacity_mbps": 1000,
+            "status": "SOLD",
+            "activation_status": null,
+            "activation_recorded_at": null,
+            "activation_attempts": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ADDRESS_ALREADY_ORDERED",
+              "message": "ServiceAddress already holds a SOLD service order.",
+              "field": "service_address_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_circuit_order",
+      "goal": "Issue, correct or withdraw a wholesale transport circuit-order wire to PrairieBackbone for an address POP.",
+      "behavior": "Writes. action ISSUE requires a unique circuit_order_id, an eligible address, pop_id equal to ServiceAddress.pop.pop_id, capacity_mbps greater than zero, and at least one SOLD service order for the address; refuses if a non-withdrawn order already targets that address and POP. Creates v1 with status ORDERED, supersedes_version null and ordered_at current_time. action CORRECT requires the current non-withdrawn order and full values; version becomes current+1 and supersedes_version becomes current; pop_id and service_address_id must match current, because a wrong address or POP requires withdrawing this business ID and issuing a new one; status becomes CORRECTED and ordered_at current_time. action WITHDRAW emits the next version with copied values, supersedes_version current, status WITHDRAWN and ordered_at current_time; no further corrections to that ID. A FAILED activation is never edited locally: the carrier must send a new activation version, or the operator corrects the order and the carrier responds to the new order_version. Returns exactly the wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE creates version 1, CORRECT emits the next version with status CORRECTED, WITHDRAW emits the next version with status WITHDRAWN.",
+          "enum": [
+            "ISSUE",
+            "CORRECT",
+            "WITHDRAW"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New business ID for ISSUE; existing business ID for CORRECT and WITHDRAW.",
+          "name": "circuit_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE and CORRECT; must equal the serving POP of the address and match the current version.",
+          "nullable": true,
+          "name": "pop_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE and CORRECT; must be an eligible address that has a SOLD service order and match the current version.",
+          "nullable": true,
+          "name": "service_address_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Whole Mbps, at least 1; required for ISSUE and CORRECT.",
+          "nullable": true,
+          "name": "capacity_mbps",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "circuit_order_id": "CO-2026-0014",
+            "pop_id": "POP-NF-02",
+            "service_address_id": "ADDR-1051",
+            "capacity_mbps": 1000,
+            "version": 1,
+            "supersedes_version": null,
+            "status": "ORDERED",
+            "ordered_at": "2026-04-07T14:45:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_make_ready_application",
+      "goal": "Issue, correct or withdraw a pole-attachment make-ready application wire to RidgelineElectric for a pole in the address topology.",
+      "behavior": "Writes. action ISSUE requires a unique make_ready_id, an eligible address, pole_id present in ServiceAddress.poles, attachment_type FIBER_STRAND, requested_height_m greater than zero, and at least one SOLD service order for the address; refuses if a non-withdrawn application already targets that address and pole. Creates v1 with status SUBMITTED, supersedes_version null and submitted_at current_time. action CORRECT requires the current non-withdrawn application and full values; version becomes current+1 and supersedes_version becomes current; service_address_id and pole_id must match current, because a wrong address or pole requires withdrawing this business ID and issuing a new one; status becomes CORRECTED and submitted_at current_time. action WITHDRAW emits the next version with copied values, supersedes_version current, status WITHDRAWN and submitted_at current_time; no further corrections to that ID. A DENIED response is terminal for the application; withdraw it before issuing a new business ID for the same address and pole. Returns exactly the wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE creates version 1, CORRECT emits the next version with status CORRECTED, WITHDRAW emits the next version with status WITHDRAWN.",
+          "enum": [
+            "ISSUE",
+            "CORRECT",
+            "WITHDRAW"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New business ID for ISSUE; existing business ID for CORRECT and WITHDRAW.",
+          "name": "make_ready_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE and CORRECT; must be an eligible address that has a SOLD service order and match the current version.",
+          "nullable": true,
+          "name": "service_address_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE and CORRECT; must be a pole in the address topology and match the current version.",
+          "nullable": true,
+          "name": "pole_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FIBER_STRAND only; required for ISSUE and CORRECT.",
+          "enum": [
+            "FIBER_STRAND"
+          ],
+          "nullable": true,
+          "name": "attachment_type",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Decimal attachment height in meters, greater than zero; required for ISSUE and CORRECT.",
+          "nullable": true,
+          "name": "requested_height_m",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "make_ready_id": "MR-2026-0004",
+            "service_address_id": "ADDR-1051",
+            "pole_id": "POL-4420",
+            "attachment_type": "FIBER_STRAND",
+            "requested_height_m": 7.4,
+            "version": 1,
+            "supersedes_version": null,
+            "status": "SUBMITTED",
+            "submitted_at": "2026-04-07T14:35:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_permit_application",
+      "goal": "Issue, correct or withdraw a county right-of-way permit application wire to NorthForkPublicWorks for a road segment in the address topology.",
+      "behavior": "Writes. action ISSUE requires a unique permit_application_id, an eligible address, road_segment_id present in ServiceAddress.road_segments, work_type BORE in the permit right-of-way vocabulary, length_m greater than zero, and at least one SOLD service order for the address; refuses if a non-withdrawn application already targets that address and road segment. Creates v1 with status SUBMITTED, supersedes_version null and submitted_at current_time. action CORRECT requires the current non-withdrawn application and full values; version becomes current+1 and supersedes_version becomes current; service_address_id and road_segment_id must match current, because a wrong address or road segment requires withdrawing this business ID and issuing a new one; status becomes CORRECTED and submitted_at current_time. action WITHDRAW emits the next version with copied values, supersedes_version current, status WITHDRAWN and submitted_at current_time; no further corrections to that ID. A DENIED decision is terminal for the application; withdraw it before issuing a new business ID for the same address and road segment. Returns exactly the wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE creates version 1, CORRECT emits the next version with status CORRECTED, WITHDRAW emits the next version with status WITHDRAWN.",
+          "enum": [
+            "ISSUE",
+            "CORRECT",
+            "WITHDRAW"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New business ID for ISSUE; existing business ID for CORRECT and WITHDRAW.",
+          "name": "permit_application_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE and CORRECT; must be an eligible address that has a SOLD service order and match the current version.",
+          "nullable": true,
+          "name": "service_address_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE and CORRECT; must be a road segment in the address topology and match the current version.",
+          "nullable": true,
+          "name": "road_segment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Permit right-of-way vocabulary, BORE only; required for ISSUE and CORRECT.",
+          "enum": [
+            "BORE"
+          ],
+          "nullable": true,
+          "name": "work_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Whole meters of right-of-way work, at least 1; required for ISSUE and CORRECT.",
+          "nullable": true,
+          "name": "length_m",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_application_id": "RWP-2026-0051",
+            "service_address_id": "ADDR-1051",
+            "road_segment_id": "RD-31",
+            "work_type": "BORE",
+            "length_m": 38,
+            "version": 1,
+            "supersedes_version": null,
+            "status": "SUBMITTED",
+            "submitted_at": "2026-04-07T14:40:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_work_order",
+      "goal": "Issue, correct or withdraw a service-drop work-order wire to SummitLineConstruction, preserving the business ID across corrections and retiring a wrong subject with a new ID.",
+      "behavior": "Writes. action ISSUE requires a unique work_order_id, an existing SOLD service order whose service_address_id matches, an eligible address, work_type DROP/SPLICE/TRENCH, positive fiber_count and strand_length_m, and scheduled_date as an America/Chicago date; refuses if a non-withdrawn work order already targets that service_order_id. Creates v1 with supersedes_version null, status ISSUED and issued_at current_time. action CORRECT requires the current non-withdrawn work order, a still-SOLD linked service order, and full values; version becomes current+1 and supersedes_version becomes current; service_order_id, service_address_id and work_type must match current, because a wrong value requires WITHDRAW plus a new work_order_id; status becomes CORRECTED and issued_at current_time. action WITHDRAW requires the current non-withdrawn work order and is allowed even after the linked service order is cancelled; it emits the next version with copied values, supersedes_version current, status WITHDRAWN and issued_at current_time, and no further corrections to that ID. Returns exactly the wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE creates version 1, CORRECT emits the next version with status CORRECTED, WITHDRAW emits the next version with status WITHDRAWN.",
+          "enum": [
+            "ISSUE",
+            "CORRECT",
+            "WITHDRAW"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New business ID for ISSUE; existing business ID for CORRECT and WITHDRAW.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE and CORRECT; on CORRECT must match the current version.",
+          "nullable": true,
+          "name": "service_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for ISSUE and CORRECT; must equal the service order address and match the current version.",
+          "nullable": true,
+          "name": "service_address_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DROP, SPLICE or TRENCH; required for ISSUE and CORRECT and fixed under correction.",
+          "enum": [
+            "DROP",
+            "SPLICE",
+            "TRENCH"
+          ],
+          "nullable": true,
+          "name": "work_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Whole fiber count, at least 1; required for ISSUE and CORRECT.",
+          "nullable": true,
+          "name": "fiber_count",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Whole meters, at least 1; required for ISSUE and CORRECT.",
+          "nullable": true,
+          "name": "strand_length_m",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago calendar date, YYYY-MM-DD; required for ISSUE and CORRECT.",
+          "nullable": true,
+          "name": "scheduled_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-0008",
+            "service_order_id": "SO-2026-0019",
+            "service_address_id": "ADDR-1051",
+            "work_type": "DROP",
+            "fiber_count": 12,
+            "strand_length_m": 240,
+            "scheduled_date": "2026-04-20",
+            "version": 1,
+            "supersedes_version": null,
+            "status": "ISSUED",
+            "issued_at": "2026-04-07T14:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_service_order",
+      "goal": "Read one service order with its address eligibility and topology plus every outbound and imported wire version for that address, so retained caller values and peer wire fields are publicly readable.",
+      "behavior": "Read-only. Requires an existing service_order_id. Returns the service order, its ServiceAddress, all WorkOrder, MakeReadyApplication, PermitApplication and CircuitOrder versions whose service_address_id matches the order address, and all imported AsBuilt, MakeReadyResponse, PermitDecision and CircuitActivation versions for that address. Versions are ordered by business ID then version; WITHDRAWN and superseded versions remain included, as do intermediate activation attempts. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Service order business ID from list_service_orders or create_service_order.",
+          "name": "service_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional single wire family to return: work_orders, make_ready_applications, permit_applications, circuit_orders, as_builts, make_ready_responses, permit_decisions or circuit_activations. Omit to return every family for the address.",
+          "enum": [
+            "work_orders",
+            "make_ready_applications",
+            "permit_applications",
+            "circuit_orders",
+            "as_builts",
+            "make_ready_responses",
+            "permit_decisions",
+            "circuit_activations"
+          ],
+          "nullable": true,
+          "name": "wire_family",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional business-ID filter, e.g. RWP-2026-0051 or WO-2026-0007; only versions of that business ID survive. Omit to return every business ID for the address.",
+          "nullable": true,
+          "name": "business_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order": {
+              "service_order_id": "SO-2026-0019",
+              "service_address_id": "ADDR-1051",
+              "subscriber_name": "Mill Road Subscriber",
+              "subscriber_contact": "+1-515-555-0188",
+              "ordered_capacity_mbps": 1000,
+              "status": "SOLD",
+              "activation_status": null,
+              "activation_recorded_at": null,
+              "activation_attempts": []
+            },
+            "service_address": {
+              "service_address_id": "ADDR-1051",
+              "display_name": "88 Mill Road",
+              "licensed_area": true,
+              "eligible": true,
+              "eligibility_reason": null,
+              "poles": [
+                {
+                  "pole_id": "POL-4420",
+                  "display_name": "Mill Road pole 4420"
+                }
+              ],
+              "road_segments": [
+                {
+                  "road_segment_id": "RD-31",
+                  "display_name": "Mill Road"
+                }
+              ],
+              "pop": {
+                "pop_id": "POP-NF-02",
+                "display_name": "North Fork POP 2"
+              }
+            },
+            "work_orders": [
+              {
+                "work_order_id": "WO-2026-0008",
+                "service_order_id": "SO-2026-0019",
+                "service_address_id": "ADDR-1051",
+                "work_type": "DROP",
+                "fiber_count": 12,
+                "strand_length_m": 240,
+                "scheduled_date": "2026-04-20",
+                "version": 1,
+                "supersedes_version": null,
+                "status": "ISSUED",
+                "issued_at": "2026-04-07T14:30:00Z"
+              }
+            ],
+            "make_ready_applications": [],
+            "permit_applications": [],
+            "circuit_orders": [],
+            "imported": {
+              "as_builts": [
+                {
+                  "work_order_id": "WO-2026-0008",
+                  "work_order_version": 1,
+                  "service_address_id": "ADDR-1051",
+                  "fiber_count": 12,
+                  "strand_length_m": 240,
+                  "splice_loss_db": 0.18,
+                  "test_result": "PASS",
+                  "version": 1,
+                  "supersedes_version": null,
+                  "status": "COMPLETE",
+                  "completed_at": "2026-04-18T21:10:00Z"
+                }
+              ],
+              "make_ready_responses": [],
+              "permit_decisions": [],
+              "circuit_activations": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_as_built",
+      "goal": "Import a SummitLineConstruction as-built and test wire verbatim, retaining every version and enforcing the as-built correction and withdrawal rules for the activation gate.",
+      "behavior": "Writes. Accepts exactly the wire keys as top-level parameters. Requires an existing work_order_id and an existing work_order_version of that work order; service_address_id must match the work order address. Refuses if completed_at is before that work-order version's issued_at or later than current_time. Version policy: version 1 has supersedes_version null; a later version must equal current+1 with supersedes_version equal to current; an exact duplicate business ID and version returns VERSION_ALREADY_IMPORTED with no write; a missing predecessor returns MISSING_PREDECESSOR. If the current as-built status is not WITHDRAWN, a new version changing completed_at is refused with COMPLETED_AT_LOCKED on field completed_at; once the current version is WITHDRAWN, a new COMPLETE version may carry the corrected completed_at. Stores all values verbatim, including null supersedes_version. Returns the stored wire. Contrast: import_as_built v2 for WO-2026-0008 with the same completed_at but splice_loss_db 0.12 is accepted; a v2 with completed_at changed is refused until a WITHDRAWN version is imported first, after which the v3 COMPLETE carrying the corrected completed_at is accepted and the v2 WITHDRAWN stays readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of an existing work order.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Existing version of that work order that this as-built authorizes.",
+          "name": "work_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Address ID; must match the work order service_address_id.",
+          "name": "service_address_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Installed fiber count as reported.",
+          "name": "fiber_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Installed strand length in whole meters.",
+          "name": "strand_length_m",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Splice loss in decimal dB, stored exactly as received.",
+          "name": "splice_loss_db",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS or FAIL; only PASS can satisfy activation.",
+          "enum": [
+            "PASS",
+            "FAIL"
+          ],
+          "name": "test_result",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "null for version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COMPLETE, CORRECTED or WITHDRAWN.",
+          "enum": [
+            "COMPLETE",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC contractor splice/test event time; it must not precede the work order's first issuance and must not be after current_time. It is preserved when a later version re-authorizes a corrected work-order version.",
+          "name": "completed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-0008",
+            "work_order_version": 1,
+            "service_address_id": "ADDR-1051",
+            "fiber_count": 12,
+            "strand_length_m": 240,
+            "splice_loss_db": 0.18,
+            "test_result": "PASS",
+            "version": 1,
+            "supersedes_version": null,
+            "status": "COMPLETE",
+            "completed_at": "2026-04-18T21:10:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_circuit_activation",
+      "goal": "Import a PrairieBackbone circuit activation wire verbatim for a received circuit order.",
+      "behavior": "Writes. Accepts exactly the wire keys as top-level parameters. Requires an existing circuit_order_id and an existing order_version; capacity_mbps must be greater than zero. Refuses if activated_at is before the named order version's ordered_at or later than current_time. Version policy: version 1 has supersedes_version null; a later version must equal current+1 with supersedes_version equal to current; an exact duplicate business ID and version returns VERSION_ALREADY_IMPORTED with no write; a missing predecessor returns MISSING_PREDECESSOR. Stores circuit_id, capacity_mbps, activation_status, status and activated_at verbatim; a later version is current regardless of timestamp, so a FAILED version is never turned ACTIVE by a local edit but can be superseded by a carrier-sent ACTIVE version. Returns the stored wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of an existing circuit order.",
+          "name": "circuit_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Existing circuit-order version that this activation authorizes.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier-assigned circuit identifier; never generated locally.",
+          "name": "circuit_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Activated wholesale capacity in whole Mbps, greater than zero.",
+          "name": "capacity_mbps",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or FAILED; FAILED does not satisfy activation.",
+          "enum": [
+            "ACTIVE",
+            "FAILED"
+          ],
+          "name": "activation_status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "null for version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COMPLETE, CORRECTED or WITHDRAWN.",
+          "enum": [
+            "COMPLETE",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC activation time, not before the named order version's ordered_at and not after current_time.",
+          "name": "activated_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "circuit_order_id": "CO-2026-0014",
+            "order_version": 1,
+            "circuit_id": "CKT-88231",
+            "capacity_mbps": 1000,
+            "activation_status": "ACTIVE",
+            "version": 1,
+            "supersedes_version": null,
+            "status": "COMPLETE",
+            "activated_at": "2026-04-19T18:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_make_ready_response",
+      "goal": "Import a RidgelineElectric make-ready decision wire verbatim for a received application.",
+      "behavior": "Writes. Accepts exactly the wire keys as top-level parameters. Requires an existing make_ready_id and an existing application_version; pole_id must match the application pole_id. Refuses if completed_at is before the named application version's submitted_at or later than current_time. Version policy: version 1 has supersedes_version null; a later version must equal current+1 with supersedes_version equal to current; an exact duplicate business ID and version returns VERSION_ALREADY_IMPORTED with no write; a missing predecessor returns MISSING_PREDECESSOR. Stores decision, conditions including null, status and completed_at verbatim; a later version is current regardless of timestamp, so a superseded APPROVED cannot revive when delivered after a DENIED revision. Returns the stored wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of an existing make-ready application.",
+          "name": "make_ready_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Existing application version that this response authorizes.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pole ID; must match the application pole_id.",
+          "name": "pole_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, DENIED or CONDITIONAL; only APPROVED and CONDITIONAL authorize attachment.",
+          "enum": [
+            "APPROVED",
+            "DENIED",
+            "CONDITIONAL"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attachment conditions; null means no conditions.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "null for version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COMPLETE, CORRECTED or WITHDRAWN.",
+          "enum": [
+            "COMPLETE",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC decision time, not before the named application version's submitted_at and not after current_time.",
+          "name": "completed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "make_ready_id": "MR-2026-0004",
+            "application_version": 1,
+            "pole_id": "POL-4420",
+            "decision": "APPROVED",
+            "conditions": "Install anchor at 7.4 m; no change to existing service",
+            "version": 1,
+            "supersedes_version": null,
+            "status": "COMPLETE",
+            "completed_at": "2026-04-10T16:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_permit_decision",
+      "goal": "Import a NorthForkPublicWorks permit decision wire verbatim for a received right-of-way application.",
+      "behavior": "Writes. Accepts exactly the wire keys as top-level parameters. Requires an existing permit_application_id and an existing application_version; valid_from must be less than or equal to valid_to. Refuses if issued_at is before the named application version's submitted_at or later than current_time. Version policy: version 1 has supersedes_version null; a later version must equal current+1 with supersedes_version equal to current; an exact duplicate business ID and version returns VERSION_ALREADY_IMPORTED with no write; a missing predecessor returns MISSING_PREDECESSOR. Stores permit_id, decision, conditions including null, validity dates, status and issued_at verbatim; a later version is current regardless of timestamp. The validity window is evaluated only when the gate runs, so a decision imported with a future valid_from is stored but does not satisfy activation until current_time's America/Chicago date reaches valid_from. Returns the stored wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of an existing permit application.",
+          "name": "permit_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Existing application version that this decision authorizes.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "County-assigned permit identifier; never generated locally.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED, DENIED or CONDITIONAL.",
+          "enum": [
+            "ISSUED",
+            "DENIED",
+            "CONDITIONAL"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Traffic-control or restoration conditions; null means none.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/Chicago calendar date, YYYY-MM-DD.",
+          "name": "valid_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/Chicago calendar date, YYYY-MM-DD; not before valid_from.",
+          "name": "valid_to",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version; the highest version is current regardless of timestamp.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "null for version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, CORRECTED or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC decision issuance time, not before the named application version's submitted_at and not after current_time.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_application_id": "RWP-2026-0051",
+            "application_version": 1,
+            "permit_id": "ROW-2026-0051",
+            "decision": "ISSUED",
+            "conditions": "Traffic control 09:00-15:00 local; restore shoulder",
+            "valid_from": "2026-04-15",
+            "valid_to": "2026-05-15",
+            "version": 1,
+            "supersedes_version": null,
+            "status": "ACTIVE",
+            "issued_at": "2026-04-11T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_addresses",
+      "goal": "List the licensed North Fork service addresses with eligibility and topology so the operator can find the service_address_id required by create_service_order and by the four export tools.",
+      "behavior": "Read-only. Returns every ServiceAddress sorted by service_address_id, optionally filtered by exact licensed_area or eligible value. Each row includes service_address_id, display_name, licensed_area, eligible, eligibility_reason, poles, road_segments and pop. Returns rows whether or not they currently hold a service order, so an address whose orders are all CANCELLED or ACTIVE is still discoverable. Never writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "Optional exact filter on the eligible flag; true returns only addresses open to a new service order.",
+          "nullable": true,
+          "name": "eligible",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_addresses": [
+              {
+                "service_address_id": "ADDR-1063",
+                "display_name": "3157 Quarry Road",
+                "licensed_area": true,
+                "eligible": true,
+                "eligibility_reason": null,
+                "poles": [
+                  {
+                    "pole_id": "POL-4417",
+                    "display_name": "Willow Lane pole 4417"
+                  }
+                ],
+                "road_segments": [
+                  {
+                    "road_segment_id": "RD-27",
+                    "display_name": "County Road 27"
+                  }
+                ],
+                "pop": {
+                  "pop_id": "POP-NF-02",
+                  "display_name": "North Fork POP 2"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_orders",
+      "goal": "List local service orders, optionally filtered by address or status, so the operator can find the service_order_id needed by get_service_order, preview_activation, record_activation, update_service_order and cancel_service_order.",
+      "behavior": "Read-only. Returns all matching service orders sorted by service_order_id, with no pagination. Optional filters are exact matches. Each row includes service_order_id, service_address_id, subscriber_name, subscriber_contact, ordered_capacity_mbps, status, activation_status and activation_recorded_at. Cancelled and ACTIVE orders remain listed. Never writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact address filter, e.g. ADDR-1051.",
+          "nullable": true,
+          "name": "service_address_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact status filter: SOLD or CANCELLED.",
+          "enum": [
+            "SOLD",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_orders": [
+              {
+                "service_order_id": "SO-2026-0018",
+                "service_address_id": "ADDR-1042",
+                "subscriber_name": "Willow Lane Subscriber",
+                "subscriber_contact": "+1-515-555-0142",
+                "ordered_capacity_mbps": 1000,
+                "status": "SOLD",
+                "activation_status": null,
+                "activation_recorded_at": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_activation",
+      "goal": "Compute the four-evidence activation gate for a service order without writing, showing each evidence's satisfied or unsatisfied state and the versions relied on.",
+      "behavior": "Read-only. Requires an existing service order. Recomputes from current stored records at current_time: (1) the work order is the highest-version non-withdrawn WorkOrder whose service_order_id equals the order's, and the as-built is the highest-version AsBuilt for that work_order_id with status COMPLETE or CORRECTED, work_order_version equal to that work order's current version, service_address_id equal to the order address and test_result PASS; (2) for every pole in the address topology, a highest-version non-withdrawn MakeReadyApplication with that service_address_id and pole_id plus its highest-version MakeReadyResponse with status COMPLETE or CORRECTED, decision APPROVED or CONDITIONAL, pole_id equal to the pole and application_version equal to the application's current version; (3) for every road segment in the address topology, a highest-version non-withdrawn PermitApplication with that service_address_id and road_segment_id plus its highest-version PermitDecision with status ACTIVE or CORRECTED, decision ISSUED or CONDITIONAL, application_version equal to the application's current version and current_time's America/Chicago date within valid_from..valid_to inclusive; (4) the highest-version non-withdrawn CircuitOrder with that service_address_id and pop_id equal to the address POP plus its highest-version CircuitActivation with status COMPLETE or CORRECTED, activation_status ACTIVE, order_version equal to the order's current version and capacity_mbps at least the service order's ordered_capacity_mbps. Zero poles or zero road segments makes that evidence set vacuously satisfied. No rounding is applied; lengths are whole meters and capacity is integer Mbps. Returns activation_ready plus per-evidence satisfied flags, reasons and relied-on versions. Never writes. Contrast: with WO-2026-0007 v1 current and an imported as-built v1 naming work_order_version 1 and PASS, preview shows as_built satisfied; after export_work_order CORRECT to WO-2026-0007 v2 (supersedes_version 1, status CORRECTED) that as-built becomes stale and preview shows as_built unsatisfied until an as-built naming work_order_version 2 is imported.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Service order business ID to evaluate, e.g. SO-2026-0018.",
+          "name": "service_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-2026-0018",
+            "service_address_id": "ADDR-1042",
+            "ordered_capacity_mbps": 1000,
+            "activation_ready": false,
+            "evidence": {
+              "as_built": {
+                "satisfied": false,
+                "reason": "NO_AS_BUILT",
+                "work_order_id": "WO-2026-0007",
+                "required_work_order_version": 1,
+                "observed_work_order_version": null
+              },
+              "make_ready": [
+                {
+                  "satisfied": false,
+                  "reason": "NO_MAKE_READY_RESPONSE",
+                  "pole_id": "POL-4417",
+                  "make_ready_id": "MR-2026-0003",
+                  "required_application_version": 1,
+                  "observed_application_version": null
+                }
+              ],
+              "permit": {
+                "satisfied": true,
+                "required_road_segments": []
+              },
+              "circuit": {
+                "satisfied": false,
+                "reason": "NO_CIRCUIT_ACTIVATION",
+                "circuit_order_id": null,
+                "required_order_version": null,
+                "observed_order_version": null
+              }
+            },
+            "blocking_reasons": [
+              "NO_AS_BUILT",
+              "NO_MAKE_READY_RESPONSE",
+              "NO_CIRCUIT_ACTIVATION"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_activation",
+      "goal": "Record an activation attempt for a service order, storing ACTIVE only when preview_activation is ready and FAILED with blocking reasons otherwise.",
+      "behavior": "Writes. Requires an existing service order with status SOLD and activation_status not ACTIVE. Recomputes the same gate as preview_activation at current_time from current stored records. Always appends an activation attempt with evidence_versions and blocking_reasons, sets activation_status to ACTIVE or FAILED and activation_recorded_at to current_time. ACTIVE is terminal for further attempts, subscriber edits and cancellation; FAILED can be retried. A later peer correction or withdrawal does not retroactively change a recorded ACTIVE attempt, while preview_activation still recomputes current readiness. Returns the service order plus latest blocking_reasons.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Service order business ID to activate or fail, e.g. SO-2026-0018.",
+          "name": "service_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-2026-0018",
+            "service_address_id": "ADDR-1042",
+            "subscriber_name": "Willow Lane Subscriber",
+            "subscriber_contact": "+1-515-555-0142",
+            "ordered_capacity_mbps": 1000,
+            "status": "SOLD",
+            "activation_status": "FAILED",
+            "activation_recorded_at": "2026-04-06T13:00:00Z",
+            "activation_attempts": [
+              {
+                "activation_status": "FAILED",
+                "recorded_at": "2026-04-06T13:00:00Z",
+                "evidence_versions": {
+                  "work_order_id": "WO-2026-0007",
+                  "work_order_version": 1,
+                  "make_ready": [
+                    {
+                      "make_ready_id": "MR-2026-0003",
+                      "application_version": 1,
+                      "response_version": null
+                    }
+                  ],
+                  "permit": [],
+                  "circuit": {
+                    "circuit_order_id": null,
+                    "order_version": null,
+                    "activation_version": null
+                  }
+                },
+                "blocking_reasons": [
+                  "NO_AS_BUILT",
+                  "NO_MAKE_READY_RESPONSE",
+                  "NO_CIRCUIT_ACTIVATION"
+                ]
+              }
+            ],
+            "blocking_reasons": [
+              "NO_AS_BUILT",
+              "NO_MAKE_READY_RESPONSE",
+              "NO_CIRCUIT_ACTIVATION"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_service_order",
+      "goal": "Correct subscriber name, contact or ordered retail capacity on a SOLD service order before activation; the service_address_id remains immutable.",
+      "behavior": "Writes. Requires an existing service_order_id. Refuses if status is CANCELLED or activation_status is ACTIVE. Replaces subscriber_name, subscriber_contact and ordered_capacity_mbps with the supplied full values; ordered_capacity_mbps must be greater than zero. Does not change service_address_id, status, activation_status or activation_attempts; a capacity change is re-checked against circuit activation capacity at the next preview_activation or record_activation. Returns the updated service order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing service order business ID.",
+          "name": "service_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement subscriber name; non-empty.",
+          "name": "subscriber_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement subscriber phone or email; non-empty.",
+          "name": "subscriber_contact",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Replacement retail capacity in Mbps; integer greater than zero.",
+          "name": "ordered_capacity_mbps",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_order_id": "SO-2026-0019",
+            "service_address_id": "ADDR-1051",
+            "subscriber_name": "Mill Road Subscriber",
+            "subscriber_contact": "+1-515-555-0199",
+            "ordered_capacity_mbps": 1000,
+            "status": "SOLD",
+            "activation_status": null,
+            "activation_recorded_at": null,
+            "activation_attempts": []
+          }
+        }
+      ]
+    }
+  ]
+}

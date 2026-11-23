@@ -1,0 +1,1730 @@
+{
+  "name": "SeabrookTransfusion",
+  "description": "Seabrook Medical Center's transfusion service desk: the supervisor orders blood components, imports shipment and delivery records, accepts units into hospital inventory, records transfusions, and reports reactions back to North Coast Blood Center. Only released units and delivery records are visible.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "ComponentOrder",
+      "role": "The hospital's versioned request to NorthCoastBloodBank and the authorization against which shipments are prepared; drafts stay local until export.",
+      "visibility": "direct",
+      "lifecycle": "create_component_order makes version 1 DRAFT; update_component_order edits an unsent version or stages a versioned correction; cancel_component_order stages a CANCELLED version; export_component_order sends the current unsent version and sets sent_at. record_unit_acceptance sets FULFILLED locally when an accepted unit from that order version enters stock. Every exported version remains readable. Contrast: a sent v1 quantity correction is staged as v2 DRAFT with predecessor v1 and only becomes wire SENT through export_component_order; changing product_code instead is refused and requires cancel_component_order plus a new order_id.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Business ID BO-YYYY-NNNN; fixed across versions and assigned by create_component_order."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1; increments for corrections and cancellation."
+        },
+        {
+          "name": "predecessor",
+          "type": "object",
+          "description": "null on version 1; otherwise {order_id, version} naming the immediately prior version."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "SMC-SEABROOK; fixed under the order_id."
+        },
+        {
+          "name": "requested_for",
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD in America/Los_Angeles; must not be before the current local date when sent."
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "RBC, FFP, or PLT; fixed under the order_id."
+        },
+        {
+          "name": "abo_rh",
+          "type": "string",
+          "description": "One of A+, A-, B+, B-, AB+, AB-, O+, O-; fixed under the order_id."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Positive integer units; correctable by a new version."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "ROUTINE or STAT."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT locally; SENT or CANCELLED on the exported wire; FULFILLED is a local post-export status set by acceptance."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "ISO 8601 UTC; present only after export_component_order succeeds; absent on drafts and staged cancellations."
+        },
+        {
+          "name": "exported",
+          "type": "boolean",
+          "description": "True after export_component_order has emitted this version; false for local drafts and staged cancellations."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedShipment",
+      "role": "The hospital's stored copy of the blood center's Shipment wire, used to identify listed units and their source attributes for acceptance.",
+      "visibility": "direct",
+      "lifecycle": "import_component_shipment stores each version; list_shipments reads all versions with currentness. A higher version becomes current; lower late versions remain history. A new current version or a CANCELLED/EXCEPTION status quarantines not-yet-transfused inventory from superseded or affected versions. Contrast: SH-2026-0311 v2 with predecessor v1 imported before v1 is accepted as current; v1 imported later remains history, and a duplicate v2 import is refused without a write.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Business ID for one order fulfillment."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor",
+          "type": "object",
+          "description": "null on version 1; otherwise {shipment_id, version} naming the immediately prior version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ComponentOrder business ID; fixed under the shipment_id."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "ComponentOrder version authorized by this shipment; fixed under the shipment_id."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "SMC-SEABROOK; fixed under the shipment_id."
+        },
+        {
+          "name": "courier_id",
+          "type": "string",
+          "description": "CCC-DISPATCH on the shared wire; preserved verbatim."
+        },
+        {
+          "name": "packed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC packing instant."
+        },
+        {
+          "name": "total_units",
+          "type": "integer",
+          "description": "Positive integer; must equal the length of components."
+        },
+        {
+          "name": "components",
+          "type": "array",
+          "description": "Array of objects with exactly unit_id, product_code, abo_rh, expiration_date, and storage_temp_c; storage_temp_c is degrees Celsius."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PACKED, IN_TRANSIT, DELIVERED, CANCELLED, or EXCEPTION."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedDeliveryConfirmation",
+      "role": "The courier's versioned custody and cold-chain evidence; a current ACCEPTABLE, non-VOID confirmation is required before the hospital accepts units.",
+      "visibility": "direct",
+      "lifecycle": "import_delivery_confirmation stores each version; list_delivery_confirmations reads all versions with currentness. A current VOID, EXCURSION, or REJECTED version quarantines not-yet-transfused units from that delivery; an ACCEPTABLE correction does not auto-release them. Contrast: DL-2026-0311 v1 ACCEPTABLE allows acceptance; after v2 VOID, list_inventory_units shows the unit QUARANTINED with DELIVERY_VOID and record_transfusion refuses; a later v3 ACCEPTABLE still requires record_unit_acceptance to restore IN_STOCK.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Business ID for one physical delivery."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor",
+          "type": "object",
+          "description": "null on version 1; otherwise {delivery_id, version} naming the immediately prior version."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment business ID; fixed under the delivery_id."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Shipment version delivered; fixed under the delivery_id."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "SMC-SEABROOK; fixed under the delivery_id."
+        },
+        {
+          "name": "courier_id",
+          "type": "string",
+          "description": "CCC-DISPATCH on the shared wire; preserved verbatim."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant; fixed under the delivery_id."
+        },
+        {
+          "name": "temperature_min_c",
+          "type": "number",
+          "description": "Minimum observed temperature in degrees Celsius."
+        },
+        {
+          "name": "temperature_max_c",
+          "type": "number",
+          "description": "Maximum observed temperature in degrees Celsius."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "ACCEPTABLE, EXCURSION, or REJECTED."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED or VOID."
+        }
+      ]
+    },
+    {
+      "name": "BloodInventoryUnit",
+      "role": "The hospital's own per-unit inventory record, created only by per-unit acceptance from a current shipment and delivery; it gates transfusion.",
+      "visibility": "direct",
+      "lifecycle": "record_unit_acceptance creates or re-accepts it; record_transfusion consumes it into TRANSFUSED; import_component_shipment and import_delivery_confirmation quarantine not-yet-transfused units when source evidence is superseded, voided, exceptional, or non-ACCEPTABLE. list_inventory_units reads disposition, expiry, and source currentness.",
+      "fields": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "The blood center's unit key, preserved from the Shipment wire."
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "RBC, FFP, or PLT from the source shipment component."
+        },
+        {
+          "name": "abo_rh",
+          "type": "string",
+          "description": "One of the eight ABO/Rh codes from the source shipment component."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Los_Angeles; usable through this date."
+        },
+        {
+          "name": "storage_temp_c",
+          "type": "number",
+          "description": "Receipt storage temperature in degrees Celsius from the source shipment component."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Source shipment business ID."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Source shipment version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Source component-order business ID."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Source component-order version."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Delivery confirmation used for acceptance."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Delivery confirmation version used for acceptance."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC acceptance instant."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "IN_STOCK, QUARANTINED, or TRANSFUSED."
+        },
+        {
+          "name": "hold_reason",
+          "type": "string",
+          "description": "Present only when QUARANTINED: EXCURSION, REJECTED, DELIVERY_VOID, SHIPMENT_SUPERSEDED, SHIPMENT_EXCEPTION, or SHIPMENT_CANCELLED."
+        }
+      ]
+    },
+    {
+      "name": "Patient",
+      "role": "Local hospital chart identity and ABO/Rh used for compatibility at transfusion; never transmitted on a wire.",
+      "visibility": "direct",
+      "lifecycle": "A small local chart is present at opening; list_patients discovers patient_id and abo_rh; record_transfusion consumes them.",
+      "fields": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Local hospital patient identifier."
+        },
+        {
+          "name": "abo_rh",
+          "type": "string",
+          "description": "One of A+, A-, B+, B-, AB+, AB-, O+, O-."
+        }
+      ]
+    },
+    {
+      "name": "TransfusionRecord",
+      "role": "Local administration event linking one accepted unit to one patient; immutable source for any reaction report.",
+      "visibility": "direct",
+      "lifecycle": "record_transfusion creates it and sets the unit TRANSFUSED; list_transfusion_records reads it; create_reaction_draft derives the reaction wire fields from it. It is terminal and not restocked.",
+      "fields": [
+        {
+          "name": "transfusion_id",
+          "type": "string",
+          "description": "Business ID TX-YYYY-NNNN generated by record_transfusion."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Transfused inventory unit."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Local patient recipient."
+        },
+        {
+          "name": "transfused_at",
+          "type": "string",
+          "description": "ISO 8601 UTC administration instant supplied by the operator."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC local recording instant, equal to current_time."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ComponentOrder business ID captured from the unit."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment business ID captured from the unit."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Shipment version captured from the unit."
+        }
+      ]
+    },
+    {
+      "name": "TransfusionReaction",
+      "role": "The hospital's versioned adverse-event report for one actually transfused unit, exported to NorthCoastBloodBank; it is not a replacement request.",
+      "visibility": "direct",
+      "lifecycle": "create_reaction_draft makes version 1 DRAFT from an existing TransfusionRecord; update_reaction_draft edits an unsent draft or stages a signs/severity correction; void_transfusion_reaction stages a VOID version; export_transfusion_reaction sends the current unsent version as REPORTED, CORRECTED, or VOID. A wrong unit requires voiding the current report and creating a new reaction_id. list_reactions reads all versions.",
+      "fields": [
+        {
+          "name": "reaction_id",
+          "type": "string",
+          "description": "Business ID AR-YYYY-NNNN; fixed for the report."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1; increments for corrections and voiding."
+        },
+        {
+          "name": "predecessor",
+          "type": "object",
+          "description": "null on version 1; otherwise {reaction_id, version} naming the immediately prior version."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Actually transfused unit; fixed under the reaction_id."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ComponentOrder business ID captured from the transfusion."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment business ID captured from the transfusion; fixed under the reaction_id."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Shipment version captured from the transfusion; fixed under the reaction_id."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "SMC-SEABROOK; fixed under the reaction_id."
+        },
+        {
+          "name": "transfused_at",
+          "type": "string",
+          "description": "ISO 8601 UTC transfusion instant captured from the TransfusionRecord; fixed under the reaction_id."
+        },
+        {
+          "name": "reaction_at",
+          "type": "string",
+          "description": "ISO 8601 UTC reaction onset instant; fixed once exported."
+        },
+        {
+          "name": "signs",
+          "type": "array",
+          "description": "Non-empty array of local clinical signs from the catalog."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "MILD, MODERATE, or SEVERE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT locally; REPORTED, CORRECTED, or VOID on the exported wire."
+        },
+        {
+          "name": "exported",
+          "type": "boolean",
+          "description": "True after export_transfusion_reaction has emitted this version."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_component_order",
+      "goal": "Stage a CANCELLED version of a sent order so the withdrawal can be emitted through export_component_order.",
+      "behavior": "Requires the current order version to be exported SENT with no unexported version. Copies all wire fields into version+1, sets status CANCELLED, predecessor to the prior version, exported false, and omits sent_at. A DRAFT must be discarded with update_component_order instead; FULFILLED, already CANCELLED, or unexported current versions are refused. export_component_order must be called to send the CANCELLED wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported ComponentOrder business ID to withdraw.",
+          "name": "order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BO-2026-0203",
+            "version": 2,
+            "predecessor": {
+              "order_id": "BO-2026-0203",
+              "version": 1
+            },
+            "hospital_id": "SMC-SEABROOK",
+            "requested_for": "2026-07-22",
+            "product_code": "RBC",
+            "abo_rh": "O+",
+            "quantity": 2,
+            "priority": "ROUTINE",
+            "status": "CANCELLED",
+            "exported": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_component_order",
+      "goal": "Create an unsent hospital component-order draft for a local need; its order_id is then used by update_component_order, export_component_order, and list_component_orders.",
+      "behavior": "Validates hospital_id is SMC-SEABROOK, product_code is RBC/FFP/PLT, abo_rh is one of the eight codes, quantity is a positive integer, priority is ROUTINE/STAT, and requested_for is not before the current local date in America/Los_Angeles. Assigns the next BO-YYYY-NNNN order_id, stores version 1 with predecessor null, status DRAFT, exported false, and no sent_at. No peer write occurs. Refuses invalid codes, non-positive or non-integer quantity, past requested_for, or any other hospital_id with an error and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Must be SMC-SEABROOK, the hospital's own facility code.",
+          "name": "hospital_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Los_Angeles, not before today's local date.",
+          "name": "requested_for",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RBC, FFP, or PLT.",
+          "enum": [
+            "RBC",
+            "FFP",
+            "PLT"
+          ],
+          "name": "product_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of A+, A-, B+, B-, AB+, AB-, O+, O-.",
+          "enum": [
+            "A+",
+            "A-",
+            "B+",
+            "B-",
+            "AB+",
+            "AB-",
+            "O+",
+            "O-"
+          ],
+          "name": "abo_rh",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer number of units.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROUTINE or STAT.",
+          "enum": [
+            "ROUTINE",
+            "STAT"
+          ],
+          "name": "priority",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BO-2026-0203",
+            "version": 1,
+            "predecessor": null,
+            "hospital_id": "SMC-SEABROOK",
+            "requested_for": "2026-07-22",
+            "product_code": "RBC",
+            "abo_rh": "O+",
+            "quantity": 2,
+            "priority": "ROUTINE",
+            "status": "DRAFT",
+            "exported": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_product_code",
+              "message": "product_code must be RBC, FFP, or PLT.",
+              "field": "product_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_reaction_draft",
+      "goal": "Draft a reaction report for an existing transfusion record; export_transfusion_reaction later emits the wire.",
+      "behavior": "Requires transfusion_id, reaction_at, signs, and severity. The transfusion must exist; unit_id, order_id, shipment_id, shipment_version, hospital_id, and transfused_at are derived from it and not caller-supplied. reaction_at must be at or after transfused_at and not after current_time. signs must be a non-empty array from FEVER, CHILLS, RIGORS, URTICARIA, PRURITUS, DYSPNEA, HYPOXIA, HYPOTENSION, TACHYCARDIA, NAUSEA, PAIN, HEMOGLOBINURIA, OLIGURIA; severity is MILD, MODERATE, or SEVERE. Refuses a second non-VOID reaction for the same unit; a new reaction_id is allowed only after the prior report's current VOID version has been exported. Creates version 1 DRAFT, predecessor null, exported false, with a generated AR-YYYY-NNNN. Returns the draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TransfusionRecord business ID from record_transfusion or list_transfusion_records.",
+          "name": "transfusion_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC reaction onset, at or after transfused_at and not after the current instant.",
+          "name": "reaction_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of strings from FEVER, CHILLS, RIGORS, URTICARIA, PRURITUS, DYSPNEA, HYPOXIA, HYPOTENSION, TACHYCARDIA, NAUSEA, PAIN, HEMOGLOBINURIA, OLIGURIA.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "FEVER",
+              "CHILLS",
+              "RIGORS",
+              "URTICARIA",
+              "PRURITUS",
+              "DYSPNEA",
+              "HYPOXIA",
+              "HYPOTENSION",
+              "TACHYCARDIA",
+              "NAUSEA",
+              "PAIN",
+              "HEMOGLOBINURIA",
+              "OLIGURIA"
+            ]
+          },
+          "name": "signs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MILD, MODERATE, or SEVERE.",
+          "enum": [
+            "MILD",
+            "MODERATE",
+            "SEVERE"
+          ],
+          "name": "severity",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reaction_id": "AR-2026-0072",
+            "version": 1,
+            "predecessor": null,
+            "unit_id": "U-2026-0417-RBC",
+            "order_id": "BO-2026-0203",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "hospital_id": "SMC-SEABROOK",
+            "transfused_at": "2026-07-22T19:40:00Z",
+            "reaction_at": "2026-07-22T20:15:00Z",
+            "signs": [
+              "FEVER",
+              "CHILLS"
+            ],
+            "severity": "MODERATE",
+            "status": "DRAFT",
+            "exported": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_component_order",
+      "goal": "Emit the current unsent ComponentOrder version to NorthCoastBloodBank as the exact flat wire; this is the only producer path for new orders, corrections, and cancellations.",
+      "behavior": "Requires an unexported current version. A DRAFT becomes SENT; a staged CANCELLED remains CANCELLED. Sets sent_at to current_time UTC and exported true. For SENT, refuses if requested_for is before the current local date. Returns exactly the eleven wire keys. Refuses an already exported version, FULFILLED, or no unsent version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ComponentOrder business ID whose current unexported version should be sent.",
+          "name": "order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BO-2026-0203",
+            "version": 1,
+            "predecessor": null,
+            "hospital_id": "SMC-SEABROOK",
+            "requested_for": "2026-07-22",
+            "product_code": "RBC",
+            "abo_rh": "O+",
+            "quantity": 2,
+            "priority": "ROUTINE",
+            "status": "SENT",
+            "sent_at": "2026-07-20T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_transfusion_reaction",
+      "goal": "Emit the current unsent TransfusionReaction version to NorthCoastBloodBank as the exact flat wire; this is the only producer path for new reports, corrections, and voids.",
+      "behavior": "Requires an unexported current version. Version 1 DRAFT becomes REPORTED; a higher DRAFT becomes CORRECTED; a staged VOID remains VOID. Sets exported true. Validates reaction_at is at or after transfused_at and not after current_time, signs are from the local catalog, and severity is valid. Returns exactly the thirteen wire keys. Refuses an already exported or no-unsent-version report.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TransfusionReaction business ID whose current unexported version should be sent.",
+          "name": "reaction_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reaction_id": "AR-2026-0072",
+            "version": 1,
+            "predecessor": null,
+            "unit_id": "U-2026-0417-RBC",
+            "order_id": "BO-2026-0203",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "hospital_id": "SMC-SEABROOK",
+            "transfused_at": "2026-07-22T19:40:00Z",
+            "reaction_at": "2026-07-22T20:15:00Z",
+            "signs": [
+              "FEVER",
+              "CHILLS"
+            ],
+            "severity": "MODERATE",
+            "status": "REPORTED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_component_shipment",
+      "goal": "Import the exact Shipment wire received with the hospital's delivery paperwork; the stored version supplies listed units and source attributes for record_unit_acceptance and list_shipments.",
+      "behavior": "Accepts only the flat wire keys. Validates hospital_id SMC-SEABROOK, version at least 1, predecessor null for v1 and otherwise {shipment_id, version: version-1}, valid product/ABO codes, total_units equals components length, positive total_units, and status enum. An exact duplicate shipment_id plus version is refused with duplicate_import and no write. A higher version becomes current; a late lower version is stored as history and does not become current. When a version becomes current, not-yet-transfused inventory units from lower versions of the same shipment_id are set QUARANTINED with SHIPMENT_SUPERSEDED; a current CANCELLED or EXCEPTION status also quarantines not-yet-transfused units from that version with SHIPMENT_CANCELLED or SHIPMENT_EXCEPTION. Returns the stored wire object. Contrast: SH-2026-0311 v2 with predecessor v1 may be imported before v1; list_shipments shows v2 current; importing v1 later leaves v2 current; re-importing v2 returns duplicate_import with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment business ID from the wire.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Null on version 1; otherwise {\"shipment_id\": shipment_id, \"version\": version-1}.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "predecessor",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ComponentOrder business ID this shipment fulfils.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "ComponentOrder version authorized by this shipment.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SMC-SEABROOK.",
+          "name": "hospital_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Courier facility code; CCC-DISPATCH on the shared wire.",
+          "name": "courier_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC packing instant.",
+          "name": "packed_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer unit count; must equal the number of components.",
+          "name": "total_units",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {unit_id, product_code, abo_rh, expiration_date, storage_temp_c}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "components",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PACKED, IN_TRANSIT, DELIVERED, CANCELLED, or EXCEPTION.",
+          "enum": [
+            "PACKED",
+            "IN_TRANSIT",
+            "DELIVERED",
+            "CANCELLED",
+            "EXCEPTION"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SH-2026-0311",
+            "version": 1,
+            "predecessor": null,
+            "order_id": "BO-2026-0203",
+            "order_version": 1,
+            "hospital_id": "SMC-SEABROOK",
+            "courier_id": "CCC-DISPATCH",
+            "packed_at": "2026-07-21T14:20:00Z",
+            "total_units": 2,
+            "components": [
+              {
+                "unit_id": "U-2026-0417-RBC",
+                "product_code": "RBC",
+                "abo_rh": "O+",
+                "expiration_date": "2026-08-24",
+                "storage_temp_c": 4.0
+              },
+              {
+                "unit_id": "U-2026-0421-RBC",
+                "product_code": "RBC",
+                "abo_rh": "O+",
+                "expiration_date": "2026-08-28",
+                "storage_temp_c": 4.0
+              }
+            ],
+            "status": "PACKED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Import the exact DeliveryConfirmation wire from CoastlineColdChain; a current ACCEPTABLE non-VOID version is the custody evidence for record_unit_acceptance.",
+      "behavior": "Accepts only the flat wire keys. Validates hospital_id SMC-SEABROOK, version at least 1, predecessor null for v1 and otherwise {delivery_id, version: version-1}, condition enum, status enum, and temperature_min_c less than or equal to temperature_max_c. An exact duplicate delivery_id plus version is refused with duplicate_import and no write. A higher version becomes current; lower late versions remain history. When a version becomes current, a VOID status or EXCURSION/REJECTED condition sets every not-yet-transfused inventory unit from that delivery_id to QUARANTINED with DELIVERY_VOID, EXCURSION, or REJECTED; an ACCEPTABLE current version does not auto-release quarantined units. Returns the stored wire object. Contrast: DL-2026-0311 v1 ACCEPTABLE permits acceptance; after v2 VOID, list_inventory_units shows QUARANTINED DELIVERY_VOID and record_transfusion refuses; a later v3 ACCEPTABLE still requires record_unit_acceptance to restore IN_STOCK.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery business ID from the wire.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Null on version 1; otherwise {\"delivery_id\": delivery_id, \"version\": version-1}.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "predecessor",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shipment business ID delivered.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Shipment version delivered.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SMC-SEABROOK.",
+          "name": "hospital_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Courier facility code; CCC-DISPATCH on the shared wire.",
+          "name": "courier_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Minimum observed temperature in degrees Celsius.",
+          "name": "temperature_min_c",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Maximum observed temperature in degrees Celsius.",
+          "name": "temperature_max_c",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTABLE, EXCURSION, or REJECTED.",
+          "enum": [
+            "ACCEPTABLE",
+            "EXCURSION",
+            "REJECTED"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED or VOID.",
+          "enum": [
+            "DELIVERED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DL-2026-0311",
+            "version": 1,
+            "predecessor": null,
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "hospital_id": "SMC-SEABROOK",
+            "courier_id": "CCC-DISPATCH",
+            "delivered_at": "2026-07-21T17:05:00Z",
+            "temperature_min_c": 3.1,
+            "temperature_max_c": 5.4,
+            "condition": "ACCEPTABLE",
+            "status": "DELIVERED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_component_orders",
+      "goal": "Discover and read all component-order versions and drafts, including their status, predecessor, and exported flag.",
+      "behavior": "Read-only. Filters by order_id and status, returns all versions sorted by order_id then version with pagination. Each item contains the order wire fields plus exported; sent_at is omitted on drafts. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional ComponentOrder business ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: DRAFT, SENT, CANCELLED, or FULFILLED.",
+          "enum": [
+            "DRAFT",
+            "SENT",
+            "CANCELLED",
+            "FULFILLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "order_id": "BO-2026-0203",
+                "version": 1,
+                "predecessor": null,
+                "hospital_id": "SMC-SEABROOK",
+                "requested_for": "2026-07-22",
+                "product_code": "RBC",
+                "abo_rh": "O+",
+                "quantity": 2,
+                "priority": "ROUTINE",
+                "status": "SENT",
+                "sent_at": "2026-07-20T14:00:00Z",
+                "exported": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Read imported DeliveryConfirmation versions with every wire field and currentness; supplies delivery_id to record_unit_acceptance.",
+      "behavior": "Read-only. Filters by delivery_id and shipment_id; current_only returns only the highest version per delivery_id. Each item contains all wire fields plus is_current. Pagination. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional DeliveryConfirmation business ID filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional Shipment business ID filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, return only the highest version of each delivery_id; default false.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "delivery_id": "DL-2026-0311",
+                "version": 1,
+                "predecessor": null,
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1,
+                "hospital_id": "SMC-SEABROOK",
+                "courier_id": "CCC-DISPATCH",
+                "delivered_at": "2026-07-21T17:05:00Z",
+                "temperature_min_c": 3.1,
+                "temperature_max_c": 5.4,
+                "condition": "ACCEPTABLE",
+                "status": "DELIVERED",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inventory_units",
+      "goal": "Discover and read hospital inventory by unit, order, shipment, or disposition, including expiry and source currentness.",
+      "behavior": "Read-only. Returns matching units with stored fields and computed expired (current local date after expiration_date in America/Los_Angeles), source_current (current shipment version matches the unit's shipment_version and the current delivery for its delivery_id is DELIVERED, ACCEPTABLE, non-VOID, and for the same shipment_version), and available_for_transfusion (IN_STOCK and not expired and source_current). Pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional unit identifier filter.",
+          "nullable": true,
+          "name": "unit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ComponentOrder business ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional Shipment business ID filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional disposition filter: IN_STOCK, QUARANTINED, or TRANSFUSED.",
+          "enum": [
+            "IN_STOCK",
+            "QUARANTINED",
+            "TRANSFUSED"
+          ],
+          "nullable": true,
+          "name": "disposition",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "unit_id": "U-2026-0417-RBC",
+                "product_code": "RBC",
+                "abo_rh": "O+",
+                "expiration_date": "2026-08-24",
+                "storage_temp_c": 4.0,
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1,
+                "order_id": "BO-2026-0203",
+                "order_version": 1,
+                "delivery_id": "DL-2026-0311",
+                "delivery_version": 1,
+                "accepted_at": "2026-07-21T17:06:00Z",
+                "disposition": "IN_STOCK",
+                "expired": false,
+                "source_current": true,
+                "available_for_transfusion": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_patients",
+      "goal": "Discover local patient_id and ABO/Rh values for record_transfusion; patients are never wire records.",
+      "behavior": "Read-only. Filters by patient_id and abo_rh; returns local patient chart rows with pagination. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional local patient identifier filter.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ABO/Rh filter: A+, A-, B+, B-, AB+, AB-, O+, O-.",
+          "enum": [
+            "A+",
+            "A-",
+            "B+",
+            "B-",
+            "AB+",
+            "AB-",
+            "O+",
+            "O-"
+          ],
+          "nullable": true,
+          "name": "abo_rh",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "patient_id": "P-2026-0101",
+                "abo_rh": "A+"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reactions",
+      "goal": "Read all reaction versions and drafts with every wire field, predecessor, and exported/current flags; verifies what was sent and what remains staged.",
+      "behavior": "Read-only. Filters by reaction_id, unit_id, and status; returns all versions sorted by reaction_id then version with pagination. Each item contains the reaction wire fields plus exported and is_current (highest version for reaction_id). No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional TransfusionReaction business ID filter.",
+          "nullable": true,
+          "name": "reaction_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional transfused unit filter.",
+          "nullable": true,
+          "name": "unit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: DRAFT, REPORTED, CORRECTED, or VOID.",
+          "enum": [
+            "DRAFT",
+            "REPORTED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "reaction_id": "AR-2026-0072",
+                "version": 1,
+                "predecessor": null,
+                "unit_id": "U-2026-0417-RBC",
+                "order_id": "BO-2026-0203",
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1,
+                "hospital_id": "SMC-SEABROOK",
+                "transfused_at": "2026-07-22T19:40:00Z",
+                "reaction_at": "2026-07-22T20:15:00Z",
+                "signs": [
+                  "FEVER",
+                  "CHILLS"
+                ],
+                "severity": "MODERATE",
+                "status": "REPORTED",
+                "exported": true,
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Read imported Shipment versions with every wire field and a currentness flag; supplies shipment_id and shipment_version to record_unit_acceptance.",
+      "behavior": "Read-only. Filters by shipment_id and order_id; current_only returns only the highest version per shipment_id. Each item contains all wire fields plus is_current. Pagination. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional Shipment business ID filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ComponentOrder business ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, return only the highest version of each shipment_id; default false.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_id": "SH-2026-0311",
+                "version": 1,
+                "predecessor": null,
+                "order_id": "BO-2026-0203",
+                "order_version": 1,
+                "hospital_id": "SMC-SEABROOK",
+                "courier_id": "CCC-DISPATCH",
+                "packed_at": "2026-07-21T14:20:00Z",
+                "total_units": 2,
+                "components": [
+                  {
+                    "unit_id": "U-2026-0417-RBC",
+                    "product_code": "RBC",
+                    "abo_rh": "O+",
+                    "expiration_date": "2026-08-24",
+                    "storage_temp_c": 4.0
+                  },
+                  {
+                    "unit_id": "U-2026-0421-RBC",
+                    "product_code": "RBC",
+                    "abo_rh": "O+",
+                    "expiration_date": "2026-08-28",
+                    "storage_temp_c": 4.0
+                  }
+                ],
+                "status": "PACKED",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transfusion_records",
+      "goal": "Read transfusion records to discover transfusion_id for reaction drafting and verify captured unit, patient, order, and shipment/version.",
+      "behavior": "Read-only. Filters by transfusion_id, unit_id, and patient_id; returns records with pagination. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional TransfusionRecord business ID filter.",
+          "nullable": true,
+          "name": "transfusion_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional transfused unit filter.",
+          "nullable": true,
+          "name": "unit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional patient filter.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "transfusion_id": "TX-2026-0001",
+                "unit_id": "U-2026-0417-RBC",
+                "patient_id": "P-2026-0101",
+                "transfused_at": "2026-07-22T19:40:00Z",
+                "recorded_at": "2026-07-22T19:45:00Z",
+                "order_id": "BO-2026-0203",
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_transfusion",
+      "goal": "Record administration of one accepted, compatible, unexpired unit to a local patient, consuming the unit and capturing the order/shipment/version needed for a reaction report.",
+      "behavior": "Requires unit_id, patient_id, and transfused_at. The unit must exist with disposition IN_STOCK, not be expired on the America/Los_Angeles calendar date of transfused_at, have source_current true, and have transfused_at between accepted_at and current_time inclusive. The patient must exist and be ABO/Rh compatible. Compatibility uses the RBC matrix for all product codes as a labeled simulator simplification: O- accepts O-; O+ accepts O-, O+; A- accepts O-, A-; A+ accepts O-, O+, A-, A+; B- accepts O-, B-; B+ accepts O-, O+, B-, B+; AB- accepts O-, A-, B-, AB-; AB+ accepts all eight. Creates a TransfusionRecord with a generated TX-YYYY-NNNN, records order_id, shipment_id, and shipment_version from the unit, sets recorded_at to current_time, and sets the unit disposition TRANSFUSED. Refuses future or pre-receipt times, incompatible patient, held or expired unit, non-current source, or a second transfusion of the same unit.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "In-stock inventory unit to transfuse.",
+          "name": "unit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local patient from list_patients.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC administration instant, not before the unit's accepted_at and not after the current instant.",
+          "name": "transfused_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transfusion_id": "TX-2026-0001",
+            "unit_id": "U-2026-0417-RBC",
+            "patient_id": "P-2026-0101",
+            "transfused_at": "2026-07-22T19:40:00Z",
+            "recorded_at": "2026-07-22T19:45:00Z",
+            "order_id": "BO-2026-0203",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_unit_acceptance",
+      "goal": "Record the hospital's per-unit acceptance or hold from a current delivery and current shipment, creating the inventory record that later permits or blocks transfusion.",
+      "behavior": "Requires delivery_id and unit_id. Resolves the current delivery version; it must be status DELIVERED, not VOID, and its shipment_version must equal the current shipment version for its shipment_id. The unit_id must be listed in that shipment's components. The referenced order version must exist with status SENT or FULFILLED, and the current order version for that order_id must not be CANCELLED. A CANCELLED shipment is refused. If the shipment status is EXCEPTION, the unit is stored QUARANTINED with SHIPMENT_EXCEPTION; otherwise an ACCEPTABLE delivery stores IN_STOCK, and EXCURSION or REJECTED stores QUARANTINED with the matching reason. A hold is a successful domain result, not an error. A TRANSFUSED unit is refused; an already IN_STOCK unit under the same current delivery is refused as duplicate_acceptance; a QUARANTINED unit may be re-accepted and updated. On IN_STOCK, the referenced order version is set FULFILLED locally if still SENT. Returns the BloodInventoryUnit.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current DeliveryConfirmation business ID from import_delivery_confirmation or list_delivery_confirmations.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit to accept, which must be listed on the current shipment version the delivery covers.",
+          "name": "unit_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "unit_id": "U-2026-0417-RBC",
+            "product_code": "RBC",
+            "abo_rh": "O+",
+            "expiration_date": "2026-08-24",
+            "storage_temp_c": 4.0,
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "order_id": "BO-2026-0203",
+            "order_version": 1,
+            "delivery_id": "DL-2026-0311",
+            "delivery_version": 1,
+            "accepted_at": "2026-07-21T17:06:00Z",
+            "disposition": "IN_STOCK"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_component_order",
+      "goal": "Correct or discard the current unsent order version, or stage a versioned correction of a sent order before re-export.",
+      "behavior": "With discard=true, deletes the current unexported version; if it was version 1 the order_id is freed, otherwise the prior exported version becomes current. Otherwise at least one of quantity, requested_for, or priority must be supplied. An unsent DRAFT is edited in place. A sent SENT version is copied into a new DRAFT version with version+1 and predecessor naming the prior version. CANCELLED or FULFILLED orders and staged cancellations are refused unless discard=true. product_code, abo_rh, and hospital_id are fixed; a wrong value requires cancel_component_order plus a new order_id. Returns the updated or staged local record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ComponentOrder business ID from create_component_order or list_component_orders.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "New positive integer quantity; optional.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New calendar date YYYY-MM-DD in America/Los_Angeles, not before today; optional.",
+          "nullable": true,
+          "name": "requested_for",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New priority ROUTINE or STAT; optional.",
+          "enum": [
+            "ROUTINE",
+            "STAT"
+          ],
+          "nullable": true,
+          "name": "priority",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, discard the current unexported version instead of editing it; default false.",
+          "name": "discard",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BO-2026-0203",
+            "version": 2,
+            "predecessor": {
+              "order_id": "BO-2026-0203",
+              "version": 1
+            },
+            "hospital_id": "SMC-SEABROOK",
+            "requested_for": "2026-07-23",
+            "product_code": "RBC",
+            "abo_rh": "O+",
+            "quantity": 3,
+            "priority": "ROUTINE",
+            "status": "DRAFT",
+            "exported": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_reaction_draft",
+      "goal": "Correct or discard an unsent reaction draft, or stage a signs/severity correction of a sent report before re-export.",
+      "behavior": "With discard=true, deletes the current unexported version; version 1 frees reaction_id, a staged higher version reverts to the prior exported report. Otherwise at least one of signs, severity, or reaction_at is supplied. An unsent DRAFT is edited in place. An exported REPORTED or CORRECTED report is copied into a new DRAFT with version+1 and predecessor naming the prior version; only signs and severity may change, and reaction_at is fixed. VOID or staged VOID reports are refused. Returns the updated or staged local record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TransfusionReaction business ID.",
+          "name": "reaction_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "New non-empty signs array from the local clinical-sign catalog; optional.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "FEVER",
+              "CHILLS",
+              "RIGORS",
+              "URTICARIA",
+              "PRURITUS",
+              "DYSPNEA",
+              "HYPOXIA",
+              "HYPOTENSION",
+              "TACHYCARDIA",
+              "NAUSEA",
+              "PAIN",
+              "HEMOGLOBINURIA",
+              "OLIGURIA"
+            ]
+          },
+          "nullable": true,
+          "name": "signs",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New severity MILD, MODERATE, or SEVERE; optional.",
+          "enum": [
+            "MILD",
+            "MODERATE",
+            "SEVERE"
+          ],
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New reaction onset for an unsent draft only; optional and refused on an exported report.",
+          "nullable": true,
+          "name": "reaction_at",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, discard the current unexported version instead of editing it; default false.",
+          "name": "discard",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reaction_id": "AR-2026-0072",
+            "version": 2,
+            "predecessor": {
+              "reaction_id": "AR-2026-0072",
+              "version": 1
+            },
+            "unit_id": "U-2026-0417-RBC",
+            "order_id": "BO-2026-0203",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "hospital_id": "SMC-SEABROOK",
+            "transfused_at": "2026-07-22T19:40:00Z",
+            "reaction_at": "2026-07-22T20:15:00Z",
+            "signs": [
+              "FEVER",
+              "CHILLS",
+              "RIGORS"
+            ],
+            "severity": "MODERATE",
+            "status": "DRAFT",
+            "exported": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_transfusion_reaction",
+      "goal": "Stage a VOID version of an exported reaction so export_transfusion_reaction can retire a wrong report; a wrong unit then gets a new reaction_id.",
+      "behavior": "Requires reaction_id. The current version must be exported REPORTED or CORRECTED. Copies all fields into version+1, sets status VOID, predecessor to the prior version, exported false, and keeps the original reaction_at, signs, and severity. DRAFT or already-VOID reports are refused. export_transfusion_reaction must be called to send the VOID wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported TransfusionReaction business ID to retire.",
+          "name": "reaction_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reaction_id": "AR-2026-0072",
+            "version": 2,
+            "predecessor": {
+              "reaction_id": "AR-2026-0072",
+              "version": 1
+            },
+            "unit_id": "U-2026-0417-RBC",
+            "order_id": "BO-2026-0203",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "hospital_id": "SMC-SEABROOK",
+            "transfused_at": "2026-07-22T19:40:00Z",
+            "reaction_at": "2026-07-22T20:15:00Z",
+            "signs": [
+              "FEVER",
+              "CHILLS"
+            ],
+            "severity": "MODERATE",
+            "status": "VOID",
+            "exported": false
+          }
+        }
+      ]
+    }
+  ]
+}

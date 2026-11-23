@@ -1,0 +1,956 @@
+{
+  "name": "RoutewiseTransport",
+  "description": "RoutewiseTransport is the routing-supervisor workspace for a Cedar Valley specialized student-transportation carrier. It imports versioned district transport requests, assigns routes, vehicles, drivers and aides, and exports versioned daily boarding and delivery attendance with corrections and voids.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "TransportRequest",
+      "role": "Versioned copy of the district transport request; it is the sole authorization for carriage and attendance under the named request version.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_transport_request; read by get_transport_request and list_transport_requests; consumed by assign_transport_route and export_transport_attendance. Versions are immutable. Currentness is the highest version received, not event time or import order; a lower version arriving later is stored as history and never becomes current. When a new version becomes current, active assignments for lower versions are suspended; if the current version is WITHDRAWN, all active assignments for that transport_request_id are suspended. No automatic reactivation. At opening no transport request exists; TRN-2026-0088 in examples is a later import, not an opening record.",
+      "fields": [
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "District business identifier for the request, such as TRN-2026-0088."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number starting at 1; currentness is the highest version received for the business ID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version of the same transport_request_id; null only at version 1."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Opaque district student reference; the carrier must not reinterpret it."
+        },
+        {
+          "name": "iep_id",
+          "type": "string",
+          "description": "Opaque district IEP reference carried unchanged."
+        },
+        {
+          "name": "school_code",
+          "type": "string",
+          "description": "Shared school reference: CV-LINCOLN, CV-HOLMES or CV-WEST."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "First local service date in YYYY-MM-DD under this request version."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Last local service date in YYYY-MM-DD under this request version."
+        },
+        {
+          "name": "days_of_week",
+          "type": "array",
+          "description": "Non-empty subset of MON, TUE, WED, THU, FRI on which carriage is requested."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "Earliest local America/Chicago pickup time in HH:MM for this request version."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "Latest local America/Chicago pickup time in HH:MM for this request version."
+        },
+        {
+          "name": "accommodations",
+          "type": "array",
+          "description": "Subset of WHEELCHAIR_LIFT, ADULT_AIDE, HARNESS, DOOR_TO_DOOR; may be empty."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN; a current WITHDRAWN version blocks new carriage and attendance."
+        }
+      ]
+    },
+    {
+      "name": "Route",
+      "role": "Carrier-owned route plan used to decide which school a request can be assigned to and which accommodations the route can support.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_routes; consumed by assign_transport_route. Opening reference rows RT-14 (CV-HOLMES) and RT-09 (CV-WEST) exist; no route-creation tool is in this scope.",
+      "fields": [
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Carrier route identifier such as RT-14 or RT-09; never a district identifier."
+        },
+        {
+          "name": "route_name",
+          "type": "string",
+          "description": "Human-readable route name used by dispatch."
+        },
+        {
+          "name": "school_code",
+          "type": "string",
+          "description": "School served by the route: CV-LINCOLN, CV-HOLMES or CV-WEST."
+        },
+        {
+          "name": "operating_days",
+          "type": "array",
+          "description": "Days the route operates, drawn from MON, TUE, WED, THU, FRI."
+        },
+        {
+          "name": "planned_ride_minutes",
+          "type": "integer",
+          "description": "Planned morning ride duration in minutes; this is planning information and does not itself refuse a daily export."
+        },
+        {
+          "name": "door_to_door_capable",
+          "type": "boolean",
+          "description": "Whether the route can serve a residence stop for DOOR_TO_DOOR accommodation."
+        }
+      ]
+    },
+    {
+      "name": "Vehicle",
+      "role": "Fleet unit whose seating and equipment determine whether a request accommodations and capacity can be satisfied.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_vehicles; consumed by assign_transport_route. Opening fleet includes at least one lift-and-harness-equipped unit and one standard unit; no vehicle-maintenance tool is in this scope.",
+      "fields": [
+        {
+          "name": "vehicle_unit",
+          "type": "string",
+          "description": "Carrier fleet unit identifier such as 214 or 33."
+        },
+        {
+          "name": "seat_capacity",
+          "type": "integer",
+          "description": "Rated passenger seat capacity; standees are prohibited and capacity is never exceeded."
+        },
+        {
+          "name": "lift_equipped",
+          "type": "boolean",
+          "description": "Whether the vehicle has an operable wheelchair lift or ramp."
+        },
+        {
+          "name": "harness_anchors",
+          "type": "boolean",
+          "description": "Whether the vehicle has child-safety-restraint harness anchors."
+        }
+      ]
+    },
+    {
+      "name": "StaffMember",
+      "role": "Driver or aide whose role, credentials and availability determine whether a run can be staffed.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_staff; consumed by assign_transport_route and export_transport_attendance for driver credential checks. Opening roster includes at least one authorized driver and one aide; no staff-maintenance tool is in this scope.",
+      "fields": [
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Carrier staff identifier used on run assignments."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name for dispatch."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "DRIVER or AIDE."
+        },
+        {
+          "name": "school_bus_authorization_expires_on",
+          "type": "string",
+          "description": "Driver school-bus authorization expiry as YYYY-MM-DD; null for aides."
+        },
+        {
+          "name": "physical_exam_expires_on",
+          "type": "string",
+          "description": "Driver physical-examination expiry as YYYY-MM-DD; null for aides."
+        }
+      ]
+    },
+    {
+      "name": "RunAssignment",
+      "role": "Carrier-local join of a student named current request version to a route, vehicle, driver and aide; the district never receives it.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by assign_transport_route; suspended by import_transport_request when a newer request version becomes current or the current version is WITHDRAWN; read by list_run_assignments; consumed by export_transport_attendance to derive route and staffing for a new attendance. SUSPENDED assignments are terminal and never reactivated; recovery is a new assignment to a later current ACTIVE request version. At opening no run assignment exists.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Carrier-generated assignment identifier."
+        },
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "Request business ID the assignment relies on."
+        },
+        {
+          "name": "transport_request_version",
+          "type": "integer",
+          "description": "Exact request version the assignment relies on; must be current when the assignment is created."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student reference derived from the named request version."
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Assigned route code."
+        },
+        {
+          "name": "vehicle_unit",
+          "type": "string",
+          "description": "Assigned vehicle unit."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Assigned driver staff_id."
+        },
+        {
+          "name": "aide_id",
+          "type": "string",
+          "description": "Assigned aide staff_id; null when no aide is assigned and ADULT_AIDE was not requested."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or SUSPENDED; SUSPENDED is terminal for that assignment."
+        },
+        {
+          "name": "suspension_reason",
+          "type": "string",
+          "description": "SUPERSEDED_REQUEST_VERSION or REQUEST_WITHDRAWN when suspended; null when ACTIVE."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Inherited from the named request version; not independently editable."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Inherited from the named request version; not independently editable."
+        },
+        {
+          "name": "days_of_week",
+          "type": "array",
+          "description": "Inherited from the named request version; not independently editable."
+        }
+      ]
+    },
+    {
+      "name": "TransportAttendance",
+      "role": "Versioned attendance wire exported to the district as monitoring evidence for one student run on one local service date.",
+      "visibility": "direct",
+      "lifecycle": "Created, corrected and voided by export_transport_attendance; read by get_transport_attendance and list_transport_attendances. Versions are immutable. Currentness is the highest version for the attendance_id. A wrong date, student, route or request reference is retired by a terminal VOID version and a new attendance_id; value fixes are new FINAL versions of the same ID. At opening no attendance exists.",
+      "fields": [
+        {
+          "name": "attendance_id",
+          "type": "string",
+          "description": "Carrier-generated attendance business identifier; stable across corrections and voids."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number starting at 1; currentness is the highest version for the attendance_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version of the same attendance_id; null only at version 1."
+        },
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "Request business ID relied on for this attendance."
+        },
+        {
+          "name": "transport_request_version",
+          "type": "integer",
+          "description": "Request version relied on; current for a new attendance, preserved for corrections and voids."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student reference derived from the request version and preserved across versions."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local America/Chicago service date in YYYY-MM-DD."
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Route actually assigned for the attendance; preserved across corrections and voids."
+        },
+        {
+          "name": "boarding_status",
+          "type": "string",
+          "description": "BOARDED, NO_SHOW or ABSENT_EXCUSED."
+        },
+        {
+          "name": "delivered_to_school_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant; null for NO_SHOW, ABSENT_EXCUSED and VOID."
+        },
+        {
+          "name": "minutes_on_bus",
+          "type": "integer",
+          "description": "Integer minutes on the bus; at least 1 for BOARDED and 0 for NO_SHOW, ABSENT_EXCUSED and VOID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID; VOID is terminal for that attendance_id."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "assign_transport_route",
+      "goal": "Create or update the carrier run assignment for a named current request version, validating school, days, accommodations, credentials, capacity and double-booking.",
+      "behavior": "Require transport_request_id/version to exist, be the current version, and have status ACTIVE. Require route_code to exist, serve the request school_code, and include every request day in operating_days. Require vehicle_unit to exist. Require driver_id to be a DRIVER whose school-bus authorization and physical exam are both unexpired on the later of the current America/Chicago date and the request effective_from. Require aide_id to be an AIDE when ADULT_AIDE is requested; otherwise aide_id may be null or a valid AIDE. Enforce WHEELCHAIR_LIFT -> lift_equipped, HARNESS -> harness_anchors, DOOR_TO_DOOR -> route door_to_door_capable. For each request day, the number of ACTIVE assignments sharing the same route_code and vehicle_unit, excluding this assignment, plus one must not exceed seat_capacity. A driver or aide may not be on a different route on any overlapping request day. If an ACTIVE assignment exists for the same transport_request_id but another version, suspend it with SUPERSEDED_REQUEST_VERSION. If an ACTIVE assignment exists for the same transport_request_id and version, update it in place; a SUSPENDED assignment is terminal and cannot be updated or reactivated. Otherwise create a new assignment_id. Set status ACTIVE and suspension_reason null. Return the assignment with inherited effective_from, effective_to and days_of_week. Refusals leave state unchanged. Contrast: with TRN-2026-0088 v1 ACTIVE assigned to RT-14, importing v2 WITHDRAWN makes list_run_assignments show the v1 assignment SUSPENDED/REQUEST_WITHDRAWN; calling assign with v1 is refused as not current, while importing v3 ACTIVE and assigning v3 succeeds.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request business ID from list_transport_requests.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current request version to rely on.",
+          "name": "transport_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Route code from list_routes serving the request school and days.",
+          "name": "route_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle unit from list_vehicles satisfying accommodations and capacity.",
+          "name": "vehicle_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DRIVER staff_id from list_staff with current authorization and physical exam.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AIDE staff_id from list_staff; required when ADULT_AIDE is requested.",
+          "nullable": true,
+          "name": "aide_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "ASN-2026-00017",
+            "transport_request_id": "TRN-2026-0088",
+            "transport_request_version": 1,
+            "student_ref": "STU-107455",
+            "route_code": "RT-14",
+            "vehicle_unit": "214",
+            "driver_id": "DRV-001",
+            "aide_id": "AIDE-001",
+            "status": "ACTIVE",
+            "suspension_reason": null,
+            "effective_from": "2026-09-21",
+            "effective_to": "2027-06-04",
+            "days_of_week": [
+              "MON",
+              "TUE",
+              "WED",
+              "THU",
+              "FRI"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_transport_attendance",
+      "goal": "Record daily boarding and delivery and export the versioned attendance wire to the district, including corrections and terminal voids through the declared handoff.",
+      "behavior": "Use the single clock current_time (opening 2026-09-14T13:00:00Z = 08:00 CDT). For a new record (attendance_id omitted), status must be FINAL; transport_request_id/version must be the current version and ACTIVE; an ACTIVE run assignment for that version must exist; derive student_ref from the request and route_code from the assignment; generate attendance_id and append version 1 with supersedes_version null. For an existing record, load the highest version; refuse if it is VOID; require transport_request_id, transport_request_version and service_date to match the existing version; preserve student_ref and route_code; the named request version need not still be current, but it must exist and its status must be ACTIVE for a FINAL correction (VOID is allowed even if it is WITHDRAWN); append the next version with supersedes_version equal to the current version. For all records, service_date must be within the named version effective_from..effective_to, listed in its days_of_week, within 2026-08-24..2027-06-04, and not later than the current America/Chicago date. For BOARDED, delivered_to_school_at is required, must be <= current_time, its America/Chicago date must equal service_date, minutes_on_bus must be >= 1, and the exact implied boarding minute (delivered_to_school_at minus minutes_on_bus, converted to America/Chicago) must fall inclusively within pickup_window_start..pickup_window_end with no rounding. For NO_SHOW or ABSENT_EXCUSED, delivered_to_school_at must be null and minutes_on_bus 0. For VOID, the existing current version must be FINAL, delivered_to_school_at must be null, minutes_on_bus 0, and boarding_status must equal the current version boarding_status; append a terminal VOID version. For a new FINAL, refuse if another current FINAL attendance exists for the same student_ref and service_date. New attendance also requires the assigned driver credentials to be unexpired on service_date. Refusals write nothing. Contrast: ATT-2026-51206 v1 FINAL for 2026-09-22 cannot be corrected to 2026-09-23 with the same ID; that call is refused. Void v1 (status VOID, delivery null, 0 minutes, same boarding_status), then create a new attendance_id for 2026-09-23; get_transport_attendance shows v1 current VOID terminal and the new ID current FINAL.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request business ID from list_transport_requests.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current request version for a new attendance, or the preserved version for a correction or void.",
+          "name": "transport_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Chicago service date in YYYY-MM-DD.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BOARDED, NO_SHOW or ABSENT_EXCUSED; for a VOID it must repeat the current status.",
+          "name": "boarding_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant such as 2026-09-22T12:41:00Z; required for BOARDED, otherwise null.",
+          "nullable": true,
+          "name": "delivered_to_school_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer minutes on the bus; at least 1 for BOARDED and 0 otherwise.",
+          "name": "minutes_on_bus",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for a new record or a value fix, VOID to retire an existing FINAL record.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing attendance ID for a correction or void; omit to create one.",
+          "nullable": true,
+          "name": "attendance_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attendance_id": "ATT-2026-51206",
+            "version": 1,
+            "supersedes_version": null,
+            "transport_request_id": "TRN-2026-0088",
+            "transport_request_version": 1,
+            "student_ref": "STU-107455",
+            "service_date": "2026-09-22",
+            "route_code": "RT-14",
+            "boarding_status": "BOARDED",
+            "delivered_to_school_at": "2026-09-22T12:41:00Z",
+            "minutes_on_bus": 24,
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transport_attendance",
+      "goal": "Read every version of an exported attendance record and its current-version marker for correction, void or audit.",
+      "behavior": "Look up by attendance_id. If include_all_versions is false, return only the highest-version record; if true, return every version sorted ascending. Response carries current_version and a versions array with every wire key. Not found uses the shared error envelope; no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attendance business identifier from list_transport_attendances.",
+          "name": "attendance_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true return every version ascending; when false return only the current highest version. Defaults to false.",
+          "name": "include_all_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attendance_id": "ATT-2026-51206",
+            "current_version": 1,
+            "versions": [
+              {
+                "attendance_id": "ATT-2026-51206",
+                "version": 1,
+                "supersedes_version": null,
+                "transport_request_id": "TRN-2026-0088",
+                "transport_request_version": 1,
+                "student_ref": "STU-107455",
+                "service_date": "2026-09-22",
+                "route_code": "RT-14",
+                "boarding_status": "BOARDED",
+                "delivered_to_school_at": "2026-09-22T12:41:00Z",
+                "minutes_on_bus": 24,
+                "status": "FINAL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transport_request",
+      "goal": "Read received transport request versions and their current-version marker for assignment and audit.",
+      "behavior": "Look up by transport_request_id. If include_all_versions is false, return only the highest-version record; if true, return every received version sorted by version ascending. The response carries current_version and a versions array whose objects contain every wire key. Not found uses the shared error envelope; no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "District request business identifier, from list_transport_requests.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true return every received version ascending; when false return only the current highest version. Defaults to false.",
+          "name": "include_all_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_request_id": "TRN-2026-0088",
+            "current_version": 1,
+            "versions": [
+              {
+                "transport_request_id": "TRN-2026-0088",
+                "version": 1,
+                "supersedes_version": null,
+                "student_ref": "STU-107455",
+                "iep_id": "IEP-2026-107455",
+                "school_code": "CV-HOLMES",
+                "effective_from": "2026-09-21",
+                "effective_to": "2027-06-04",
+                "days_of_week": [
+                  "MON",
+                  "TUE",
+                  "WED",
+                  "THU",
+                  "FRI"
+                ],
+                "pickup_window_start": "07:15",
+                "pickup_window_end": "07:35",
+                "accommodations": [
+                  "WHEELCHAIR_LIFT",
+                  "ADULT_AIDE"
+                ],
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_transport_request",
+      "goal": "Receive the district transport request wire, validate its version chain, store every received version and update currentness and assignment suspension; stored records are read by get_transport_request and list_transport_requests and consumed by assign_transport_route and export_transport_attendance.",
+      "behavior": "Accepts the district wire as flat top-level keys and stores it verbatim. Validate version >= 1; supersedes_version is null only at version 1 and otherwise equals version - 1; effective_from <= effective_to; days_of_week is a non-empty subset of MON, TUE, WED, THU, FRI; pickup_window_start < pickup_window_end; school_code is CV-LINCOLN, CV-HOLMES or CV-WEST; accommodations is a subset of WHEELCHAIR_LIFT, ADULT_AIDE, HARNESS, DOOR_TO_DOOR; status is ACTIVE or WITHDRAWN. The predecessor need not already be present; a later-arriving lower version is stored as history and never becomes current because currentness is the highest version received. If the same transport_request_id and version already exists, an identical payload returns duplicate_import and a differing payload returns version_conflict; neither writes. After a successful write, if the new version is current and a lower-version assignment is ACTIVE, set it SUSPENDED with SUPERSEDED_REQUEST_VERSION; if the current version is WITHDRAWN, set all ACTIVE assignments for that transport_request_id SUSPENDED with REQUEST_WITHDRAWN. No automatic reactivation. Return the stored wire exactly. Refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "District request business identifier, such as TRN-2026-0088.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Request version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately preceding version of the same request; must be null at version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque district student reference.",
+          "name": "student_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque district IEP reference.",
+          "name": "iep_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CV-LINCOLN, CV-HOLMES or CV-WEST.",
+          "name": "school_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First local America/Chicago service date in YYYY-MM-DD.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last local America/Chicago service date in YYYY-MM-DD.",
+          "name": "effective_to",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array drawn from MON, TUE, WED, THU, FRI.",
+          "items": {
+            "type": "string"
+          },
+          "name": "days_of_week",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Earliest local pickup time in HH:MM.",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Latest local pickup time in HH:MM.",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array drawn from WHEELCHAIR_LIFT, ADULT_AIDE, HARNESS, DOOR_TO_DOOR; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "accommodations",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN.",
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_request_id": "TRN-2026-0088",
+            "version": 1,
+            "supersedes_version": null,
+            "student_ref": "STU-107455",
+            "iep_id": "IEP-2026-107455",
+            "school_code": "CV-HOLMES",
+            "effective_from": "2026-09-21",
+            "effective_to": "2027-06-04",
+            "days_of_week": [
+              "MON",
+              "TUE",
+              "WED",
+              "THU",
+              "FRI"
+            ],
+            "pickup_window_start": "07:15",
+            "pickup_window_end": "07:35",
+            "accommodations": [
+              "WHEELCHAIR_LIFT",
+              "ADULT_AIDE"
+            ],
+            "status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "code": "duplicate_import",
+            "message": "Transport request version already exists; no write performed.",
+            "field": "version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_routes",
+      "goal": "List carrier routes and their school, operating days, planned minutes and door-to-door capability for assignment decisions.",
+      "behavior": "Return all carrier routes with route_code, route_name, school_code, operating_days, planned_ride_minutes and door_to_door_capable. No write.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "routes": [
+              {
+                "route_code": "RT-14",
+                "route_name": "Holmes AM 14",
+                "school_code": "CV-HOLMES",
+                "operating_days": [
+                  "MON",
+                  "TUE",
+                  "WED",
+                  "THU",
+                  "FRI"
+                ],
+                "planned_ride_minutes": 24,
+                "door_to_door_capable": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_run_assignments",
+      "goal": "Read carrier run assignments by request, student or status, including suspensions caused by newer or withdrawn request versions.",
+      "behavior": "Return assignment rows with assignment_id, transport_request_id, transport_request_version, student_ref, route_code, vehicle_unit, driver_id, aide_id, status, suspension_reason, and inherited effective_from, effective_to and days_of_week. Optional filters are transport_request_id, student_ref and status. No pagination. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional request business ID filter.",
+          "nullable": true,
+          "name": "transport_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional student reference filter.",
+          "nullable": true,
+          "name": "student_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional assignment status filter: ACTIVE or SUSPENDED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignments": [
+              {
+                "assignment_id": "ASN-2026-00017",
+                "transport_request_id": "TRN-2026-0088",
+                "transport_request_version": 1,
+                "student_ref": "STU-107455",
+                "route_code": "RT-14",
+                "vehicle_unit": "214",
+                "driver_id": "DRV-001",
+                "aide_id": "AIDE-001",
+                "status": "ACTIVE",
+                "suspension_reason": null,
+                "effective_from": "2026-09-21",
+                "effective_to": "2027-06-04",
+                "days_of_week": [
+                  "MON",
+                  "TUE",
+                  "WED",
+                  "THU",
+                  "FRI"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_staff",
+      "goal": "List drivers and aides with credential expiry so the supervisor can staff a route legally.",
+      "behavior": "Return staff rows filtered by role when supplied; driver rows carry authorization and physical-exam expiry dates, aide rows carry null for both. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional role filter: DRIVER or AIDE.",
+          "nullable": true,
+          "name": "role",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "staff": [
+              {
+                "staff_id": "DRV-001",
+                "name": "D. Whitcomb",
+                "role": "DRIVER",
+                "school_bus_authorization_expires_on": "2028-01-31",
+                "physical_exam_expires_on": "2027-08-15"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transport_attendances",
+      "goal": "Discover exported attendance records by student, service date or route, including optionally the current terminal VOID records.",
+      "behavior": "Return the current version for each attendance_id, optionally filtered by student_ref, service_date or route_code. By default current VOID records are omitted; include_voided true includes them. Response is an object with an attendances array of exact wire records. No pagination. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional student reference filter.",
+          "nullable": true,
+          "name": "student_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional local America/Chicago service date filter in YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional route code filter.",
+          "nullable": true,
+          "name": "route_code",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true include current terminal VOID records; when false omit them. Defaults to false.",
+          "name": "include_voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attendances": [
+              {
+                "attendance_id": "ATT-2026-51206",
+                "version": 1,
+                "supersedes_version": null,
+                "transport_request_id": "TRN-2026-0088",
+                "transport_request_version": 1,
+                "student_ref": "STU-107455",
+                "service_date": "2026-09-22",
+                "route_code": "RT-14",
+                "boarding_status": "BOARDED",
+                "delivered_to_school_at": "2026-09-22T12:41:00Z",
+                "minutes_on_bus": 24,
+                "status": "FINAL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transport_requests",
+      "goal": "Discover current received transport request IDs by student or status before assignment and attendance.",
+      "behavior": "Return the current version for each received transport_request_id, optionally filtered by student_ref or current status. The response is an object with a requests array of exact wire records. No pagination. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional opaque district student reference to filter on.",
+          "nullable": true,
+          "name": "student_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional current-version status filter: ACTIVE or WITHDRAWN.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "transport_request_id": "TRN-2026-0088",
+                "version": 1,
+                "supersedes_version": null,
+                "student_ref": "STU-107455",
+                "iep_id": "IEP-2026-107455",
+                "school_code": "CV-HOLMES",
+                "effective_from": "2026-09-21",
+                "effective_to": "2027-06-04",
+                "days_of_week": [
+                  "MON",
+                  "TUE",
+                  "WED",
+                  "THU",
+                  "FRI"
+                ],
+                "pickup_window_start": "07:15",
+                "pickup_window_end": "07:35",
+                "accommodations": [
+                  "WHEELCHAIR_LIFT",
+                  "ADULT_AIDE"
+                ],
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_vehicles",
+      "goal": "List fleet units and equipment so the supervisor can satisfy lift, harness and seating requirements.",
+      "behavior": "Return all fleet units with vehicle_unit, seat_capacity, lift_equipped and harness_anchors. No write.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vehicles": [
+              {
+                "vehicle_unit": "214",
+                "seat_capacity": 16,
+                "lift_equipped": true,
+                "harness_anchors": true
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

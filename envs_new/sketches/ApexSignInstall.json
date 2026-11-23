@@ -1,0 +1,1732 @@
+{
+  "name": "ApexSignInstall",
+  "description": "Field-supervisor workspace for Apex Sign Install, the Mill District storefront-sign installation contractor. It imports versioned installation orders, verifies permit and electrical evidence, records readiness and crew/lift schedules, and exports versioned installation completions with punch lists, corrections, and successive retirements.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "InstallationOrder",
+      "role": "Immutable received installation-order wire records from Summit Sign Works; they bind all Apex work to one site, order version and named peer evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_installation_order; every legitimate version is retained and read by list_installation_orders and get_installation_status. The highest version is current; only current status ISSUED authorizes work. Later versions arrive through the same import tool; no local update changes a received wire value.",
+      "fields": [
+        {
+          "name": "installation_order_id",
+          "type": "string",
+          "description": "Business installation-order ID assigned by Summit Sign Works, for example IO-2026-0017."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version integer of at least 1; the highest version for an installation_order_id is current."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Uppercase order status. ISSUED authorizes work; CANCELLED, WITHDRAWN and EXPIRED are terminal and non-authorizing; other uppercase values are non-authorizing."
+        },
+        {
+          "name": "sign_order_id",
+          "type": "string",
+          "description": "Summit Sign Works sign-order ID named by the order, for example SO-2026-0017."
+        },
+        {
+          "name": "sign_order_version",
+          "type": "integer",
+          "description": "Version of the named sign order."
+        },
+        {
+          "name": "permit_decision_id",
+          "type": "string",
+          "description": "Permit-decision ID that must be verified before scheduling and export, for example PD-2026-0042."
+        },
+        {
+          "name": "permit_decision_version",
+          "type": "integer",
+          "description": "Permit-decision version named by the current installation order."
+        },
+        {
+          "name": "electrical_completion_id",
+          "type": "string",
+          "description": "Electrical-completion ID that must be verified before scheduling and export, for example EC-2026-0009."
+        },
+        {
+          "name": "electrical_completion_version",
+          "type": "integer",
+          "description": "Electrical-completion version named by the current installation order."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Installation site; only SITE-MD-14 is accepted."
+        },
+        {
+          "name": "scheduled_install_date",
+          "type": "string",
+          "description": "Producer-requested install date as a YYYY-MM-DD string (format date); the local schedule may set a different planned date."
+        },
+        {
+          "name": "crew_size",
+          "type": "integer",
+          "description": "Minimum number of installers required for the order, in persons."
+        },
+        {
+          "name": "lift_required",
+          "type": "boolean",
+          "description": "Whether the installation requires an assigned MEWP."
+        },
+        {
+          "name": "site_access_contact",
+          "type": "string",
+          "description": "Contact text supplied on the order for site access."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when Summit Sign Works issued this order version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Integer immediately prior version of the same installation_order_id, or null when version 1."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt timestamp in ISO 8601 UTC; local audit metadata outside the handoff payload."
+        }
+      ]
+    },
+    {
+      "name": "PermitDecisionVerification",
+      "role": "Local record of the permit-decision document the field supervisor inspected for the current installation order; supplies the approved dimensions, load, conditions and work window used by readiness and export gates.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_permit_decision_verification for the current order and its named permit decision. A later local verification_version for the same order and decision supersedes the prior local record; old versions remain readable through get_installation_status. record_permit_condition_clearance adds condition clearances to the current record.",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Local verification ID used by condition-clearance and readiness tools."
+        },
+        {
+          "name": "verification_version",
+          "type": "integer",
+          "description": "Local version integer; the highest version for the same installation-order version and permit decision is current."
+        },
+        {
+          "name": "installation_order_id",
+          "type": "string",
+          "description": "Installation order whose current version this verification supports."
+        },
+        {
+          "name": "installation_order_version",
+          "type": "integer",
+          "description": "Exact order version whose named permit decision was verified."
+        },
+        {
+          "name": "permit_decision_id",
+          "type": "string",
+          "description": "Observed permit-decision ID; must equal the current order's permit_decision_id."
+        },
+        {
+          "name": "permit_decision_version",
+          "type": "integer",
+          "description": "Observed permit-decision version; must equal the current order's permit_decision_version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Observed decision status; only APPROVED can be recorded and authorizes work."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "Last date of authorized work as a YYYY-MM-DD string (format date), evaluated in America/Los_Angeles."
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "description": "Uppercase condition codes observed on the decision; every code must be cleared before completion export."
+        },
+        {
+          "name": "condition_clearances",
+          "type": "array",
+          "description": "Clearance objects with condition_code, evidence_ref and cleared_at; empty when no condition is cleared."
+        },
+        {
+          "name": "approved_width_mm",
+          "type": "integer",
+          "description": "Width approved by the decision, in integer millimeters."
+        },
+        {
+          "name": "approved_height_mm",
+          "type": "integer",
+          "description": "Height approved by the decision, in integer millimeters."
+        },
+        {
+          "name": "approved_electrical_load_watts",
+          "type": "integer",
+          "description": "Electrical load approved by the decision, in integer watts."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the decision was made; completion completed_at cannot predate it."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the supervisor recorded the verification; current_time at recording."
+        }
+      ]
+    },
+    {
+      "name": "ElectricalCompletionVerification",
+      "role": "Local record of VoltLine Electrical's completion document observed for the current order; gates scheduling and export until the electrical work is completed and its inspection passed.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_electrical_completion_verification for the current order and named electrical completion. A later local verification_version supersedes the prior local record; old versions remain readable through get_installation_status.",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Local verification ID used by readiness."
+        },
+        {
+          "name": "verification_version",
+          "type": "integer",
+          "description": "Local version integer; the highest version for the same order and electrical completion is current."
+        },
+        {
+          "name": "installation_order_id",
+          "type": "string",
+          "description": "Installation order whose current version this verification supports."
+        },
+        {
+          "name": "installation_order_version",
+          "type": "integer",
+          "description": "Exact order version whose named electrical completion was verified."
+        },
+        {
+          "name": "electrical_completion_id",
+          "type": "string",
+          "description": "Observed electrical-completion ID; must equal the current order's electrical_completion_id."
+        },
+        {
+          "name": "electrical_completion_version",
+          "type": "integer",
+          "description": "Observed electrical-completion version; must equal the current order's electrical_completion_version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Observed completion status; only COMPLETED can be recorded."
+        },
+        {
+          "name": "inspection_status",
+          "type": "string",
+          "description": "Observed electrical inspection status; only PASSED satisfies the gate."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC electrical completion instant read from the peer record; installation completion cannot predate it."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the supervisor recorded the verification; current_time at recording."
+        }
+      ]
+    },
+    {
+      "name": "SiteReadinessAssessment",
+      "role": "Local pre-install survey of access, wall substrate, anchors, energization, lift staging, sign envelope and sign load; determines whether scheduling and export may proceed.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_site_readiness against the current order and current permit and electrical verifications. A later assessment_version supersedes the prior local assessment; old versions remain readable through get_installation_status. READY permits the schedule gate; NOT_READY is a successful recorded survey outcome and blocks work.",
+      "fields": [
+        {
+          "name": "assessment_id",
+          "type": "string",
+          "description": "Local readiness-assessment ID."
+        },
+        {
+          "name": "assessment_version",
+          "type": "integer",
+          "description": "Local version integer; the highest version for the order is current."
+        },
+        {
+          "name": "installation_order_id",
+          "type": "string",
+          "description": "Installation order assessed."
+        },
+        {
+          "name": "installation_order_version",
+          "type": "integer",
+          "description": "Exact order version assessed."
+        },
+        {
+          "name": "permit_verification_id",
+          "type": "string",
+          "description": "Current permit verification used for approved dimensions and load."
+        },
+        {
+          "name": "permit_verification_version",
+          "type": "integer",
+          "description": "Local version of the permit verification used; a later permit verification makes this assessment stale."
+        },
+        {
+          "name": "electrical_verification_id",
+          "type": "string",
+          "description": "Current electrical verification used for energization evidence."
+        },
+        {
+          "name": "electrical_verification_version",
+          "type": "integer",
+          "description": "Local version of the electrical verification used; a later electrical verification makes this assessment stale."
+        },
+        {
+          "name": "access_confirmed",
+          "type": "boolean",
+          "description": "Whether storefront access is confirmed for the installation."
+        },
+        {
+          "name": "substrate_verified",
+          "type": "boolean",
+          "description": "Whether wall substrate suitability is verified."
+        },
+        {
+          "name": "anchors_verified",
+          "type": "boolean",
+          "description": "Whether anchor locations and suitability are verified."
+        },
+        {
+          "name": "power_energized_confirmed",
+          "type": "boolean",
+          "description": "Whether the sign circuit is confirmed energized by the electrical evidence."
+        },
+        {
+          "name": "lift_staging_suitable",
+          "type": "boolean",
+          "description": "Whether the lift staging area and ground conditions are suitable."
+        },
+        {
+          "name": "sign_width_mm",
+          "type": "integer",
+          "description": "Measured physical sign width in integer millimeters; compared with approved_width_mm."
+        },
+        {
+          "name": "sign_height_mm",
+          "type": "integer",
+          "description": "Measured physical sign height in integer millimeters; compared with approved_height_mm."
+        },
+        {
+          "name": "sign_load_watts",
+          "type": "integer",
+          "description": "Measured physical sign electrical load in integer watts; cannot exceed approved_electrical_load_watts."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "READY when blocker_codes is empty; NOT_READY otherwise."
+        },
+        {
+          "name": "blocker_codes",
+          "type": "array",
+          "description": "Uppercase blocker codes derived from failed checks, such as ACCESS_NOT_CONFIRMED, SIGN_DIMENSIONS_MISMATCH or SIGN_LOAD_EXCEEDS_APPROVAL."
+        },
+        {
+          "name": "assessed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the assessment was recorded; current_time at recording."
+        }
+      ]
+    },
+    {
+      "name": "Crew",
+      "role": "Local reference table of Apex installation crews used to assign qualified labor and enforce crew-size and CCB-license gates.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read by list_reference_data and consumed by schedule_installation and export_installation_completion; no peer wire creates or changes it.",
+      "fields": [
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Crew identifier, for example CREW-ASI-01."
+        },
+        {
+          "name": "member_count",
+          "type": "integer",
+          "description": "Number of installers in the crew, in persons."
+        },
+        {
+          "name": "ccb_licensed",
+          "type": "boolean",
+          "description": "Whether the crew is Oregon CCB licensed for the work."
+        },
+        {
+          "name": "lift_classes_trained",
+          "type": "array",
+          "description": "Uppercase MEWP classes the crew is trained on, such as BOOM and SCISSOR."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "AVAILABLE or OUT_OF_SERVICE."
+        }
+      ]
+    },
+    {
+      "name": "Mewp",
+      "role": "Local reference table of mobile elevating work platforms used for lift-required installations and checked for availability, inspection coverage and operator training.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read by list_reference_data and consumed by schedule_installation and export_installation_completion; no peer wire creates or changes it.",
+      "fields": [
+        {
+          "name": "lift_id",
+          "type": "string",
+          "description": "MEWP identifier, for example LIFT-BOOM-45."
+        },
+        {
+          "name": "lift_class",
+          "type": "string",
+          "description": "MEWP class, BOOM or SCISSOR."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "AVAILABLE or OUT_OF_SERVICE."
+        },
+        {
+          "name": "pre_use_inspection_on",
+          "type": "string",
+          "description": "Date of the most recent pre-use inspection as a YYYY-MM-DD string (format date); must be on or before the planned or actual install date."
+        },
+        {
+          "name": "frequent_inspection_due",
+          "type": "string",
+          "description": "Last date through which the frequent inspection covers use, as a YYYY-MM-DD string (format date); must be on or after the planned or actual install date."
+        }
+      ]
+    },
+    {
+      "name": "PunchItemCode",
+      "role": "Closed local catalog of punch-item codes accepted in installation-completion punch lists.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read by list_reference_data and consumed by completion-draft and export validation.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Uppercase punch-item code accepted in a completion punch_list entry."
+        }
+      ]
+    },
+    {
+      "name": "InstallationSchedule",
+      "role": "Local crew, MEWP and planned-date assignment for a current installation order; required before completion export.",
+      "visibility": "direct",
+      "lifecycle": "Created or superseded by schedule_installation. Each order version has one current ACTIVE schedule; a reschedule marks the prior local schedule SUPERSEDED. Read through get_installation_status and consumed by export_installation_completion.",
+      "fields": [
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Local schedule ID."
+        },
+        {
+          "name": "schedule_version",
+          "type": "integer",
+          "description": "Local version integer for the order version; the highest ACTIVE version is current."
+        },
+        {
+          "name": "installation_order_id",
+          "type": "string",
+          "description": "Installation order assigned."
+        },
+        {
+          "name": "installation_order_version",
+          "type": "integer",
+          "description": "Exact order version assigned."
+        },
+        {
+          "name": "scheduled_install_date",
+          "type": "string",
+          "description": "Planned install date as a YYYY-MM-DD string (format date), evaluated in America/Los_Angeles."
+        },
+        {
+          "name": "arrival_time_utc",
+          "type": "string",
+          "description": "Optional planned arrival instant in ISO 8601 UTC; when present its America/Los_Angeles local date must equal scheduled_install_date, otherwise null."
+        },
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Assigned crew reference ID; must satisfy size, CCB and training gates."
+        },
+        {
+          "name": "lift_id",
+          "type": "string",
+          "description": "Assigned MEWP reference ID when the order requires a lift, otherwise null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or SUPERSEDED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the schedule version was recorded."
+        }
+      ]
+    },
+    {
+      "name": "InstallationCompletionDraft",
+      "role": "Local unsent draft of an installation completion; permits pre-export correction or discard without emitting a wire record.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_completion_draft, changed by update_completion_draft, read through get_installation_status, discarded by discard_completion_draft, or consumed atomically by export_installation_completion. A draft for an existing completion ID is a same-ID correction; a draft for a new ID may be the replacement named by retire_installation_completion. A fresh replacement ID may be drafted while the current completion is still current, and a replacement draft may itself later be discarded and recreated under the same ID while a retirement link names it.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft ID."
+        },
+        {
+          "name": "installation_completion_id",
+          "type": "string",
+          "description": "Business completion ID that will be exported; unique among drafts and exported completions except for a same-ID correction draft."
+        },
+        {
+          "name": "installation_order_id",
+          "type": "string",
+          "description": "Installation order subject of the completion."
+        },
+        {
+          "name": "installation_order_version",
+          "type": "integer",
+          "description": "Exact order version subject at draft creation."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC physical installation event instant."
+        },
+        {
+          "name": "sign_condition",
+          "type": "string",
+          "description": "INSTALLED_NO_DEFECTS or INSTALLED_WITH_DEFECTS; must agree with whether punch_list is empty."
+        },
+        {
+          "name": "photo_refs",
+          "type": "array",
+          "description": "Non-empty array of photo reference strings."
+        },
+        {
+          "name": "punch_list",
+          "type": "array",
+          "description": "Array of objects with item and due_date keys; due_date is a YYYY-MM-DD string and cannot precede the install local date."
+        },
+        {
+          "name": "base_completion_version",
+          "type": "integer",
+          "description": "Exported version being corrected for a same-ID correction, otherwise null for a new completion ID."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the draft was last changed."
+        }
+      ]
+    },
+    {
+      "name": "InstallationCompletion",
+      "role": "Exported versioned installation-completion wire record; evidence of the physical installation event and the producer record for corrections, retirements and successive replacement generations.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_installation_completion from a draft. A same-ID correction keeps the event time and creates a higher version with supersedes_version naming the prior version. A new-ID replacement is exported after retire_installation_completion names it as the replacement of that order's CURRENT completion; the replacement is version 1 with supersedes_version naming the retired version, and each CURRENT replacement may itself later be retired to a further fresh ID. All generations remain readable; once a replacement is exported, its chain has exactly one CURRENT record, with prior same-ID versions SUPERSEDED_VERSION and retired records RETIRED. Read by list_installation_completions and get_installation_status.",
+      "fields": [
+        {
+          "name": "installation_completion_id",
+          "type": "string",
+          "description": "Business completion ID assigned by Apex, for example IC-2026-0017; a new ID is required for each replacement generation."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Exported version integer; highest version for the ID is current unless retired."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status; COMPLETED for every exported physical installation."
+        },
+        {
+          "name": "installation_order_id",
+          "type": "string",
+          "description": "Installation order subject of the completion."
+        },
+        {
+          "name": "installation_order_version",
+          "type": "integer",
+          "description": "Exact order version subject of the completion."
+        },
+        {
+          "name": "permit_decision_id",
+          "type": "string",
+          "description": "Permit-decision ID named by the current order and carried on the completion wire."
+        },
+        {
+          "name": "permit_decision_version",
+          "type": "integer",
+          "description": "Permit-decision version named by the current order and carried on the completion wire."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC physical installation event instant."
+        },
+        {
+          "name": "sign_condition",
+          "type": "string",
+          "description": "INSTALLED_NO_DEFECTS or INSTALLED_WITH_DEFECTS, consistent with punch_list."
+        },
+        {
+          "name": "photo_refs",
+          "type": "array",
+          "description": "Array of photo reference strings."
+        },
+        {
+          "name": "punch_list",
+          "type": "array",
+          "description": "Array of objects with item and due_date keys; empty means no defects."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "For a same-ID correction, the immediately prior version of the same ID; for a new-ID replacement, the version of the retired CURRENT completion, which may itself be a replacement; otherwise null."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC instant the record was exported; local audit metadata outside the handoff payload."
+        },
+        {
+          "name": "record_state",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED_VERSION for a prior same-ID version, or RETIRED; retiring a replacement moves it to RETIRED and its exported successor becomes CURRENT."
+        },
+        {
+          "name": "retirement_reason",
+          "type": "string",
+          "description": "WRONG_EVENT_TIME, WRONG_SITE or WRONG_SUBJECT for a retired record, otherwise null."
+        },
+        {
+          "name": "replaced_by_installation_completion_id",
+          "type": "string",
+          "description": "Immediate replacement business completion ID for a retired record, otherwise null; that replacement may itself later be retired."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the record was retired, otherwise null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_completion_draft",
+      "goal": "Create a local unsent installation-completion draft for a first export or a same-ID correction, without emitting any wire record.",
+      "behavior": "Preconditions and effects: a draft with the same installation_completion_id must not already exist. If the ID matches an exported completion, that record must be CURRENT; the draft is a same-ID correction; installation_order_id must equal the existing completion's order ID; the current order version must equal the existing completion's installation_order_version; completed_at must equal the existing completion's completed_at; base_completion_version is the existing version. If the ID is new, the order must exist with status ISSUED and the draft uses its current version with base_completion_version null; a new-ID draft may be created while an existing completion is current so that retire_installation_completion can later name it as the replacement. completed_at cannot be after current_time, must fall inside 2026-03-01 through 2026-10-31 in America/Los_Angeles, and cannot precede the order issued_at; when current permit or electrical verifications exist for the draft subject, completed_at also cannot precede their decided_at or completed_at. sign_condition must be INSTALLED_NO_DEFECTS or INSTALLED_WITH_DEFECTS and must agree with punch_list: empty punch_list requires INSTALLED_NO_DEFECTS and non-empty punch_list requires INSTALLED_WITH_DEFECTS. photo_refs must be non-empty. Each punch_list item must be a reference punch code and each due_date must be on or after the completion's America/Los_Angeles local date. Stores the draft with created_at and updated_at equal to current_time. Returns the full draft. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer-assigned completion ID; reuse the existing ID only for a same-ID correction.",
+          "name": "installation_completion_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Installation order subject of the completion.",
+          "name": "installation_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Physical installation event instant in ISO 8601 UTC.",
+          "name": "completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INSTALLED_NO_DEFECTS or INSTALLED_WITH_DEFECTS, matching the punch list.",
+          "enum": [
+            "INSTALLED_NO_DEFECTS",
+            "INSTALLED_WITH_DEFECTS"
+          ],
+          "name": "sign_condition",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of photo reference strings.",
+          "items": {
+            "type": "string"
+          },
+          "name": "photo_refs",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with item (reference punch code) and due_date (YYYY-MM-DD).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "punch_list",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "installation_completion_id": "IC-2026-0017",
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "completed_at": "2026-05-18T19:30:00Z",
+            "sign_condition": "INSTALLED_NO_DEFECTS",
+            "photo_refs": [
+              "IC-2026-0017-P01",
+              "IC-2026-0017-P02"
+            ],
+            "punch_list": [],
+            "base_completion_version": null,
+            "created_at": "2026-05-18T20:00:00Z",
+            "updated_at": "2026-05-18T20:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_completion_draft",
+      "goal": "Discard an unsent completion draft without emitting a wire record, releasing its business ID unless a retirement link still names it.",
+      "behavior": "Preconditions: the draft exists. Deletes the draft and returns the discarded draft_id, installation_completion_id and discarded true. If the discarded draft was a same-ID correction, the existing exported completion is unchanged. If the draft was named as a replacement by retire_installation_completion, that retirement link remains and the same installation_completion_id must be used if a replacement is later recreated. Unknown draft IDs are refused with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft ID to discard.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "installation_completion_id": "IC-2026-0017",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_installation_completion",
+      "goal": "Emit the fixed installation-completion wire to Summit Sign Works for a physical installation, including same-ID version corrections and successive new-ID replacement generations after retirement.",
+      "behavior": "Declared produce edge to Summit Sign Works; payload_path is [] so the success body is exactly the 12 wire keys with no local metadata. Requires an unsent draft. Preconditions: the draft's order exists and draft installation_order_version equals its highest version with status ISSUED; the current permit verification matches the order's named decision, is APPROVED, has valid_through on or after the completion's America/Los_Angeles local date, and has every condition code cleared; the current electrical verification matches the order's named completion, is COMPLETED and has inspection_status PASSED; current readiness is READY and was made from those exact current verification IDs and versions; a current ACTIVE schedule exists for the same order version and its assigned crew and lift still satisfy the order's crew_size, CCB, availability, inspection-coverage and training gates against the completion local date. completed_at cannot be after current_time, must fall inside the 2026-03-01 through 2026-10-31 season, cannot precede the current order issued_at, permit decided_at or electrical completed_at, and cannot be after permit valid_through. Draft condition, photo and punch-list rules are revalidated. For a same-ID correction, the existing completion must be CURRENT, base_completion_version must equal its version, completed_at must equal the existing completed_at, and the new version is existing.version plus 1 with supersedes_version existing.version; identical draft values are refused as NO_COMPLETION_CHANGES. For a new ID, the draft's order must have no CURRENT completion. If the draft's order has no completion generations and no retirement record names this draft ID, this is a first generation exported at version 1 with supersedes_version null. If exactly one retirement record names this draft ID as replaced_by_installation_completion_id, this is the authorized successor generation exported at version 1 with supersedes_version equal to that retired record's version; the retirement may concern the same order or a corrected subject order. If the draft's order already has any completion generation and no retirement record names this draft ID, refuse. More than one naming retirement record is refused. Do not apply an order-wide one-replacement or REPLACEMENT_ALREADY_ASSIGNED limit: any CURRENT completion, including a prior replacement, may be retired to a fresh new-ID draft and that draft can then export. Creates the completion, marks any prior same-ID version SUPERSEDED_VERSION, removes the consumed draft, and returns exactly the 12 wire keys. Gate failures or stale references return the shared error envelope with blockers and leave the draft and completion state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft ID to validate, consume and export.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "installation_completion_id": "IC-2026-0017",
+            "version": 1,
+            "status": "COMPLETED",
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "permit_decision_id": "PD-2026-0042",
+            "permit_decision_version": 1,
+            "completed_at": "2026-05-18T19:30:00Z",
+            "sign_condition": "INSTALLED_NO_DEFECTS",
+            "photo_refs": [
+              "IC-2026-0017-P01",
+              "IC-2026-0017-P02"
+            ],
+            "punch_list": [],
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "success_replacement",
+          "return": {
+            "installation_completion_id": "IC-2026-0018",
+            "version": 1,
+            "status": "COMPLETED",
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "permit_decision_id": "PD-2026-0042",
+            "permit_decision_version": 1,
+            "completed_at": "2026-05-18T20:15:00Z",
+            "sign_condition": "INSTALLED_NO_DEFECTS",
+            "photo_refs": [
+              "IC-2026-0018-P01",
+              "IC-2026-0018-P02"
+            ],
+            "punch_list": [],
+            "supersedes_version": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_installation_status",
+      "goal": "Field-supervisor dashboard for one installation order, joining current and historical order versions, local verifications, readiness, schedules, drafts, the current completion and computed schedule and export blockers.",
+      "behavior": "Read-only and requires a known installation_order_id. Returns current_order with all wire keys, received_at and is_current; order_versions as all retained rows; permit_decision_verifications and electrical_completion_verifications as all local versions for the order ID with an is_current flag; site_readiness_assessments, schedules and completion_drafts as all retained local records; current_completion as the current exported record or null. Computes schedule_gates and export_gates from current_time, the highest order version, current local verifications, current readiness and current schedule, returning can_schedule or can_export and an uppercase blockers array. Stale evidence is reported through blockers and is_current flags without changing stored records. Unknown order IDs use the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Installation-order ID whose local and received records are joined.",
+          "name": "installation_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "installation_order_id": "IO-2026-0017",
+            "current_order": {
+              "installation_order_id": "IO-2026-0017",
+              "version": 1,
+              "status": "ISSUED",
+              "sign_order_id": "SO-2026-0017",
+              "sign_order_version": 1,
+              "permit_decision_id": "PD-2026-0042",
+              "permit_decision_version": 1,
+              "electrical_completion_id": "EC-2026-0009",
+              "electrical_completion_version": 1,
+              "site_id": "SITE-MD-14",
+              "scheduled_install_date": "2026-05-18",
+              "crew_size": 3,
+              "lift_required": true,
+              "site_access_contact": "Cascade Retail Group - J. Alvarez",
+              "issued_at": "2026-05-07T15:00:00Z",
+              "supersedes_version": null,
+              "received_at": "2026-05-07T15:05:00Z",
+              "is_current": true
+            },
+            "order_versions": [],
+            "permit_decision_verifications": [],
+            "electrical_completion_verifications": [],
+            "site_readiness_assessments": [],
+            "schedules": [],
+            "completion_drafts": [],
+            "current_completion": null,
+            "schedule_gates": {
+              "can_schedule": false,
+              "blockers": [
+                "PERMIT_DECISION_NOT_VERIFIED",
+                "ELECTRICAL_COMPLETION_NOT_VERIFIED"
+              ]
+            },
+            "export_gates": {
+              "can_export": false,
+              "blockers": [
+                "SITE_READINESS_NOT_READY",
+                "SCHEDULE_NOT_SET",
+                "COMPLETION_DRAFT_MISSING"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_installation_order",
+      "goal": "Receive one version of Summit Sign Works' installation-order wire; every legitimate version is preserved verbatim and the highest version becomes the current order used by all Apex gates.",
+      "behavior": "Declared receive edge from Summit Sign Works; payload_path is [] so the 16 wire keys are top-level parameters and no extra fields are required. Validates site_id SITE-MD-14, version at least 1, crew_size at least 1, scheduled_install_date inside 2026-03-01 through 2026-10-31 and not before the America/Los_Angeles local date of issued_at, and issued_at not after current_time. A new installation_order_id requires version 1 and supersedes_version null. For an existing ID, an exact duplicate of all wire values returns DUPLICATE_INSTALLATION_ORDER with no write; a same-ID same-version conflict, a lower or equal version, a predecessor other than the current version, a missing version step, or any later version after CANCELLED, WITHDRAWN or EXPIRED is refused with no write. A later legitimate version must be current.version plus 1 and name current.version. Stores every wire value verbatim plus received_at equal to current_time; highest version is current. Returns the stored record with all wire keys plus received_at and is_current. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wire installation-order business ID from Summit Sign Works.",
+          "name": "installation_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire version integer of at least 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Uppercase order status; only ISSUED authorizes work.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire sign-order ID named by the order.",
+          "name": "sign_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire version of the named sign order.",
+          "name": "sign_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire permit-decision ID named by the order.",
+          "name": "permit_decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire permit-decision version named by the order.",
+          "name": "permit_decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire electrical-completion ID named by the order.",
+          "name": "electrical_completion_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire electrical-completion version named by the order.",
+          "name": "electrical_completion_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire site ID; only SITE-MD-14 is accepted.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire requested install date as YYYY-MM-DD.",
+          "name": "scheduled_install_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire minimum crew size in persons, at least 1.",
+          "name": "crew_size",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the order requires an assigned MEWP.",
+          "name": "lift_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire site-access contact text.",
+          "name": "site_access_contact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire issue instant in ISO 8601 UTC.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire immediately prior version, or null for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "installation_order_id": "IO-2026-0017",
+            "version": 1,
+            "status": "ISSUED",
+            "sign_order_id": "SO-2026-0017",
+            "sign_order_version": 1,
+            "permit_decision_id": "PD-2026-0042",
+            "permit_decision_version": 1,
+            "electrical_completion_id": "EC-2026-0009",
+            "electrical_completion_version": 1,
+            "site_id": "SITE-MD-14",
+            "scheduled_install_date": "2026-05-18",
+            "crew_size": 3,
+            "lift_required": true,
+            "site_access_contact": "Cascade Retail Group - J. Alvarez",
+            "issued_at": "2026-05-07T15:00:00Z",
+            "supersedes_version": null,
+            "received_at": "2026-05-07T15:05:00Z",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_installation_completions",
+      "goal": "Read every exported completion version, same-ID correction chain, successive new-ID retirement generation and local record state.",
+      "behavior": "Read-only. Filters by optional installation_completion_id and optional installation_order_id. When current_only is true returns only records with record_state CURRENT. Otherwise returns every version, prior same-ID version and retired generation. Each row is flat with all 12 wire keys plus exported_at, record_state, retirement_reason, replaced_by_installation_completion_id and retired_at. status remains COMPLETED for retired records; retirement is represented by record_state RETIRED and the retirement fields. Pages with page and per_page defaults 1 and 50, max per_page 200. Returns installation_completions, page, per_page and total. Unknown filters return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional completion business ID filter.",
+          "nullable": true,
+          "name": "installation_completion_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional installation order ID filter.",
+          "nullable": true,
+          "name": "installation_order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only CURRENT records. Defaults to false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, default 50, maximum 200.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "installation_completions": [
+              {
+                "installation_completion_id": "IC-2026-0017",
+                "version": 1,
+                "status": "COMPLETED",
+                "installation_order_id": "IO-2026-0017",
+                "installation_order_version": 1,
+                "permit_decision_id": "PD-2026-0042",
+                "permit_decision_version": 1,
+                "completed_at": "2026-05-18T19:30:00Z",
+                "sign_condition": "INSTALLED_NO_DEFECTS",
+                "photo_refs": [
+                  "IC-2026-0017-P01",
+                  "IC-2026-0017-P02"
+                ],
+                "punch_list": [],
+                "supersedes_version": null,
+                "exported_at": "2026-05-18T20:00:00Z",
+                "record_state": "CURRENT",
+                "retirement_reason": null,
+                "replaced_by_installation_completion_id": null,
+                "retired_at": null
+              }
+            ],
+            "page": 1,
+            "per_page": 50,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_installation_orders",
+      "goal": "Discover and read every received installation-order version with all wire values, reception metadata and currentness.",
+      "behavior": "Read-only. Filters by optional installation_order_id and optional current_only. When current_only is true returns only the highest version of each matching ID; otherwise returns every retained version. Sorts by installation_order_id and version. Pages with page and per_page defaults 1 and 50, max per_page 200. Returns installation_orders as flat rows containing all 16 wire keys plus received_at and is_current, plus page, per_page and total. An unknown filter returns an empty list rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional installation-order ID filter.",
+          "nullable": true,
+          "name": "installation_order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each matching ID. Defaults to false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, default 50, maximum 200.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "installation_orders": [
+              {
+                "installation_order_id": "IO-2026-0017",
+                "version": 1,
+                "status": "ISSUED",
+                "sign_order_id": "SO-2026-0017",
+                "sign_order_version": 1,
+                "permit_decision_id": "PD-2026-0042",
+                "permit_decision_version": 1,
+                "electrical_completion_id": "EC-2026-0009",
+                "electrical_completion_version": 1,
+                "site_id": "SITE-MD-14",
+                "scheduled_install_date": "2026-05-18",
+                "crew_size": 3,
+                "lift_required": true,
+                "site_access_contact": "Cascade Retail Group - J. Alvarez",
+                "issued_at": "2026-05-07T15:00:00Z",
+                "supersedes_version": null,
+                "received_at": "2026-05-07T15:05:00Z",
+                "is_current": true
+              }
+            ],
+            "page": 1,
+            "per_page": 50,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover the seeded crews, MEWPs, punch-item codes, site identity and season used to fill and validate Apex assignments.",
+      "behavior": "Read-only with no parameters. Returns crews, mewps, punch_item_codes, site and season. Crews expose crew_id, member_count, ccb_licensed, lift_classes_trained and status. MEWPs expose lift_id, lift_class, status, pre_use_inspection_on and frequent_inspection_due. Punch-item codes are uppercase code strings. Site exposes site_id, name, address, jurisdiction_id and time_zone. Season exposes start_date and end_date. These are local reference records, not peer-wire records.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "crews": [
+              {
+                "crew_id": "CREW-ASI-01",
+                "member_count": 3,
+                "ccb_licensed": true,
+                "lift_classes_trained": [
+                  "BOOM"
+                ],
+                "status": "AVAILABLE"
+              },
+              {
+                "crew_id": "CREW-ASI-02",
+                "member_count": 2,
+                "ccb_licensed": true,
+                "lift_classes_trained": [
+                  "SCISSOR"
+                ],
+                "status": "AVAILABLE"
+              },
+              {
+                "crew_id": "CREW-ASI-03",
+                "member_count": 4,
+                "ccb_licensed": true,
+                "lift_classes_trained": [],
+                "status": "AVAILABLE"
+              }
+            ],
+            "mewps": [
+              {
+                "lift_id": "LIFT-BOOM-45",
+                "lift_class": "BOOM",
+                "status": "AVAILABLE",
+                "pre_use_inspection_on": "2026-04-06",
+                "frequent_inspection_due": "2026-10-31"
+              },
+              {
+                "lift_id": "LIFT-SCISSOR-26",
+                "lift_class": "SCISSOR",
+                "status": "AVAILABLE",
+                "pre_use_inspection_on": "2026-04-06",
+                "frequent_inspection_due": "2026-10-31"
+              }
+            ],
+            "punch_item_codes": [
+              "LETTER_G_ALIGNMENT",
+              "SIGN_NOT_PLUMB",
+              "ILLUMINATION_UNEVEN",
+              "ANCHOR_COVER_MISSING"
+            ],
+            "site": {
+              "site_id": "SITE-MD-14",
+              "name": "Cascade Retail Group Mill District Store",
+              "address": "850 NW Mill Street, Bend, OR 97701",
+              "jurisdiction_id": "JUR-BEND-SIGN",
+              "time_zone": "America/Los_Angeles"
+            },
+            "season": {
+              "start_date": "2026-03-01",
+              "end_date": "2026-10-31"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_electrical_completion_verification",
+      "goal": "Record the VoltLine electrical-completion document observed by the field supervisor for the current order, gating work until completion and a passing inspection are verified.",
+      "behavior": "Preconditions: the order exists; installation_order_version equals its highest version; current order status is ISSUED; electrical_completion_id and electrical_completion_version equal those named on the current order; status is COMPLETED; inspection_status is PASSED; completed_at is not after current_time. Creates a new local verification with verification_version equal to the highest existing local version for the same order version and electrical completion plus 1, or 1, and verified_at equal to current_time. An identical current observation is refused without writing; a changed observation creates a new local version and makes older readiness, schedules and completion drafts dependent on the older verification stale. Returns the full verification record. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order whose current version is being supported.",
+          "name": "installation_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must equal the current highest order version.",
+          "name": "installation_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed electrical-completion ID, equal to the order's value.",
+          "name": "electrical_completion_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Observed version, equal to the order's value.",
+          "name": "electrical_completion_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed completion status; only COMPLETED is accepted.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed electrical inspection result; only PASSED is accepted.",
+          "name": "inspection_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Electrical completion instant in ISO 8601 UTC.",
+          "name": "completed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "ECV-2026-0001",
+            "verification_version": 1,
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "electrical_completion_id": "EC-2026-0009",
+            "electrical_completion_version": 1,
+            "status": "COMPLETED",
+            "inspection_status": "PASSED",
+            "completed_at": "2026-05-06T21:45:00Z",
+            "verified_at": "2026-05-07T15:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_permit_condition_clearance",
+      "goal": "Record evidence that one condition on the current permit verification is satisfied, which is required before completion export when conditions remain.",
+      "behavior": "Preconditions: permit_verification_id identifies the current permit verification for the current order; the verification status is APPROVED; condition_code appears in its conditions; that condition is not already cleared; evidence_ref is non-empty. Adds a clearance object with condition_code, evidence_ref and cleared_at equal to current_time to the current verification record. It does not create a new verification version and does not change conditions. Duplicate clearance, an unknown condition code, a non-current verification, or a missing verification is refused with no write. Returns the updated verification summary with permit_verification_id, verification_version and the full condition_clearances array.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current local permit verification ID from get_installation_status.",
+          "name": "permit_verification_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Condition code listed in that verification's conditions array.",
+          "name": "condition_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference to the evidence satisfying the condition, such as a stamped drawing.",
+          "name": "evidence_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_verification_id": "PDV-2026-0001",
+            "verification_version": 1,
+            "condition_clearances": [
+              {
+                "condition_code": "PROVIDE_ENGINEER_STAMP_BEFORE_INSTALL",
+                "evidence_ref": "ENG-STAMP-CRG-MD14-001",
+                "cleared_at": "2026-05-07T15:15:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_permit_decision_verification",
+      "goal": "Record what the field supervisor observed on the permit-decision document for the current order, establishing approved dimensions, load, conditions and work window.",
+      "behavior": "Preconditions: the installation order exists; installation_order_version equals its highest version; current order status is ISSUED; permit_decision_id and permit_decision_version equal those named on the current order; status is APPROVED; valid_through is on or after the current America/Los_Angeles date and on or after the local date of decided_at; decided_at is not after current_time; approved dimensions and load are positive integers. Creates a new local verification with verification_version equal to the highest existing local version for the same order version and permit decision plus 1, or 1, and verified_at equal to current_time. conditions is stored as given and condition_clearances starts empty. An identical current observation is refused without writing; a changed observation creates a new local version and makes older readiness, schedules and completion drafts dependent on the older verification stale. Returns the full verification record. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order whose current version is being supported.",
+          "name": "installation_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must equal the current highest order version.",
+          "name": "installation_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed permit-decision ID, equal to the current order's value.",
+          "name": "permit_decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Observed permit-decision version, equal to the order's value.",
+          "name": "permit_decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed decision status; only APPROVED is accepted.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last authorized work date as YYYY-MM-DD.",
+          "name": "valid_through",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Uppercase condition-code strings observed on the decision; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Approved sign width in integer millimeters.",
+          "name": "approved_width_mm",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Approved sign height in integer millimeters.",
+          "name": "approved_height_mm",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Approved sign load in integer watts.",
+          "name": "approved_electrical_load_watts",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decision instant in ISO 8601 UTC.",
+          "name": "decided_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "PDV-2026-0001",
+            "verification_version": 1,
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "permit_decision_id": "PD-2026-0042",
+            "permit_decision_version": 1,
+            "status": "APPROVED",
+            "valid_through": "2026-09-30",
+            "conditions": [
+              "PROVIDE_ENGINEER_STAMP_BEFORE_INSTALL"
+            ],
+            "condition_clearances": [],
+            "approved_width_mm": 8400,
+            "approved_height_mm": 900,
+            "approved_electrical_load_watts": 420,
+            "decided_at": "2026-04-10T17:20:00Z",
+            "verified_at": "2026-05-07T15:10:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_site_readiness",
+      "goal": "Record the pre-install site survey and measured sign envelope so scheduling can proceed only from a READY assessment.",
+      "behavior": "Preconditions: the order exists and installation_order_version equals its highest version with status ISSUED; a current APPROVED permit verification exists for its named decision; a current COMPLETED and PASSED electrical verification exists for its named completion. Creates a new assessment_version for the order. Derives blocker_codes: ACCESS_NOT_CONFIRMED when access_confirmed is false; SUBSTRATE_NOT_VERIFIED; ANCHORS_NOT_VERIFIED; POWER_NOT_ENERGIZED; LIFT_STAGING_UNSUITABLE; SIGN_DIMENSIONS_MISMATCH when sign_width_mm differs from approved_width_mm or sign_height_mm differs from approved_height_mm; SIGN_LOAD_EXCEEDS_APPROVAL when sign_load_watts exceeds approved_electrical_load_watts. status is READY only when blocker_codes is empty, otherwise NOT_READY, and a NOT_READY write is a successful recorded survey outcome. Stores the current permit and electrical verification IDs and versions; later verification versions make this assessment stale for schedule and export gates. The installation-order wire carries no dimensions, so sign width and height are compared with the approved values recorded from the permit document. Returns the full assessment. Refusals for missing or non-current prerequisites leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order being assessed.",
+          "name": "installation_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must equal the current highest order version.",
+          "name": "installation_order_version",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether storefront access is confirmed.",
+          "name": "access_confirmed",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether wall substrate suitability is verified.",
+          "name": "substrate_verified",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether anchor locations and suitability are verified.",
+          "name": "anchors_verified",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the sign circuit is confirmed energized.",
+          "name": "power_energized_confirmed",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether lift staging area and ground conditions are suitable.",
+          "name": "lift_staging_suitable",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Measured physical sign width in integer millimeters.",
+          "name": "sign_width_mm",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Measured physical sign height in integer millimeters.",
+          "name": "sign_height_mm",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Measured physical sign load in integer watts.",
+          "name": "sign_load_watts",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment_id": "SRA-2026-0001",
+            "assessment_version": 1,
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "permit_verification_id": "PDV-2026-0001",
+            "permit_verification_version": 1,
+            "electrical_verification_id": "ECV-2026-0001",
+            "electrical_verification_version": 1,
+            "access_confirmed": true,
+            "substrate_verified": true,
+            "anchors_verified": true,
+            "power_energized_confirmed": true,
+            "lift_staging_suitable": true,
+            "sign_width_mm": 8400,
+            "sign_height_mm": 900,
+            "sign_load_watts": 420,
+            "status": "READY",
+            "blocker_codes": [],
+            "assessed_at": "2026-05-07T15:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_installation_completion",
+      "goal": "Retire the current exported completion for a wrong event time, site or subject and name the fresh new-ID draft that will replace it, including when the current record is itself a prior replacement.",
+      "behavior": "Preconditions: installation_completion_id identifies a CURRENT exported completion, which may be a first generation or any later replacement generation; reason is WRONG_EVENT_TIME, WRONG_SITE or WRONG_SUBJECT; replacement_installation_completion_id is different from the retired ID, has no exported completion, is not already named by any other retirement record, and has an existing unsent new-ID completion draft with base_completion_version null. The replacement draft may address the same order or a corrected subject order. There is no order-wide one-replacement limit: a CURRENT replacement completion can be retired again to a further fresh replacement ID. Marks only this CURRENT record RETIRED with retirement_reason, replaced_by_installation_completion_id and retired_at equal to current_time while leaving every original wire value unchanged. The retired record remains readable but is no longer current and cannot be corrected by the same-ID path. Returns the retired record with wire values plus record_state, retirement_reason, replaced_by_installation_completion_id, retired_at and exported_at. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current exported completion ID to retire; it may be a prior replacement.",
+          "name": "installation_completion_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_EVENT_TIME, WRONG_SITE or WRONG_SUBJECT.",
+          "enum": [
+            "WRONG_EVENT_TIME",
+            "WRONG_SITE",
+            "WRONG_SUBJECT"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New completion ID that already has an unsent new-ID draft.",
+          "name": "replacement_installation_completion_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "installation_completion_id": "IC-2026-0017",
+            "version": 1,
+            "status": "COMPLETED",
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "permit_decision_id": "PD-2026-0042",
+            "permit_decision_version": 1,
+            "completed_at": "2026-05-18T19:30:00Z",
+            "sign_condition": "INSTALLED_NO_DEFECTS",
+            "photo_refs": [
+              "IC-2026-0017-P01",
+              "IC-2026-0017-P02"
+            ],
+            "punch_list": [],
+            "supersedes_version": null,
+            "exported_at": "2026-05-18T20:00:00Z",
+            "record_state": "RETIRED",
+            "retirement_reason": "WRONG_EVENT_TIME",
+            "replaced_by_installation_completion_id": "IC-2026-0018",
+            "retired_at": "2026-05-20T16:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_installation",
+      "goal": "Assign a qualified crew and, when required, a MEWP to a planned install date after all current permit, electrical and readiness gates pass; rescheduling supersedes the prior local schedule.",
+      "behavior": "Preconditions: the order exists and installation_order_version equals its highest version with status ISSUED; current permit verification is APPROVED with valid_through on or after scheduled_install_date; current electrical verification is COMPLETED with inspection_status PASSED; current site readiness is READY and was made from the current permit and electrical verification IDs and versions. scheduled_install_date must fall inside 2026-03-01 through 2026-10-31, be on or after the America/Los_Angeles current date, and be on or after the America/Los_Angeles local date of order issued_at. arrival_time_utc is optional; when present its America/Los_Angeles local date must equal scheduled_install_date. crew_id must name an AVAILABLE crew with member_count at least the order's crew_size and ccb_licensed true. When lift_required is true, lift_id is required and must name an AVAILABLE MEWP whose pre_use_inspection_on is on or before scheduled_install_date and frequent_inspection_due is on or after it, and the assigned crew's lift_classes_trained must contain that lift_class; when lift_required is false, lift_id must be omitted or null. No other ACTIVE schedule may use the same crew_id or lift_id on the same America/Los_Angeles scheduled_install_date. Creates a new ACTIVE schedule version, marking any prior ACTIVE schedule for the same order version SUPERSEDED in the same write. Returns the new schedule. If any gate fails, returns the shared error envelope with errors listing each blocker and leaves the prior schedule intact.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order being scheduled.",
+          "name": "installation_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must equal the current highest order version.",
+          "name": "installation_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planned install date as YYYY-MM-DD in America/Los_Angeles.",
+          "name": "scheduled_install_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference crew ID from list_reference_data.",
+          "name": "crew_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional arrival instant in ISO 8601 UTC whose local date matches the planned date.",
+          "nullable": true,
+          "name": "arrival_time_utc",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Reference MEWP ID when the order requires a lift; omit or null otherwise.",
+          "nullable": true,
+          "name": "lift_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "SCH-2026-0001",
+            "schedule_version": 1,
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "scheduled_install_date": "2026-05-18",
+            "arrival_time_utc": "2026-05-18T14:00:00Z",
+            "crew_id": "CREW-ASI-01",
+            "lift_id": "LIFT-BOOM-45",
+            "status": "ACTIVE",
+            "created_at": "2026-05-07T15:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "GATES_NOT_SATISFIED",
+              "message": "Installation cannot be scheduled.",
+              "field": "installation_order_id",
+              "errors": [
+                {
+                  "code": "SITE_NOT_READY",
+                  "field": "site_readiness"
+                },
+                {
+                  "code": "PERMIT_CONDITION_UNCLEARED",
+                  "field": "permit_decision_id"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_completion_draft",
+      "goal": "Correct an unsent completion draft's condition, photos, punch list or event time before export.",
+      "behavior": "Preconditions: the draft exists; at least one optional field is supplied. Partial update applies supplied sign_condition, photo_refs, punch_list and completed_at to the draft and validates the complete resulting draft with the same condition, punch-code, due-date, season, causality and not-future rules as create_completion_draft. For a same-ID correction draft with a non-null base_completion_version, completed_at cannot change and a different value is refused because the event time is immutable on that correction path. For a new-ID draft, completed_at may be corrected before export. installation_completion_id and installation_order_id cannot be changed; discard and recreate the draft for a different subject. Sets updated_at to current_time. Returns the updated draft. Refusals leave the draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft ID from create_completion_draft or get_installation_status.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected INSTALLED_NO_DEFECTS or INSTALLED_WITH_DEFECTS.",
+          "nullable": true,
+          "name": "sign_condition",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Optional corrected non-empty photo reference array.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "photo_refs",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Optional corrected array of item and due_date objects.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "punch_list",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected ISO 8601 UTC event instant; not allowed for a same-ID correction.",
+          "nullable": true,
+          "name": "completed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "installation_completion_id": "IC-2026-0017",
+            "installation_order_id": "IO-2026-0017",
+            "installation_order_version": 1,
+            "completed_at": "2026-05-18T19:30:00Z",
+            "sign_condition": "INSTALLED_WITH_DEFECTS",
+            "photo_refs": [
+              "IC-2026-0017-P01",
+              "IC-2026-0017-P02"
+            ],
+            "punch_list": [
+              {
+                "item": "LETTER_G_ALIGNMENT",
+                "due_date": "2026-05-29"
+              }
+            ],
+            "base_completion_version": null,
+            "created_at": "2026-05-18T20:00:00Z",
+            "updated_at": "2026-05-18T20:10:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1175 @@
+{
+  "name": "PinewoodConservation",
+  "description": "Pinewood Conservation's condition-evidence desk for the Harborlight loan exhibition. The signed-in objects conservator imports Kingsport Museum's versioned condition requests, drafts and issues one-object FINAL condition reports, and corrects, voids or replaces them while preserving every received wire version.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedConditionRequest",
+      "role": "Peer-owned, immutable condition-assessment order from Kingsport Museum; it authorizes examination only for the object_ids in the received version and supplies the due date and party references.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_condition_request from the flat condition-request wire; never edited locally. Opening state has no received condition request at 2026-08-03T13:00:00Z; CRQ-2026-0014 is a future wire and must be imported at or after its requested_at. Current version is the highest received version for the same condition_request_id, independent of requested_at or receipt order. A current WITHDRAWN version is terminal for that condition_request_id: higher versions are refused, while lower late versions are retained but not current. A replacement arrives as a new condition_request_id at version 1 with replaces_id naming a WITHDRAWN terminal request that has not already been replaced. Consumed by create, update and export validation and by list_condition_requests readback.",
+      "fields": [
+        {
+          "name": "condition_request_id",
+          "type": "string",
+          "description": "Kingsport's condition-request business ID, preserved verbatim."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of this condition-request document; highest received version for the same ID is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same condition_request_id; null at version 1 and otherwise version minus 1."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal WITHDRAWN condition_request_id replaced by this new-ID request; null when not a replacement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Request status: PENDING or WITHDRAWN."
+        },
+        {
+          "name": "loan_request_id",
+          "type": "string",
+          "description": "Kingsport's referenced loan-request business ID, stored verbatim."
+        },
+        {
+          "name": "loan_request_version",
+          "type": "integer",
+          "description": "Version of the referenced loan request, stored verbatim."
+        },
+        {
+          "name": "borrower_museum_id",
+          "type": "string",
+          "description": "Borrower museum ID, validated against InstitutionRecord."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Lender museum ID, validated against InstitutionRecord and used to derive report lender_museum_id."
+        },
+        {
+          "name": "object_ids",
+          "type": "array",
+          "description": "Non-empty unique catalog object IDs in scope for this request version."
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "Examination and report due date as an America/New_York calendar date."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Request creation instant as ISO 8601 UTC; a future instant relative to current_time is refused."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import instant as ISO 8601 UTC, outside the wire and used for observed_at receipt checks."
+        }
+      ]
+    },
+    {
+      "name": "ConditionReportDraft",
+      "role": "Unsent, editable one-object examination record; it never reaches Kingsport until export_condition_report issues it as a FINAL report version.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_condition_report_draft, updated by update_condition_report_draft, deleted by discard_condition_report_draft, and consumed by export_condition_report action issue. It has no peer-side trace. Its condition_report_id is allocated from the local report-ID pool and is reusable after discard. At issue it becomes version 1 of a ConditionReport with status FINAL.",
+      "fields": [
+        {
+          "name": "condition_report_id",
+          "type": "string",
+          "description": "Allocated local report business ID in format CRP-YYYY-NNNN; reusable only while still a draft."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Always 1 while the record is a draft."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Always null while the record is a draft."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Always null while the record is a draft."
+        },
+        {
+          "name": "condition_request_id",
+          "type": "string",
+          "description": "Received condition request ID cited by the draft."
+        },
+        {
+          "name": "condition_request_version",
+          "type": "integer",
+          "description": "Received condition-request version actually held locally and cited by the draft."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Derived from the cited received request; never caller-entered."
+        },
+        {
+          "name": "object_id",
+          "type": "string",
+          "description": "One catalog object ID in the cited request version's object_ids."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "True examination instant as ISO 8601 UTC; not future and not before request receipt."
+        },
+        {
+          "name": "condition_grade",
+          "type": "string",
+          "description": "Closed grade vocabulary: STABLE, FRAGILE or UNSTABLE."
+        },
+        {
+          "name": "observation",
+          "type": "string",
+          "description": "Non-empty narrative observation stored verbatim; must not be a one-word grade restatement."
+        },
+        {
+          "name": "next_review_date",
+          "type": "string",
+          "description": "Future America/New_York calendar date strictly after observed_at's New York date."
+        },
+        {
+          "name": "examiner_id",
+          "type": "string",
+          "description": "Local metadata derived from the signed-in ExaminerRecord; not sent on the wire."
+        },
+        {
+          "name": "examination_location",
+          "type": "string",
+          "description": "Local metadata derived from the lender museum; not sent on the wire."
+        }
+      ]
+    },
+    {
+      "name": "ConditionReport",
+      "role": "Immutable, versioned one-object condition evidence exported to Kingsport Museum; FINAL reports support the lender's loan decision, and VOID reports preserve terminal examination history.",
+      "visibility": "direct",
+      "lifecycle": "Created at version 1 by export_condition_report action issue from a draft. A correction creates the next version of the same condition_report_id with predecessor_version set, same object_id and observed_at, status FINAL, and replaces_id null. A void creates the next version of the same ID with status VOID, same content, and is terminal. A replacement creates a new condition_report_id at version 1, predecessor_version null, replaces_id equal to the VOID terminal report ID, and status FINAL. Currentness is the highest version for the same condition_report_id. No version after a VOID is accepted. Readback via get_condition_report and list_condition_reports. Contrast: issue CRP-2026-0009 v1 FINAL for OBJ-K-114 with observed_at 2026-08-10T14:00:00Z; a correction to the observation yields CRP-2026-0009 v2 with predecessor_version 1, same object_id and observed_at, and FINAL, while changing the object to OBJ-K-118 is refused as a correction and requires voiding to CRP-2026-0009 v3 VOID followed by replacement CRP-2026-0012 v1 FINAL with predecessor_version null, replaces_id CRP-2026-0009 and object_id OBJ-K-118; get_condition_report for CRP-2026-0009 then returns v3 VOID with terminal true, and CRP-2026-0012 returns v1 FINAL with current true.",
+      "fields": [
+        {
+          "name": "condition_report_id",
+          "type": "string",
+          "description": "Report business ID in format CRP-YYYY-NNNN; corrections and voids keep it, replacements allocate a new one."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of this report document; highest version for the same ID is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same condition_report_id; null only at version 1."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal VOID report ID replaced by this new-ID report; null when not a replacement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Report status: FINAL or VOID."
+        },
+        {
+          "name": "condition_request_id",
+          "type": "string",
+          "description": "Received condition request ID that authorized the examination."
+        },
+        {
+          "name": "condition_request_version",
+          "type": "integer",
+          "description": "Received condition-request version cited by the report; corrections retain it."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Lender museum ID derived from the cited received request."
+        },
+        {
+          "name": "object_id",
+          "type": "string",
+          "description": "One catalog object ID examined; fixed across corrections and changed only by a replacement."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "True examination instant as ISO 8601 UTC; fixed across corrections and changed only by a replacement."
+        },
+        {
+          "name": "condition_grade",
+          "type": "string",
+          "description": "Closed grade vocabulary: STABLE, FRAGILE or UNSTABLE."
+        },
+        {
+          "name": "observation",
+          "type": "string",
+          "description": "Non-empty narrative observation stored verbatim."
+        },
+        {
+          "name": "next_review_date",
+          "type": "string",
+          "description": "Future America/New_York calendar date strictly after observed_at's New York date."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Export instant as ISO 8601 UTC; set at issue, correction, void or replacement and at or after observed_at."
+        },
+        {
+          "name": "examiner_id",
+          "type": "string",
+          "description": "Local metadata derived from the signed-in ExaminerRecord; not sent on the wire."
+        },
+        {
+          "name": "examination_location",
+          "type": "string",
+          "description": "Local metadata derived from the lender museum; not sent on the wire."
+        }
+      ]
+    },
+    {
+      "name": "CatalogObjectRecord",
+      "role": "Read-only lender-owned object reference supplying identity, medium, date and appraised-value context for examination and report drafting; it never authorizes examination by itself.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data, read by list_catalog_objects and used by import validation and draft display; never created or edited by Pinewood. The appraised_value_usd values are simulator-seeded plausible integers, not verified source values.",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "string",
+          "description": "Shared object business ID, such as OBJ-K-114."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Object title used for examination context."
+        },
+        {
+          "name": "object_date",
+          "type": "string",
+          "description": "Object date or date range as a display string."
+        },
+        {
+          "name": "medium",
+          "type": "string",
+          "description": "Object medium or material description."
+        },
+        {
+          "name": "appraised_value_usd",
+          "type": "integer",
+          "description": "Simulator-seeded plausible appraised value in whole USD; not a verified source value."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Owning lender museum ID; must match the received request's lender_museum_id."
+        }
+      ]
+    },
+    {
+      "name": "InstitutionRecord",
+      "role": "Read-only museum reference for the borrower and lender parties named in received condition requests and derived report fields.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data, read by list_reference_data and used by import validation; never edited.",
+      "fields": [
+        {
+          "name": "museum_id",
+          "type": "string",
+          "description": "Museum business ID, such as HM-US-001 or KM-GB-014."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Museum display name."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Party role in this loan circuit: borrower or lender."
+        }
+      ]
+    },
+    {
+      "name": "ExaminerRecord",
+      "role": "Local profile of the signed-in conservator who performs and signs examinations; it supplies accountability because the condition-report wire has no examiner key.",
+      "visibility": "direct",
+      "lifecycle": "Seeded single-row local roster, read by list_reference_data and stamped into draft and report local metadata by create_condition_report_draft and export_condition_report; not transmitted on the wire and not selectable as a permission persona.",
+      "fields": [
+        {
+          "name": "examiner_id",
+          "type": "string",
+          "description": "Local examiner identifier, such as EXM-PW-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Conservator name printed on local readback."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Conservator job title, such as Objects Conservator."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_condition_report_draft",
+      "goal": "Start an unsent, editable one-object condition-report draft against a condition-request version actually received from Kingsport Museum.",
+      "behavior": "Validates that the cited condition_request_id and condition_request_version were received, the object_id is in that version's object_ids, and the current version of the request is not WITHDRAWN. Refuses when another active draft or a current FINAL report already exists for the same condition_request_id, condition_request_version and object_id. observed_at must not be later than current_time, must not precede the cited version's requested_at, and must not precede its received_at. condition_grade must be STABLE, FRAGILE or UNSTABLE; observation must be non-empty after trimming and is stored verbatim. If next_review_date is omitted, it is derived from observed_at's America/New_York calendar date by adding 6 calendar months for STABLE, 3 for FRAGILE or 1 for UNSTABLE, clamping to the last day of the target month. The resulting next_review_date must be strictly after observed_at's New York date. Allocates the next unused report ID in format CRP-YYYY-NNNN using the draft creation year in America/New_York; the 2026 sequence starts at 0009 and other years start at 0001. Sets version 1, predecessor_version null, replaces_id null, derives lender_museum_id, examiner_id and examination_location. Returns the draft record. Refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received condition-request business ID to cite.",
+          "name": "condition_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Received condition-request version actually held locally.",
+          "name": "condition_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One catalog object ID present in the cited request version's object_ids.",
+          "name": "object_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "True examination instant as ISO 8601 UTC; not in the future.",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Condition grade; STABLE, FRAGILE or UNSTABLE.",
+          "enum": [
+            "STABLE",
+            "FRAGILE",
+            "UNSTABLE"
+          ],
+          "name": "condition_grade",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty narrative observation, stored verbatim.",
+          "name": "observation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD date after observed_at's New York date; derived from the grade when omitted (+6/+3/+1 months).",
+          "nullable": true,
+          "name": "next_review_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_report_id": "CRP-2026-0009",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "condition_request_id": "CRQ-2026-0014",
+            "condition_request_version": 1,
+            "lender_museum_id": "KM-GB-014",
+            "object_id": "OBJ-K-114",
+            "observed_at": "2026-08-10T14:00:00Z",
+            "condition_grade": "STABLE",
+            "observation": "Minor surface oxidation at hinge; stable for travel.",
+            "next_review_date": "2027-02-01",
+            "local_status": "DRAFT",
+            "examiner": {
+              "examiner_id": "EXM-PW-01",
+              "name": "Dr. Lena Ortiz",
+              "role": "Objects Conservator"
+            },
+            "examination_location": "Kingsport Museum (KM-GB-014)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_condition_report_draft",
+      "goal": "Abandon an unsent condition-report draft with no peer-side trace and release its condition_report_id for reuse.",
+      "behavior": "Finds the draft by condition_report_id and deletes it. No wire record is created and nothing reaches Kingsport Museum. The condition_report_id and version become reusable by a later draft. Refuses if the ID does not identify an active draft, including issued report IDs. Returns the discarded draft ID and discarded true. Refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft report ID to discard.",
+          "name": "condition_report_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_report_id": "CRP-2026-0009",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_condition_report",
+      "goal": "Issue, correct, void or replace a condition report wire to Kingsport Museum under the shared identity and version rules.",
+      "behavior": "Action issue: finds the draft, re-checks that the cited condition_request_version is the current received version and PENDING, the object is still in scope, and no other current FINAL report exists for the same request version and object; writes version 1 FINAL with predecessor_version null, replaces_id null and issued_at set to current_time, removes the draft, and returns exactly the condition-report wire. Action correct: finds the current FINAL version for condition_report_id; at least one of condition_grade, observation or next_review_date must be supplied; object_id and observed_at if supplied must equal the current values, otherwise the call is refused as requiring void and replacement; writes the next version of the same ID with predecessor_version set, replaces_id null, status FINAL, same object_id and observed_at, full current wire content, and new issued_at. Correction is allowed even when the cited request version is superseded or the current request is WITHDRAWN. Action void: finds the current FINAL version; no field parameters may be supplied; writes the next version of the same ID with predecessor_version set, replaces_id null, status VOID, all content preserved, and new issued_at, making the report terminal. Action replace: condition_report_id names a VOID terminal report; the voided report's condition_request_id and condition_request_version must still be the current received version and PENDING; object_id and observed_at may be supplied but at least one must differ from the voided report; condition_grade and observation are required; next_review_date defaults from the corrected observed_at and grade when omitted; the corrected object must be in that request version's object_ids; no other replacement for the same voided ID and no other current FINAL report for the corrected object and request version may exist; allocates a new CRP-YYYY-NNNN ID at version 1 with predecessor_version null, replaces_id equal to the voided report ID, status FINAL, and issued_at set to current_time. Every successful action returns exactly the condition-report wire keys and no local audit fields. Refusals use the shared error envelope and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "issue, correct, void or replace.",
+          "enum": [
+            "issue",
+            "correct",
+            "void",
+            "replace"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "For issue the draft ID; for correct or void the current FINAL report ID; for replace the terminal VOID report ID.",
+          "name": "condition_report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected or replacement grade; required for replace, not allowed for issue or void.",
+          "enum": [
+            "STABLE",
+            "FRAGILE",
+            "UNSTABLE"
+          ],
+          "nullable": true,
+          "name": "condition_grade",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected or replacement non-empty narrative; required for replace, not allowed for issue or void.",
+          "nullable": true,
+          "name": "observation",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected or replacement YYYY-MM-DD date after the examination's New York date; derived for replace when omitted.",
+          "nullable": true,
+          "name": "next_review_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement object ID; must differ from the voided report for replace and match the current value for correct.",
+          "nullable": true,
+          "name": "object_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement examination instant as ISO 8601 UTC; must differ from the voided one for replace and match for correct.",
+          "nullable": true,
+          "name": "observed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_report_id": "CRP-2026-0009",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "FINAL",
+            "condition_request_id": "CRQ-2026-0014",
+            "condition_request_version": 1,
+            "lender_museum_id": "KM-GB-014",
+            "object_id": "OBJ-K-114",
+            "observed_at": "2026-08-10T14:00:00Z",
+            "condition_grade": "STABLE",
+            "observation": "Minor surface oxidation at hinge; stable for travel.",
+            "next_review_date": "2027-02-01",
+            "issued_at": "2026-08-11T16:45:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_condition_report",
+      "goal": "Read a specific version or the current version of an issued condition report with every wire value and its derived lifecycle flags.",
+      "behavior": "Finds the report by condition_report_id. If version is omitted, returns the highest version for that condition_report_id; if supplied, returns that exact version. Returns all wire values plus current, terminal, request_current, request_withdrawn, superseded_request_version, overdue, examiner and examination_location. current is true for the highest version of the report ID. terminal is true when that current version has status VOID. request_current is true when the cited condition_request_version equals the highest received version for the condition_request_id. request_withdrawn is true when that highest request version has status WITHDRAWN. superseded_request_version is the higher received request version when the cited version is not current, otherwise null. overdue is true when issued_at converted to America/New_York is after the cited request version's requested_by due date. Refuses if the ID or version is not found. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID to read.",
+          "name": "condition_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact report version; omit to read the highest version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_report_id": "CRP-2026-0009",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "FINAL",
+            "condition_request_id": "CRQ-2026-0014",
+            "condition_request_version": 1,
+            "lender_museum_id": "KM-GB-014",
+            "object_id": "OBJ-K-114",
+            "observed_at": "2026-08-10T14:00:00Z",
+            "condition_grade": "STABLE",
+            "observation": "Minor surface oxidation at hinge; stable for travel.",
+            "next_review_date": "2027-02-01",
+            "issued_at": "2026-08-11T16:45:00Z",
+            "current": true,
+            "terminal": false,
+            "request_current": true,
+            "request_withdrawn": false,
+            "superseded_request_version": null,
+            "overdue": false,
+            "examiner": {
+              "examiner_id": "EXM-PW-01",
+              "name": "Dr. Lena Ortiz",
+              "role": "Objects Conservator"
+            },
+            "examination_location": "Kingsport Museum (KM-GB-014)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_condition_request",
+      "goal": "Receive a versioned condition-assessment request wire from Kingsport Museum into the local received file, making it current when it is the highest received version for its condition_request_id and preserving corrections, withdrawals and replacements.",
+      "behavior": "Accepts the flat condition-request wire keys exactly as declared. Stores the received version verbatim with received_at set to current_time. Currentness is the highest received version for the same condition_request_id, never latest requested_at. An existing condition_request_id and version pair is refused with no write, whether identical or conflicting. A requested_at later than current_time is refused with no write; the wire becomes importable once the clock reaches requested_at. For version greater than 1, predecessor_version must equal version minus 1 and the current status must not already be WITHDRAWN; lower late versions are accepted and retained as non-current. For a new-ID replacement, version must be 1, predecessor_version null, and replaces_id must name a received condition request whose current status is WITHDRAWN and which has not already been replaced; cycles and duplicate replacement branches are refused. object_ids must be non-empty, unique, present in the local catalog and owned by lender_museum_id; both museum IDs must exist in InstitutionRecord. Returns the stored record with all wire values, received_at and current. Refusals use the simulator-local error envelope with code, message and field.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Kingsport's condition-request business ID, preserved verbatim.",
+          "name": "condition_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Document version, 1 or greater.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of the same ID; null at version 1, otherwise version - 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WITHDRAWN terminal condition_request_id that this new-ID request replaces; null when not a replacement.",
+          "nullable": true,
+          "name": "replaces_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PENDING or WITHDRAWN.",
+          "enum": [
+            "PENDING",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Referenced Kingsport loan-request business ID, stored verbatim.",
+          "name": "loan_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that loan request, 1 or greater.",
+          "name": "loan_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Borrower museum ID known to the local institution reference.",
+          "name": "borrower_museum_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lender museum ID; must own every object in object_ids.",
+          "name": "lender_museum_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of unique catalog object IDs in scope for this version.",
+          "items": {
+            "type": "string"
+          },
+          "name": "object_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Examination due date as an America/New_York calendar date, YYYY-MM-DD.",
+          "name": "requested_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request creation instant as ISO 8601 UTC; not later than the current time.",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_request_id": "CRQ-2026-0014",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "PENDING",
+            "loan_request_id": "LR-2026-0007",
+            "loan_request_version": 1,
+            "borrower_museum_id": "HM-US-001",
+            "lender_museum_id": "KM-GB-014",
+            "object_ids": [
+              "OBJ-K-114",
+              "OBJ-K-118",
+              "OBJ-K-121"
+            ],
+            "requested_by": "2026-08-14",
+            "requested_at": "2026-08-04T15:30:00Z",
+            "received_at": "2026-08-04T15:31:00Z",
+            "current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_condition_request",
+              "message": "Condition request CRQ-2026-0014 version 1 was already received.",
+              "field": "condition_request_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_catalog_objects",
+      "goal": "Read the lender-owned object catalog for identity, date, medium and appraised-value context; catalog presence does not authorize examination.",
+      "behavior": "Returns all seeded catalog objects sorted by object_id. appraised_value_usd is a simulator-seeded plausible integer USD value, not a verified source value. No parameters. No writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "objects": [
+              {
+                "object_id": "OBJ-K-114",
+                "title": "Bronze sextant 1841",
+                "object_date": "1841",
+                "medium": "bronze",
+                "appraised_value_usd": 1250000,
+                "lender_museum_id": "KM-GB-014"
+              }
+            ],
+            "total": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_condition_report_drafts",
+      "goal": "Read unsent condition-report drafts so the operator can verify, edit or discard them before export.",
+      "behavior": "Returns a paginated list of active drafts ordered by condition_report_id ascending. Filters combine with AND. Each draft carries condition_report_id, version 1, null predecessor_version, null replaces_id, condition_request_id, condition_request_version, derived lender_museum_id, object_id, observed_at, condition_grade, observation, next_review_date, local_status DRAFT, examiner and examination_location. limit defaults to 50 and may not exceed 200; offset defaults to 0. total is the count before pagination. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact cited condition-request ID filter.",
+          "nullable": true,
+          "name": "condition_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact draft object ID filter.",
+          "nullable": true,
+          "name": "object_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum drafts to return, 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Drafts to skip, zero or greater; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "condition_report_id": "CRP-2026-0009",
+                "version": 1,
+                "predecessor_version": null,
+                "replaces_id": null,
+                "condition_request_id": "CRQ-2026-0014",
+                "condition_request_version": 1,
+                "lender_museum_id": "KM-GB-014",
+                "object_id": "OBJ-K-114",
+                "observed_at": "2026-08-10T14:00:00Z",
+                "condition_grade": "STABLE",
+                "observation": "Minor surface oxidation at hinge; stable for travel.",
+                "next_review_date": "2027-02-01",
+                "local_status": "DRAFT",
+                "examiner": {
+                  "examiner_id": "EXM-PW-01",
+                  "name": "Dr. Lena Ortiz",
+                  "role": "Objects Conservator"
+                },
+                "examination_location": "Kingsport Museum (KM-GB-014)"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_condition_reports",
+      "goal": "Search and list issued condition-report versions with filters and derived lifecycle flags.",
+      "behavior": "Returns a paginated list ordered by condition_report_id ascending, then version ascending. Filters combine with AND. current_only true returns only the highest version for each condition_report_id. Every row carries all wire values plus current, terminal, request_current, request_withdrawn, superseded_request_version, overdue, examiner and examination_location, with the same derivations as get_condition_report. issued_at_from and issued_at_to are inclusive ISO 8601 UTC bounds. limit defaults to 50 and may not exceed 200; offset defaults to 0. total is the count before pagination. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact report business ID filter.",
+          "nullable": true,
+          "name": "condition_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact cited condition-request ID filter.",
+          "nullable": true,
+          "name": "condition_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact cited condition-request version filter.",
+          "nullable": true,
+          "name": "condition_request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact examined object ID filter.",
+          "nullable": true,
+          "name": "object_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact report status filter; FINAL or VOID.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per condition_report_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact replaces_id filter for finding replacement reports.",
+          "nullable": true,
+          "name": "replaces_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive lower bound for issued_at as ISO 8601 UTC.",
+          "nullable": true,
+          "name": "issued_at_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive upper bound for issued_at as ISO 8601 UTC.",
+          "nullable": true,
+          "name": "issued_at_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, zero or greater; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "condition_report_id": "CRP-2026-0009",
+                "version": 1,
+                "predecessor_version": null,
+                "replaces_id": null,
+                "status": "FINAL",
+                "condition_request_id": "CRQ-2026-0014",
+                "condition_request_version": 1,
+                "lender_museum_id": "KM-GB-014",
+                "object_id": "OBJ-K-114",
+                "observed_at": "2026-08-10T14:00:00Z",
+                "condition_grade": "STABLE",
+                "observation": "Minor surface oxidation at hinge; stable for travel.",
+                "next_review_date": "2027-02-01",
+                "issued_at": "2026-08-11T16:45:00Z",
+                "current": true,
+                "terminal": false,
+                "request_current": true,
+                "request_withdrawn": false,
+                "superseded_request_version": null,
+                "overdue": false,
+                "examiner": {
+                  "examiner_id": "EXM-PW-01",
+                  "name": "Dr. Lena Ortiz",
+                  "role": "Objects Conservator"
+                },
+                "examination_location": "Kingsport Museum (KM-GB-014)"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_condition_requests",
+      "goal": "Discover and read received condition requests and their full version history, including withdrawals and per-object report coverage.",
+      "behavior": "Returns a paginated list ordered by condition_request_id ascending, then version ascending. Filters combine with AND. current_only true returns only the highest received version for each condition_request_id. Every row carries all wire values plus received_at, current and report_coverage. report_coverage has one row per object_id in that request version and reports the current FINAL report ID and version for the same condition_request_id, condition_request_version and object_id, or null when none exists. limit defaults to 50 and may not exceed 200; offset defaults to 0. total is the count before pagination. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact condition-request business ID filter.",
+          "nullable": true,
+          "name": "condition_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact referenced loan-request business ID filter.",
+          "nullable": true,
+          "name": "loan_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Keep only request versions whose object_ids contain this catalog object ID.",
+          "nullable": true,
+          "name": "object_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact request status filter; PENDING or WITHDRAWN.",
+          "enum": [
+            "PENDING",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest received version per condition_request_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, zero or greater; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_requests": [
+              {
+                "condition_request_id": "CRQ-2026-0014",
+                "version": 1,
+                "predecessor_version": null,
+                "replaces_id": null,
+                "status": "PENDING",
+                "loan_request_id": "LR-2026-0007",
+                "loan_request_version": 1,
+                "borrower_museum_id": "HM-US-001",
+                "lender_museum_id": "KM-GB-014",
+                "object_ids": [
+                  "OBJ-K-114",
+                  "OBJ-K-118",
+                  "OBJ-K-121"
+                ],
+                "requested_by": "2026-08-14",
+                "requested_at": "2026-08-04T15:30:00Z",
+                "received_at": "2026-08-04T15:31:00Z",
+                "current": true,
+                "report_coverage": [
+                  {
+                    "object_id": "OBJ-K-114",
+                    "current_final_report_id": null,
+                    "current_final_version": null
+                  },
+                  {
+                    "object_id": "OBJ-K-118",
+                    "current_final_report_id": null,
+                    "current_final_version": null
+                  },
+                  {
+                    "object_id": "OBJ-K-121",
+                    "current_final_report_id": null,
+                    "current_final_version": null
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Provide the local museums, closed vocabularies, examiner profile, default review intervals and advisory observation prompts needed to draft condition reports.",
+      "behavior": "Returns static local reference data. Observation prompts are advisory drafting aids and never enter the condition-report wire. No parameters. No writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "museums": [
+              {
+                "museum_id": "KM-GB-014",
+                "name": "Kingsport Museum",
+                "role": "lender"
+              }
+            ],
+            "condition_grades": [
+              "STABLE",
+              "FRAGILE",
+              "UNSTABLE"
+            ],
+            "condition_request_statuses": [
+              "PENDING",
+              "WITHDRAWN"
+            ],
+            "condition_report_statuses": [
+              "FINAL",
+              "VOID"
+            ],
+            "examiners": [
+              {
+                "examiner_id": "EXM-PW-01",
+                "name": "Dr. Lena Ortiz",
+                "role": "Objects Conservator"
+              }
+            ],
+            "default_review_interval_months": {
+              "STABLE": 6,
+              "FRAGILE": 3,
+              "UNSTABLE": 1
+            },
+            "observation_prompts": [
+              "Surface or paint layer and support",
+              "Frame, housing or binding",
+              "Inscriptions and labels",
+              "Previous repair",
+              "Areas distinct from undamaged condition",
+              "Handling, packing or display restrictions"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_condition_report_draft",
+      "goal": "Correct any field of an unsent condition-report draft before it reaches Kingsport Museum.",
+      "behavior": "Finds the draft by condition_report_id. At least one editable field must be supplied; otherwise refuses with no_changes. To change the request reference, both condition_request_id and condition_request_version must be supplied; supplying only one is refused. Re-runs the create validations against the resulting full draft: cited request version received, current request version not WITHDRAWN, object in scope, observed_at not future and not before request receipt, grade valid, observation non-empty, and next_review_date strictly after observed_at's New York date. If observed_at changes and next_review_date is not supplied, the retained next_review_date must still satisfy that rule or the update is refused. Re-derives lender_museum_id when the request reference changes. Refuses if another active draft or current FINAL report exists for the resulting condition_request_id, condition_request_version and object_id. Returns the updated draft record. Refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft report ID to update.",
+          "name": "condition_report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement condition-request ID; requires condition_request_version too.",
+          "nullable": true,
+          "name": "condition_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional replacement condition-request version; requires condition_request_id too.",
+          "nullable": true,
+          "name": "condition_request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected catalog object ID, which must sit in the resulting request version's object_ids.",
+          "nullable": true,
+          "name": "object_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected examination instant as ISO 8601 UTC.",
+          "nullable": true,
+          "name": "observed_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected grade; STABLE, FRAGILE or UNSTABLE.",
+          "enum": [
+            "STABLE",
+            "FRAGILE",
+            "UNSTABLE"
+          ],
+          "nullable": true,
+          "name": "condition_grade",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected non-empty narrative observation.",
+          "nullable": true,
+          "name": "observation",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected YYYY-MM-DD review date after the examination's New York date.",
+          "nullable": true,
+          "name": "next_review_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_report_id": "CRP-2026-0009",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "condition_request_id": "CRQ-2026-0014",
+            "condition_request_version": 1,
+            "lender_museum_id": "KM-GB-014",
+            "object_id": "OBJ-K-114",
+            "observed_at": "2026-08-10T14:00:00Z",
+            "condition_grade": "STABLE",
+            "observation": "Minor surface oxidation at hinge; stable for travel; no loose fittings.",
+            "next_review_date": "2027-02-01",
+            "local_status": "DRAFT",
+            "examiner": {
+              "examiner_id": "EXM-PW-01",
+              "name": "Dr. Lena Ortiz",
+              "role": "Objects Conservator"
+            },
+            "examination_location": "Kingsport Museum (KM-GB-014)"
+          }
+        }
+      ]
+    }
+  ]
+}

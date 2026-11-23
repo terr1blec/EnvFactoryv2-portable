@@ -1,0 +1,1787 @@
+{
+  "name": "RelocationDesk",
+  "description": "RelocationDesk is the relocation counselor's console for Meridian Medical's 2026 Minneapolis–Madison household-goods transfers. It manages program policy, survey-based cost estimates, versioned move orders, inbound weight and delivery evidence, and versioned valuation claims with terminal settlement intake.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ClientPolicy",
+      "role": "Meridian Medical program policy that gates coverage, authorized services, claim filing window and full-value coverage limit.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_client_policy; consumed by export_move_order and export_valuation_claim. Static reference record, never edited by a tool.",
+      "fields": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client business identifier, MER-0142."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client display name, Meridian Medical."
+        },
+        {
+          "name": "program_year",
+          "type": "integer",
+          "description": "Relocation program year, 2026."
+        },
+        {
+          "name": "valuation_coverage",
+          "type": "string",
+          "description": "Program liability election, BASIC or FULL_VALUE; current value FULL_VALUE."
+        },
+        {
+          "name": "authorized_services",
+          "type": "array",
+          "description": "Allowed service lines: PACK, LOAD, LINEHAUL, DELIVER_UNPACK."
+        },
+        {
+          "name": "claim_filing_window_months",
+          "type": "integer",
+          "description": "Calendar-month claim filing window after delivery, 9."
+        },
+        {
+          "name": "full_value_minimum_usd_per_lb",
+          "type": "integer",
+          "description": "Full-value minimum valuation rate in whole USD per pound, 6."
+        }
+      ]
+    },
+    {
+      "name": "MoveReference",
+      "role": "Employee and site reference record that binds the opening move to its client, shipper employee and origin/destination sites.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_move_reference; identifiers are validated by export_move_order, export_valuation_claim and preview_move_order. Static reference record.",
+      "fields": [
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business identifier, MOVE-2026-0142."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client identifier, MER-0142."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Pseudonymous employee identifier, EMP-0142."
+        },
+        {
+          "name": "employee_label",
+          "type": "string",
+          "description": "Pseudonymous employee display label, Employee 0142."
+        },
+        {
+          "name": "origin_site_id",
+          "type": "string",
+          "description": "Origin site code, ORIGIN-MN-0142."
+        },
+        {
+          "name": "origin_city",
+          "type": "string",
+          "description": "Origin city, Minneapolis."
+        },
+        {
+          "name": "origin_state",
+          "type": "string",
+          "description": "Origin state code, MN."
+        },
+        {
+          "name": "destination_site_id",
+          "type": "string",
+          "description": "Destination site code, DEST-WI-0142."
+        },
+        {
+          "name": "destination_city",
+          "type": "string",
+          "description": "Destination city, Madison."
+        },
+        {
+          "name": "destination_state",
+          "type": "string",
+          "description": "Destination state code, WI."
+        }
+      ]
+    },
+    {
+      "name": "CostEstimate",
+      "role": "Counselor's local pre-load charge estimate for a move, carrying binding basis, survey or waiver basis, service lines and total USD.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by save_cost_estimate before loading, deleted by discard_cost_estimate before loading, read by get_cost_estimate. No cost estimate is seeded at opening.",
+      "fields": [
+        {
+          "name": "estimate_id",
+          "type": "string",
+          "description": "Local estimate identifier created by save_cost_estimate."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business identifier this estimate belongs to."
+        },
+        {
+          "name": "estimate_type",
+          "type": "string",
+          "description": "BINDING or NON_BINDING."
+        },
+        {
+          "name": "survey_basis",
+          "type": "string",
+          "description": "PHYSICAL_SURVEY or WRITTEN_WAIVER."
+        },
+        {
+          "name": "waiver_reference",
+          "type": "string",
+          "description": "Written survey-waiver reference when survey_basis is WRITTEN_WAIVER; null for PHYSICAL_SURVEY."
+        },
+        {
+          "name": "estimated_weight_lb",
+          "type": "integer",
+          "description": "Survey-based estimated weight in whole pounds."
+        },
+        {
+          "name": "service_lines",
+          "type": "array",
+          "description": "Non-empty subset of PACK, LOAD, LINEHAUL, DELIVER_UNPACK from client policy."
+        },
+        {
+          "name": "total_usd",
+          "type": "integer",
+          "description": "Estimate total in whole USD."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the estimate was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant the estimate was last replaced."
+        }
+      ]
+    },
+    {
+      "name": "MoveOrder",
+      "role": "Versioned authorization and instruction set exported to MillCityMoving for one move.",
+      "visibility": "direct",
+      "lifecycle": "Opening seed is MOVE-2026-0142 version 1, status BOOKED. export_move_order appends BOOKED corrections or a terminal CANCELLED version; preview_move_order reads citations; get_move_order reads all versions.",
+      "fields": [
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version number; highest version for the move_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on first version; exact prior integer on a correction or cancellation."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client identifier, must match the client reference."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee identifier, must match the move reference."
+        },
+        {
+          "name": "origin_site_id",
+          "type": "string",
+          "description": "Origin site code, must match the move reference."
+        },
+        {
+          "name": "destination_site_id",
+          "type": "string",
+          "description": "Destination site code, must match the move reference."
+        },
+        {
+          "name": "pack_date",
+          "type": "string",
+          "description": "Date-only pack date evaluated in America/Chicago."
+        },
+        {
+          "name": "load_date",
+          "type": "string",
+          "description": "Date-only load date evaluated in America/Chicago."
+        },
+        {
+          "name": "delivery_window_start",
+          "type": "string",
+          "description": "Date-only delivery-window start evaluated in America/Chicago."
+        },
+        {
+          "name": "delivery_window_end",
+          "type": "string",
+          "description": "Date-only delivery-window end evaluated in America/Chicago."
+        },
+        {
+          "name": "estimated_weight_lb",
+          "type": "integer",
+          "description": "Survey-based estimated weight in whole pounds."
+        },
+        {
+          "name": "valuation_coverage",
+          "type": "string",
+          "description": "Derived from client policy; current value FULL_VALUE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "BOOKED or CANCELLED; CANCELLED is terminal."
+        }
+      ]
+    },
+    {
+      "name": "WeightTicket",
+      "role": "Versioned scale-weight evidence received from VikingVanLines and used for cost and claim-limit checks.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_weight_ticket, read by list_weight_tickets; current FINAL ticket supplies shipment weight for claim coverage limits; VOID is terminal for that weight_ticket_id. No ticket is seeded at opening.",
+      "fields": [
+        {
+          "name": "weight_ticket_id",
+          "type": "string",
+          "description": "Producer business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version number; highest version for the weight_ticket_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on first version; exact prior integer on a correction or void."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business identifier cited by the ticket."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Exact move-order version cited by the ticket."
+        },
+        {
+          "name": "weighed_at",
+          "type": "string",
+          "description": "Instant of weighing."
+        },
+        {
+          "name": "gross_vehicle_weight_lb",
+          "type": "integer",
+          "description": "Gross vehicle weight in whole pounds."
+        },
+        {
+          "name": "tare_weight_lb",
+          "type": "integer",
+          "description": "Tare vehicle weight in whole pounds."
+        },
+        {
+          "name": "shipment_weight_lb",
+          "type": "integer",
+          "description": "Net shipment weight in whole pounds; must equal gross minus tare."
+        },
+        {
+          "name": "scale_location",
+          "type": "string",
+          "description": "Scale name and location as received."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID; VOID retires the ticket as a basis for charges and limits."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Versioned delivery evidence received from CapitolMoving and the only proof of delivery the desk accepts.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_delivery_confirmation, read by list_delivery_confirmations; highest version is current; current DELIVERED or PARTIAL status is required for a new OPEN or UNDER_REVIEW claim. No confirmation is seeded at opening.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Producer business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version number; highest version for the confirmation_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on first version; exact prior integer on a correction or void."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business identifier cited by the confirmation."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Exact move-order version cited by the confirmation."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Linehaul dispatch identifier as received; not validated by RelocationDesk."
+        },
+        {
+          "name": "dispatch_version",
+          "type": "integer",
+          "description": "Exact dispatch version cited as received; not validated by RelocationDesk."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Instant delivery occurred; starts the claim filing clock."
+        },
+        {
+          "name": "piece_count_delivered",
+          "type": "integer",
+          "description": "Positive whole-piece count delivered."
+        },
+        {
+          "name": "piece_count_missing",
+          "type": "integer",
+          "description": "Whole-piece count missing; may be 0."
+        },
+        {
+          "name": "exceptions",
+          "type": "array",
+          "description": "Item exceptions: {item_id, exception_type NONE|SHORTAGE|DAMAGE|DELAY, pieces, note}; empty array means no exception."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, PARTIAL, REFUSED or VOID; VOID is terminal."
+        }
+      ]
+    },
+    {
+      "name": "ClaimDraft",
+      "role": "Unsent valuation-claim draft that lets the counselor correct citations and amounts before export.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by save_claim_draft, deleted by discard_claim_draft, validated by preview_claim, consumed by export_valuation_claim which marks it EXPORTED. No draft is seeded at opening.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier created by save_claim_draft."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business identifier cited by the draft."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Move-order version the draft intends to cite."
+        },
+        {
+          "name": "delivery_confirmation_id",
+          "type": "string",
+          "description": "Delivery confirmation identifier the draft intends to cite."
+        },
+        {
+          "name": "delivery_confirmation_version",
+          "type": "integer",
+          "description": "Exact delivery confirmation version the draft intends to cite."
+        },
+        {
+          "name": "claimed_amount_usd",
+          "type": "integer",
+          "description": "Total claimed amount in whole USD; must equal the sum of line items for a filed claim."
+        },
+        {
+          "name": "line_items",
+          "type": "array",
+          "description": "Itemized damage claims: {item_id, damage_type, claimed_amount_usd}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT or EXPORTED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant the draft was last replaced."
+        }
+      ]
+    },
+    {
+      "name": "ValuationClaim",
+      "role": "Versioned shipper-side valuation claim exported to BadgerClaims against an exact delivery confirmation version.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_valuation_claim as OPEN, UNDER_REVIEW or a terminal WITHDRAWN version; read by get_claim; a later version makes prior settlements stale. No claim is seeded at opening.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version number; highest version for the claim_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on first version; exact prior integer on a correction or withdrawal."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business identifier."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Exact move-order version cited by the claim."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client identifier derived from the move reference."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee identifier derived from the move reference."
+        },
+        {
+          "name": "delivery_confirmation_id",
+          "type": "string",
+          "description": "Delivery confirmation identifier cited by the claim."
+        },
+        {
+          "name": "delivery_confirmation_version",
+          "type": "integer",
+          "description": "Exact delivery confirmation version cited by the claim."
+        },
+        {
+          "name": "valuation_coverage",
+          "type": "string",
+          "description": "Liability election derived from the cited move version; BASIC or FULL_VALUE."
+        },
+        {
+          "name": "claimed_amount_usd",
+          "type": "integer",
+          "description": "Total claimed amount in whole USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, UNDER_REVIEW or WITHDRAWN; WITHDRAWN is terminal."
+        },
+        {
+          "name": "line_items",
+          "type": "array",
+          "description": "Itemized damage claims: {item_id, damage_type, claimed_amount_usd}."
+        }
+      ]
+    },
+    {
+      "name": "ClaimSettlement",
+      "role": "Terminal unversioned settlement received from BadgerClaims for an exact claim version.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_claim_settlement, read by list_claim_settlements; terminal and unversioned; becomes stale when a higher claim version exists. No settlement is seeded at opening.",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Producer terminal settlement identifier."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim business identifier settled."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Exact claim version this settlement authorizes."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED."
+        },
+        {
+          "name": "approved_amount_usd",
+          "type": "integer",
+          "description": "Whole USD approved; 0 on DENIED and positive on APPROVED or PARTIAL."
+        },
+        {
+          "name": "deductible_usd",
+          "type": "integer",
+          "description": "Whole USD deductible; 0 when the claim coverage is FULL_VALUE."
+        },
+        {
+          "name": "settlement_method",
+          "type": "string",
+          "description": "CASH, REPAIR, REPLACE or null; null exactly when status is DENIED."
+        },
+        {
+          "name": "settled_at",
+          "type": "string",
+          "description": "Instant the settlement was made."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_claim_draft",
+      "goal": "Delete an unsent valuation-claim draft so a mistaken claim is never exported.",
+      "behavior": "Preconditions: draft exists and status is DRAFT. Deletes the draft and returns discarded true. An EXPORTED draft or unknown draft_id is refused with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier from save_claim_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0142-01",
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_cost_estimate",
+      "goal": "Delete an unsent cost estimate before loading so a mistaken estimate does not stand.",
+      "behavior": "Preconditions: estimate exists; current_time is strictly before 00:00 America/Chicago on the current move version's load_date. Deletes the estimate and returns discarded true. If the estimate is missing or the load-date cutoff has passed, refusal leaves state unchanged; a loaded shipment keeps the original estimate standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Estimate identifier from save_cost_estimate or get_cost_estimate.",
+          "name": "estimate_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "estimate_id": "EST-2026-0142-01",
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_move_order",
+      "goal": "Emit the next version of a move order to MillCityMoving as a first booking, a complete correction, or a terminal CANCELLED version.",
+      "behavior": "Preconditions: client_id, employee_id, origin_site_id and destination_site_id match the move reference; pack_date on or before load_date, load_date on or before delivery_window_start, and delivery_window_start on or before delivery_window_end; all four dates within 2026-06-01 through 2026-08-31 inclusive in America/Chicago; estimated_weight_lb positive; status BOOKED or CANCELLED. For a new move_id, status must be BOOKED and the emitted version is 1 with supersedes_version null. For an existing move_id, current status must not be CANCELLED; the emitted version is current_version plus 1 with supersedes_version equal to current_version. valuation_coverage is derived from client policy, currently FULL_VALUE, and is not a caller parameter. A CANCELLED version is terminal for that move_id; no later version is accepted and recovery uses a fresh move_id. Writes the new version and returns the complete wire record exactly.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing move identifier for a correction or cancellation, or a fresh identifier for a booking.",
+          "name": "move_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client identifier from get_move_reference (MER-0142 for the seeded reference).",
+          "name": "client_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employee identifier from get_move_reference.",
+          "name": "employee_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Origin site code from get_move_reference.",
+          "name": "origin_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination site code from get_move_reference.",
+          "name": "destination_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date-only pack date in America/Chicago, YYYY-MM-DD.",
+          "format": "date",
+          "name": "pack_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date-only load date in America/Chicago, on or after pack_date.",
+          "format": "date",
+          "name": "load_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date-only window start in America/Chicago, on or after load_date.",
+          "format": "date",
+          "name": "delivery_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date-only window end in America/Chicago, on or after the window start.",
+          "format": "date",
+          "name": "delivery_window_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Survey-based estimated weight in whole pounds; positive.",
+          "name": "estimated_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BOOKED for a booking or correction, CANCELLED for a terminal cancellation.",
+          "enum": [
+            "BOOKED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "move_id": "MOVE-2026-0142",
+            "version": 2,
+            "supersedes_version": 1,
+            "client_id": "MER-0142",
+            "employee_id": "EMP-0142",
+            "origin_site_id": "ORIGIN-MN-0142",
+            "destination_site_id": "DEST-WI-0142",
+            "pack_date": "2026-06-22",
+            "load_date": "2026-06-23",
+            "delivery_window_start": "2026-06-26",
+            "delivery_window_end": "2026-07-01",
+            "estimated_weight_lb": 2400,
+            "valuation_coverage": "FULL_VALUE",
+            "status": "BOOKED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_valuation_claim",
+      "goal": "Emit the next version of a valuation claim to BadgerClaims as a first filing, a complete correction, or a terminal WITHDRAWN version citing an exact delivery confirmation version.",
+      "behavior": "Requires draft_id and claim_id. For a new claim_id, version is 1 with supersedes_version null and status must be OPEN or UNDER_REVIEW. For an existing claim_id, current status must not be WITHDRAWN; version is current plus 1 and supersedes_version equals current. status is OPEN, UNDER_REVIEW or WITHDRAWN. valuation_coverage is derived from the cited move_version; client_id and employee_id are derived from the move reference; move_id, move_version, delivery_confirmation_id, delivery_confirmation_version, claimed_amount_usd and line_items come from the draft. For OPEN or UNDER_REVIEW, the cited confirmation must be the current highest version for the move, have status DELIVERED or PARTIAL, and match the claim move_id and move_version; each line-item item_id must appear in a non-NONE exception; damage_type must be cataloged; claimed_amount_usd must be positive, equal the line-item sum and not exceed the full-value limit of policy full_value_minimum_usd_per_lb times the selected current FINAL weight ticket shipment weight, using latest weighed_at and tie-breaking by highest version then lexicographically greatest weight_ticket_id; current_time must be at or after delivered_at and not after delivered_at plus 9 calendar months. For WITHDRAWN, those filing gates are not required, so a claim can be retired after evidence is superseded or the filing window closes. A successful export marks the draft EXPORTED and returns the complete wire record exactly. A WITHDRAWN version is terminal; a new claim_id is required to file again.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DRAFT identifier from save_claim_draft; an EXPORTED draft cannot be sent again.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing claim ID for a correction or withdrawal, or a fresh claim ID for a first filing.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN or UNDER_REVIEW for a filing or correction, WITHDRAWN for a terminal withdrawal.",
+          "enum": [
+            "OPEN",
+            "UNDER_REVIEW",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-0142",
+            "version": 1,
+            "supersedes_version": null,
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "client_id": "MER-0142",
+            "employee_id": "EMP-0142",
+            "delivery_confirmation_id": "DEL-2026-0142",
+            "delivery_confirmation_version": 1,
+            "valuation_coverage": "FULL_VALUE",
+            "claimed_amount_usd": 450,
+            "status": "OPEN",
+            "line_items": [
+              {
+                "item_id": "ITM-0003",
+                "damage_type": "SURFACE_SCRATCH",
+                "claimed_amount_usd": 450
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Read the current valuation-claim version and full version history, including withdrawn versions and the exact delivery confirmation each version cites.",
+      "behavior": "Pure read. Requires claim_id. Returns claim_id, current_version and versions array sorted ascending by version, each retaining every valuation-claim wire field. Unknown claim is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim identifier from export_valuation_claim.",
+          "name": "claim_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-0142",
+            "current_version": 1,
+            "versions": [
+              {
+                "claim_id": "CLM-2026-0142",
+                "version": 1,
+                "supersedes_version": null,
+                "move_id": "MOVE-2026-0142",
+                "move_version": 1,
+                "client_id": "MER-0142",
+                "employee_id": "EMP-0142",
+                "delivery_confirmation_id": "DEL-2026-0142",
+                "delivery_confirmation_version": 1,
+                "valuation_coverage": "FULL_VALUE",
+                "claimed_amount_usd": 450,
+                "status": "OPEN",
+                "line_items": [
+                  {
+                    "item_id": "ITM-0003",
+                    "damage_type": "SURFACE_SCRATCH",
+                    "claimed_amount_usd": 450
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_client_policy",
+      "goal": "Read Meridian Medical's relocation policy, including coverage election, authorized services, claim filing window and full-value rate, before exporting a move order or claim.",
+      "behavior": "Pure read. Returns the single seeded ClientPolicy record. No parameters. Refuses only if the policy record is unavailable.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_id": "MER-0142",
+            "client_name": "Meridian Medical",
+            "program_year": 2026,
+            "valuation_coverage": "FULL_VALUE",
+            "authorized_services": [
+              "PACK",
+              "LOAD",
+              "LINEHAUL",
+              "DELIVER_UNPACK"
+            ],
+            "claim_filing_window_months": 9,
+            "full_value_minimum_usd_per_lb": 6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "Client policy MER-0142 is not available.",
+              "field": "client_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cost_estimate",
+      "goal": "Read all working cost estimates for a move, including binding or non-binding total and the non-binding 110 percent delivery threshold.",
+      "behavior": "Pure read. Requires move_id. Returns move_id and estimates array of stored estimates with delivery_payment_threshold_usd added. Returns an empty array when none exist. Unknown move is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Move business identifier from get_move_reference or get_move_order.",
+          "name": "move_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "move_id": "MOVE-2026-0142",
+            "estimates": [
+              {
+                "estimate_id": "EST-2026-0142-01",
+                "move_id": "MOVE-2026-0142",
+                "estimate_type": "NON_BINDING",
+                "survey_basis": "PHYSICAL_SURVEY",
+                "waiver_reference": null,
+                "estimated_weight_lb": 2400,
+                "service_lines": [
+                  "PACK",
+                  "LOAD",
+                  "LINEHAUL",
+                  "DELIVER_UNPACK"
+                ],
+                "total_usd": 4200,
+                "delivery_payment_threshold_usd": 4620,
+                "created_at": "2026-06-15T13:05:00Z",
+                "updated_at": "2026-06-15T13:05:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_move_order",
+      "goal": "Read the current move-order version and full version history for a move, including cancelled versions.",
+      "behavior": "Pure read. Requires move_id. Returns move_id, current_version and versions array sorted ascending by version, each retaining every move-order wire field. Unknown move is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Move business identifier, MOVE-2026-0142 at opening.",
+          "name": "move_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "move_id": "MOVE-2026-0142",
+            "current_version": 1,
+            "versions": [
+              {
+                "move_id": "MOVE-2026-0142",
+                "version": 1,
+                "supersedes_version": null,
+                "client_id": "MER-0142",
+                "employee_id": "EMP-0142",
+                "origin_site_id": "ORIGIN-MN-0142",
+                "destination_site_id": "DEST-WI-0142",
+                "pack_date": "2026-06-22",
+                "load_date": "2026-06-23",
+                "delivery_window_start": "2026-06-26",
+                "delivery_window_end": "2026-06-30",
+                "estimated_weight_lb": 2400,
+                "valuation_coverage": "FULL_VALUE",
+                "status": "BOOKED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_move_reference",
+      "goal": "Read the employee, client and site reference record for a move so the counselor can confirm IDs before exporting a move order or filing a claim.",
+      "behavior": "Pure read. Requires move_id. Returns the matching MoveReference record. Unknown move_id is refused with the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Move business identifier, for example MOVE-2026-0142 from get_move_order.",
+          "name": "move_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "move_id": "MOVE-2026-0142",
+            "client_id": "MER-0142",
+            "employee_id": "EMP-0142",
+            "employee_label": "Employee 0142",
+            "origin_site_id": "ORIGIN-MN-0142",
+            "origin_city": "Minneapolis",
+            "origin_state": "MN",
+            "destination_site_id": "DEST-WI-0142",
+            "destination_city": "Madison",
+            "destination_state": "WI"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_claim_settlement",
+      "goal": "Accept a terminal settlement from BadgerClaims, preserve its amounts and method, and record which exact claim version it names.",
+      "behavior": "Flat import. Preconditions: claim_id plus claim_version exists and that claim version is not WITHDRAWN; settlement_id is not already stored; status is APPROVED, PARTIAL or DENIED; approved_amount_usd is 0 on DENIED and positive on APPROVED or PARTIAL; settlement_method is null exactly on DENIED and otherwise CASH, REPAIR or REPLACE; deductible_usd is 0 or greater and must be 0 when the named claim valuation_coverage is FULL_VALUE; settled_at is not after current_time. A settlement naming an older claim version is accepted and recorded, but list_claim_settlements marks it stale relative to the current claim version; amounts are preserved verbatim. Exact duplicate import is refused with no write. Returns the stored wire record exactly.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Terminal settlement identifier from BadgerClaims.",
+          "name": "settlement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claim business identifier from get_claim.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact claim version this settlement names; positive.",
+          "name": "claim_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole USD approved; 0 exactly when DENIED, positive otherwise.",
+          "name": "approved_amount_usd",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole USD deductible; 0 or greater, and 0 when the named claim is FULL_VALUE.",
+          "name": "deductible_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CASH, REPAIR or REPLACE, or null exactly when DENIED.",
+          "enum": [
+            "CASH",
+            "REPAIR",
+            "REPLACE"
+          ],
+          "nullable": true,
+          "name": "settlement_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of settlement, not after the current time.",
+          "format": "date-time",
+          "name": "settled_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "SET-2026-0142",
+            "claim_id": "CLM-2026-0142",
+            "claim_version": 1,
+            "status": "APPROVED",
+            "approved_amount_usd": 300,
+            "deductible_usd": 0,
+            "settlement_method": "REPAIR",
+            "settled_at": "2026-07-10T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Accept a versioned delivery confirmation from CapitolMoving, validate its move citation and timing, and preserve item exceptions as the evidence base for claims.",
+      "behavior": "Flat import. Preconditions: confirmation_id plus version is not already stored; for a new confirmation_id version is 1 with supersedes_version null, for an existing confirmation_id version is current plus 1 and supersedes_version equals current; current status must not be VOID; move_id plus move_version exists; delivered_at is not after current_time; piece_count_delivered is positive; piece_count_missing is 0 or greater; exceptions may be empty, and each entry has non-empty item_id, exception_type NONE, SHORTAGE, DAMAGE or DELAY, positive pieces and exact note text; status is DELIVERED, PARTIAL, REFUSED or VOID. dispatch_id and dispatch_version are preserved as received but not validated because RelocationDesk holds no dispatch database. Exact duplicate or conflicting same-version import is refused with no write. A VOID version is terminal for that confirmation_id. Returns the stored wire record exactly.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer delivery-confirmation identifier from the wire.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version number; for a new confirmation it must be 1, otherwise the current version plus 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on the first version, otherwise the exact prior integer version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Move business identifier cited by the confirmation.",
+          "name": "move_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact move-order version cited by the confirmation.",
+          "name": "move_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Linehaul dispatch identifier as received; stored without validation.",
+          "name": "dispatch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact dispatch version as received; stored without validation.",
+          "name": "dispatch_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant delivery occurred.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole pieces delivered; positive.",
+          "name": "piece_count_delivered",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole pieces missing; may be 0.",
+          "name": "piece_count_missing",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with item_id, exception_type (NONE, SHORTAGE, DAMAGE, DELAY), pieces and note; empty means no exception.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "exceptions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, PARTIAL, REFUSED, or VOID to retire the confirmation.",
+          "enum": [
+            "DELIVERED",
+            "PARTIAL",
+            "REFUSED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "DEL-2026-0142",
+            "version": 1,
+            "supersedes_version": null,
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "dispatch_id": "DSP-2026-0142",
+            "dispatch_version": 1,
+            "delivered_at": "2026-06-26T16:45:00Z",
+            "piece_count_delivered": 18,
+            "piece_count_missing": 0,
+            "exceptions": [
+              {
+                "item_id": "ITM-0003",
+                "exception_type": "DAMAGE",
+                "pieces": 1,
+                "note": "Dining table top scratched"
+              }
+            ],
+            "status": "DELIVERED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_weight_ticket",
+      "goal": "Accept a versioned weight ticket from VikingVanLines, validate its arithmetic and move citation, and preserve it for cost and claim-limit checks.",
+      "behavior": "Flat import. Preconditions: weight_ticket_id plus version is not already stored; for a new ticket_id version is 1 with supersedes_version null, for an existing ticket_id version is current plus 1 and supersedes_version equals current; current status must not be VOID; move_id plus move_version exists; gross_vehicle_weight_lb, tare_weight_lb and shipment_weight_lb are positive integers and gross minus tare equals shipment_weight_lb; weighed_at is not after current_time; status is FINAL or VOID. Arithmetic mismatch is refused rather than recomputed. A VOID version is terminal for that ticket_id. Exact duplicate or conflicting same-version import is refused with no write. Returns the stored wire record exactly.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer weight-ticket identifier from the wire.",
+          "name": "weight_ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version number; for a new ticket it must be 1, otherwise the current version plus 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on the first version, otherwise the exact prior integer version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Move business identifier cited by the ticket.",
+          "name": "move_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact move-order version cited by the ticket.",
+          "name": "move_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the weighing.",
+          "format": "date-time",
+          "name": "weighed_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Gross vehicle weight in whole pounds; positive.",
+          "name": "gross_vehicle_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Tare vehicle weight in whole pounds; positive.",
+          "name": "tare_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Net shipment weight in whole pounds; must equal gross minus tare.",
+          "name": "shipment_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Scale name and location exactly as received.",
+          "name": "scale_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, or VOID to retire the ticket as a basis for charges and limits.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "weight_ticket_id": "WT-2026-0142",
+            "version": 1,
+            "supersedes_version": null,
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "weighed_at": "2026-06-23T13:40:00Z",
+            "gross_vehicle_weight_lb": 14680,
+            "tare_weight_lb": 12200,
+            "shipment_weight_lb": 2480,
+            "scale_location": "Origin scale, Minneapolis, MN",
+            "status": "FINAL"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claim_settlements",
+      "goal": "Read all settlements received for a claim, showing the current claim version and which settlements are stale because they name an older claim version.",
+      "behavior": "Pure read. Requires claim_id. Returns claim_id, current_claim_version, settlements array of every received settlement retaining every wire field, and stale_settlement_ids for settlements whose claim_version is not the current claim version. Empty arrays when none. Unknown claim is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim identifier from export_valuation_claim or get_claim.",
+          "name": "claim_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-0142",
+            "current_claim_version": 1,
+            "settlements": [],
+            "stale_settlement_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Read all received delivery-confirmation versions for a move, including voided and superseded confirmations, so the counselor can identify the current proof of delivery.",
+      "behavior": "Pure read. Requires move_id. Returns move_id and confirmations array of every received version sorted by confirmation_id then version, each retaining every wire field. Empty array when none. Unknown move is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Move business identifier from get_move_order.",
+          "name": "move_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "move_id": "MOVE-2026-0142",
+            "confirmations": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_weight_tickets",
+      "goal": "Read all received weight-ticket versions for a move so the counselor can inspect certified weight, corrections and voided tickets.",
+      "behavior": "Pure read. Requires move_id. Returns move_id and tickets array of every we received version sorted by weight_ticket_id then version, each retaining every wire field. Includes VOID and superseded versions. Empty array when none. Unknown move is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Move business identifier from get_move_order.",
+          "name": "move_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "move_id": "MOVE-2026-0142",
+            "tickets": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_claim",
+      "goal": "Validate an unsent claim draft against the current delivery confirmation, item evidence, coverage limit and filing window without writing or exporting.",
+      "behavior": "Pure read. Requires draft_id. Returns the draft plus derived valuation_coverage from the cited move version, current_delivery_confirmation_version, delivered_at of the current confirmation, claim_filing_deadline as delivered_at plus policy claim_filing_window_months calendar months at the same instant, coverage_limit_usd as policy full_value_minimum_usd_per_lb times the selected weight ticket shipment_weight_lb, sum_line_items_usd, blockers array and would_export boolean. Filing checks require the cited confirmation to be the current highest version with status DELIVERED or PARTIAL and same move_id and move_version as the draft; each line-item item_id to appear in a non-NONE exception; each damage_type to be cataloged; claimed_amount_usd positive and equal to the line-item sum and not above coverage_limit_usd; current_time at or after delivered_at and not after the filing deadline; and a current FINAL weight ticket for the claim move_version. The selected weight ticket is the current FINAL ticket with latest weighed_at, breaking ties by highest version then lexicographically greatest weight_ticket_id. Writes nothing; WITHDRAWN export may ignore filing blockers.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier from save_claim_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0142-01",
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "delivery_confirmation_id": "DEL-2026-0142",
+            "delivery_confirmation_version": 1,
+            "claimed_amount_usd": 450,
+            "line_items": [
+              {
+                "item_id": "ITM-0003",
+                "damage_type": "SURFACE_SCRATCH",
+                "claimed_amount_usd": 450
+              }
+            ],
+            "status": "DRAFT",
+            "derived": {
+              "valuation_coverage": "FULL_VALUE",
+              "current_delivery_confirmation_version": 1,
+              "delivered_at": "2026-06-26T16:45:00Z",
+              "claim_filing_deadline": "2027-03-26T16:45:00Z",
+              "coverage_limit_usd": 14880,
+              "sum_line_items_usd": 450
+            },
+            "blockers": [],
+            "would_export": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_move_order",
+      "goal": "Read the current move-order version and the received downstream records that cite it, so the counselor can see what a correction or cancellation would affect.",
+      "behavior": "Pure read. Requires move_id. Returns current_version, status, can_export_next_version false when current status is CANCELLED, a season check for all four current date fields against 2026-06-01 through 2026-08-31 inclusive in America/Chicago, and cited_by lists for weight tickets, delivery confirmations and claims showing their identifiers, versions and cited move_version. Writes nothing. Unknown move is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Move business identifier from get_move_order or the opening reference.",
+          "name": "move_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "move_id": "MOVE-2026-0142",
+            "current_version": 1,
+            "status": "BOOKED",
+            "can_export_next_version": true,
+            "season": {
+              "start": "2026-06-01",
+              "end": "2026-08-31",
+              "within_season": true
+            },
+            "cited_by": {
+              "weight_tickets": [],
+              "delivery_confirmations": [],
+              "claims": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_claim_draft",
+      "goal": "Create or replace an unsent valuation-claim draft, storing the cited delivery confirmation and itemized damage amounts before export.",
+      "behavior": "Preconditions: move exists; fields are structurally valid; claimed_amount_usd is 0 or greater; line_items is an array of {item_id, damage_type, claimed_amount_usd} with damage_type one of SURFACE_SCRATCH, BROKEN, CRUSHED, LOST or WATER_DAMAGE. The draft may cite a delivery confirmation or move_version that preview_claim will later reject; saving an unsent draft does not require current evidence. Omit draft_id to create a new draft; provide draft_id to replace a DRAFT completely, and refuse if that draft is EXPORTED. Returns the stored draft with DRAFT status and timestamps.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Move business identifier from get_move_reference.",
+          "name": "move_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Move-order version the draft intends to cite; positive.",
+          "name": "move_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery confirmation identifier the draft intends to cite.",
+          "name": "delivery_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact delivery confirmation version the draft intends to cite; positive.",
+          "name": "delivery_confirmation_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Total claimed amount in whole USD; 0 or greater at draft stage.",
+          "name": "claimed_amount_usd",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with item_id, damage_type (SURFACE_SCRATCH, BROKEN, CRUSHED, LOST, WATER_DAMAGE) and claimed_amount_usd.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "line_items",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing draft identifier from save_claim_draft; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0142-01",
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "delivery_confirmation_id": "DEL-2026-0142",
+            "delivery_confirmation_version": 1,
+            "claimed_amount_usd": 450,
+            "line_items": [
+              {
+                "item_id": "ITM-0003",
+                "damage_type": "SURFACE_SCRATCH",
+                "claimed_amount_usd": 450
+              }
+            ],
+            "status": "DRAFT",
+            "created_at": "2026-06-26T17:00:00Z",
+            "updated_at": "2026-06-26T17:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_cost_estimate",
+      "goal": "Create or replace a pre-load cost estimate for a move, capturing binding or non-binding basis, survey or written waiver, services and total USD.",
+      "behavior": "Preconditions: move exists; current move version is BOOKED; current_time is strictly before 00:00 America/Chicago on that version's load_date; estimate_type is BINDING or NON_BINDING; survey_basis is PHYSICAL_SURVEY or WRITTEN_WAIVER; waiver_reference is non-empty for WRITTEN_WAIVER and null for PHYSICAL_SURVEY; estimated_weight_lb is positive; service_lines is a non-empty subset of policy authorized_services; total_usd is positive. Omit estimate_id to create a new estimate_id; provide estimate_id to replace that estimate completely, requiring move_id to match. Returns the stored estimate plus delivery_payment_threshold_usd: total_usd for BINDING, or ceil(total_usd * 110 / 100) integer dollars for NON_BINDING. At or after the load-date cutoff, refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Move business identifier from get_move_reference.",
+          "name": "move_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BINDING or NON_BINDING.",
+          "enum": [
+            "BINDING",
+            "NON_BINDING"
+          ],
+          "name": "estimate_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PHYSICAL_SURVEY, or WRITTEN_WAIVER with a waiver_reference.",
+          "enum": [
+            "PHYSICAL_SURVEY",
+            "WRITTEN_WAIVER"
+          ],
+          "name": "survey_basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Written survey-waiver reference when survey_basis is WRITTEN_WAIVER; must be null otherwise.",
+          "nullable": true,
+          "name": "waiver_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Survey-based estimated weight in whole pounds; positive.",
+          "name": "estimated_weight_lb",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty subset of the client policy authorized services (PACK, LOAD, LINEHAUL, DELIVER_UNPACK).",
+          "items": {
+            "type": "string"
+          },
+          "name": "service_lines",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Estimate total in whole USD; positive.",
+          "name": "total_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing estimate identifier from get_cost_estimate; omit to create a new estimate.",
+          "nullable": true,
+          "name": "estimate_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "estimate_id": "EST-2026-0142-01",
+            "move_id": "MOVE-2026-0142",
+            "estimate_type": "NON_BINDING",
+            "survey_basis": "PHYSICAL_SURVEY",
+            "waiver_reference": null,
+            "estimated_weight_lb": 2400,
+            "service_lines": [
+              "PACK",
+              "LOAD",
+              "LINEHAUL",
+              "DELIVER_UNPACK"
+            ],
+            "total_usd": 4200,
+            "delivery_payment_threshold_usd": 4620,
+            "created_at": "2026-06-15T13:05:00Z",
+            "updated_at": "2026-06-15T13:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

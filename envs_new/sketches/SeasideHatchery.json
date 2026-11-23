@@ -1,0 +1,1256 @@
+{
+  "name": "SeasideHatchery",
+  "description": "SeasideHatchery is the hatchery production manager console for the 2026 ESVA-OYSTER-2026 season in Cape Charles, Virginia. It imports grower seed orders, maintains broodstock, larval and hatchery seed lots, records disease-certificate evidence, and exports versioned seed shipment confirmations; calendar-date windows use America/New_York and wire timestamps use UTC.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "SeedOrder",
+      "role": "Read-only received grower seed-order versions and the hatchery's local review state; supplies order identity, grade, count and capacity for shipment export.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_seed_order from the fixed flat ESVA wire; every wire field is immutable and the highest version is current. A new version must be the immediate successor and resets local_review_status to PENDING. review_seed_order sets ACCEPTED or EXCEPTION on the current version. export_seed_shipment consumes the current order's status, review state, seed_count and size_grade. The opening world contains SEED-ORD-2026-0003 v1 exactly as supplied; no later order version exists.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Farm-owned seed-order business ID; preserved verbatim from the wire."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version for an order_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise exactly version - 1."
+        },
+        {
+          "name": "farm_lease_id",
+          "type": "string",
+          "description": "Farm/customer reference such as VA-ES-0142; preserved verbatim and never treated as a closed lease catalog."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Constant CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "seed_count",
+          "type": "integer",
+          "description": "Exact integer seed count, not bushels."
+        },
+        {
+          "name": "size_grade",
+          "type": "string",
+          "description": "SEED, SMALL or MARKET."
+        },
+        {
+          "name": "requested_ship_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; a request, not a hard shipment-date equality gate."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status: SUBMITTED, ACCEPTED or CANCELLED; never null."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt timestamp in ISO 8601 UTC."
+        },
+        {
+          "name": "local_review_status",
+          "type": "string",
+          "description": "PENDING, ACCEPTED or EXCEPTION; reset to PENDING on each newly imported current version."
+        },
+        {
+          "name": "local_review_reason",
+          "type": "string",
+          "description": "Operator exception reason for FLAG_EXCEPTION; null when not set."
+        },
+        {
+          "name": "local_reviewed_at",
+          "type": "string",
+          "description": "Local review timestamp in ISO 8601 UTC; null before review."
+        }
+      ]
+    },
+    {
+      "name": "SeedShipment",
+      "role": "Hatchery-owned outbound dispatch confirmation versioned by shipment_id; supplies the fixed wire to the farm and drives lot and order commitments.",
+      "visibility": "direct",
+      "lifecycle": "Created and versioned only by export_seed_shipment. First version has predecessor_version null; each later version of the same shipment_id increments version and names the immediately previous version. The highest version is current; prior versions are read-only. status is IN_TRANSIT or VOID locally; RECEIVED is farm custody and is never produced here. A VOID version is terminal and no later version of that shipment_id may be exported.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Hatchery-owned shipment business ID; caller supplies it and versioning is by this ID."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Received seed-order business ID cited by this shipment."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version for a shipment_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise exactly version - 1."
+        },
+        {
+          "name": "hatchery_lot_id",
+          "type": "string",
+          "description": "Producing hatchery seed lot ID; must trace to existing larval and broodstock records."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Constant CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "seed_count",
+          "type": "integer",
+          "description": "Exact integer seed count, not bushels; drives lot and order commitments."
+        },
+        {
+          "name": "size_grade",
+          "type": "string",
+          "description": "SEED, SMALL or MARKET; must match the order and hatchery lot."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "Calendar dispatch date in America/New_York."
+        },
+        {
+          "name": "disease_certificate_id",
+          "type": "string",
+          "description": "Optional local or external certificate reference; null when not supplied."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IN_TRANSIT or VOID locally; RECEIVED is never produced by this console."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export timestamp in ISO 8601 UTC."
+        },
+        {
+          "name": "source_order_version",
+          "type": "integer",
+          "description": "Local audit: current order version at the time this shipment version was exported; not a wire field."
+        },
+        {
+          "name": "seed_did_not_leave_hatchery",
+          "type": "boolean",
+          "description": "Local void-stock fact: null for IN_TRANSIT; for a VOID version true means the seed never left and releases the lot/order commitment, false means it left and the commitment remains consumed."
+        }
+      ]
+    },
+    {
+      "name": "BroodstockLot",
+      "role": "Local adult-oyster source record that provides traceability from broodstock to spawn, larval rearing and hatchery seed lots.",
+      "visibility": "direct",
+      "lifecycle": "The opening world includes BROOD-2026-004 (wild diploid, 1,500 adults, collected 2025-11-18, conditioning 2026-03-02) and BROOD-2026-005 (selected diploid, 800 adults, collected 2025-12-02, conditioning 2026-03-16). create_broodstock_lot adds immutable records; list_broodstock_lots reads them; create_larval_lot consumes their IDs. A mistaken record is replaced by a new broodstock_lot_id; old records remain readable.",
+      "fields": [
+        {
+          "name": "broodstock_lot_id",
+          "type": "string",
+          "description": "Local broodstock business ID; unique and immutable."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Constant CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "source_location",
+          "type": "string",
+          "description": "Collection source location required for RSSBP-style traceability."
+        },
+        {
+          "name": "genetic_background",
+          "type": "string",
+          "description": "Genetic line or background, such as wild diploid or selected diploid."
+        },
+        {
+          "name": "collection_date",
+          "type": "string",
+          "description": "Calendar collection date in America/New_York."
+        },
+        {
+          "name": "adult_count",
+          "type": "integer",
+          "description": "Exact positive adult oyster count."
+        },
+        {
+          "name": "conditioning_start_date",
+          "type": "string",
+          "description": "Calendar conditioning start date; on or after collection_date."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "LarvalLot",
+      "role": "Local spawn and larval-rearing record linking broodstock used to a shippable hatchery seed lot.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_larval_lot after a spawn and set; immutable and read by list_larval_lots. create_hatchery_lot consumes one or more larval_lot_ids. A mistaken record is replaced by a new larval_lot_id and then a new hatchery lot or shipment version.",
+      "fields": [
+        {
+          "name": "larval_lot_id",
+          "type": "string",
+          "description": "Local larval-lot business ID; unique and immutable."
+        },
+        {
+          "name": "spawn_code",
+          "type": "string",
+          "description": "Spawn event code used for traceback."
+        },
+        {
+          "name": "spawn_date",
+          "type": "string",
+          "description": "Calendar spawn date in America/New_York."
+        },
+        {
+          "name": "broodstock_lot_ids",
+          "type": "array",
+          "description": "One or more existing broodstock_lot_id values used in the spawn."
+        },
+        {
+          "name": "tank_volume_liters",
+          "type": "number",
+          "description": "Larval tank volume in liters; positive."
+        },
+        {
+          "name": "initial_larval_count",
+          "type": "integer",
+          "description": "Exact positive initial larval count."
+        },
+        {
+          "name": "set_date",
+          "type": "string",
+          "description": "Calendar set date; on or after spawn_date."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "HatcherySeedLot",
+      "role": "Post-set nursery seed lot that is graded and shipped; its hatchery_lot_id appears in the seed-shipment wire and its count capacity is conserved across shipments.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_hatchery_lot from existing larval lots; immutable; list_hatchery_lots reads it with derived available_count. export_seed_shipment consumes its ID, grade and count capacity. A mistaken lot is replaced by a new hatchery_lot_id; old lots remain readable.",
+      "fields": [
+        {
+          "name": "hatchery_lot_id",
+          "type": "string",
+          "description": "Local hatchery seed-lot business ID; unique and immutable; appears as hatchery_lot_id in the shipment wire."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Constant CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "source_larval_lot_ids",
+          "type": "array",
+          "description": "One or more existing larval_lot_id values that trace to broodstock."
+        },
+        {
+          "name": "set_date",
+          "type": "string",
+          "description": "Calendar set date; on or after every source larval lot's set_date."
+        },
+        {
+          "name": "grade_date",
+          "type": "string",
+          "description": "Calendar grading date; on or after set_date and on or before the current local date when created."
+        },
+        {
+          "name": "size_grade",
+          "type": "string",
+          "description": "SEED, SMALL or MARKET; only SEED has the public <15 mm anchor, while SMALL and MARKET are commercial grades."
+        },
+        {
+          "name": "initial_count",
+          "type": "integer",
+          "description": "Exact positive initial seed count; available_count is derived from this and committed shipments."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "DiseaseCertificate",
+      "role": "Local batch-health or facility-biosecurity evidence referenced by the optional wire disease_certificate_id.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_disease_certificate; immutable; list_disease_certificates reads it; export_seed_shipment may cite its ID. A correction uses a new certificate_id and a new shipment version; the old certificate remains readable.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Local or external-preserved certificate reference; unique locally."
+        },
+        {
+          "name": "certificate_type",
+          "type": "string",
+          "description": "BATCH_HEALTH or FACILITY_BIOSECURITY."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Constant CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "hatchery_lot_id",
+          "type": "string",
+          "description": "Optional local hatchery-lot reference; null for facility-wide evidence."
+        },
+        {
+          "name": "issuing_authority",
+          "type": "string",
+          "description": "Approved pathologist, laboratory, or VIMS-supported program identity."
+        },
+        {
+          "name": "sample_date",
+          "type": "string",
+          "description": "Batch-health sample date in America/New_York; null for facility biosecurity."
+        },
+        {
+          "name": "sample_size",
+          "type": "integer",
+          "description": "Batch-health sample size; must be 60 when present."
+        },
+        {
+          "name": "test_method",
+          "type": "string",
+          "description": "HISTOLOGY_FTM or HISTOLOGY_PCR for batch health; null otherwise."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Batch-health result such as NEGATIVE; null for facility biosecurity."
+        },
+        {
+          "name": "program_status",
+          "type": "string",
+          "description": "Enrolled, BMP-Compliant or Biosecure Product for facility biosecurity; null otherwise."
+        },
+        {
+          "name": "health_history_years",
+          "type": "integer",
+          "description": "Facility health-history years; Biosecure Product requires at least 3."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp in ISO 8601 UTC."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_broodstock_lot",
+      "goal": "Records an immutable local broodstock lot documenting source location, genetic background, collection date and conditioning start; its ID becomes available to create_larval_lot.",
+      "behavior": "Creates one immutable local broodstock record. broodstock_lot_id must be new. collection_date must be on or before the current local date in America/New_York; conditioning_start_date must be on or after collection_date and on or before the current local date; adult_count must be a positive integer. species is fixed to CRASSOSTREA_VIRGINICA and is not a parameter. Returns the created record with created_at in UTC. A duplicate ID returns the shared refusal with no write. Corrections use a new broodstock_lot_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New local broodstock business ID.",
+          "name": "broodstock_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Collection source location for RSSBP-style traceability.",
+          "name": "source_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Genetic line or background, e.g. wild diploid.",
+          "name": "genetic_background",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Collection date, YYYY-MM-DD.",
+          "name": "collection_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact positive adult oyster count.",
+          "name": "adult_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Conditioning start date, YYYY-MM-DD, on or after collection.",
+          "name": "conditioning_start_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "broodstock_lot_id": "BROOD-2026-006",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "source_location": "Machipongo, VA",
+            "genetic_background": "wild diploid",
+            "collection_date": "2025-11-20",
+            "adult_count": 1200,
+            "conditioning_start_date": "2026-03-05",
+            "created_at": "2026-04-15T13:10:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_disease_certificate",
+      "goal": "Records immutable local batch-health or facility-biosecurity evidence and makes its certificate_id available for optional citation in export_seed_shipment.",
+      "behavior": "Creates one immutable local certificate record. certificate_id must be new. certificate_type is BATCH_HEALTH or FACILITY_BIOSECURITY. For BATCH_HEALTH, sample_date, sample_size (must be 60), test_method (HISTOLOGY_FTM or HISTOLOGY_PCR) and a non-empty result are required; sample_date must be on or before the current local date. For FACILITY_BIOSECURITY, program_status (Enrolled, BMP-Compliant or Biosecure Product) and health_history_years are required; Biosecure Product requires health_history_years >= 3. If hatchery_lot_id is supplied it must exist. issuing_authority is required. species is fixed to CRASSOSTREA_VIRGINICA. Returns the created record with created_at in UTC. Missing conditional evidence, duplicate ID or unknown lot returns the shared refusal with no write. Corrections use a new certificate_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New local certificate reference; may become the wire disease_certificate_id.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BATCH_HEALTH or FACILITY_BIOSECURITY.",
+          "name": "certificate_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approved shellfish pathologist/laboratory or VIMS-supported program identity.",
+          "name": "issuing_authority",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing hatchery-lot ID; null for facility-wide evidence.",
+          "nullable": true,
+          "name": "hatchery_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Batch-health sample date, YYYY-MM-DD; null for facility evidence.",
+          "nullable": true,
+          "name": "sample_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Batch-health sample size, exactly 60; null for facility evidence.",
+          "nullable": true,
+          "name": "sample_size",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "HISTOLOGY_FTM or HISTOLOGY_PCR for batch health; null otherwise.",
+          "nullable": true,
+          "name": "test_method",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Batch-health result such as NEGATIVE; null for facility evidence.",
+          "nullable": true,
+          "name": "result",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Enrolled, BMP-Compliant or Biosecure Product; null for batch health.",
+          "nullable": true,
+          "name": "program_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Facility health-history years; null for batch health.",
+          "nullable": true,
+          "name": "health_history_years",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "VA-DC-2026-0411",
+            "certificate_type": "BATCH_HEALTH",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "hatchery_lot_id": "HAT-2026-0088",
+            "issuing_authority": "Approved shellfish pathologist",
+            "sample_date": "2026-04-20",
+            "sample_size": 60,
+            "test_method": "HISTOLOGY_FTM",
+            "result": "NEGATIVE",
+            "program_status": null,
+            "health_history_years": null,
+            "created_at": "2026-04-21T13:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_hatchery_lot",
+      "goal": "Creates an immutable graded hatchery seed lot from existing larval lots; its hatchery_lot_id and count capacity are consumed by export_seed_shipment.",
+      "behavior": "Creates one immutable graded hatchery seed lot. hatchery_lot_id must be new; source_larval_lot_ids must be a non-empty array of existing larval-lot IDs; set_date must be on or after every source larval lot's set_date and on or before grade_date; grade_date must be on or before the current local date; initial_count must be a positive integer; size_grade is SEED, SMALL or MARKET (only SEED has a public <15 mm anchor; SMALL and MARKET are commercial grades). species is fixed to CRASSOSTREA_VIRGINICA. Returns the created record with created_at in UTC. Missing trace, duplicate ID or inconsistent dates return the shared refusal with no write. Corrections use a new hatchery_lot_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New hatchery seed-lot business ID; becomes the wire hatchery_lot_id.",
+          "name": "hatchery_lot_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of existing larval_lot_id strings.",
+          "name": "source_larval_lot_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lot set date, YYYY-MM-DD in America/New_York.",
+          "name": "set_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grading date, YYYY-MM-DD, on or after set_date.",
+          "name": "grade_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEED, SMALL or MARKET.",
+          "name": "size_grade",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact positive initial seed count.",
+          "name": "initial_count",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hatchery_lot_id": "HAT-2026-0088",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "source_larval_lot_ids": [
+              "LARV-2026-0031"
+            ],
+            "set_date": "2026-04-10",
+            "grade_date": "2026-04-20",
+            "size_grade": "SEED",
+            "initial_count": 250000,
+            "created_at": "2026-04-20T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_larval_lot",
+      "goal": "Records an immutable spawn and larval-rearing event tied to existing broodstock; its ID becomes available to create_hatchery_lot.",
+      "behavior": "Creates one immutable local spawn/larval record. larval_lot_id must be new; broodstock_lot_ids must be a non-empty array of existing IDs; spawn_date must be on or after every referenced broodstock conditioning_start_date and on or before the current local date; set_date must be on or after spawn_date and on or before the current local date; tank_volume_liters must be a positive number; initial_larval_count must be a positive integer. Returns the created record with created_at in UTC. Duplicate ID, missing broodstock ID or inconsistent dates return the shared refusal with no write. Corrections use a new larval_lot_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New local larval-lot business ID.",
+          "name": "larval_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Spawn event code used for traceback.",
+          "name": "spawn_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Spawn date, YYYY-MM-DD in America/New_York.",
+          "name": "spawn_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of existing broodstock_lot_id strings.",
+          "name": "broodstock_lot_ids",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive larval tank volume in liters.",
+          "name": "tank_volume_liters",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact positive initial larval count.",
+          "name": "initial_larval_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Set date, YYYY-MM-DD, on or after spawn_date.",
+          "name": "set_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "larval_lot_id": "LARV-2026-0031",
+            "spawn_code": "SPAWN-2026-0031",
+            "spawn_date": "2026-03-25",
+            "broodstock_lot_ids": [
+              "BROOD-2026-004"
+            ],
+            "tank_volume_liters": 200,
+            "initial_larval_count": 500000,
+            "set_date": "2026-04-10",
+            "created_at": "2026-04-15T13:15:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_seed_shipment",
+      "goal": "Produces the fixed flat seed-shipment wire as an initial dispatch, correction or terminal void through the declared ESVA handoff; list_seed_shipments and preview_seed_shipment verify and read the result.",
+      "behavior": "Produces the fixed flat seed-shipment wire and is the only shipment export path. For a new shipment_id, status must be IN_TRANSIT and the tool creates version 1 with predecessor_version null. For an existing shipment_id, the current highest version must be IN_TRANSIT; the tool creates version current + 1 with predecessor_version current. A current VOID or any VOID version is terminal and refuses further versions for that shipment_id. For a correction to IN_TRANSIT, at least one of order_id, hatchery_lot_id, seed_count, size_grade, ship_date or disease_certificate_id must differ from the current version, and all gates are revalidated. For a VOID version, order_id, hatchery_lot_id, species, seed_count, size_grade, ship_date and disease_certificate_id must equal the current version; VOID skips order, lot-capacity and season gates so an already-exported shipment can always be retired, and seed_did_not_leave_hatchery records whether the seed never left (true releases the lot/order commitment) or still left (false keeps it consumed). IN_TRANSIT requires: a received order exists and its current wire status is SUBMITTED or ACCEPTED and local_review_status is ACCEPTED; species is CRASSOSTREA_VIRGINICA and matches the order and lot; the hatchery lot exists, has matching size_grade and grade_date <= ship_date; seed_count is a positive integer; ship_date is within 2026-03-01 through 2026-11-30 inclusive in America/New_York, is on or after the order's received_at local date and the lot grade_date, and is on or before the current local date; the lot has enough available count for the new non-void commitment after excluding this shipment's prior version; and the order has enough capacity for the new non-void commitment, except that a same-order correction that reduces seed_count is allowed without a new capacity check. requested_ship_date is not an equality gate. A non-null disease_certificate_id is preserved verbatim; if it matches a local certificate whose hatchery_lot_id is non-null and differs from the shipment lot, the export is refused. On success writes the new immutable version with exported_at in UTC and returns exactly the eleven wire keys. It never emits RECEIVED, order_version, farm_lease_id, carrier, tag, delivery address or price. On refusal no version or commitment changes. If the physical shipment identity itself is wrong, void the old shipment_id and create a new shipment_id; do not reuse a voided ID.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hatchery shipment business ID; new for version 1, existing for correction or void.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Received seed-order business ID being fulfilled.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing hatchery seed-lot ID from list_hatchery_lots.",
+          "name": "hatchery_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be CRASSOSTREA_VIRGINICA.",
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact positive integer seed count for this version.",
+          "name": "seed_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEED, SMALL or MARKET; must match the order and lot.",
+          "name": "size_grade",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dispatch date, YYYY-MM-DD in America/New_York, within 2026-03-01 to 2026-11-30.",
+          "name": "ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional local or external certificate reference; null when none.",
+          "nullable": true,
+          "name": "disease_certificate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IN_TRANSIT for a dispatch or correction, VOID for a terminal retirement.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "For VOID only; true releases the commitment, false or null keeps it consumed.",
+          "nullable": true,
+          "name": "seed_did_not_leave_hatchery",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SEED-SHIP-2026-0012",
+            "order_id": "SEED-ORD-2026-0003",
+            "version": 1,
+            "predecessor_version": null,
+            "hatchery_lot_id": "HAT-2026-0088",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "seed_count": 250000,
+            "size_grade": "SEED",
+            "ship_date": "2026-05-04",
+            "disease_certificate_id": "VA-DC-2026-0411",
+            "status": "IN_TRANSIT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_seed_order",
+      "goal": "Receives one farm seed-order version through the declared flat ESVA handoff, preserves all wire values, updates currentness and reopens local review; readback is through list_seed_orders.",
+      "behavior": "Accepts exactly the nine fixed wire keys as top-level parameters and no extra parameter. Validates species = CRASSOSTREA_VIRGINICA; version positive; predecessor_version null only for version 1, otherwise exactly version - 1; seed_count positive integer; size_grade in SEED, SMALL, MARKET; status in SUBMITTED, ACCEPTED, CANCELLED; requested_ship_date a valid calendar date. For a new order_id, version must be 1 and predecessor_version null. For an existing order_id, only version = current highest + 1 with predecessor_version = current highest is accepted; gaps, older versions, wrong predecessors and overwrite attempts are refused. An exact duplicate of an existing business ID/version/payload, or the same version with different payload, is a native CONFLICT with no write. A successful new version becomes current, preserves every wire value verbatim, sets received_at to current_time UTC, and resets local_review_status to PENDING. It never creates or edits a lease/customer row, never emits a seed-order acceptance wire, and never rewrites prior versions. On refusal no order, review or shipment state changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Farm seed-order business ID.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive order version; the highest received version for the order is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise exactly version - 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Farm reference such as VA-ES-0142, preserved verbatim.",
+          "name": "farm_lease_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be CRASSOSTREA_VIRGINICA.",
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact integer seed count, not bushels; must be positive.",
+          "name": "seed_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEED, SMALL or MARKET.",
+          "name": "size_grade",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested dispatch date, YYYY-MM-DD in America/New_York.",
+          "name": "requested_ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, ACCEPTED or CANCELLED.",
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_example_later_version",
+          "return": {
+            "order_id": "SEED-ORD-2026-0003",
+            "version": 2,
+            "predecessor_version": 1,
+            "farm_lease_id": "VA-ES-0142",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "seed_count": 260000,
+            "size_grade": "SEED",
+            "requested_ship_date": "2026-05-06",
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CONFLICT",
+              "message": "Seed order SEED-ORD-2026-0003 version 1 already exists with identical values.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_broodstock_lots",
+      "goal": "Public readback of broodstock records and their traceability fields for selecting broodstock in create_larval_lot.",
+      "behavior": "Read-only. Returns items with all broodstock fields. Optional broodstock_lot_id filters to one record; unknown returns an empty items array. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional broodstock business ID to read.",
+          "nullable": true,
+          "name": "broodstock_lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "broodstock_lot_id": "BROOD-2026-004",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "source_location": "Machipongo, VA",
+                "genetic_background": "wild diploid",
+                "collection_date": "2025-11-18",
+                "adult_count": 1500,
+                "conditioning_start_date": "2026-03-02",
+                "created_at": "2026-04-15T13:00:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_disease_certificates",
+      "goal": "Public readback of local certificate evidence and IDs for selecting an optional disease_certificate_id in preview_seed_shipment or export_seed_shipment.",
+      "behavior": "Read-only. Returns items with all certificate fields. Optional certificate_id, certificate_type and hatchery_lot_id filters; unknown filters return an empty items array. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional certificate reference to read.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional type filter: BATCH_HEALTH or FACILITY_BIOSECURITY.",
+          "nullable": true,
+          "name": "certificate_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional hatchery-lot ID filter.",
+          "nullable": true,
+          "name": "hatchery_lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "certificate_id": "VA-DC-2026-0411",
+                "certificate_type": "BATCH_HEALTH",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "hatchery_lot_id": "HAT-2026-0088",
+                "issuing_authority": "Approved shellfish pathologist",
+                "sample_date": "2026-04-20",
+                "sample_size": 60,
+                "test_method": "HISTOLOGY_FTM",
+                "result": "NEGATIVE",
+                "program_status": null,
+                "health_history_years": null,
+                "created_at": "2026-04-21T13:00:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_hatchery_lots",
+      "goal": "Public readback of hatchery seed lots with derived available_count so operators can choose a lot and see remaining capacity before export.",
+      "behavior": "Read-only. Returns items with all hatchery-lot fields plus available_count, computed as initial_count minus seed_count of committed current shipments citing the lot. A committed shipment is the current version of a shipment_id when its status is IN_TRANSIT, or when its status is VOID and seed_did_not_leave_hatchery is false. Optional hatchery_lot_id, size_grade and source_larval_lot_id filters; unknown returns an empty items array. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional hatchery-lot business ID to read.",
+          "nullable": true,
+          "name": "hatchery_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional grade filter: SEED, SMALL or MARKET.",
+          "nullable": true,
+          "name": "size_grade",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional larval-lot ID to find lots sourced from it.",
+          "nullable": true,
+          "name": "source_larval_lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "hatchery_lot_id": "HAT-2026-0088",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "source_larval_lot_ids": [
+                  "LARV-2026-0031"
+                ],
+                "set_date": "2026-04-10",
+                "grade_date": "2026-04-20",
+                "size_grade": "SEED",
+                "initial_count": 250000,
+                "created_at": "2026-04-20T14:00:00Z",
+                "available_count": 250000
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_larval_lots",
+      "goal": "Public readback of larval lots and the broodstock links needed to trace a hatchery seed lot.",
+      "behavior": "Read-only. Returns items with all larval-lot fields. Optional larval_lot_id and broodstock_lot_id filters; unknown filters return an empty items array. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional larval-lot business ID to read.",
+          "nullable": true,
+          "name": "larval_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional broodstock ID to find larval lots that used it.",
+          "nullable": true,
+          "name": "broodstock_lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "larval_lot_id": "LARV-2026-0031",
+                "spawn_code": "SPAWN-2026-0031",
+                "spawn_date": "2026-03-25",
+                "broodstock_lot_ids": [
+                  "BROOD-2026-004"
+                ],
+                "tank_volume_liters": 200,
+                "initial_larval_count": 500000,
+                "set_date": "2026-04-10",
+                "created_at": "2026-04-15T13:15:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_seed_orders",
+      "goal": "Public readback of imported seed-order wire values, version history, currentness and local review metadata for operators and for order selection before shipment export.",
+      "behavior": "Read-only. If order_id is omitted, lists current versions of all orders, or all versions when include_history is true. If order_id is present, lists its current version, or all versions when include_history is true. If version is present, order_id is required and only that version is returned. Each item contains every wire field plus received_at, local_review_status, local_review_reason, local_reviewed_at and is_current. Unknown IDs return an empty items array. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional seed-order business ID; omit to list across orders.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version; requires order_id.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return every version instead of only current ones.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "order_id": "SEED-ORD-2026-0003",
+                "version": 1,
+                "predecessor_version": null,
+                "farm_lease_id": "VA-ES-0142",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "seed_count": 250000,
+                "size_grade": "SEED",
+                "requested_ship_date": "2026-05-04",
+                "status": "SUBMITTED",
+                "received_at": "2026-04-15T13:00:00Z",
+                "local_review_status": "PENDING",
+                "local_review_reason": null,
+                "local_reviewed_at": null,
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_seed_shipments",
+      "goal": "Public readback of exported shipment versions, currentness, local audit and void-stock facts for traceability and correction review.",
+      "behavior": "Read-only. Returns items with every shipment wire field plus exported_at, is_current, source_order_version and seed_did_not_leave_hatchery. Filters: shipment_id optional; version optional and requires shipment_id; order_id optional; include_history default false. Without include_history, returns the current highest version per shipment_id; with include_history true, returns all versions. Unknown filters return an empty items array. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional shipment business ID to read.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact shipment version; requires shipment_id.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional seed-order ID to find shipments citing it.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return every preserved version, not only current ones.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_id": "SEED-SHIP-2026-0012",
+                "order_id": "SEED-ORD-2026-0003",
+                "version": 1,
+                "predecessor_version": null,
+                "hatchery_lot_id": "HAT-2026-0088",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "seed_count": 250000,
+                "size_grade": "SEED",
+                "ship_date": "2026-05-04",
+                "disease_certificate_id": "VA-DC-2026-0411",
+                "status": "IN_TRANSIT",
+                "exported_at": "2026-05-04T13:00:00Z",
+                "is_current": true,
+                "source_order_version": 1,
+                "seed_did_not_leave_hatchery": null
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_seed_shipment",
+      "goal": "Read-only advisory preflight for a proposed new shipment or correction, showing blockers, derived lot/order capacity and certificate warnings before export_seed_shipment writes.",
+      "behavior": "Read-only advisory preflight for a proposed new shipment or correction. Uses the same order, lot, species, grade, count, date and certificate inputs as export_seed_shipment, and optionally shipment_id to exclude that shipment's current contribution when previewing a correction. Returns eligible boolean, blockers array, warnings array, order_current_version, order_seed_count, order_committed_count, lot_initial_count, lot_committed_count, lot_available_count and local_certificate_found. Applies the export gates but writes nothing and reserves nothing. Adds a warning when SEED grade has no locally found BATCH_HEALTH or FACILITY_BIOSECURITY certificate identified by the supplied certificate_id, or, when no ID is supplied, no such certificate is linked to the lot or facility-wide; also warns when a local BATCH_HEALTH sample_date is more than 30 days before ship_date. These warnings do not by themselves block export. A current VOID shipment_id is a blocker because it is terminal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current seed-order business ID to fulfill.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing hatchery seed-lot ID from list_hatchery_lots.",
+          "name": "hatchery_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be CRASSOSTREA_VIRGINICA.",
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Proposed exact positive integer seed count.",
+          "name": "seed_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEED, SMALL or MARKET; must match the order and lot.",
+          "name": "size_grade",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed dispatch date, YYYY-MM-DD in America/New_York.",
+          "name": "ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional local or external certificate reference; null when none.",
+          "nullable": true,
+          "name": "disease_certificate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing shipment ID when previewing a correction.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "eligible": true,
+            "blockers": [],
+            "warnings": [
+              "SEED-grade shipment has no local BATCH_HEALTH or FACILITY_BIOSECURITY certificate."
+            ],
+            "order_current_version": 1,
+            "order_seed_count": 250000,
+            "order_committed_count": 0,
+            "lot_initial_count": 250000,
+            "lot_committed_count": 0,
+            "lot_available_count": 250000,
+            "local_certificate_found": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_seed_order",
+      "goal": "Records the hatchery's local acceptance or exception decision on the current received order version; export_seed_shipment requires local acceptance for an IN_TRANSIT shipment.",
+      "behavior": "Records local review on the current version of a received order. review_status ACCEPT requires the current wire status not CANCELLED; FLAG_EXCEPTION requires a non-empty exception_reason and records the negative business outcome successfully. Writes local_review_status, local_review_reason and local_reviewed_at on that version only; older versions are untouched and a later import resets the new current version to PENDING. If order_id is unknown, no current version exists, or ACCEPT is attempted on CANCELLED, returns the shared refusal with no write. Returns the current local order record with all wire fields plus local metadata. This local review is not a wire status and is never exported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Seed-order business ID from import_seed_order or list_seed_orders.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPT or FLAG_EXCEPTION.",
+          "name": "review_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty text for FLAG_EXCEPTION; omit or null for ACCEPT.",
+          "nullable": true,
+          "name": "exception_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "SEED-ORD-2026-0003",
+            "version": 1,
+            "predecessor_version": null,
+            "farm_lease_id": "VA-ES-0142",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "seed_count": 250000,
+            "size_grade": "SEED",
+            "requested_ship_date": "2026-05-04",
+            "status": "SUBMITTED",
+            "received_at": "2026-04-15T13:00:00Z",
+            "local_review_status": "ACCEPTED",
+            "local_review_reason": null,
+            "local_reviewed_at": "2026-04-15T13:05:00Z",
+            "is_current": true
+          }
+        }
+      ]
+    }
+  ]
+}

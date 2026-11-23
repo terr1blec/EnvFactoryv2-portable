@@ -1,0 +1,1572 @@
+{
+  "name": "SummitDmeManufacturer",
+  "description": "Order-fulfillment console for Summit DME Manufacturing (SUM-DME-04) in the BHDME-2026 network. The coordinator imports versioned Prairie DME Supply purchase orders, records local acceptance, registers serialized equipment stock, and exports corrected or voided shipment confirmations carrying serial numbers, carrier, tracking, ship and estimated delivery dates.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "EquipmentItem",
+      "role": "Fixed season equipment catalog used to validate the item_code on incoming purchase orders and on local stock registration.",
+      "visibility": "indirect",
+      "lifecycle": "Shipped as reference rows at opening; never created or modified. Read by import_purchase_order, register_serialized_units, get_purchase_order and list_reference_data.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Closed catalog code: E0470, E1390, E0601, E0302."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Catalog description; the purchase order's own item_description wire value is preserved separately and never replaced by this."
+        }
+      ]
+    },
+    {
+      "name": "SerializedUnit",
+      "role": "Local manufacturer inventory record for one physical unit; the only source of serial numbers a shipment may cite.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_serialized_units with status AVAILABLE. Becomes RESERVED when selected on a shipment draft and linked to draft_id; returns to AVAILABLE when the draft is discarded or the serial is dropped from the selection. Becomes SHIPPED on export of a SHIPPED-version shipment and is re-linked to the new shipment_version on a correction export; returns to AVAILABLE when its shipment is voided or when a correction drops it. Read by list_serialized_inventory. (item_code, serial_number) is unique for the life of the console.",
+      "fields": [
+        {
+          "name": "item_code",
+          "type": "string",
+          "description": "Catalog code of the unit (E0470, E1390, E0601, E0302)."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Opaque non-empty unique serial; no format validation beyond non-emptiness and uniqueness per item_code."
+        },
+        {
+          "name": "inventory_status",
+          "type": "string",
+          "description": "AVAILABLE, RESERVED (held by one live draft) or SHIPPED (committed by an exported SHIPPED shipment version)."
+        },
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Draft holding the reservation; null when not RESERVED."
+        },
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Purchase order the reservation was made for; null when not RESERVED."
+        },
+        {
+          "name": "purchase_order_version",
+          "type": "integer",
+          "description": "Purchase order version the reservation was made for; null when not RESERVED."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment that committed the unit; null unless SHIPPED."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Current shipment version that commits the unit; advanced by a correction export; null unless SHIPPED."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "UTC timestamp of local stock registration."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC timestamp of the last status or link change."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedPurchaseOrder",
+      "role": "Verbatim local copy of one Prairie DME Supply purchase_order wire version; the authority for what Summit may ship.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_purchase_order; never edited or re-exported. The highest purchase_order_version received for a purchase_order_id is current; every earlier version stays readable as history. Consumed by record_purchase_order_acceptance, create_shipment_draft, update_shipment_draft, export_shipment_confirmation, get_purchase_order and list_purchase_orders.",
+      "fields": [
+        {
+          "name": "network_id",
+          "type": "string",
+          "description": "Always BHDME-2026."
+        },
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Business ID of the purchase order; all versions share it."
+        },
+        {
+          "name": "purchase_order_version",
+          "type": "integer",
+          "description": "Integer version starting at 1; the highest received version is current."
+        },
+        {
+          "name": "purchase_order_status",
+          "type": "string",
+          "description": "Producer-owned enum OPEN, CONFIRMED, SHIPPED, CANCELLED; preserved verbatim and never rewritten by Summit. SHIPPED and CANCELLED block acceptance and new shipment drafting."
+        },
+        {
+          "name": "supplier_id",
+          "type": "string",
+          "description": "Always PRA-DME-01."
+        },
+        {
+          "name": "manufacturer_id",
+          "type": "string",
+          "description": "Always SUM-DME-04."
+        },
+        {
+          "name": "auth_decision_id",
+          "type": "string",
+          "description": "Payer decision cited by the producer; preserved citation only, never evaluated here."
+        },
+        {
+          "name": "auth_decision_version",
+          "type": "integer",
+          "description": "Version of the cited payer decision; preserved citation only."
+        },
+        {
+          "name": "item_code",
+          "type": "string",
+          "description": "Catalog equipment code the order is for."
+        },
+        {
+          "name": "item_description",
+          "type": "string",
+          "description": "Producer-supplied description preserved exactly as received."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Positive integer number of units, each unit = one serial number."
+        },
+        {
+          "name": "ship_to_name",
+          "type": "string",
+          "description": "Destination name supplied by the producer."
+        },
+        {
+          "name": "ship_to_street",
+          "type": "string",
+          "description": "Destination street supplied by the producer."
+        },
+        {
+          "name": "ship_to_city",
+          "type": "string",
+          "description": "Destination city supplied by the producer."
+        },
+        {
+          "name": "ship_to_state",
+          "type": "string",
+          "description": "Destination state supplied by the producer."
+        },
+        {
+          "name": "ship_to_postal_code",
+          "type": "string",
+          "description": "Destination postal code supplied by the producer."
+        },
+        {
+          "name": "needed_by_date",
+          "type": "string",
+          "description": "ISO calendar date (America/Denver) the units are needed by; planning only, a passed date never blocks export."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp the producer created the order; shipment shipped_at must not precede it."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "null | integer",
+          "description": "Null only for version 1; otherwise exactly purchase_order_version - 1."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC timestamp of import; audit value outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version held for this purchase_order_id."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrderAcceptance",
+      "role": "Summit's local acknowledgment control for one exact received purchase order version; the gate that permits drafting a first shipment.",
+      "visibility": "indirect",
+      "lifecycle": "Created or replaced by record_purchase_order_acceptance while the cited version is current and its producer status is OPEN or CONFIRMED. Never exported. A newer purchase order version leaves the older acceptance attached to its own version as history; only an ACCEPTED acceptance on the current version authorizes a first shipment draft. Read through the acceptance summary of get_purchase_order and list_purchase_orders.",
+      "fields": [
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Purchase order the acceptance applies to."
+        },
+        {
+          "name": "purchase_order_version",
+          "type": "integer",
+          "description": "The exact version accepted; never applies to another version."
+        },
+        {
+          "name": "acceptance_status",
+          "type": "string",
+          "description": "ACCEPTED (enables first-shipment drafting), BACKORDERED or REJECTED (both block export)."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the latest acceptance recording."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentDraft",
+      "role": "Local, unsent working copy of a planned shipment confirmation; holds candidate wire values and the serial reservation until export or discard.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_shipment_draft (FIRST), create_shipment_correction_draft (CORRECTION) or create_shipment_void_draft (VOID); edited by update_shipment_draft (FIRST and CORRECTION only); listed by list_shipment_drafts; removed by discard_shipment_draft or consumed by export_shipment_confirmation. Never visible to Prairie DME Supply.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier, generated as DRF-0001, DRF-0002, ..."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "FIRST, CORRECTION or VOID."
+        },
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Purchase order the draft ships against; fixed from the purchase order or the base shipment."
+        },
+        {
+          "name": "purchase_order_version",
+          "type": "integer",
+          "description": "Purchase order version the draft ships against; fixed, never caller-changeable."
+        },
+        {
+          "name": "base_shipment_id",
+          "type": "string",
+          "description": "Shipment being corrected or voided; null for FIRST drafts."
+        },
+        {
+          "name": "base_shipment_version",
+          "type": "integer",
+          "description": "Version being corrected or voided; null for FIRST drafts."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Planned business ID, generated as SHP-2026-0001, SHP-2026-0002, ...; identical to the base ID for correction and void drafts."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Planned version: 1 for FIRST, base_shipment_version + 1 for CORRECTION and VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "null | integer",
+          "description": "Null for FIRST, base_shipment_version for CORRECTION and VOID."
+        },
+        {
+          "name": "shipment_status",
+          "type": "string",
+          "description": "Status the exported version will carry: SHIPPED for FIRST and CORRECTION, VOID for VOID."
+        },
+        {
+          "name": "item_code",
+          "type": "string",
+          "description": "Fixed from the purchase order; never caller-editable."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Fixed from the purchase order; serial count must equal it at export."
+        },
+        {
+          "name": "serial_numbers",
+          "type": "array",
+          "description": "Candidate serial strings; empty until update_shipment_draft sets exactly quantity unique values."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Non-empty carrier label (suggested UPS, FedEx, USPS); null until set."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Non-empty tracking string; null until set."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "ISO calendar date in America/Denver; null until set."
+        },
+        {
+          "name": "estimated_delivery_date",
+          "type": "string",
+          "description": "ISO calendar date in America/Denver, not before ship_date; null until set."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp that must fall on ship_date in America/Denver; null until set."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC draft creation time."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC time of the last draft edit."
+        }
+      ]
+    },
+    {
+      "name": "Shipment",
+      "role": "Immutable exported shipment_confirmation version that transfers custody to the carrier; the only record Summit exports to Prairie DME Supply.",
+      "visibility": "direct",
+      "lifecycle": "Written only by export_shipment_confirmation, one immutable row per version; the highest version for a shipment_id is current. Status SHIPPED for first and correction versions, VOID for a void version, which makes that shipment_id terminal. Read by get_shipment and list_shipments; never mutated after write and never marked DELIVERED.",
+      "fields": [
+        {
+          "name": "network_id",
+          "type": "string",
+          "description": "Always BHDME-2026."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Business ID shared by all versions of the shipment."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "1 for the first export, incremented by 1 per correction or void."
+        },
+        {
+          "name": "shipment_status",
+          "type": "string",
+          "description": "SHIPPED or VOID only; DELIVERED is never produced by this console."
+        },
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Cited purchase order business ID; fixed for the life of the shipment."
+        },
+        {
+          "name": "purchase_order_version",
+          "type": "integer",
+          "description": "Cited purchase order version; fixed for the life of the shipment."
+        },
+        {
+          "name": "manufacturer_id",
+          "type": "string",
+          "description": "Always SUM-DME-04."
+        },
+        {
+          "name": "item_code",
+          "type": "string",
+          "description": "Item shipped; fixed from the purchase order."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Positive integer units; always equals the length of serial_numbers."
+        },
+        {
+          "name": "serial_numbers",
+          "type": "array",
+          "description": "Array of unique serial strings, one entry per unit."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Non-empty carrier label."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Non-empty tracking string."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "ISO calendar date in America/Denver on which shipped_at falls."
+        },
+        {
+          "name": "estimated_delivery_date",
+          "type": "string",
+          "description": "ISO calendar date in America/Denver, never before ship_date."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "ISO 8601 UTC custody-transfer timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "null | integer",
+          "description": "Null only for version 1; otherwise the prior version of the same shipment_id."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC export time; audit value outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this shipment_id."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_shipment_correction_draft",
+      "goal": "Clones a current non-void shipment into a next-version correction draft so wrong serials, carrier, tracking, ship date, estimated delivery date or shipped_at can be repaired through the same export edge.",
+      "behavior": "Requires the shipment to exist, the supplied version to be its current version, its status to be SHIPPED (a VOID version is terminal), and no live draft already open for that shipment_id. Copies item_code, quantity, serial_numbers, carrier, tracking_number, ship_date, estimated_delivery_date, shipped_at, purchase_order_id and purchase_order_version from the base version into a draft with purpose CORRECTION, the same shipment_id, shipment_version = base version + 1, supersedes_version = base version and planned status SHIPPED. The cited purchase order and item are fixed and cannot be supplied as parameters; a wrong order or item requires a void plus a new shipment_id. Those values are then edited with update_shipment_draft and sent with export_shipment_confirmation. Returns the draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the exported shipment to correct.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version being corrected; must be the current version.",
+          "name": "base_shipment_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0002",
+            "purpose": "CORRECTION",
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "base_shipment_id": "SHP-2026-0001",
+            "base_shipment_version": 1,
+            "shipment_id": "SHP-2026-0001",
+            "shipment_version": 2,
+            "supersedes_version": 1,
+            "shipment_status": "SHIPPED",
+            "item_code": "E0470",
+            "quantity": 1,
+            "serial_numbers": [
+              "BPAP-26-005101"
+            ],
+            "carrier": "UPS",
+            "tracking_number": "1Z999AA10123456789",
+            "ship_date": "2026-09-16",
+            "estimated_delivery_date": "2026-09-18",
+            "shipped_at": "2026-09-16T20:30:00Z",
+            "created_at": "2026-09-16T21:05:00Z",
+            "updated_at": "2026-09-16T21:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "STALE_BASE_VERSION",
+              "message": "Shipment SHP-2026-0001 version 1 is not the current version.",
+              "field": "base_shipment_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shipment_draft",
+      "goal": "Starts the first shipment for a current accepted purchase order version, generating the shipment_id and version that update_shipment_draft then fills and export_shipment_confirmation sends.",
+      "behavior": "Requires the purchase order version to be held and current, an ACCEPTED acceptance recorded for exactly that version, a producer purchase_order_status of OPEN or CONFIRMED, no non-void current shipment already citing that purchase order version, and no live draft already open for that purchase order version. Creates a draft with purpose FIRST, a generated shipment_id (SHP-2026-0001, SHP-2026-0002, ...), shipment_version 1, supersedes_version null, planned shipment_status SHIPPED, item_code and quantity fixed from the purchase order, empty serial_numbers and null carrier, tracking_number, ship_date, estimated_delivery_date and shipped_at. Returns the draft including its generated draft_id (DRF-0001, DRF-0002, ...).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the received purchase order to ship against.",
+          "name": "purchase_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version to ship against; must be current and accepted.",
+          "name": "purchase_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0001",
+            "purpose": "FIRST",
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "base_shipment_id": null,
+            "base_shipment_version": null,
+            "shipment_id": "SHP-2026-0001",
+            "shipment_version": 1,
+            "supersedes_version": null,
+            "shipment_status": "SHIPPED",
+            "item_code": "E0470",
+            "quantity": 1,
+            "serial_numbers": [],
+            "carrier": null,
+            "tracking_number": null,
+            "ship_date": null,
+            "estimated_delivery_date": null,
+            "shipped_at": null,
+            "created_at": "2026-09-15T16:40:00Z",
+            "updated_at": "2026-09-15T16:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ACCEPTANCE_REQUIRED",
+              "message": "Purchase order PO-2026-9001 version 1 has no ACCEPTED local acceptance.",
+              "field": "purchase_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shipment_void_draft",
+      "goal": "Clones a current non-void shipment into a terminal VOID version so an invalid custody record can be retracted on the same export edge.",
+      "behavior": "Requires the shipment to exist, the supplied version to be its current version, its status to be SHIPPED, and no live draft already open for that shipment_id. Copies every wire value from the base version into a draft with purpose VOID, the same shipment_id, shipment_version = base version + 1, supersedes_version = base version and planned status VOID, which cannot be edited because all wire fields stay populated. Exporting it writes the terminal version and releases the base version's serials to AVAILABLE. Returns the draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the exported shipment to void.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version being voided; must be the current version.",
+          "name": "base_shipment_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0003",
+            "purpose": "VOID",
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "base_shipment_id": "SHP-2026-0001",
+            "base_shipment_version": 1,
+            "shipment_id": "SHP-2026-0001",
+            "shipment_version": 2,
+            "supersedes_version": 1,
+            "shipment_status": "VOID",
+            "item_code": "E0470",
+            "quantity": 1,
+            "serial_numbers": [
+              "BPAP-26-005101"
+            ],
+            "carrier": "UPS",
+            "tracking_number": "1Z999AA10123456789",
+            "ship_date": "2026-09-16",
+            "estimated_delivery_date": "2026-09-18",
+            "shipped_at": "2026-09-16T20:30:00Z",
+            "created_at": "2026-09-16T21:15:00Z",
+            "updated_at": "2026-09-16T21:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SHIPMENT_ALREADY_VOID",
+              "message": "Shipment SHP-2026-0001 version 2 is VOID and has no further versions.",
+              "field": "base_shipment_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_shipment_draft",
+      "goal": "Removes an unsent draft, releasing the serials it reserved, so known-wrong work never reaches Prairie DME Supply.",
+      "behavior": "Deletes the draft unconditionally once found, including drafts whose purchase order version has gone stale. Serials RESERVED by that draft return to AVAILABLE with draft, purchase order and shipment links cleared; serials still SHIPPED on the draft's base shipment keep their base links. No wire is produced and no shipment version changes. An unknown draft_id is refused without state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier to delete, from a create draft tool or list_shipment_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0001",
+            "discarded": true,
+            "released_serial_numbers": [
+              "BPAP-26-005101"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "No shipment draft DRF-0009 exists.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_shipment_confirmation",
+      "goal": "Sends the completed draft to Prairie DME Supply as an immutable shipment_confirmation version, transferring custody to the carrier and committing the serials.",
+      "behavior": "Requires the draft to exist. A FIRST draft additionally requires its purchase order version to still be current, an ACCEPTED acceptance for exactly that version, and a producer purchase_order_status of OPEN or CONFIRMED; CORRECTION and VOID drafts require their base shipment version to still be the current non-void version and remain exportable after the cited purchase order is superseded. FIRST and CORRECTION drafts must be complete: serial_numbers exactly quantity unique serials that are RESERVED by this draft or (correction) SHIPPED on the base version, non-empty carrier and tracking_number, ship_date, estimated_delivery_date and shipped_at present, estimated_delivery_date not before ship_date, shipped_at falling on ship_date in America/Denver, shipped_at not later than current_time and not before the cited purchase order's created_at. On success the exact wire object is written as an immutable version with is_current true (prior version flipped to false) and exported_at = current_time; the draft's serials become SHIPPED linked to the new version, base serials replaced by a correction return to AVAILABLE, and a VOID releases all base serials to AVAILABLE. The draft is consumed. Any failed check refuses the call, writes no shipment version and leaves draft, stock and history unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier of a complete, unsent shipment draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "shipment_id": "SHP-2026-0001",
+            "shipment_version": 1,
+            "shipment_status": "SHIPPED",
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "manufacturer_id": "SUM-DME-04",
+            "item_code": "E0470",
+            "quantity": 1,
+            "serial_numbers": [
+              "BPAP-26-005101"
+            ],
+            "carrier": "UPS",
+            "tracking_number": "1Z999AA10123456789",
+            "ship_date": "2026-09-16",
+            "estimated_delivery_date": "2026-09-18",
+            "shipped_at": "2026-09-16T20:30:00Z",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INCOMPLETE_DRAFT",
+              "message": "Draft DRF-0001 has no tracking_number; no shipment confirmation was exported.",
+              "field": "tracking_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_purchase_order",
+      "goal": "Reads one received purchase order version with every retained wire value so the operator can confirm what may be accepted or shipped.",
+      "behavior": "Requires purchase_order_id to exist; when purchase_order_version is omitted the current (highest) version is returned. Returns the stored wire values plus received_at, is_current, a computed needed_by_date_passed flag (needed_by_date earlier than the current America/Denver date) and the acceptance summary for that exact version (null when none recorded). Unknown purchase_order_id or version is refused without state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the received purchase order.",
+          "name": "purchase_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific version to read; defaults to the current version.",
+          "nullable": true,
+          "name": "purchase_order_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "purchase_order_status": "OPEN",
+            "supplier_id": "PRA-DME-01",
+            "manufacturer_id": "SUM-DME-04",
+            "auth_decision_id": "AUTHD-2026-0099",
+            "auth_decision_version": 1,
+            "item_code": "E0470",
+            "item_description": "Bi-level PAP device",
+            "quantity": 1,
+            "ship_to_name": "Prairie DME Supply",
+            "ship_to_street": "4820 Dakota Drive",
+            "ship_to_city": "Rapid City",
+            "ship_to_state": "SD",
+            "ship_to_postal_code": "57702",
+            "needed_by_date": "2026-09-18",
+            "created_at": "2026-09-15T16:10:00Z",
+            "supersedes_version": null,
+            "received_at": "2026-09-15T16:25:00Z",
+            "is_current": true,
+            "needed_by_date_passed": false,
+            "acceptance": {
+              "acceptance_status": "ACCEPTED",
+              "accepted_at": "2026-09-15T16:30:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PURCHASE_ORDER_NOT_FOUND",
+              "message": "No purchase order PO-2026-9001 version 2 has been received.",
+              "field": "purchase_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment",
+      "goal": "Reads one exported shipment version with every wire value so the operator can verify what Prairie DME Supply received.",
+      "behavior": "Requires shipment_id to exist; when shipment_version is omitted the current (highest) version is returned. Returns every wire field of that version plus exported_at and is_current. Unknown shipment or version is refused without state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the shipment.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific version to read; defaults to the current version.",
+          "nullable": true,
+          "name": "shipment_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "shipment_id": "SHP-2026-0001",
+            "shipment_version": 1,
+            "shipment_status": "SHIPPED",
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "manufacturer_id": "SUM-DME-04",
+            "item_code": "E0470",
+            "quantity": 1,
+            "serial_numbers": [
+              "BPAP-26-005101"
+            ],
+            "carrier": "UPS",
+            "tracking_number": "1Z999AA10123456789",
+            "ship_date": "2026-09-16",
+            "estimated_delivery_date": "2026-09-18",
+            "shipped_at": "2026-09-16T20:30:00Z",
+            "supersedes_version": null,
+            "exported_at": "2026-09-16T20:35:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SHIPMENT_NOT_FOUND",
+              "message": "No shipment SHP-2026-0001 version 3 has been exported.",
+              "field": "shipment_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_purchase_order",
+      "goal": "Receives one Prairie DME Supply purchase_order wire (flat, one key per wire field) so Summit holds the order it may later ship; its stored record is read back by get_purchase_order and gates acceptance and shipment drafting.",
+      "behavior": "Validates network_id = BHDME-2026, manufacturer_id = SUM-DME-04, supplier_id = PRA-DME-01, item_code in the catalog, purchase_order_status in {OPEN, CONFIRMED, SHIPPED, CANCELLED}, quantity a positive integer, needed_by_date an ISO date, created_at an ISO 8601 UTC timestamp, purchase_order_version >= 1, supersedes_version null exactly when version = 1 and otherwise exactly version - 1. Stores every wire value verbatim plus received_at = current_time; the newly stored row is current when its version is the highest held for that purchase_order_id and the prior current row is flipped to non-current without any other change. A higher version is accepted without its predecessor, and a late lower version is stored as non-current history. An exact duplicate (same purchase_order_id and version with identical wire values) is refused without any write, and the same id/version with any differing value is refused as a version collision without any write. Returns the stored purchase order record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared network identifier; must be BHDME-2026.",
+          "name": "network_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business ID shared by all versions of the order.",
+          "name": "purchase_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "purchase_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer-owned status: OPEN, CONFIRMED, SHIPPED or CANCELLED.",
+          "name": "purchase_order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer identifier; must be PRA-DME-01.",
+          "name": "supplier_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recipient identifier; must be SUM-DME-04.",
+          "name": "manufacturer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited payer decision ID, preserved verbatim and not evaluated.",
+          "name": "auth_decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of the cited payer decision, preserved verbatim.",
+          "name": "auth_decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog equipment code: E0470, E1390, E0601 or E0302.",
+          "name": "item_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer-supplied description, preserved exactly as received.",
+          "name": "item_description",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer units; each unit is one serial number.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination name supplied by the producer.",
+          "name": "ship_to_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination street supplied by the producer.",
+          "name": "ship_to_street",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination city supplied by the producer.",
+          "name": "ship_to_city",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination state supplied by the producer.",
+          "name": "ship_to_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination postal code supplied by the producer.",
+          "name": "ship_to_postal_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO calendar date the units are needed by; planning only.",
+          "name": "needed_by_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp the producer created the order.",
+          "name": "created_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise exactly purchase_order_version - 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "purchase_order_status": "OPEN",
+            "supplier_id": "PRA-DME-01",
+            "manufacturer_id": "SUM-DME-04",
+            "auth_decision_id": "AUTHD-2026-0099",
+            "auth_decision_version": 1,
+            "item_code": "E0470",
+            "item_description": "Bi-level PAP device",
+            "quantity": 1,
+            "ship_to_name": "Prairie DME Supply",
+            "ship_to_street": "4820 Dakota Drive",
+            "ship_to_city": "Rapid City",
+            "ship_to_state": "SD",
+            "ship_to_postal_code": "57702",
+            "needed_by_date": "2026-09-18",
+            "created_at": "2026-09-15T16:10:00Z",
+            "supersedes_version": null,
+            "received_at": "2026-09-15T16:25:00Z",
+            "is_current": true,
+            "acceptance": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Purchase order PO-2026-9001 version 1 has already been imported with identical values.",
+              "field": "purchase_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_orders",
+      "goal": "Lists received purchase order versions for discovery of purchase_order_id and version pairs the operator then accepts or ships against.",
+      "behavior": "Filters on supplier_id, item_code, purchase_order_status and current_only; returns matching versions newest first with the same record shape as get_purchase_order, paginated by limit and offset. A read only; never synthesizes a version that was not imported.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to this producer identifier, e.g. PRA-DME-01.",
+          "nullable": true,
+          "name": "supplier_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to one catalog equipment code.",
+          "enum": [
+            "E0470",
+            "E1390",
+            "E0601",
+            "E0302"
+          ],
+          "nullable": true,
+          "name": "item_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to one of OPEN, CONFIRMED, SHIPPED, CANCELLED.",
+          "enum": [
+            "OPEN",
+            "CONFIRMED",
+            "SHIPPED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "purchase_order_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) only current versions are listed.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows returned; default 50, minimum 1.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_orders": [
+              "<purchase order record as returned by get_purchase_order>"
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "purchase_order_status must be one of OPEN, CONFIRMED, SHIPPED, CANCELLED.",
+              "field": "purchase_order_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Returns the network members, equipment catalog and carrier labels the operator needs to interpret purchase orders and fill shipment drafts.",
+      "behavior": "Returns the fixed BHDME-2026 member list (BHDME-2026, BH-HOSP-01, PRA-DME-01, GPA-2026, SUM-DME-04, FHR-07), the equipment catalog (E0470, E1390, E0601, E0302) and the local carrier suggestions (UPS, FedEx, USPS). Read only; carries no patient, address, payer-decision or billing data.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_members": [
+              {
+                "id": "PRA-DME-01",
+                "name": "Prairie DME Supply",
+                "role": "purchase order producer and shipment confirmation recipient"
+              },
+              {
+                "id": "SUM-DME-04",
+                "name": "Summit DME Manufacturing",
+                "role": "manufacturer"
+              }
+            ],
+            "equipment_catalog": [
+              {
+                "code": "E0470",
+                "description": "Bi-level PAP device"
+              }
+            ],
+            "carrier_labels": [
+              "UPS",
+              "FedEx",
+              "USPS"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "Reference data is unavailable.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_serialized_inventory",
+      "goal": "Reads serial-level stock availability so the operator can choose exactly the quantity of AVAILABLE units a shipment draft needs.",
+      "behavior": "Returns inventory units filtered by any combination of item_code, serial_number, inventory_status (AVAILABLE, RESERVED, SHIPPED), draft_id, shipment_id or purchase_order_id, paginated by limit and offset. Read only; never changes reservations.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one catalog equipment code.",
+          "enum": [
+            "E0470",
+            "E1390",
+            "E0601",
+            "E0302"
+          ],
+          "nullable": true,
+          "name": "item_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to one exact serial.",
+          "nullable": true,
+          "name": "serial_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to AVAILABLE, RESERVED or SHIPPED.",
+          "enum": [
+            "AVAILABLE",
+            "RESERVED",
+            "SHIPPED"
+          ],
+          "nullable": true,
+          "name": "inventory_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to units reserved by this draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to units committed by this shipment.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to units reserved for this purchase order.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows returned; default 50, minimum 1.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "units": [
+              {
+                "item_code": "E0470",
+                "serial_number": "BPAP-26-005101",
+                "inventory_status": "AVAILABLE",
+                "purchase_order_id": null,
+                "purchase_order_version": null,
+                "draft_id": null,
+                "shipment_id": null,
+                "shipment_version": null,
+                "registered_at": "2026-09-15T16:35:00Z",
+                "updated_at": "2026-09-15T16:35:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "inventory_status must be one of AVAILABLE, RESERVED, SHIPPED.",
+              "field": "inventory_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipment_drafts",
+      "goal": "Lists unsent drafts with all caller-supplied values so the operator can resume, recheck or discard work across calls.",
+      "behavior": "Returns every live draft, optionally filtered by purchase_order_id, shipment_id or purpose (FIRST, CORRECTION, VOID), newest first and paginated by limit and offset, using the draft record shape returned by the create draft tools. Read only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to drafts shipping against this purchase order.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to correction or void drafts for this shipment.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to FIRST, CORRECTION or VOID.",
+          "enum": [
+            "FIRST",
+            "CORRECTION",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows returned; default 50, minimum 1.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              "<draft record as returned by create_shipment_draft>"
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "purpose must be one of FIRST, CORRECTION, VOID.",
+              "field": "purpose"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Lists exported shipment versions, including superseded and voided ones, so the full version history of a shipment stays retrievable.",
+      "behavior": "Filters on shipment_id, purchase_order_id, shipment_status (SHIPPED, VOID) and current_only; returns matching versions newest first with the same record shape as get_shipment, paginated by limit and offset. Read only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to all versions of this shipment.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to shipments citing this purchase order.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to SHIPPED or VOID.",
+          "enum": [
+            "SHIPPED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "shipment_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true only current versions are listed; default false lists history.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows returned; default 50, minimum 1.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipments": [
+              "<shipment record as returned by get_shipment>"
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "shipment_status must be SHIPPED or VOID.",
+              "field": "shipment_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_purchase_order_acceptance",
+      "goal": "Records or replaces Summit's local acceptance for one exact current purchase order version, which is the gate that authorizes drafting a first shipment.",
+      "behavior": "The purchase order version must be held and be the current version for its purchase_order_id, and its producer status must be OPEN or CONFIRMED; a SHIPPED or CANCELLED order is refused and an older version is refused as not current. Upserts the single acceptance record for that exact version with the supplied acceptance_status and accepted_at = current_time, replacing any prior acceptance for the same version. ACCEPTED enables create_shipment_draft and export of a FIRST draft; BACKORDERED and REJECTED block them. Emits no wire, reserves no serials, and returns the acceptance record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the received purchase order.",
+          "name": "purchase_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact version being accepted; must be current.",
+          "name": "purchase_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of ACCEPTED, BACKORDERED or REJECTED.",
+          "name": "acceptance_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "acceptance_status": "ACCEPTED",
+            "accepted_at": "2026-09-15T16:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PURCHASE_ORDER_STATUS_BLOCKS_ACCEPTANCE",
+              "message": "Purchase order PO-2026-9001 version 1 has status CANCELLED and cannot be accepted.",
+              "field": "purchase_order_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_serialized_units",
+      "goal": "Adds locally manufactured units to Summit inventory so exact serial numbers exist before a shipment draft can cite them.",
+      "behavior": "Validates item_code against the catalog and requires a non-empty array of non-empty, mutually distinct serial strings. The whole request is atomic: if any (item_code, serial_number) pair already exists in local inventory in any status, or the array contains a repeated serial, nothing is written. On success creates one SerializedUnit per serial with inventory_status AVAILABLE, no draft or shipment links, registered_at = current_time. Returns the created units.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Catalog code for every serial in the request: E0470, E1390, E0601 or E0302.",
+          "name": "item_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Unique, non-empty opaque serial strings; each becomes one inventory unit.",
+          "items": {
+            "type": "string"
+          },
+          "name": "serial_numbers",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item_code": "E0470",
+            "registered_count": 2,
+            "units": [
+              {
+                "item_code": "E0470",
+                "serial_number": "BPAP-26-005101",
+                "inventory_status": "AVAILABLE",
+                "purchase_order_id": null,
+                "purchase_order_version": null,
+                "draft_id": null,
+                "shipment_id": null,
+                "shipment_version": null,
+                "registered_at": "2026-09-15T16:35:00Z",
+                "updated_at": "2026-09-15T16:35:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SERIAL_ALREADY_REGISTERED",
+              "message": "Serial BPAP-26-005101 already exists for item E0470; no units were registered.",
+              "field": "serial_numbers"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_shipment_draft",
+      "goal": "Fills or amends the wire values of a FIRST or CORRECTION draft and reserves the selected serial numbers so export has a complete, consistent shipment.",
+      "behavior": "The draft must exist and have purpose FIRST or CORRECTION (a VOID draft is not editable). A FIRST draft is refused as stale once its purchase order version is no longer current. Supplied fields replace the draft's values; omitted fields are unchanged. serial_numbers must contain exactly quantity unique registered serials for the draft's item_code, each either AVAILABLE, already RESERVED by this draft, or (CORRECTION drafts) SHIPPED on the base shipment version; a serial held by another draft is refused. Newly selected serials become RESERVED and linked to this draft, and serials dropped from the selection are released: draft-reserved units return to AVAILABLE, while base-shipped units dropped from a correction return to their base shipment link. carrier and tracking_number must be non-empty when supplied; estimated_delivery_date must not precede ship_date; shipped_at must not be later than current_time and, when ship_date is set, must fall on ship_date in America/Denver. Nothing is exported and no prior shipment version changes. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier returned by a create draft tool.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly quantity unique serial strings; replaces the current selection.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "serial_numbers",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty carrier label; UPS, FedEx and USPS are suggested.",
+          "nullable": true,
+          "name": "carrier",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty tracking string.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO calendar date the units ship.",
+          "nullable": true,
+          "name": "ship_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO calendar date not before ship_date.",
+          "nullable": true,
+          "name": "estimated_delivery_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC custody-transfer timestamp on ship_date, not later than now.",
+          "nullable": true,
+          "name": "shipped_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0001",
+            "purpose": "FIRST",
+            "purchase_order_id": "PO-2026-9001",
+            "purchase_order_version": 1,
+            "base_shipment_id": null,
+            "base_shipment_version": null,
+            "shipment_id": "SHP-2026-0001",
+            "shipment_version": 1,
+            "supersedes_version": null,
+            "shipment_status": "SHIPPED",
+            "item_code": "E0470",
+            "quantity": 1,
+            "serial_numbers": [
+              "BPAP-26-005101"
+            ],
+            "carrier": "UPS",
+            "tracking_number": "1Z999AA10123456789",
+            "ship_date": "2026-09-16",
+            "estimated_delivery_date": "2026-09-18",
+            "shipped_at": "2026-09-16T20:30:00Z",
+            "created_at": "2026-09-15T16:40:00Z",
+            "updated_at": "2026-09-16T20:35:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SERIAL_NOT_AVAILABLE",
+              "message": "Serial BPAP-26-005102 is reserved by another draft.",
+              "field": "serial_numbers"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

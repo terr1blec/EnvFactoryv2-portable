@@ -1,0 +1,928 @@
+{
+  "name": "CardinalRefereeAssignors",
+  "description": "Cardinal Referee Assignors' assigning desk for central Iowa competitions. The assignor imports Prairie Cup match slot request wires, checks referee badge eligibility, availability and conflicts, exports versioned CONFIRMED or CANCELLED crew assignments, and reads back every received request and assignment version.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Referee",
+      "role": "Assignor-owned master record of officials who can be placed on Prairie Cup crews; supplies the identity, name, badge and active status used by export validation.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference rows; listed by list_referees, amended by update_referee and consumed by export_referee_assignment. No import wire and no public create tool creates a referee; an unknown referee_id on a crew is refused rather than created from the wire.",
+      "fields": [
+        {
+          "name": "referee_id",
+          "type": "string",
+          "description": "Assignor-owned identifier such as CRA-R-1182; never created from a wire and never reissued."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name copied into an exported crew entry only when it exactly matches this master."
+        },
+        {
+          "name": "badge_level",
+          "type": "string",
+          "description": "Closed badge code GRADE_7, GRADE_8 or GRADE_9; used with BadgeLevel for role eligibility and copied into the crew wire only when it matches."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Inactive referees cannot be placed on a new or corrected CONFIRMED crew; marking a referee inactive does not cancel already exported assignments."
+        }
+      ]
+    },
+    {
+      "name": "BadgeLevel",
+      "role": "Closed badge reference catalog and tournament-specific role eligibility mapping used to validate CENTER and ASSISTANT selections.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference rows; read by list_badge_levels and consumed by export_referee_assignment. No wire creates or changes a badge level.",
+      "fields": [
+        {
+          "name": "badge_level",
+          "type": "string",
+          "description": "GRADE_7, GRADE_8 or GRADE_9."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable badge name: Amateur Adult, Competitive Youth or Recreational Youth."
+        },
+        {
+          "name": "center_eligible_age_groups",
+          "type": "array",
+          "description": "Division codes in which this badge may be CENTER: GRADE_7 all U12B, U12G, U14B, U14G, U16B, U16G; GRADE_8 only U12B and U12G; GRADE_9 empty."
+        },
+        {
+          "name": "assistant_eligible",
+          "type": "boolean",
+          "description": "GRADE_7 and GRADE_8 true; GRADE_9 false."
+        }
+      ]
+    },
+    {
+      "name": "AvailabilityWindow",
+      "role": "Local availability record for one referee on one America/Chicago date; used to prove a crew member can cover the whole match span.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by set_availability for a referee and date; read by list_availability and consumed by export_referee_assignment. It is not part of any wire, and editing it never rewrites an already exported assignment version.",
+      "fields": [
+        {
+          "name": "referee_id",
+          "type": "string",
+          "description": "Referee whose availability is recorded; must exist in Referee."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Local date YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "start_local",
+          "type": "string",
+          "description": "Local 24-hour HH:MM start of the availability window."
+        },
+        {
+          "name": "end_local",
+          "type": "string",
+          "description": "Local 24-hour HH:MM end of the availability window; must be later than start_local."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedSlotRequest",
+      "role": "Verbatim peer-owned match slot request wire; the only source of the match, field, play date, kickoff, duration, age group, crew size and request version an assignment may answer.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_match_slot_request; read by list_match_slot_requests and get_match_slot_request; consumed by export_referee_assignment. For each slot_request_id the current version is the highest slot_request_version received, while every received version is preserved. A current request_status WITHDRAWN is terminal and blocks new CONFIRMED assignments for every version of that slot_request_id.",
+      "fields": [
+        {
+          "name": "slot_request_id",
+          "type": "string",
+          "description": "Producer business ID such as MSR-2026-0207; identity excludes version."
+        },
+        {
+          "name": "slot_request_version",
+          "type": "integer",
+          "description": "Integer starting at 1; with slot_request_id it identifies one received wire version."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Tournament event ID such as PCC-2026, stored verbatim."
+        },
+        {
+          "name": "match_id",
+          "type": "string",
+          "description": "Tournament match ID such as PCC26-U14G-M007, stored verbatim."
+        },
+        {
+          "name": "field_code",
+          "type": "string",
+          "description": "Ames field code such as AME-F3; the assignor stores and reads it as an identifier only and validates no facility."
+        },
+        {
+          "name": "play_date",
+          "type": "string",
+          "description": "Local YYYY-MM-DD play date in America/Chicago."
+        },
+        {
+          "name": "kickoff_local",
+          "type": "string",
+          "description": "Local 24-hour HH:MM kickoff in America/Chicago."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Integer match duration in minutes."
+        },
+        {
+          "name": "age_group",
+          "type": "string",
+          "description": "Closed division code: U12B, U12G, U14B, U14G, U16B or U16G."
+        },
+        {
+          "name": "crew_size",
+          "type": "integer",
+          "description": "Integer number of officials requested; export supports 1 or 3 and never silently changes it."
+        },
+        {
+          "name": "request_status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; WITHDRAWN is terminal when current."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp; import is refused if it is later than current_time."
+        }
+      ]
+    },
+    {
+      "name": "RefereeAssignment",
+      "role": "This member's versioned crew commitment answering a named received slot request version; exported to PrairieCupTournament and retained for readback.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_referee_assignment as version 1 CONFIRMED; changed by a later CONFIRMED version with the same assignment_id; terminated by a CANCELLED version. Current version is the highest assignment_version. CANCELLED is terminal and no further version is accepted; a later crew for the same match uses a new assignment_id. Read by list_referee_assignments and get_referee_assignment. Cancellation ends only this assignment object, not the match.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignor-owned ID such as RAF-2026-0417; generated for a new export and never reissued."
+        },
+        {
+          "name": "assignment_version",
+          "type": "integer",
+          "description": "Integer starting at 1; the highest version received or exported is current."
+        },
+        {
+          "name": "slot_request_id",
+          "type": "string",
+          "description": "Received slot request business ID this assignment answers."
+        },
+        {
+          "name": "slot_request_version",
+          "type": "integer",
+          "description": "Exact received slot request version this assignment version answers."
+        },
+        {
+          "name": "match_id",
+          "type": "string",
+          "description": "Derived from the referenced slot request version; never caller-set."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CONFIRMED or CANCELLED; CANCELLED is terminal."
+        },
+        {
+          "name": "crew",
+          "type": "array",
+          "description": "Array of objects with role CENTER or ASSISTANT, referee_id, badge_level GRADE_7 or GRADE_8 or GRADE_9, and name. For a CANCELLED version this is the last CONFIRMED crew and is not revalidated."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC export instant; current_time at the version's creation, including a cancellation version."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_referee_assignment",
+      "goal": "Create or amend a versioned referee assignment for a received slot request and export it to the tournament; also export a terminal CANCELLED version when a commitment ends.",
+      "behavior": "Declared producer to PrairieCupTournament; returns exactly the flat handoff payload. For status CONFIRMED, assignment_id may be omitted to generate a new assignor-owned ID and version 1, or supplied to amend an existing non-CANCELLED assignment; slot_request_id must exist, slot_request_version must be the current version of that slot request, and current request_status must be SUBMITTED. For status CANCELLED, assignment_id is required, the assignment must not already be CANCELLED, slot_request_id must match it, and slot_request_version must be a received version of that slot request whose match_id equals the assignment's current match_id; crew is omitted and the last CONFIRMED crew is carried into the cancellation version. New assignments cannot be CANCELLED. For CONFIRMED, crew_size must be 3 (one CENTER and two ASSISTANTs) or 1 (one CENTER); every referee must exist, be active, be distinct, and have badge_level and name exactly matching the referee master; role must satisfy the badge and division mapping; the referee must have an availability window covering the inclusive local span from kickoff_local through kickoff_local plus duration_minutes on play_date; no other current CONFIRMED assignment for that referee on the same play_date may overlap or fall within 30 minutes of that span, excluding the assignment being amended; and at most one non-CANCELLED assignment may exist per slot_request_id. match_id is always derived from the referenced slot request version and is never caller-set. assignment_version, assignment_id for new objects, and confirmed_at are derived at export; confirmed_at is current_time in UTC. field_code is carried only as an identifier. A CANCELLED version is terminal and ends only the assignment, not the match. Refusals leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received slot request business ID this assignment answers.",
+          "name": "slot_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Received slot request version being answered.",
+          "name": "slot_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED or CANCELLED.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing assignment ID to amend or cancel; omit to generate a new one.",
+          "nullable": true,
+          "name": "assignment_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Required for CONFIRMED, omitted for CANCELLED; array of objects with role, referee_id, badge_level and name.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "crew",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "RAF-2026-0417",
+            "assignment_version": 1,
+            "slot_request_id": "MSR-2026-0207",
+            "slot_request_version": 1,
+            "match_id": "PCC26-U14G-M007",
+            "status": "CONFIRMED",
+            "crew": [
+              {
+                "role": "CENTER",
+                "referee_id": "CRA-R-1182",
+                "badge_level": "GRADE_7",
+                "name": "Marcus Bell"
+              },
+              {
+                "role": "ASSISTANT",
+                "referee_id": "CRA-R-2044",
+                "badge_level": "GRADE_8",
+                "name": "Priya Raman"
+              },
+              {
+                "role": "ASSISTANT",
+                "referee_id": "CRA-R-2317",
+                "badge_level": "GRADE_8",
+                "name": "Owen Tate"
+              }
+            ],
+            "confirmed_at": "2026-07-22T13:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFEREE_UNAVAILABLE",
+              "message": "A crew member has no availability window covering the full match span",
+              "field": "crew"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_match_slot_request",
+      "goal": "Read every received version of one slot request, including current-version status, so the assignor can verify exact wire values and history before exporting an assignment.",
+      "behavior": "Read-only. Requires slot_request_id. With no slot_request_version, returns current_version and all received versions sorted ascending. With slot_request_version, returns that exact version and is_current. Each versions entry is the exact stored wire object with every wire key. Unknown slot_request_id or missing requested version is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received slot request business ID such as MSR-2026-0207.",
+          "name": "slot_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact received version to read.",
+          "nullable": true,
+          "name": "slot_request_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_request_id": "MSR-2026-0207",
+            "current_version": 1,
+            "versions": [
+              {
+                "slot_request_id": "MSR-2026-0207",
+                "slot_request_version": 1,
+                "event_id": "PCC-2026",
+                "match_id": "PCC26-U14G-M007",
+                "field_code": "AME-F3",
+                "play_date": "2026-07-25",
+                "kickoff_local": "09:30",
+                "duration_minutes": 70,
+                "age_group": "U14G",
+                "crew_size": 3,
+                "request_status": "SUBMITTED",
+                "submitted_at": "2026-07-22T12:05:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_SLOT_REQUEST",
+              "message": "No received slot request matches the supplied ID and version",
+              "field": "slot_request_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_referee_assignment",
+      "goal": "Read every exported version of one assignment, including current-version status and staleness against the received slot request, so the assignor can verify exact wire values, history, correction and cancellation state.",
+      "behavior": "Read-only. Requires assignment_id. With no assignment_version, returns current_version, all versions and staleness for the current version. With assignment_version, returns that exact version, is_current and staleness for that version. Each versions entry is the exact exported wire object with every wire key. Staleness fields are slot_request_current_version and answers_current_slot_request, where the latter is true only when the version is CONFIRMED, its slot_request_version equals the current received version and that current slot request is SUBMITTED. Unknown assignment_id or missing requested version is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported assignment business ID such as RAF-2026-0417.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact exported version to read.",
+          "nullable": true,
+          "name": "assignment_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "RAF-2026-0417",
+            "current_version": 1,
+            "slot_request_current_version": 1,
+            "answers_current_slot_request": true,
+            "versions": [
+              {
+                "assignment_id": "RAF-2026-0417",
+                "assignment_version": 1,
+                "slot_request_id": "MSR-2026-0207",
+                "slot_request_version": 1,
+                "match_id": "PCC26-U14G-M007",
+                "status": "CONFIRMED",
+                "crew": [
+                  {
+                    "role": "CENTER",
+                    "referee_id": "CRA-R-1182",
+                    "badge_level": "GRADE_7",
+                    "name": "Marcus Bell"
+                  },
+                  {
+                    "role": "ASSISTANT",
+                    "referee_id": "CRA-R-2044",
+                    "badge_level": "GRADE_8",
+                    "name": "Priya Raman"
+                  },
+                  {
+                    "role": "ASSISTANT",
+                    "referee_id": "CRA-R-2317",
+                    "badge_level": "GRADE_8",
+                    "name": "Owen Tate"
+                  }
+                ],
+                "confirmed_at": "2026-07-22T13:40:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_ASSIGNMENT",
+              "message": "No exported assignment matches the supplied ID and version",
+              "field": "assignment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_match_slot_request",
+      "goal": "Receive the tournament's export_match_slot_request wire, store it verbatim, and make the highest received version current so it can be crewed.",
+      "behavior": "Accepts exactly the flat handoff wire keys with no extra fields. Stores the exact wire values as a received version. For a new slot_request_id the first version becomes current. For an existing slot_request_id, the highest slot_request_version received is current; a lower incoming version is stored as history without changing current, and a higher incoming version becomes current. An exact repeated slot_request_id plus slot_request_version, whether identical or different in content, returns DUPLICATE_IMPORT and writes nothing. If the current version is WITHDRAWN, a higher version is refused as SLOT_REQUEST_TERMINAL; a lower missing version may still be stored as history. submitted_at must not be later than current_time. Returns the stored wire fields plus current_version and is_current. Import creates no assignment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer business ID such as MSR-2026-0207; identity excludes version.",
+          "name": "slot_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1 for that slot_request_id.",
+          "name": "slot_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tournament event ID such as PCC-2026.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tournament match ID such as PCC26-U14G-M007.",
+          "name": "match_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ames field code such as AME-F3, stored as an identifier only.",
+          "name": "field_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local play date YYYY-MM-DD in America/Chicago.",
+          "name": "play_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local 24-hour HH:MM kickoff.",
+          "name": "kickoff_local",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer match duration in minutes.",
+          "name": "duration_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Division code U12B, U12G, U14B, U14G, U16B or U16G.",
+          "name": "age_group",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer officials requested; only 1 or 3 can be crewed.",
+          "name": "crew_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; WITHDRAWN is terminal when current.",
+          "name": "request_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC send instant, never later than the current time.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_request_id": "MSR-2026-0207",
+            "slot_request_version": 1,
+            "current_version": 1,
+            "is_current": true,
+            "event_id": "PCC-2026",
+            "match_id": "PCC26-U14G-M007",
+            "field_code": "AME-F3",
+            "play_date": "2026-07-25",
+            "kickoff_local": "09:30",
+            "duration_minutes": 70,
+            "age_group": "U14G",
+            "crew_size": 3,
+            "request_status": "SUBMITTED",
+            "submitted_at": "2026-07-22T12:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FUTURE_SUBMISSION",
+              "message": "submitted_at is later than the current time",
+              "field": "submitted_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_availability",
+      "goal": "Discover referees' availability windows so the assignor can select a crew that covers the match span.",
+      "behavior": "Read-only. Optional referee_id, date_from and date_to filters. Returns rows sorted by referee_id, date and start_local, with empty array when nothing matches. If date_from is later than date_to, refuses INVALID_DATE_RANGE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional referee ID filter such as CRA-R-1182.",
+          "nullable": true,
+          "name": "referee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional first local date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional last local date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "availability": [
+              {
+                "referee_id": "CRA-R-1182",
+                "date": "2026-07-25",
+                "start_local": "07:00",
+                "end_local": "20:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DATE_RANGE",
+              "message": "date_from is later than date_to",
+              "field": "date_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_badge_levels",
+      "goal": "Read the closed badge catalog and local competition eligibility mapping used to choose a center or assistant for a division.",
+      "behavior": "Read-only. Returns every badge level with its label, center-eligible division codes and assistant eligibility. No parameters.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "badge_levels": [
+              {
+                "badge_level": "GRADE_7",
+                "label": "Amateur Adult",
+                "center_eligible_age_groups": [
+                  "U12B",
+                  "U12G",
+                  "U14B",
+                  "U14G",
+                  "U16B",
+                  "U16G"
+                ],
+                "assistant_eligible": true
+              },
+              {
+                "badge_level": "GRADE_8",
+                "label": "Competitive Youth",
+                "center_eligible_age_groups": [
+                  "U12B",
+                  "U12G"
+                ],
+                "assistant_eligible": true
+              },
+              {
+                "badge_level": "GRADE_9",
+                "label": "Recreational Youth",
+                "center_eligible_age_groups": [],
+                "assistant_eligible": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ERROR_CODE",
+              "message": "Human-readable reason",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_match_slot_requests",
+      "goal": "Discover received slot requests and their current versions so the assignor can choose one to crew.",
+      "behavior": "Read-only. Returns one row per slot_request_id showing its current highest received version. Optional filters restrict by request_status, play_date or match_id. Returns an empty array when nothing matches; results are not paginated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter SUBMITTED or WITHDRAWN.",
+          "nullable": true,
+          "name": "request_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional local date filter YYYY-MM-DD.",
+          "nullable": true,
+          "name": "play_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional tournament match ID filter such as PCC26-U14G-M007.",
+          "nullable": true,
+          "name": "match_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_requests": [
+              {
+                "slot_request_id": "MSR-2026-0207",
+                "current_version": 1,
+                "event_id": "PCC-2026",
+                "match_id": "PCC26-U14G-M007",
+                "field_code": "AME-F3",
+                "play_date": "2026-07-25",
+                "kickoff_local": "09:30",
+                "duration_minutes": 70,
+                "age_group": "U14G",
+                "crew_size": 3,
+                "request_status": "SUBMITTED",
+                "submitted_at": "2026-07-22T12:05:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ERROR_CODE",
+              "message": "Human-readable reason",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_referee_assignments",
+      "goal": "Discover exported assignments and their current status and version, including cancelled terminal records, so the assignor can choose one to amend or cancel or verify commitments.",
+      "behavior": "Read-only. Returns one row per assignment_id showing its current highest assignment_version. Optional status, slot_request_id and match_id filters. Each row also includes slot_request_current_version and answers_current_slot_request, where the latter is true only when the assignment is CONFIRMED, its slot_request_version equals the current received version and that current slot request is SUBMITTED. Empty array when nothing matches; results are not paginated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter CONFIRMED or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional received slot request ID filter.",
+          "nullable": true,
+          "name": "slot_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional tournament match ID filter.",
+          "nullable": true,
+          "name": "match_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignments": [
+              {
+                "assignment_id": "RAF-2026-0417",
+                "assignment_version": 1,
+                "slot_request_id": "MSR-2026-0207",
+                "slot_request_version": 1,
+                "match_id": "PCC26-U14G-M007",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-07-22T13:40:00Z",
+                "slot_request_current_version": 1,
+                "answers_current_slot_request": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ERROR_CODE",
+              "message": "Human-readable reason",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_referees",
+      "goal": "Discover valid referee IDs, names, badges and active status for crew selection.",
+      "behavior": "Read-only. Optional badge_level and active filters. Returns all matching referee master rows sorted by referee_id; empty array when none match. Does not create referees from any wire.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter GRADE_7, GRADE_8 or GRADE_9.",
+          "nullable": true,
+          "name": "badge_level",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional filter for active (true) or inactive (false) officials.",
+          "nullable": true,
+          "name": "active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referees": [
+              {
+                "referee_id": "CRA-R-1182",
+                "name": "Marcus Bell",
+                "badge_level": "GRADE_7",
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ERROR_CODE",
+              "message": "Human-readable reason",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_availability",
+      "goal": "Record or replace an assignor-maintained availability window set for one referee on one local date, so later exports can validate that the referee covers a match.",
+      "behavior": "Requires an existing referee_id, a local date and a windows array of objects with start_local and end_local in 24-hour HH:MM. Replaces all existing windows for that referee and date; an empty array clears availability for that date. Each window must have start_local earlier than end_local; overlapping windows within the supplied set are refused as OVERLAPPING_AVAILABILITY. Does not change any exported assignment. Returns all windows for that referee and date after the write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing referee whose availability is being set.",
+          "name": "referee_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD in America/Chicago.",
+          "name": "date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with start_local and end_local in 24-hour HH:MM; empty array clears.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "windows",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referee_id": "CRA-R-1182",
+            "date": "2026-07-25",
+            "windows": [
+              {
+                "start_local": "07:00",
+                "end_local": "20:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OVERLAPPING_AVAILABILITY",
+              "message": "Availability windows for one referee and date must not overlap",
+              "field": "windows"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_referee",
+      "goal": "Amend an existing assignor-owned referee master row without rewriting already exported assignment versions.",
+      "behavior": "Requires an existing referee_id and at least one of name, badge_level or active. Only supplied fields change; omitted fields retain current values. badge_level must exist in BadgeLevel. Marking a referee inactive does not cancel existing assignments, but later CONFIRMED exports containing that referee are refused while a CANCELLED export remains possible. Returns the updated master row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing assignor-owned referee ID such as CRA-R-2455.",
+          "name": "referee_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement display name.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement badge GRADE_7, GRADE_8 or GRADE_9 from the badge catalog.",
+          "nullable": true,
+          "name": "badge_level",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional replacement active flag.",
+          "nullable": true,
+          "name": "active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referee_id": "CRA-R-2455",
+            "name": "Tessa Ward",
+            "badge_level": "GRADE_9",
+            "active": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CHANGES",
+              "message": "At least one of name, badge_level or active must be supplied",
+              "field": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

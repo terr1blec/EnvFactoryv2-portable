@@ -1,0 +1,1698 @@
+{
+  "name": "BasinPayroll",
+  "description": "BasinPayroll is the payroll-implementation console for Basin Payroll, serving Juniper Works LLC (JW-0142) during the fall 2026 Walla Walla production ramp. Its specialist imports versioned payroll setups and termination notices, creates or closes local payroll records, derives first and final pay dates from configured schedules, computes final pay from a local worksheet, and exports versioned confirmations.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PayrollReference",
+      "role": "Static employer, site, position, cost-center, frequency, reason-code and policy rows used to validate received wires and explain local payroll decisions.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening and read by list_reference_data; never changed by imports or exports. Business IDs on received wires do not create reference rows.",
+      "fields": [
+        {
+          "name": "employer",
+          "type": "object",
+          "description": "Employer row with employer_id JW-0142, legal_name Juniper Works LLC, currency USD, and time_zone America/Los_Angeles."
+        },
+        {
+          "name": "sites",
+          "type": "array",
+          "description": "Site rows with site_code PLNT-01 Walla Walla Plant, WHSE-02 Eastgate Warehouse, and OFC-03 Administrative Office."
+        },
+        {
+          "name": "positions",
+          "type": "array",
+          "description": "Position rows with position_code MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1, and OFFICE-ADMIN-2."
+        },
+        {
+          "name": "cost_centers",
+          "type": "array",
+          "description": "Cost-center rows with cost_center PLNT-MAINT, PLNT-PROD, WHSE-OPS, and OFC-ADMIN."
+        },
+        {
+          "name": "pay_frequencies",
+          "type": "array",
+          "description": "Frequency rows: BIWEEKLY with 26 pay dates per year and a 14-day cycle; SEMIMONTHLY with 24 pay dates per year."
+        },
+        {
+          "name": "reason_codes",
+          "type": "array",
+          "description": "Closed termination-reason vocabulary: VOLUNTARY, INVOLUNTARY, RETIREMENT, END_OF_ASSIGNMENT."
+        },
+        {
+          "name": "policy_rows",
+          "type": "array",
+          "description": "Policy rows: WA_FINAL_PAY next regular payday with no equipment-return withholding; WA_PAY_FREQ at least monthly; FLSA_OT 1.5 times over 40 for non-exempt; FLSA_SALARY_BASIS full salary for a workweek with work."
+        }
+      ]
+    },
+    {
+      "name": "PaySchedule",
+      "role": "Local pay calendar used to derive first_pay_date and the lawful final-pay ceiling.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening and read by list_reference_data; consumed by export_payroll_confirmation and export_termination_confirmation. No operator tool changes schedules. Rows are BWS-2026-A for PLNT-01 and WHSE-02 BIWEEKLY, BWS-2026-B for OFC-03 BIWEEKLY, and SMS-2026-A for OFC-03 SEMIMONTHLY; PLNT-01 and WHSE-02 have no SEMIMONTHLY schedule, so such setups remain PENDING until corrected.",
+      "fields": [
+        {
+          "name": "pay_schedule_id",
+          "type": "string",
+          "description": "Exact schedule code: BWS-2026-A, BWS-2026-B, or SMS-2026-A."
+        },
+        {
+          "name": "pay_frequency",
+          "type": "string",
+          "description": "BIWEEKLY or SEMIMONTHLY."
+        },
+        {
+          "name": "assigned_site_codes",
+          "type": "array",
+          "description": "Site codes to which this schedule is assigned: BWS-2026-A to PLNT-01 and WHSE-02; BWS-2026-B and SMS-2026-A to OFC-03."
+        },
+        {
+          "name": "anchor_pay_date",
+          "type": "string",
+          "description": "Calendar date of the anchor payday: 2026-09-04 for BWS-2026-A, 2026-09-25 for BWS-2026-B and SMS-2026-A."
+        },
+        {
+          "name": "anchor_period_end",
+          "type": "string",
+          "description": "Calendar date ending the anchor period: 2026-08-30 for BWS-2026-A, 2026-09-20 for BWS-2026-B, 2026-09-15 for SMS-2026-A."
+        },
+        {
+          "name": "period_rule",
+          "type": "string",
+          "description": "BIWEEKLY_MON_SUN_PAID_FRIDAY for BWS schedules; SEMIMONTHLY_1_15_PAID_25_16_END_PAID_10_NEXT for SMS-2026-A."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "True for all seeded schedules; false would make the schedule unavailable for date derivation."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedPayrollSetupVersion",
+      "role": "Immutable verbatim copy of each Juniper Works payroll_setup wire; the sole authority for creating or correcting a payroll record.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_payroll_setup with exact wire keys; versions are immutable and the highest version received for a payroll_setup_id is current. Read by list_payroll_setups and consumed by export_payroll_confirmation. Exact duplicate import is refused without a write; identity-bearing fields cannot change on the same payroll_setup_id.",
+      "fields": [
+        {
+          "name": "payroll_setup_id",
+          "type": "string",
+          "description": "Juniper Works business ID for the setup family."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version within the payroll_setup_id family."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately prior version of the same payroll_setup_id."
+        },
+        {
+          "name": "employer_id",
+          "type": "string",
+          "description": "Must be JW-0142."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Juniper Works employee ID; identity-bearing and stable across versions of the same setup ID."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Juniper Works candidate ID; identity-bearing and stable across versions of the same setup ID."
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Received accepted-offer assertion; identity-bearing and stable across versions of the same setup ID."
+        },
+        {
+          "name": "offer_version",
+          "type": "integer",
+          "description": "Received accepted-offer version assertion; may advance on a setup correction."
+        },
+        {
+          "name": "position_code",
+          "type": "string",
+          "description": "Must match a local position reference row."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Must match a local site reference row and selects the pay schedule."
+        },
+        {
+          "name": "cost_center",
+          "type": "string",
+          "description": "Must match a local cost-center reference row."
+        },
+        {
+          "name": "pay_type",
+          "type": "string",
+          "description": "HOURLY or SALARY."
+        },
+        {
+          "name": "hourly_rate",
+          "type": "number",
+          "description": "USD per hour for HOURLY; null for SALARY. Exactly one of hourly_rate and annual_salary is non-null."
+        },
+        {
+          "name": "annual_salary",
+          "type": "number",
+          "description": "USD per year for SALARY; null for HOURLY. Exactly one of hourly_rate and annual_salary is non-null."
+        },
+        {
+          "name": "flsa_status",
+          "type": "string",
+          "description": "NON_EXEMPT or EXEMPT; recorded as the employer assertion, not classified locally."
+        },
+        {
+          "name": "pay_frequency",
+          "type": "string",
+          "description": "BIWEEKLY or SEMIMONTHLY."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Local calendar start date in YYYY-MM-DD."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Juniper Works requested the setup."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED. A cancellation is a new version, not an edit."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant set from current_time by import_payroll_setup."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version received for this payroll_setup_id."
+        }
+      ]
+    },
+    {
+      "name": "PayrollRecord",
+      "role": "BasinPayroll-local stable payroll record created from a valid SUBMITTED setup and linked to confirmations and termination.",
+      "visibility": "direct",
+      "lifecycle": "Created PENDING_SETUP by the first valid SUBMITTED setup; enters ACTIVE on a SETUP_COMPLETE payroll confirmation; CLOSING on the first current SUBMITTED termination notice; CLOSED on a TERMINATED termination confirmation; CANCELLED on setup cancellation before activation; OFF_CYCLE_REQUIRED on a REJECTED termination confirmation caused by a regular payday already passed at notice receipt. A CANCELLED record can reopen to PENDING_SETUP with a later SUBMITTED setup version before activation. CLOSED permits only final-amount corrections through new TERMINATED confirmation versions. OFF_CYCLE_REQUIRED is terminal for this wire. Read by list_payroll_records.",
+      "fields": [
+        {
+          "name": "payroll_setup_id",
+          "type": "string",
+          "description": "Business ID of the setup family that created this record."
+        },
+        {
+          "name": "payroll_id",
+          "type": "string",
+          "description": "Provider-allocated stable payroll ID, null until the first payroll confirmation export and retained thereafter."
+        },
+        {
+          "name": "current_setup_version",
+          "type": "integer",
+          "description": "Highest received version of payroll_setup_id currently relied on."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee ID copied from the setup wire."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Candidate ID copied from the setup wire."
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Accepted-offer ID copied from the setup wire."
+        },
+        {
+          "name": "offer_version",
+          "type": "integer",
+          "description": "Accepted-offer version copied from the current setup version."
+        },
+        {
+          "name": "position_code",
+          "type": "string",
+          "description": "Position code from the current setup version."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Site code from the current setup version."
+        },
+        {
+          "name": "cost_center",
+          "type": "string",
+          "description": "Cost center from the current setup version."
+        },
+        {
+          "name": "pay_type",
+          "type": "string",
+          "description": "HOURLY or SALARY from the current setup version."
+        },
+        {
+          "name": "hourly_rate",
+          "type": "number",
+          "description": "USD per hour for HOURLY; null for SALARY."
+        },
+        {
+          "name": "annual_salary",
+          "type": "number",
+          "description": "USD per year for SALARY; null for HOURLY."
+        },
+        {
+          "name": "flsa_status",
+          "type": "string",
+          "description": "NON_EXEMPT or EXEMPT from the current setup version."
+        },
+        {
+          "name": "pay_frequency",
+          "type": "string",
+          "description": "BIWEEKLY or SEMIMONTHLY from the current setup version."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Local calendar start date from the current setup version."
+        },
+        {
+          "name": "pay_schedule_id",
+          "type": "string",
+          "description": "Assigned schedule for site_code and pay_frequency, or null when no active schedule exists."
+        },
+        {
+          "name": "first_pay_date",
+          "type": "string",
+          "description": "Pay date for the first pay period containing start_date, or null when no schedule is assigned."
+        },
+        {
+          "name": "lifecycle_state",
+          "type": "string",
+          "description": "PENDING_SETUP, ACTIVE, CLOSING, CLOSED, CANCELLED, or OFF_CYCLE_REQUIRED."
+        },
+        {
+          "name": "current_payroll_confirmation_id",
+          "type": "string",
+          "description": "Latest payroll_confirmation_id exported for this record, or null."
+        },
+        {
+          "name": "current_payroll_confirmation_version",
+          "type": "integer",
+          "description": "Latest payroll confirmation version exported, or null."
+        },
+        {
+          "name": "current_termination_notice_id",
+          "type": "string",
+          "description": "Latest termination_notice_id received for this record, or null."
+        },
+        {
+          "name": "current_termination_notice_version",
+          "type": "integer",
+          "description": "Latest termination notice version received, or null."
+        },
+        {
+          "name": "current_termination_confirmation_id",
+          "type": "string",
+          "description": "Latest termination_confirmation_id exported for this record, or null."
+        },
+        {
+          "name": "current_termination_confirmation_version",
+          "type": "integer",
+          "description": "Latest termination confirmation version exported, or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Receipt instant that created the payroll record."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the latest setup, confirmation, or termination effect on the record."
+        }
+      ]
+    },
+    {
+      "name": "PayrollConfirmationVersion",
+      "role": "Immutable exported payroll_confirmation wire; evidence of payroll-record creation or a setup exception, not proof of work authorization, I-9 completion, payment, or disbursement.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_payroll_confirmation; first export allocates a payroll_confirmation_id, later corrections reuse that ID and increment version while naming the prior confirmation version. Read by list_payroll_confirmations. A setup correction makes prior versions stale but leaves them in history. Status is SETUP_COMPLETE, PENDING, REJECTED, or TERMINATED; BasinPayroll emits only the first three and never TERMINATED on this wire.",
+      "fields": [
+        {
+          "name": "payroll_confirmation_id",
+          "type": "string",
+          "description": "Provider-allocated confirmation family ID."
+        },
+        {
+          "name": "payroll_setup_id",
+          "type": "string",
+          "description": "Setup family ID relied on."
+        },
+        {
+          "name": "setup_version",
+          "type": "integer",
+          "description": "Exact payroll setup version relied on."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version within this payroll_confirmation_id family."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately prior confirmation version."
+        },
+        {
+          "name": "employer_id",
+          "type": "string",
+          "description": "Must be JW-0142."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee ID from the payroll record."
+        },
+        {
+          "name": "payroll_id",
+          "type": "string",
+          "description": "Provider-allocated stable payroll ID."
+        },
+        {
+          "name": "first_pay_date",
+          "type": "string",
+          "description": "First scheduled pay date for SETUP_COMPLETE; null only for PENDING or REJECTED while no active schedule exists, a labeled simulator choice so no guessed date is emitted."
+        },
+        {
+          "name": "pay_frequency",
+          "type": "string",
+          "description": "BIWEEKLY or SEMIMONTHLY from the relied-on setup version."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "BasinPayroll processing-completion instant from current_time; not a pay date and not proof of disbursement."
+        },
+        {
+          "name": "exception_note",
+          "type": "string",
+          "description": "Null for SETUP_COMPLETE; non-null for PENDING and REJECTED."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SETUP_COMPLETE, PENDING, or REJECTED."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export instant from current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this payroll_confirmation_id."
+        },
+        {
+          "name": "is_source_current",
+          "type": "boolean",
+          "description": "True only when setup_version equals the payroll record's current_setup_version and the confirmation is the latest for that record."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedTerminationNoticeVersion",
+      "role": "Immutable verbatim copy of each Juniper Works termination_notice wire; the sole authority for closing payroll.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_termination_notice with exact wire keys; versions are immutable and the highest received version is current. Read by list_termination_notices; consumed by create_final_pay_worksheet and export_termination_confirmation. A CANCELLED version before TERMINATED returns the payroll record to ACTIVE and invalidates current worksheets; after TERMINATED it is refused.",
+      "fields": [
+        {
+          "name": "termination_notice_id",
+          "type": "string",
+          "description": "Juniper Works business ID for the notice family."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version within the termination_notice_id family."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately prior version of the same termination_notice_id."
+        },
+        {
+          "name": "employer_id",
+          "type": "string",
+          "description": "Must be JW-0142."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Must match an existing payroll record's employee_id; stable across versions of the same notice ID."
+        },
+        {
+          "name": "termination_id",
+          "type": "string",
+          "description": "Juniper Works local termination record ID; stable across versions of the same notice ID."
+        },
+        {
+          "name": "termination_version",
+          "type": "integer",
+          "description": "Juniper Works termination record version cited by this notice version."
+        },
+        {
+          "name": "last_working_day",
+          "type": "string",
+          "description": "Local calendar date in YYYY-MM-DD; must not precede the payroll record start_date."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "VOLUNTARY, INVOLUNTARY, RETIREMENT, or END_OF_ASSIGNMENT; does not change Washington final-pay timing."
+        },
+        {
+          "name": "final_pay_date",
+          "type": "string",
+          "description": "Juniper Works proposed final pay date in YYYY-MM-DD; accepted only if on or after last_working_day and on or before the schedule-derived ceiling, unless a PENDING or REJECTED confirmation is the resulting outcome."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Juniper Works requested the notice."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED. A cancellation is a new version, not an edit."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant set from current_time by import_termination_notice; used to detect whether the regular payday had already passed at receipt."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version received for this termination_notice_id."
+        }
+      ]
+    },
+    {
+      "name": "FinalPayWorksheet",
+      "role": "Local non-wire computation record for final pay because termination notices carry no hours, earnings, leave balances, or deductions.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_final_pay_worksheet for the current SUBMITTED notice; a new worksheet for the same notice supersedes the prior CURRENT worksheet. A new notice version invalidates current worksheets. Read by list_final_pay_worksheets; consumed by export_termination_confirmation. The final_pay_amount is computed from payroll rates and worksheet inputs, never fabricated.",
+      "fields": [
+        {
+          "name": "worksheet_id",
+          "type": "string",
+          "description": "Local worksheet ID."
+        },
+        {
+          "name": "payroll_id",
+          "type": "string",
+          "description": "Stable payroll ID from the payroll record."
+        },
+        {
+          "name": "termination_notice_id",
+          "type": "string",
+          "description": "Notice family ID used by this worksheet."
+        },
+        {
+          "name": "notice_version",
+          "type": "integer",
+          "description": "Exact current termination notice version used by this worksheet."
+        },
+        {
+          "name": "regular_hours",
+          "type": "number",
+          "description": "Regular hours through last_working_day; must be 0 for SALARY."
+        },
+        {
+          "name": "overtime_hours",
+          "type": "number",
+          "description": "Only hours over 40 in each workweek for NON_EXEMPT; must be 0 for EXEMPT."
+        },
+        {
+          "name": "salary_weeks",
+          "type": "number",
+          "description": "Full workweeks in which work was performed for SALARY; must be 0 for HOURLY."
+        },
+        {
+          "name": "additional_authorized_earnings",
+          "type": "number",
+          "description": "USD amount for authorized leave payout, severance, or other employer-authorized earnings; not a pay-rate override."
+        },
+        {
+          "name": "authorized_deductions",
+          "type": "number",
+          "description": "USD amount of deductions required by law or specifically agreed; cannot exceed gross computed earnings."
+        },
+        {
+          "name": "regular_amount",
+          "type": "number",
+          "description": "Computed regular amount in USD, rounded half-up to two decimals."
+        },
+        {
+          "name": "overtime_amount",
+          "type": "number",
+          "description": "Computed overtime amount in USD, rounded half-up to two decimals; 1.5 times the regular rate for NON_EXEMPT hourly overtime, or 1.5 times the salary hourly equivalent for NON_EXEMPT salaried overtime."
+        },
+        {
+          "name": "final_pay_amount",
+          "type": "number",
+          "description": "Computed payable amount in USD, rounded half-up to two decimals; the wire does not identify it as gross or net and does not imply tax filing."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Worksheet creation instant from current_time."
+        },
+        {
+          "name": "supersedes_worksheet_id",
+          "type": "string",
+          "description": "Prior worksheet ID for the same notice, or null."
+        }
+      ]
+    },
+    {
+      "name": "TerminationConfirmationVersion",
+      "role": "Immutable exported termination_confirmation wire; evidence that payroll was closed and a final amount computed, not proof that final pay was disbursed.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_termination_confirmation; first export allocates a termination_confirmation_id, later corrections reuse that ID and increment version. Read by list_termination_confirmations. TERMINATED requires a non-null amount and null note; PENDING and REJECTED require a non-null note and emit a null amount; CANCELLED emits a null amount and null note. After TERMINATED, amount corrections are allowed through a new worksheet and new TERMINATED version; cancellation and new notice imports are refused.",
+      "fields": [
+        {
+          "name": "termination_confirmation_id",
+          "type": "string",
+          "description": "Provider-allocated confirmation family ID."
+        },
+        {
+          "name": "termination_notice_id",
+          "type": "string",
+          "description": "Notice family ID relied on."
+        },
+        {
+          "name": "notice_version",
+          "type": "integer",
+          "description": "Exact termination notice version relied on."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version within this termination_confirmation_id family."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately prior confirmation version."
+        },
+        {
+          "name": "employer_id",
+          "type": "string",
+          "description": "Must be JW-0142."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee ID from the payroll record."
+        },
+        {
+          "name": "payroll_id",
+          "type": "string",
+          "description": "Provider-allocated stable payroll ID."
+        },
+        {
+          "name": "final_pay_date",
+          "type": "string",
+          "description": "Final pay date accepted or reported with the confirmation."
+        },
+        {
+          "name": "final_pay_amount",
+          "type": "number",
+          "description": "Computed final payable amount in USD for TERMINATED; null for PENDING, REJECTED, and CANCELLED."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "BasinPayroll processing-completion instant from current_time; not proof of payment."
+        },
+        {
+          "name": "exception_note",
+          "type": "string",
+          "description": "Null for TERMINATED and CANCELLED; non-null for PENDING and REJECTED."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "TERMINATED, PENDING, REJECTED, or CANCELLED."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export instant from current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this termination_confirmation_id."
+        },
+        {
+          "name": "is_source_current",
+          "type": "boolean",
+          "description": "True only when notice_version equals the payroll record's current notice version and the worksheet used is CURRENT."
+        },
+        {
+          "name": "worksheet_id",
+          "type": "string",
+          "description": "Local worksheet ID used for the amount, or null for non-TERMINATED confirmations; local audit field outside the wire."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_final_pay_worksheet",
+      "goal": "Create or replace the local final-pay worksheet for a current termination notice so export_termination_confirmation can compute a final amount without inventing earnings.",
+      "behavior": "Requires a payroll_id that matches a payroll record in CLOSING or CLOSED and a current SUBMITTED termination_notice_id for that record. Computes amounts from the payroll record's stored rate and the worksheet inputs. For HOURLY, salary_weeks must be 0; regular_amount is hourly_rate times regular_hours; overtime_amount is hourly_rate times 1.5 times overtime_hours for NON_EXEMPT and must be 0 for EXEMPT. For SALARY, regular_hours must be 0; regular_amount is annual_salary divided by 52 times salary_weeks; overtime_amount is annual_salary divided by 2080 times 1.5 times overtime_hours for NON_EXEMPT and must be 0 for EXEMPT. Additional authorized earnings may include authorized leave payout or severance. Authorized deductions must not exceed computed gross. Round regular_amount and overtime_amount half-up to two decimals, then final_pay_amount is half-up rounded from their sum plus additional earnings minus deductions. The worksheet amount does not identify gross or net and does not imply tax filing. A new worksheet for the same notice supersedes the prior CURRENT worksheet and records supersedes_worksheet_id. Refuses when the notice is CANCELLED, for OFF_CYCLE_REQUIRED records, or for missing payroll or notice records. Returns the worksheet object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable payroll ID from list_payroll_records; the record must be CLOSING or CLOSED.",
+          "name": "payroll_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Notice family ID received through import_termination_notice and currently closing that record.",
+          "name": "termination_notice_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Regular hours through the last working day; must be 0 for a SALARY record.",
+          "name": "regular_hours",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Hours over 40 in each workweek; must be 0 for an EXEMPT record.",
+          "name": "overtime_hours",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Full worked weeks for a SALARY record; must be 0 for an HOURLY record.",
+          "name": "salary_weeks",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD authorized leave payout, severance or other authorized earnings, at most two fractional digits.",
+          "name": "additional_authorized_earnings",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD deductions required by law or specifically agreed, at most two fractional digits; cannot exceed computed gross.",
+          "name": "authorized_deductions",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "worksheet_id": "FWS-2026-0004",
+            "payroll_id": "PR-0142-0188",
+            "termination_notice_id": "TRM-2026-0004",
+            "notice_version": 1,
+            "regular_hours": 72.0,
+            "overtime_hours": 0,
+            "salary_weeks": 0,
+            "additional_authorized_earnings": 0,
+            "authorized_deductions": 0,
+            "regular_amount": 1842.37,
+            "overtime_amount": 0,
+            "final_pay_amount": 1842.37,
+            "status": "CURRENT",
+            "created_at": "2026-09-21T17:00:00Z",
+            "supersedes_worksheet_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_payroll_confirmation",
+      "goal": "Export the versioned payroll_confirmation wire from the current setup and local payroll record, creating a first confirmation or a corrected version.",
+      "behavior": "Requires a received payroll_setup_id with a current SUBMITTED version and a PayrollRecord. Refuses if the record is CLOSING, CLOSED, or OFF_CYCLE_REQUIRED, or if the current setup is CANCELLED and no prior payroll confirmation exists. If a confirmation already exists for the same setup_version and no setup correction or prior PENDING/REJECTED condition has changed, refuses as a duplicate. Derives status from readiness: SETUP_COMPLETE when an active schedule exists, with first_pay_date computed as the pay date for the first period containing start_date; PENDING when no active schedule exists, with a non-null exception_note and null first_pay_date; REJECTED when a current CANCELLED setup supersedes a prior PENDING confirmation, with a non-null exception_note. SETUP_COMPLETE uses a null exception_note. Allocates payroll_id on first export and retains it. A new setup version creates a new version of the same payroll_confirmation_id naming the prior confirmation version and the new setup_version. SETUP_COMPLETE moves the payroll record to ACTIVE. PENDING leaves it PENDING_SETUP. REJECTED leaves it CANCELLED. Returns exactly the shared payroll_confirmation wire keys and no extra fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Setup family ID received through import_payroll_setup whose current version should be confirmed.",
+          "name": "payroll_setup_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payroll_confirmation_id": "PCF-2026-0037",
+            "payroll_setup_id": "PAY-2026-0037",
+            "setup_version": 1,
+            "version": 1,
+            "supersedes_version": null,
+            "employer_id": "JW-0142",
+            "employee_id": "EMP-0214",
+            "payroll_id": "PR-0142-0214",
+            "first_pay_date": "2026-09-04",
+            "pay_frequency": "BIWEEKLY",
+            "completed_at": "2026-08-18T22:10:00Z",
+            "exception_note": null,
+            "status": "SETUP_COMPLETE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_termination_confirmation",
+      "goal": "Export the versioned termination_confirmation wire from the current notice, payroll record, and current final-pay worksheet, creating or correcting the confirmation.",
+      "behavior": "Requires a received termination_notice_id and its matching payroll record. For a CANCELLED current notice, if a prior termination confirmation exists and is not TERMINATED, emits a new CANCELLED version of the same termination_confirmation_id with null amount and null note and returns the payroll record to ACTIVE; if no prior confirmation exists, refuses because there is no confirmation to cancel. For a SUBMITTED current notice, requires the record to be CLOSING or CLOSED. Computes the scheduled ceiling as the pay date for the pay period containing last_working_day. If the notice was received after that ceiling, emits a REJECTED confirmation with a non-null note and null amount and sets the record OFF_CYCLE_REQUIRED; this is terminal for the wire. Otherwise, a final_pay_date before last_working_day or after the ceiling yields PENDING with a non-null note and null amount. A missing CURRENT worksheet for the current notice version also yields PENDING with a non-null note and null amount. A valid date with a CURRENT worksheet yields TERMINATED with the worksheet final_pay_amount, null exception_note, and sets the record CLOSED. A correction with a new notice version or a new worksheet creates a new version of the same termination_confirmation_id naming its prior confirmation version; after TERMINATED only a new worksheet and new TERMINATED version are allowed, while cancellation and new notice imports are refused. Equipment or key return is never a condition. Returns exactly the shared termination_confirmation wire keys and no extra fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice family ID received through import_termination_notice whose current version should be confirmed.",
+          "name": "termination_notice_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "termination_confirmation_id": "TCF-2026-0004",
+            "termination_notice_id": "TRM-2026-0004",
+            "notice_version": 1,
+            "version": 1,
+            "supersedes_version": null,
+            "employer_id": "JW-0142",
+            "employee_id": "EMP-0188",
+            "payroll_id": "PR-0142-0188",
+            "final_pay_date": "2026-09-25",
+            "final_pay_amount": 1842.37,
+            "completed_at": "2026-09-22T18:45:00Z",
+            "exception_note": null,
+            "status": "TERMINATED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_payroll_setup",
+      "goal": "Receive an already obtained Juniper Works payroll_setup wire, store it verbatim, and create or update the local payroll record used by export_payroll_confirmation.",
+      "behavior": "Accepts exactly the shared payroll_setup keys as top-level parameters, with no payload wrapper and no extra fields. Validates employer_id JW-0142; site, position, and cost-center reference rows; enum values; exactly one non-null rate; positive version; and that supersedes_version is null only for version 1 and otherwise names the immediately prior version already received for the same payroll_setup_id. Version 1 must be SUBMITTED. Exact same-ID/same-version/same-payload returns DUPLICATE_IMPORT with no write; same-ID/same-version/different payload returns VERSION_CONFLICT; missing or mismatched predecessor returns SUPERSEDES_MISMATCH. Stores every legal version immutably and marks only the highest version current. The first valid SUBMITTED version creates a PENDING_SETUP payroll record, selects the assigned pay schedule when one exists, and derives first_pay_date; otherwise first_pay_date is null. A later SUBMITTED version updates the record's current fields, re-derives schedule and first_pay_date, and makes prior payroll confirmations stale. After SETUP_COMPLETE, a SUBMITTED correction is accepted only if identity fields are unchanged and an active schedule exists for the resulting site and frequency. A CANCELLED version before activation marks the record CANCELLED and makes prior payroll confirmations stale; after SETUP_COMPLETE it is refused. A later SUBMITTED version of a CANCELLED setup reopens PENDING_SETUP before activation. Setup imports for a CLOSED or OFF_CYCLE_REQUIRED record are refused. BasinPayroll records pay_type and flsa_status without classifying the employee or applying Washington salary-threshold tests. Returns the stored version with all wire keys plus received_at and is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Setup family business ID from the received wire.",
+          "name": "payroll_setup_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version inside that family; 1 must be SUBMITTED and every later version must name its immediate predecessor.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version of the same family; null only for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be JW-0142.",
+          "name": "employer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employer employee ID; identity-bearing and stable across versions.",
+          "name": "employee_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employer candidate ID; identity-bearing and stable across versions.",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Accepted-offer ID asserted by the employer; stable across versions.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Accepted-offer version asserted by the employer; may advance on a correction.",
+          "name": "offer_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1 or OFFICE-ADMIN-2.",
+          "enum": [
+            "MAINT-TECH-2",
+            "PROD-ASSOC-1",
+            "CDL-DRIVER-1",
+            "OFFICE-ADMIN-2"
+          ],
+          "name": "position_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PLNT-01, WHSE-02 or OFC-03; selects the local pay schedule together with the frequency.",
+          "enum": [
+            "PLNT-01",
+            "WHSE-02",
+            "OFC-03"
+          ],
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PLNT-MAINT, PLNT-PROD, WHSE-OPS or OFC-ADMIN.",
+          "enum": [
+            "PLNT-MAINT",
+            "PLNT-PROD",
+            "WHSE-OPS",
+            "OFC-ADMIN"
+          ],
+          "name": "cost_center",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HOURLY or SALARY.",
+          "enum": [
+            "HOURLY",
+            "SALARY"
+          ],
+          "name": "pay_type",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD per hour for HOURLY, at most two fractional digits; null for SALARY.",
+          "nullable": true,
+          "name": "hourly_rate",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD per year for SALARY, at most two fractional digits; null for HOURLY.",
+          "nullable": true,
+          "name": "annual_salary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NON_EXEMPT or EXEMPT, recorded as the employer assertion.",
+          "enum": [
+            "NON_EXEMPT",
+            "EXEMPT"
+          ],
+          "name": "flsa_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BIWEEKLY or SEMIMONTHLY.",
+          "enum": [
+            "BIWEEKLY",
+            "SEMIMONTHLY"
+          ],
+          "name": "pay_frequency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local calendar start date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Juniper Works requested the setup.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED; a cancellation is a new version, not an edit.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payroll_setup_id": "PAY-2026-0037",
+            "version": 1,
+            "supersedes_version": null,
+            "employer_id": "JW-0142",
+            "employee_id": "EMP-0214",
+            "candidate_id": "CAND-2026-0151",
+            "offer_id": "OFR-2026-0092",
+            "offer_version": 1,
+            "position_code": "PROD-ASSOC-1",
+            "site_code": "PLNT-01",
+            "cost_center": "PLNT-PROD",
+            "pay_type": "HOURLY",
+            "hourly_rate": 24.75,
+            "annual_salary": null,
+            "flsa_status": "NON_EXEMPT",
+            "pay_frequency": "BIWEEKLY",
+            "start_date": "2026-08-24",
+            "requested_at": "2026-08-14T17:45:00Z",
+            "status": "SUBMITTED",
+            "received_at": "2026-08-14T17:46:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Payroll setup PAY-2026-0037 version 1 already exists with identical payload.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_termination_notice",
+      "goal": "Receive an already obtained Juniper Works termination_notice wire, store it verbatim, and move an active payroll record into closing or back to active on cancellation.",
+      "behavior": "Accepts exactly the shared termination_notice keys as top-level parameters, with no payload wrapper and no extra fields. Validates employer_id JW-0142; version and supersedes rules against the same termination_notice_id; reason_code and status enums; and that employee_id matches an existing payroll record in ACTIVE or CLOSING. Version 1 must be SUBMITTED. last_working_day must not precede the payroll record start_date; a wrong last_working_day, final_pay_date, or reason is corrected through a new notice version. Exact duplicate returns DUPLICATE_IMPORT with no write; same version with different payload returns VERSION_CONFLICT; missing or mismatched predecessor returns SUPERSEDES_MISMATCH. A new SUBMITTED version sets the payroll record CLOSING, records the current notice, and supersedes any current final-pay worksheet. A CANCELLED version before TERMINATED returns the payroll record to ACTIVE and supersedes current worksheets; if a prior termination confirmation exists, a new CANCELLED confirmation version can be exported. A cancellation or new notice after TERMINATED, or any notice for an OFF_CYCLE_REQUIRED record, is refused. A new notice ID while a different SUBMITTED notice is current is refused; correct the existing notice. reason_code does not change final-pay timing. Returns the stored version with all wire keys plus received_at and is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice family business ID from the received wire.",
+          "name": "termination_notice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version inside that family; 1 must be SUBMITTED and every later version must name its immediate predecessor.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version of the same family; null only for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be JW-0142.",
+          "name": "employer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employee ID that must match an existing payroll record in ACTIVE or CLOSING.",
+          "name": "employee_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Juniper Works local termination record ID; stable across versions of this notice.",
+          "name": "termination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Juniper Works termination record version cited by this notice version.",
+          "name": "termination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local calendar last working day, YYYY-MM-DD; it cannot precede the payroll start date.",
+          "format": "date",
+          "name": "last_working_day",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VOLUNTARY, INVOLUNTARY, RETIREMENT or END_OF_ASSIGNMENT; it never changes final-pay timing.",
+          "enum": [
+            "VOLUNTARY",
+            "INVOLUNTARY",
+            "RETIREMENT",
+            "END_OF_ASSIGNMENT"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employer-proposed final pay date, YYYY-MM-DD; timing is evaluated on export.",
+          "format": "date",
+          "name": "final_pay_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Juniper Works requested the notice.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED; a cancellation is a new version that returns an open record to ACTIVE.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "termination_notice_id": "TRM-2026-0004",
+            "version": 1,
+            "supersedes_version": null,
+            "employer_id": "JW-0142",
+            "employee_id": "EMP-0188",
+            "termination_id": "TERM-2026-0004",
+            "termination_version": 1,
+            "last_working_day": "2026-09-18",
+            "reason_code": "VOLUNTARY",
+            "final_pay_date": "2026-09-25",
+            "requested_at": "2026-09-10T17:05:00Z",
+            "status": "SUBMITTED",
+            "received_at": "2026-09-10T17:06:00Z",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_final_pay_worksheets",
+      "goal": "Read local final-pay worksheets by payroll ID, notice ID, or status so the operator can verify the inputs and amount used for a termination confirmation.",
+      "behavior": "Returns paginated worksheets, newest creation first. Each item includes worksheet_id, payroll_id, termination_notice_id, notice_version, regular_hours, overtime_hours, salary_weeks, additional_authorized_earnings, authorized_deductions, regular_amount, overtime_amount, final_pay_amount, status, created_at, and supersedes_worksheet_id. CURRENT is the only worksheet used by export_termination_confirmation; SUPERSEDED worksheets remain readable. Filters are optional; page defaults to 1 and page_size defaults to 20. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact stable payroll ID filter.",
+          "nullable": true,
+          "name": "payroll_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact notice family ID filter.",
+          "nullable": true,
+          "name": "termination_notice_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED; only CURRENT worksheets feed export_termination_confirmation.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "worksheet_id": "FWS-2026-0004",
+                "payroll_id": "PR-0142-0188",
+                "termination_notice_id": "TRM-2026-0004",
+                "notice_version": 1,
+                "final_pay_amount": 1842.37,
+                "status": "CURRENT"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payroll_confirmations",
+      "goal": "Read exported payroll_confirmation versions by confirmation ID, setup ID, employee, status, or export window, retaining every wire value and source-currentness.",
+      "behavior": "Returns paginated payroll confirmation versions, newest export first. Each item includes every payroll_confirmation wire key plus exported_at, is_current, and is_source_current. A PENDING or REJECTED item may have a null first_pay_date when no schedule was assigned; its exception_note is non-null. A SETUP_COMPLETE item has a date and a null exception_note. Filters are optional; page defaults to 1 and page_size defaults to 20. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact confirmation family ID filter.",
+          "nullable": true,
+          "name": "payroll_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact setup family ID filter.",
+          "nullable": true,
+          "name": "payroll_setup_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact employee ID filter.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SETUP_COMPLETE, PENDING, REJECTED or TERMINATED.",
+          "enum": [
+            "SETUP_COMPLETE",
+            "PENDING",
+            "REJECTED",
+            "TERMINATED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive export-window start as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "exported_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive export-window end as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "exported_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "payroll_confirmation_id": "PCF-2026-0037",
+                "version": 1,
+                "exported_at": "2026-08-18T22:10:01Z",
+                "is_current": true,
+                "is_source_current": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payroll_records",
+      "goal": "Read local payroll records by payroll ID, employee, or lifecycle state so the operator can select a record for confirmation, termination, or worksheet work.",
+      "behavior": "Returns paginated payroll records, newest update first. Each item includes payroll_setup_id, payroll_id, current_setup_version, employee_id, candidate_id, offer_id, offer_version, position_code, site_code, cost_center, pay_type, hourly_rate, annual_salary, flsa_status, pay_frequency, start_date, pay_schedule_id, first_pay_date, lifecycle_state, current payroll and termination confirmation identifiers and versions, created_at, and updated_at. payroll_id and first_pay_date may be null before first export or when no schedule is assigned. Filters are optional; page defaults to 1 and page_size defaults to 20. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact stable payroll ID filter; null payroll IDs appear only before the first confirmation export.",
+          "nullable": true,
+          "name": "payroll_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact employee ID filter.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "PENDING_SETUP, ACTIVE, CLOSING, CLOSED, CANCELLED or OFF_CYCLE_REQUIRED.",
+          "enum": [
+            "PENDING_SETUP",
+            "ACTIVE",
+            "CLOSING",
+            "CLOSED",
+            "CANCELLED",
+            "OFF_CYCLE_REQUIRED"
+          ],
+          "nullable": true,
+          "name": "lifecycle_state",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "payroll_setup_id": "PAY-2026-0037",
+                "payroll_id": "PR-0142-0214",
+                "employee_id": "EMP-0214",
+                "lifecycle_state": "ACTIVE",
+                "current_setup_version": 1,
+                "first_pay_date": "2026-09-04",
+                "pay_schedule_id": "BWS-2026-A"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payroll_setups",
+      "goal": "Read received payroll_setup versions by business ID, employee, candidate, status, or receipt window, retaining every wire value and currentness.",
+      "behavior": "Returns paginated received setup versions, newest receipt first. Each item includes every payroll_setup wire key plus received_at, is_current, and superseded_by_version. Filters are optional; page defaults to 1 and page_size defaults to 20. A version remains readable after supersession or cancellation. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact setup family ID filter; omit for all families.",
+          "nullable": true,
+          "name": "payroll_setup_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact employee ID filter.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact candidate ID filter.",
+          "nullable": true,
+          "name": "candidate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive receipt-window start as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive receipt-window end as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "payroll_setup_id": "PAY-2026-0037",
+                "version": 1,
+                "received_at": "2026-08-14T17:46:00Z",
+                "is_current": true,
+                "superseded_by_version": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read the static employer, site, position, cost-center, frequency, pay-schedule, reason-code, and policy rows used to validate and explain received wires.",
+      "behavior": "Returns the complete local reference data set. Reads never create, change, or delete reference rows. Pay schedules include their site assignments, anchor dates, period rules, and active flag so the operator can verify date derivation and missing schedule assignments.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employer": {
+              "employer_id": "JW-0142",
+              "legal_name": "Juniper Works LLC",
+              "currency": "USD",
+              "time_zone": "America/Los_Angeles"
+            },
+            "sites": [
+              {
+                "site_code": "PLNT-01",
+                "name": "Walla Walla Plant"
+              }
+            ],
+            "positions": [
+              {
+                "position_code": "MAINT-TECH-2",
+                "name": "Maintenance Technician II"
+              }
+            ],
+            "cost_centers": [
+              {
+                "cost_center": "PLNT-MAINT",
+                "name": "Plant Maintenance"
+              }
+            ],
+            "pay_frequencies": [
+              {
+                "pay_frequency": "BIWEEKLY",
+                "pay_dates_per_year": 26
+              }
+            ],
+            "pay_schedules": [
+              {
+                "pay_schedule_id": "BWS-2026-A",
+                "pay_frequency": "BIWEEKLY",
+                "assigned_site_codes": [
+                  "PLNT-01",
+                  "WHSE-02"
+                ],
+                "anchor_pay_date": "2026-09-04",
+                "anchor_period_end": "2026-08-30",
+                "period_rule": "BIWEEKLY_MON_SUN_PAID_FRIDAY",
+                "active": true
+              }
+            ],
+            "reason_codes": [
+              "VOLUNTARY",
+              "INVOLUNTARY",
+              "RETIREMENT",
+              "END_OF_ASSIGNMENT"
+            ],
+            "policy_rows": [
+              {
+                "policy_code": "WA_FINAL_PAY",
+                "description": "Final wages due on or before the next regularly scheduled payday; no equipment-return withholding."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_termination_confirmations",
+      "goal": "Read exported termination_confirmation versions by confirmation ID, notice ID, employee, status, or export window, retaining every wire value and source-currentness.",
+      "behavior": "Returns paginated termination confirmation versions, newest export first. Each item includes every termination_confirmation wire key plus exported_at, is_current, is_source_current, and the local worksheet_id when applicable. TERMINATED items have a non-null amount and null exception_note; PENDING and REJECTED items have a non-null exception_note and null amount; CANCELLED items have null amount and null note. Filters are optional; page defaults to 1 and page_size defaults to 20. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact confirmation family ID filter.",
+          "nullable": true,
+          "name": "termination_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact notice family ID filter.",
+          "nullable": true,
+          "name": "termination_notice_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact employee ID filter.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "TERMINATED, PENDING, REJECTED or CANCELLED.",
+          "enum": [
+            "TERMINATED",
+            "PENDING",
+            "REJECTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive export-window start as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "exported_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive export-window end as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "exported_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "termination_confirmation_id": "TCF-2026-0004",
+                "version": 1,
+                "exported_at": "2026-09-22T18:45:01Z",
+                "is_current": true,
+                "is_source_current": true,
+                "worksheet_id": "FWS-2026-0004"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_termination_notices",
+      "goal": "Read received termination_notice versions by notice ID, employee, status, or receipt window, retaining every wire value and currentness.",
+      "behavior": "Returns paginated termination notice versions, newest receipt first. Each item includes every termination_notice wire key plus received_at, is_current, and superseded_by_version. A cancelled or superseded version remains readable. Filters are optional; page defaults to 1 and page_size defaults to 20. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact notice family ID filter.",
+          "nullable": true,
+          "name": "termination_notice_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact employee ID filter.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive receipt-window start as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive receipt-window end as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "termination_notice_id": "TRM-2026-0004",
+                "version": 1,
+                "received_at": "2026-09-10T17:06:00Z",
+                "is_current": true,
+                "superseded_by_version": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    }
+  ]
+}

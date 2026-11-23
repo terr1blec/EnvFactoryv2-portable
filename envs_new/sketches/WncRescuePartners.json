@@ -1,0 +1,734 @@
+{
+  "name": "WncRescuePartners",
+  "description": "WNC Rescue Partners' intake-coordinator console for Buncombe County: receive Blue Ridge Animal Shelter's versioned transfer offers, record ACCEPTED or DECLINED decisions with custody-effective times, export versioned transfer acceptances, and record local rescue custody after pickup.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedTransferOffer",
+      "role": "Verbatim stored Blue Ridge Animal Shelter transfer-offer wire; the only lawful basis for a WNCRP rescue decision.",
+      "visibility": "direct",
+      "lifecycle": "Created and versioned only by import_transfer_offer. Every later version and VOID under the same transfer_offer_id is stored; the highest version is current and prior versions remain readable. At opening, only TRO-2026-0009 v2 is stored and current ACTIVE; v1 was never sent and is absent. No tool may create or alter an offer.",
+      "fields": [
+        {
+          "name": "transfer_offer_id",
+          "type": "string",
+          "description": "Prefixed business ID such as TRO-2026-0009; with version it identifies one offer record."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1; the highest version under a transfer_offer_id is current."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Animal business identifier supplied by Blue Ridge Animal Shelter."
+        },
+        {
+          "name": "shelter_id",
+          "type": "string",
+          "description": "Must be BRAS."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "DOG, CAT, OTHER, or BAT."
+        },
+        {
+          "name": "sex",
+          "type": "string",
+          "description": "MALE, FEMALE, or UNKNOWN."
+        },
+        {
+          "name": "breed",
+          "type": "string",
+          "description": "Free-text uppercase breed label as received."
+        },
+        {
+          "name": "age_weeks",
+          "type": "integer",
+          "description": "Integer age in weeks."
+        },
+        {
+          "name": "weight_lb",
+          "type": "number",
+          "description": "Decimal pounds, stored exactly as received without rounding."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "BEHAVIOR, MEDICAL, CAPACITY, or OTHER."
+        },
+        {
+          "name": "available_at",
+          "type": "string",
+          "description": "Local Buncombe County date in America/New_York; custody may begin at 00:00:00 local."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Local Buncombe County date in America/New_York; offer acceptance lapses at 23:59:59 local."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID record validity for this version; a current VOID version blocks new decisions."
+        }
+      ]
+    },
+    {
+      "name": "TransferAcceptance",
+      "role": "WNCRP's versioned decision and outbound wire for one received offer version; it authorizes only the named transfer_offer_id and transfer_offer_version.",
+      "visibility": "direct",
+      "lifecycle": "Created and versioned by export_transfer_acceptance; omit transfer_acceptance_id for a new TRA-2026-#### business ID, supply it for a higher-version correction or VOID before custody. Once any RescueCustody record exists for the acceptance, the acceptance is terminal and no further version is allowed. No acceptance exists at opening.",
+      "fields": [
+        {
+          "name": "transfer_acceptance_id",
+          "type": "string",
+          "description": "Prefixed business ID such as TRA-2026-0001; with version it identifies one acceptance record."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1; the highest version under a transfer_acceptance_id is current."
+        },
+        {
+          "name": "transfer_offer_id",
+          "type": "string",
+          "description": "The received offer business ID this decision names."
+        },
+        {
+          "name": "transfer_offer_version",
+          "type": "integer",
+          "description": "The exact received offer version this decision authorizes, not any later offer version."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Derived from the named offer version; never supplied independently by the caller."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED or DECLINED."
+        },
+        {
+          "name": "custody_effective_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp when ACCEPTED and ACTIVE; null for DECLINED or VOID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID record validity; VOID retires the acceptance before custody."
+        }
+      ]
+    },
+    {
+      "name": "RescueCustody",
+      "role": "Local record that WNCRP physically took rescue-side custody at BRAS-MAIN; it is not a wire and does not change any peer record.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE by record_rescue_custody for the first physical pickup, or by record_local_intake after terminal custody. record_local_intake with corrects_custody_record_id marks the prior record VOID while retaining it; list_rescue_custody marks the highest-numbered ACTIVE record per animal as current. No custody record exists at opening.",
+      "fields": [
+        {
+          "name": "custody_record_id",
+          "type": "string",
+          "description": "Local identifier such as CUS-2026-0001; allocated only after validation."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Animal taken into local rescue custody."
+        },
+        {
+          "name": "transfer_offer_id",
+          "type": "string",
+          "description": "Offer business ID carried by the referenced acceptance."
+        },
+        {
+          "name": "transfer_offer_version",
+          "type": "integer",
+          "description": "Exact offer version carried by the referenced acceptance."
+        },
+        {
+          "name": "transfer_acceptance_id",
+          "type": "string",
+          "description": "Acceptance business ID that authorizes this custody event."
+        },
+        {
+          "name": "transfer_acceptance_version",
+          "type": "integer",
+          "description": "Exact acceptance version that authorizes this custody event."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the physical pickup or local intake event."
+        },
+        {
+          "name": "pickup_site",
+          "type": "string",
+          "description": "BRAS-MAIN only; the shared site in WNCRP's custody path."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID; record_local_intake may set a corrected prior record to VOID."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_transfer_acceptance",
+      "goal": "Record WNCRP's ACCEPTED or DECLINED decision for one received offer version and emit the versioned transfer_acceptance wire; also emit a higher-version correction or VOID retirement through the same edge.",
+      "behavior": "Record WNCRP's decision for a received offer version and return the exact transfer_acceptance wire. Resolve transfer_offer_id plus transfer_offer_version; refuse offer_not_received if absent. For a new acceptance, omit transfer_acceptance_id, require status ACTIVE, require the offer version to be current under its ID with status ACTIVE, require current_time <= expires_at 23:59:59 America/New_York, and refuse offer_already_decided if a current non-VOID acceptance already exists for that transfer_offer_id. For an existing acceptance, use its highest version; refuse custody_terminal if any rescue custody record exists for that transfer_acceptance_id. A VOID revision requires the same transfer_offer_id and transfer_offer_version as the current acceptance, the same decision, null or omitted custody_effective_at, and is allowed after offer expiry or a later VOID offer; it creates the next VOID version and makes that acceptance ID terminal. An ACTIVE revision revalidates the named offer as current ACTIVE and unexpired, may change decision, custody time or offer reference, and refuses offer_already_decided if the new offer already has another current non-VOID acceptance; a current VOID acceptance ID cannot be revised. For every ACTIVE ACCEPTED version, custody_effective_at is required, non-null, at or after available_at 00:00:00 America/New_York, and at or after the export current_time; for DECLINED or VOID it must be null or omitted. animal_id is derived from the named offer and never accepted from the caller. New IDs allocate TRA-2026-#### only after validation. Returns exactly the 8 wire keys. Refusals use the shared envelope shown in import_transfer_offer and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received offer business ID whose version is being decided.",
+          "name": "transfer_offer_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received offer version being decided; a later offer version is never authorized by this acceptance.",
+          "name": "transfer_offer_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED or DECLINED; a VOID revision must keep the current decision.",
+          "enum": [
+            "ACCEPTED",
+            "DECLINED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing TRA-2026-#### business ID to correct or void; omit to create a new acceptance ID.",
+          "nullable": true,
+          "name": "transfer_acceptance_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "UTC timestamp required for an ACTIVE ACCEPTED version, at or after available_at 00:00:00 America/New_York and at or after the current time; null for DECLINED and VOID.",
+          "nullable": true,
+          "name": "custody_effective_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE for a normal decision or correction, VOID to retire an acceptance before custody; defaults to ACTIVE.",
+          "enum": [
+            "ACTIVE",
+            "VOID"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transfer_acceptance_id": "TRA-2026-0001",
+            "version": 1,
+            "transfer_offer_id": "TRO-2026-0009",
+            "transfer_offer_version": 2,
+            "animal_id": "ANI-2026-0162",
+            "decision": "ACCEPTED",
+            "custody_effective_at": "2026-06-16T14:00:00Z",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_transfer_offer",
+      "goal": "Receive and store Blue Ridge Animal Shelter's complete versioned transfer-offer wire exactly as produced; the stored current version is the only source for export_transfer_acceptance.",
+      "behavior": "Accept the complete flat BRAS wire exactly as supplied; all 13 parameters are required and no extra fields are accepted. Validate version >= 1, shelter_id BRAS, species DOG/CAT/OTHER/BAT, sex MALE/FEMALE/UNKNOWN, reason BEHAVIOR/MEDICAL/CAPACITY/OTHER, status ACTIVE/VOID, and available_at <= expires_at. If transfer_offer_id plus version already exists, return the shared refusal with code duplicate_version for identical values or version_conflict for different values, and write nothing. Otherwise store every wire value verbatim; a higher version becomes current, a lower unseen version is stored as history without replacing the highest version, and a current VOID version retires the offer for decisions. weight_lb is stored as a decimal number without rounding; age_weeks is an integer. Returns the stored offer with all wire fields. Refusals use the shared envelope shown in this tool's outputs and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BRAS offer business ID such as TRO-2026-0009; with version it identifies the record.",
+          "name": "transfer_offer_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer starting at 1; the highest version under the ID is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Animal business identifier supplied by BRAS.",
+          "name": "animal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be BRAS, the only shelter authorized to produce this wire.",
+          "enum": [
+            "BRAS"
+          ],
+          "name": "shelter_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DOG, CAT, OTHER or BAT.",
+          "enum": [
+            "DOG",
+            "CAT",
+            "OTHER",
+            "BAT"
+          ],
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MALE, FEMALE or UNKNOWN.",
+          "enum": [
+            "MALE",
+            "FEMALE",
+            "UNKNOWN"
+          ],
+          "name": "sex",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text uppercase breed label as received.",
+          "name": "breed",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer age in weeks.",
+          "name": "age_weeks",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal pounds, stored exactly as received without rounding.",
+          "name": "weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BEHAVIOR, MEDICAL, CAPACITY or OTHER.",
+          "enum": [
+            "BEHAVIOR",
+            "MEDICAL",
+            "CAPACITY",
+            "OTHER"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local Buncombe County date YYYY-MM-DD; custody may begin at 00:00 local.",
+          "name": "available_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD; acceptance lapses at 23:59:59 America/New_York.",
+          "name": "expires_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, or VOID to retire this offer version.",
+          "enum": [
+            "ACTIVE",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transfer_offer_id": "TRO-2026-0016",
+            "version": 1,
+            "animal_id": "ANI-2026-0214",
+            "shelter_id": "BRAS",
+            "species": "DOG",
+            "sex": "MALE",
+            "breed": "PIT_BULL_MIX",
+            "age_weeks": 208,
+            "weight_lb": 62.0,
+            "reason": "BEHAVIOR",
+            "available_at": "2026-06-18",
+            "expires_at": "2026-06-25",
+            "status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_version",
+              "message": "Transfer offer TRO-2026-0009 version 2 is already imported.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_rescue_custody",
+      "goal": "Read WNCRP's local rescue-custody history by animal or acceptance, with the latest active record per animal marked current.",
+      "behavior": "Return a page of local custody records sorted by custody_record_id. Filters match stored fields. is_current is true only for the highest-numbered ACTIVE custody_record_id for that animal_id; VOID records are readable history and never current. No writes. limit is 1-200 and offset is non-negative; invalid filters or pagination use the shared refusal envelope shown in import_transfer_offer.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter to custody records for one animal.",
+          "nullable": true,
+          "name": "animal_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter to custody records citing one acceptance business ID.",
+          "nullable": true,
+          "name": "transfer_acceptance_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter to custody records citing one offer business ID.",
+          "nullable": true,
+          "name": "transfer_offer_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by custody record status, ACTIVE or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "custody_record_id": "CUS-2026-0001",
+                "animal_id": "ANI-2026-0162",
+                "transfer_offer_id": "TRO-2026-0009",
+                "transfer_offer_version": 2,
+                "transfer_acceptance_id": "TRA-2026-0001",
+                "transfer_acceptance_version": 1,
+                "pickup_at": "2026-06-16T14:30:00Z",
+                "pickup_site": "BRAS-MAIN",
+                "status": "ACTIVE",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transfer_acceptances",
+      "goal": "Read WNCRP's decision history for transfer acceptances, retaining every wire field and current-version flags.",
+      "behavior": "Return a page of stored acceptance versions sorted by transfer_acceptance_id then version. Filters match stored wire fields; is_current is true only for the highest version under its transfer_acceptance_id, including a current VOID version. No writes. limit is 1-200 and offset is non-negative; invalid filters or pagination use the shared refusal envelope shown in import_transfer_offer.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter to one acceptance business ID and its full version history.",
+          "nullable": true,
+          "name": "transfer_acceptance_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter to acceptances naming one offer business ID.",
+          "nullable": true,
+          "name": "transfer_offer_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter to acceptances for one animal.",
+          "nullable": true,
+          "name": "animal_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by decision, ACCEPTED or DECLINED.",
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by version status, ACTIVE or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "transfer_acceptance_id": "TRA-2026-0001",
+                "version": 1,
+                "transfer_offer_id": "TRO-2026-0009",
+                "transfer_offer_version": 2,
+                "animal_id": "ANI-2026-0162",
+                "decision": "ACCEPTED",
+                "custody_effective_at": "2026-06-16T14:00:00Z",
+                "status": "ACTIVE",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transfer_offers",
+      "goal": "Read received transfer offers and their full version history, with current-version flags and filters for decision and custody discovery.",
+      "behavior": "Return a page of stored offer versions sorted by transfer_offer_id then version. Filters match stored version fields; is_current is true only for the highest version under its transfer_offer_id, including a current VOID version. No writes. limit is 1-200 and offset is non-negative; invalid filters or pagination use the shared refusal envelope shown in import_transfer_offer.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter to one offer business ID and its full version history.",
+          "nullable": true,
+          "name": "transfer_offer_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Filter to one stored version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter to offers for one animal.",
+          "nullable": true,
+          "name": "animal_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by version status, ACTIVE or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "transfer_offer_id": "TRO-2026-0009",
+                "version": 2,
+                "animal_id": "ANI-2026-0162",
+                "shelter_id": "BRAS",
+                "species": "DOG",
+                "sex": "MALE",
+                "breed": "HOUND_MIX",
+                "age_weeks": 156,
+                "weight_lb": 48.0,
+                "reason": "BEHAVIOR",
+                "available_at": "2026-06-16",
+                "expires_at": "2026-06-23",
+                "status": "ACTIVE",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_local_intake",
+      "goal": "Create a fresh local rescue-custody or intake record for an animal already in WNCRP custody after terminal pickup, without changing the offer or acceptance wire; used for a later reversal or post-custody correction.",
+      "behavior": "Create a fresh local rescue-custody record after terminal pickup, without changing any offer or acceptance wire. The referenced acceptance ID and version must exist, be the current version under that ID, be ACTIVE and ACCEPTED, and have at least one existing custody record, including a VOID one; otherwise refuse acceptance_not_found, acceptance_not_current, acceptance_not_accepted, or custody_not_passed. pickup_at must be at or before current_time, at or after the acceptance's custody_effective_at, and at or after the named offer's available_at 00:00:00 America/New_York; otherwise refuse pickup_in_future or pickup_too_early. pickup_site must be BRAS-MAIN. If corrects_custody_record_id is supplied, that record must exist and be ACTIVE; refuse custody_record_not_found or custody_record_void, then mark it VOID while retaining it. Allocate a fresh CUS-2026-#### ACTIVE record using the supplied animal_id, which may differ to correct a wrong-animal pickup, the acceptance's offer ID and version and acceptance ID and version, pickup_at and pickup_site. Returns the new custody record. Refusals use the shared envelope shown in import_transfer_offer and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Animal taken into local rescue custody; may differ from the acceptance animal only to correct a wrong-animal pickup.",
+          "name": "animal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Terminal acceptance business ID that already has a custody record.",
+          "name": "transfer_acceptance_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact terminal acceptance version being referenced.",
+          "name": "transfer_acceptance_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC timestamp of the local intake or corrected pickup; cannot be in the future.",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be BRAS-MAIN.",
+          "enum": [
+            "BRAS-MAIN"
+          ],
+          "name": "pickup_site",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing ACTIVE custody_record_id to mark VOID as superseded; omit for a new reversal intake.",
+          "nullable": true,
+          "name": "corrects_custody_record_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_record_id": "CUS-2026-0002",
+            "animal_id": "ANI-2026-0162",
+            "transfer_offer_id": "TRO-2026-0009",
+            "transfer_offer_version": 2,
+            "transfer_acceptance_id": "TRA-2026-0001",
+            "transfer_acceptance_version": 1,
+            "pickup_at": "2026-06-17T15:00:00Z",
+            "pickup_site": "BRAS-MAIN",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_rescue_custody",
+      "goal": "Record WNCRP's physical pickup of an accepted animal at BRAS-MAIN, creating the local rescue-custody record that makes the acceptance terminal.",
+      "behavior": "Create the local rescue-custody record for physical pickup. The acceptance ID and version must exist, be the current version under that ID, be ACTIVE and ACCEPTED, and carry a non-null custody_effective_at; otherwise refuse acceptance_not_found, acceptance_not_current, acceptance_not_accepted, or acceptance_void. The offer ID and version named by that acceptance must still be the current version under its offer ID with status ACTIVE; otherwise refuse offer_not_current or offer_void. pickup_at must be at or before current_time, at or after custody_effective_at, and at or after the offer's available_at 00:00:00 America/New_York; otherwise refuse pickup_in_future or pickup_too_early. pickup_site must be BRAS-MAIN. If any custody record already exists for this acceptance ID and version, including a VOID one, refuse custody_already_recorded. On success allocate a fresh CUS-2026-#### ACTIVE record with animal_id, offer ID and version, and acceptance ID and version taken from the acceptance, and return the full custody record. This first custody record makes the acceptance terminal. Refusals use the shared envelope shown in import_transfer_offer and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current acceptance business ID from export_transfer_acceptance or list_transfer_acceptances.",
+          "name": "transfer_acceptance_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact acceptance version being picked up.",
+          "name": "transfer_acceptance_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC timestamp of the physical pickup; cannot be in the future.",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be BRAS-MAIN.",
+          "enum": [
+            "BRAS-MAIN"
+          ],
+          "name": "pickup_site",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_record_id": "CUS-2026-0001",
+            "animal_id": "ANI-2026-0162",
+            "transfer_offer_id": "TRO-2026-0009",
+            "transfer_offer_version": 2,
+            "transfer_acceptance_id": "TRA-2026-0001",
+            "transfer_acceptance_version": 1,
+            "pickup_at": "2026-06-16T14:30:00Z",
+            "pickup_site": "BRAS-MAIN",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    }
+  ]
+}

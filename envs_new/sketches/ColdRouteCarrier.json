@@ -1,0 +1,1245 @@
+{
+  "name": "ColdRouteCarrier",
+  "description": "ColdRouteCarrier is the refrigerated-carrier dispatch desk for the HarvestBend food-rescue network. The signed-in dispatch supervisor imports versioned transport requests, assigns compliant vehicles and drivers, records pickup and delivery custody with temperatures and seals, and exports versioned delivery confirmations to the food bank or pantry.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "TransportRequestVersion",
+      "role": "Stores every version of a peer-owned transport_request wire exactly as received; it is the carrier's only source of the dispatch, custody and confirmation obligation and citation.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_transport_request; never updated or purged. The highest positive version per transport_id is current. Consumed by assign_dispatch, record_pickup_custody and export_delivery_confirmation. A current CANCELLED version blocks new dispatch and pickup; a cancellation arriving after pickup does not retract existing custody or an exported confirmation. The carrier stores peer versions verbatim and does not adjudicate source_type, source_id or source_version.",
+      "fields": [
+        {
+          "name": "transport_id",
+          "type": "string",
+          "description": "Fixed peer business identifier for the transport request; never changes across versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; every revision increments by exactly 1."
+        },
+        {
+          "name": "previous_version",
+          "type": "integer",
+          "description": "Nullable integer; null only when version is 1; for version greater than 1 it equals version minus 1 and names the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; a current CANCELLED version blocks new dispatch and pickup but does not retract custody after pickup."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "DONATION_PICKUP or AGENCY_DELIVERY; used with delivery_site_id to route the outbound confirmation."
+        },
+        {
+          "name": "pickup_site_id",
+          "type": "string",
+          "description": "Site identifier from Site; must exist in carrier reference data."
+        },
+        {
+          "name": "pickup_date",
+          "type": "string",
+          "description": "Calendar date in America/Chicago on which pickup is to occur."
+        },
+        {
+          "name": "pickup_window",
+          "type": "string",
+          "description": "Local appointment window HH:MM-HH:MM in America/Chicago; advisory, not a hard refusal when missed."
+        },
+        {
+          "name": "delivery_site_id",
+          "type": "string",
+          "description": "Site identifier from Site; must exist in carrier reference data."
+        },
+        {
+          "name": "temperature_zone",
+          "type": "string",
+          "description": "REFRIGERATED, FROZEN or AMBIENT; selects vehicle capability and acceptance bounds."
+        },
+        {
+          "name": "estimated_pounds",
+          "type": "integer",
+          "description": "Whole-pound planning estimate; not required to equal received_pounds."
+        },
+        {
+          "name": "source_type",
+          "type": "string",
+          "description": "DONATION_OFFER or AGENCY_ORDER; stored verbatim and not adjudicated by the carrier."
+        },
+        {
+          "name": "source_id",
+          "type": "string",
+          "description": "Peer business identifier of the upstream source record; stored verbatim and not adjudicated."
+        },
+        {
+          "name": "source_version",
+          "type": "integer",
+          "description": "Positive integer version of the upstream source record; stored verbatim and not adjudicated."
+        }
+      ]
+    },
+    {
+      "name": "CarrierDispatch",
+      "role": "The carrier's local planning record assigning a compliant vehicle, driver and pre-cool set-point to one received transport version; it is evidence of pre-dispatch sanitary preparation.",
+      "visibility": "direct",
+      "lifecycle": "Created or replanned by assign_dispatch while the dispatch is ASSIGNED and no pickup exists; becomes EXECUTED when record_pickup_custody succeeds; becomes CANCELLED via cancel_dispatch while no delivery custody exists. CANCELLED is terminal for that transport version. Read by get_transport_status; consumed by record_pickup_custody and export_delivery_confirmation. Not a wire record. Contrast: import TRN-2026-0117 v1, assign DSP-2026-0001 to v1, then import v2 with previous_version 1. list_transport_requests shows current_version 2 while get_transport_status still shows DSP-2026-0001 ASSIGNED for v1; record_pickup_custody on DSP-2026-0001 refuses STALE_DISPATCH, while assign_dispatch for v2 creates DSP-2026-0002 and a pickup on that dispatch succeeds on 2026-03-04.",
+      "fields": [
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Local unique identifier for the dispatch."
+        },
+        {
+          "name": "transport_id",
+          "type": "string",
+          "description": "Transport request business identifier being executed."
+        },
+        {
+          "name": "transport_version",
+          "type": "integer",
+          "description": "Pinned transport request version; a dispatch never follows a later version."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Vehicle reference identifier; vehicle must support the request temperature_zone."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver reference identifier; CDL must be valid on the request pickup_date."
+        },
+        {
+          "name": "planned_precool_f",
+          "type": "number",
+          "description": "Planned pre-cool set-point in degrees Fahrenheit with one decimal; must be within the request zone bounds."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ASSIGNED, EXECUTED or CANCELLED; CANCELLED is terminal for this transport version."
+        },
+        {
+          "name": "window_exception_reason",
+          "type": "string",
+          "description": "Nullable local text; current mirror of the current PickupCustody version's reason, set when pickup is outside the request pickup_window and otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "PickupCustody",
+      "role": "Append-only carrier evidence recorded at the pickup dock: when the load was taken, which seal was applied, the loading temperature and the pre-cool and sanitary checks; the highest version per custody_id is current.",
+      "visibility": "direct",
+      "lifecycle": "Created as version 1 by record_pickup_custody for an ASSIGNED dispatch whose transport version is current and not CANCELLED; corrected by correct_pickup_custody by appending a higher version while no non-void delivery_confirmation exists for the pinned transport_id and transport_version. All versions are never edited or purged; the highest version is current and only it determines seal consumption and downstream checks. Read by get_transport_status and consumed by record_delivery_custody, correct_delivery_custody and export_delivery_confirmation.",
+      "fields": [
+        {
+          "name": "custody_id",
+          "type": "string",
+          "description": "Local unique identifier for the pickup custody record; fixed across its versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; each correction increments by exactly 1."
+        },
+        {
+          "name": "previous_version",
+          "type": "integer",
+          "description": "Nullable integer; null only on version 1; otherwise the immediately prior pickup custody version."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Dispatch being executed."
+        },
+        {
+          "name": "transport_id",
+          "type": "string",
+          "description": "Transport request business identifier."
+        },
+        {
+          "name": "transport_version",
+          "type": "integer",
+          "description": "Pinned transport request version."
+        },
+        {
+          "name": "picked_up_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of pickup; must be at or before current_time and its America/Chicago local date must equal request pickup_date."
+        },
+        {
+          "name": "seal_applied",
+          "type": "string",
+          "description": "Seal serial applied at pickup; the current version's seal is consumed from SealStock AVAILABLE to APPLIED."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Loading temperature in degrees Fahrenheit to one decimal; no rounding."
+        },
+        {
+          "name": "precool_verified",
+          "type": "boolean",
+          "description": "True when the pre-cool set-point was verified before loading; must be true."
+        },
+        {
+          "name": "sanitary_check_passed",
+          "type": "boolean",
+          "description": "True when the vehicle sanitary-condition check passed; must be true."
+        },
+        {
+          "name": "window_exception_reason",
+          "type": "string",
+          "description": "Nullable local text; set when the current pickup time is outside the request pickup_window and otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryCustody",
+      "role": "Append-only carrier evidence recorded at the receiving dock: delivery time, pounds handed over, unloading temperature, observed condition and seal verification; the highest version per custody_id is current and is the source for the outbound delivery confirmation.",
+      "visibility": "direct",
+      "lifecycle": "Created as version 1 by record_delivery_custody after current pickup custody exists; corrected by correct_delivery_custody by appending a higher version while no non-void delivery_confirmation exists for the pinned transport_id and transport_version. All versions are retained; the highest version is current and is consumed by export_delivery_confirmation. Never edited or purged.",
+      "fields": [
+        {
+          "name": "custody_id",
+          "type": "string",
+          "description": "Local unique identifier for the delivery custody record; fixed across its versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; each correction increments by exactly 1."
+        },
+        {
+          "name": "previous_version",
+          "type": "integer",
+          "description": "Nullable integer; null only on version 1; otherwise the immediately prior delivery custody version."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Dispatch being completed."
+        },
+        {
+          "name": "transport_id",
+          "type": "string",
+          "description": "Transport request business identifier."
+        },
+        {
+          "name": "transport_version",
+          "type": "integer",
+          "description": "Pinned transport request version."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of delivery; must be at or after current pickup.picked_up_at and at or before current_time."
+        },
+        {
+          "name": "received_pounds",
+          "type": "integer",
+          "description": "Whole pounds actually handed over; integer greater than or equal to 0; need not equal estimated_pounds."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Unloading temperature in degrees Fahrenheit to one decimal; no rounding."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "ACCEPTABLE, ACCEPT_WITH_EXCEPTION or REJECTED; must be non-ACCEPTABLE when the reading is outside zone bounds or the seal is mismatched or broken."
+        },
+        {
+          "name": "seal_found",
+          "type": "string",
+          "description": "Seal serial verified at delivery; becomes the wire seal_id on export."
+        },
+        {
+          "name": "seal_intact",
+          "type": "boolean",
+          "description": "True when the delivery seal was intact; false forces a non-ACCEPTABLE condition."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Outbound versioned delivery confirmation owned by ColdRouteCarrier; it is the carrier's own record of custody and the only carrier wire the food bank or pantry imports.",
+      "visibility": "direct",
+      "lifecycle": "Append-only versioned record created by export_delivery_confirmation from current DeliveryCustody; every correction or void appends a higher version for the same confirmation_id and never overwrites a prior row. Current version is the highest positive version; current_status is that version's status. confirmation_id, transport_id and transport_version are frozen. VOID is terminal for that confirmation_id and remains readable. The local recipient is stored for routing and readback but is not included in the wire. Read by list_delivery_confirmations and get_transport_status. Never purged.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "DEL-YYYY-NNNN carrier business identifier; fixed for all versions of this confirmation."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; every correction or void increments by exactly 1."
+        },
+        {
+          "name": "previous_version",
+          "type": "integer",
+          "description": "Nullable integer; null only on version 1; otherwise the immediately prior confirmation version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED or VOID; VOID is terminal for this confirmation_id."
+        },
+        {
+          "name": "transport_id",
+          "type": "string",
+          "description": "Frozen transport request business identifier cited by this confirmation."
+        },
+        {
+          "name": "transport_version",
+          "type": "integer",
+          "description": "Frozen transport request version cited by this confirmation."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery timestamp; correctable by version increment."
+        },
+        {
+          "name": "received_pounds",
+          "type": "integer",
+          "description": "Whole pounds handed over; correctable by version increment."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Unloading temperature in degrees Fahrenheit to one decimal; correctable by version increment."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "ACCEPTABLE, ACCEPT_WITH_EXCEPTION or REJECTED; correctable only when consistent with temperature and current pickup seal evidence."
+        },
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Seal serial verified at delivery; correctable by version increment; local pickup and delivery seals remain in custody evidence."
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "HarvestBendFoodBank or CornerstonePantry; local routing metadata, never part of the wire payload."
+        }
+      ]
+    },
+    {
+      "name": "Site",
+      "role": "Carrier reference site used to validate pickup and delivery locations and to derive the confirmation recipient.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data, listed by list_reference_data; read by import_transport_request and export_delivery_confirmation. Not changed by custody workflows.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Stable site identifier such as HB-WAREHOUSE-01, NG-MADISON-03, NG-JANESVILLE-01 or CP-003."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable site name."
+        },
+        {
+          "name": "site_type",
+          "type": "string",
+          "description": "DONOR_STORE, FOOD_BANK_WAREHOUSE or PANTRY."
+        }
+      ]
+    },
+    {
+      "name": "Vehicle",
+      "role": "Carrier reference vehicle with temperature-zone capability; assign_dispatch uses it to ensure the request zone can be carried.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data, listed by list_reference_data; read by assign_dispatch. Not changed by custody workflows.",
+      "fields": [
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Stable carrier vehicle identifier."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Vehicle body and equipment description."
+        },
+        {
+          "name": "supported_temperature_zones",
+          "type": "array",
+          "description": "Array of supported zone codes from REFRIGERATED, FROZEN and AMBIENT."
+        }
+      ]
+    },
+    {
+      "name": "Driver",
+      "role": "Carrier reference driver with CDL validity; assign_dispatch uses it to ensure the driver is qualified on the request pickup date.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data, listed by list_reference_data; read by assign_dispatch. Not changed by custody workflows.",
+      "fields": [
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Stable carrier driver identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Driver name."
+        },
+        {
+          "name": "cdl_expires_on",
+          "type": "string",
+          "description": "CDL expiry date; assign_dispatch requires it to be on or after request pickup_date."
+        }
+      ]
+    },
+    {
+      "name": "SealStock",
+      "role": "Pre-numbered trailer seals; a seal is consumed when the current pickup version applies it and cannot be reused while APPLIED.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and added by add_seal_stock as AVAILABLE; list_reference_data shows status; record_pickup_custody changes an AVAILABLE seal to APPLIED. correct_pickup_custody releases the superseded current pickup version's seal back to AVAILABLE and marks the replacement seal APPLIED. APPLIED is otherwise terminal; no other release.",
+      "fields": [
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Pre-numbered seal serial."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "AVAILABLE or APPLIED; APPLIED means currently consumed by the current pickup version."
+        }
+      ]
+    },
+    {
+      "name": "TemperatureZoneStandard",
+      "role": "Carrier reference acceptance bounds for each temperature zone; used to validate pre-cool set-points and to require a non-acceptable condition when a measured unloading temperature is outside the zone.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data, listed by list_reference_data; read by assign_dispatch and by record_delivery_custody, correct_delivery_custody and export_delivery_confirmation. Not changed by custody workflows.",
+      "fields": [
+        {
+          "name": "zone_code",
+          "type": "string",
+          "description": "REFRIGERATED, FROZEN or AMBIENT."
+        },
+        {
+          "name": "min_f",
+          "type": "number",
+          "description": "Nullable lower acceptance bound in degrees Fahrenheit; readings at or above this bound are within the zone. AMBIENT uses 50.0; cold zones have no lower bound."
+        },
+        {
+          "name": "max_f",
+          "type": "number",
+          "description": "Upper acceptance bound in degrees Fahrenheit; readings at or below this bound are within the zone. REFRIGERATED uses 41.0, FROZEN uses 0.0 and AMBIENT uses 70.0. Thresholds are inclusive and no rounding is applied."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_seal_stock",
+      "goal": "Add new pre-numbered seals to the carrier's available stock so later pickups can consume them, refusing duplicate seal IDs without writes.",
+      "behavior": "Requires a non-empty seal_ids array of non-empty strings. Rejects any duplicate within the request or any seal_id already present in SealStock with no writes. Otherwise adds each seal as status AVAILABLE and returns the added rows. Existing APPLIED seals are unchanged. This is a local stock receipt and produces no wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Non-empty list of unique seal serial strings; each is added with status AVAILABLE.",
+          "items": {
+            "type": "string"
+          },
+          "name": "seal_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "added": [
+              {
+                "seal_id": "SL-884211",
+                "status": "AVAILABLE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_dispatch",
+      "goal": "Create or replan a local carrier dispatch for a current, non-cancelled transport version by assigning a zone-capable vehicle, a CDL-valid driver and a one-decimal pre-cool set-point.",
+      "behavior": "Requires transport_id and transport_version to identify a stored TransportRequestVersion. That version must be the current highest version for the transport_id and its status must be REQUESTED. If a dispatch already exists for that transport_id plus transport_version, it may be updated only while status is ASSIGNED and no pickup custody exists; EXECUTED or CANCELLED refuses. vehicle_id must exist and its supported_temperature_zones must include the request temperature_zone. driver_id must exist and cdl_expires_on must be on or after the request pickup_date. planned_precool_f must be one-decimal degrees Fahrenheit, with no rounding, and must be within the zone's inclusive acceptance bounds from TemperatureZoneStandard. On success creates a new dispatch_id when none exists, or updates the ASSIGNED dispatch fields; returns the dispatch. No seal is reserved or consumed and no wire is produced. If no vehicle matches the zone, refuses VEHICLE_ZONE_MISMATCH with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Transport request business identifier from list_transport_requests.",
+          "name": "transport_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current transport request version to dispatch.",
+          "name": "transport_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle identifier from list_reference_data with resource_type vehicles; it must support the request temperature_zone.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Driver identifier from list_reference_data with resource_type drivers; the CDL must expire on or after the request pickup_date.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Planned pre-cool set-point in degrees Fahrenheit to one decimal place, within the zone acceptance bounds (not rounded).",
+          "name": "planned_precool_f",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispatch_id": "DSP-2026-0001",
+            "transport_id": "TRN-2026-0117",
+            "transport_version": 1,
+            "vehicle_id": "CRV-101",
+            "driver_id": "DRV-07",
+            "planned_precool_f": 36.0,
+            "status": "ASSIGNED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_dispatch",
+      "goal": "Cancel an uncompleted carrier dispatch locally, producing no outbound wire and ending the transport version for further dispatch attempts.",
+      "behavior": "Requires dispatch_id. Dispatch must exist and must not already be CANCELLED; delivery custody must not exist. If status is ASSIGNED, sets CANCELLED. If status is EXECUTED with pickup custody but no delivery custody, sets CANCELLED while retaining the pickup custody versions and the current consumed seal as readable evidence. If delivery custody exists, refuses DELIVERY_ALREADY_RECORDED with no write. On success returns the dispatch with status CANCELLED. A cancelled dispatch is terminal for its transport_version; retrying requires a higher transport version imported through import_transport_request. No delivery_confirmation wire is produced.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispatch identifier from assign_dispatch.",
+          "name": "dispatch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispatch_id": "DSP-2026-0001",
+            "transport_id": "TRN-2026-0117",
+            "transport_version": 1,
+            "vehicle_id": "CRV-101",
+            "driver_id": "DRV-07",
+            "planned_precool_f": 36.0,
+            "status": "CANCELLED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_custody",
+      "goal": "Correct delivery custody evidence by appending a new version before any delivery confirmation is emitted, so an unsent custody-derived value never has to be sent wrong first.",
+      "behavior": "Requires custody_id. Loads the current DeliveryCustody version. Refuses CUSTODY_LOCKED if any non-void DeliveryConfirmation exists for the pinned transport_id and transport_version; void the confirmation first. At least one supplied field must differ from the current version, otherwise refuses NO_CHANGE with no write. If delivered_at is provided, it must be at or after the current pickup version's picked_up_at and at or before current_time. received_pounds must be an integer greater than or equal to 0. temperature_f must be one-decimal degrees Fahrenheit with no rounding. condition must be ACCEPTABLE, ACCEPT_WITH_EXCEPTION or REJECTED. The condition consistency rule is re-evaluated against the pinned transport zone and the current pickup version's seal_applied using the same threshold and seal checks as record_delivery_custody; a conflicting ACCEPTABLE condition refuses CONDITION_EVIDENCE_CONFLICT with no write. On success appends version = current.version + 1 with previous_version = current.version, copies all other fields, and returns the new delivery custody. Does not change SealStock or any confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery custody identifier from record_delivery_custody or get_transport_status.",
+          "name": "custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected ISO 8601 UTC delivery timestamp with an explicit offset; at or after the current pickup time and at or before current_time.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional corrected whole pounds handed over, integer greater than or equal to 0.",
+          "nullable": true,
+          "name": "received_pounds",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected unloading temperature in degrees Fahrenheit with at most one decimal place, not rounded.",
+          "nullable": true,
+          "name": "temperature_f",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected ACCEPTABLE, ACCEPT_WITH_EXCEPTION or REJECTED; ACCEPTABLE needs an in-zone reading and an intact seal matching the current pickup seal.",
+          "nullable": true,
+          "name": "condition",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected delivery seal serial; must be non-empty.",
+          "nullable": true,
+          "name": "seal_found",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional corrected seal-intact flag.",
+          "nullable": true,
+          "name": "seal_intact",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "DEC-2026-0001",
+            "version": 2,
+            "previous_version": 1,
+            "dispatch_id": "DSP-2026-0001",
+            "transport_id": "TRN-2026-0117",
+            "transport_version": 1,
+            "delivered_at": "2026-03-04T16:12:00Z",
+            "received_pounds": 610,
+            "temperature_f": 38.4,
+            "condition": "ACCEPTABLE",
+            "seal_found": "SL-884212",
+            "seal_intact": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_pickup_custody",
+      "goal": "Correct pickup custody evidence by appending a new version before any delivery confirmation is emitted, preserving the original version and freeing a mistyped seal.",
+      "behavior": "Requires custody_id. Loads the current PickupCustody version. Refuses CUSTODY_LOCKED if any non-void DeliveryConfirmation exists for the pinned transport_id and transport_version; void the confirmation first. At least one of picked_up_at, seal_id, temperature_f or the resulting window exception reason must differ from the current version, otherwise refuses NO_CHANGE with no write. If picked_up_at is provided, it must be at or before current_time, its America/Chicago local date must equal the request pickup_date, and if a current DeliveryCustody exists it must be at or before that delivered_at. If the corrected pickup time is outside the request pickup_window, a non-empty window_exception_reason must be provided or already stored on the current version; if inside, the reason becomes null. If seal_id is provided and differs, the current version's seal_applied returns to SealStock AVAILABLE and the replacement seal must be AVAILABLE and becomes APPLIED; if the same, SealStock is unchanged. temperature_f must be one-decimal degrees Fahrenheit with no rounding. On success appends version = current.version + 1 with previous_version = current.version, copies all other fields, updates the dispatch window_exception_reason mirror, and returns the new pickup custody. Never changes custody_id, dispatch_id, transport_id or transport_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pickup custody identifier from record_pickup_custody or get_transport_status.",
+          "name": "custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected ISO 8601 UTC pickup timestamp with an explicit offset; at or before current_time, on the request pickup_date in America/Chicago, and not after any current delivery time.",
+          "nullable": true,
+          "name": "picked_up_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected seal serial; when it differs the superseded seal returns to AVAILABLE and the replacement must be AVAILABLE, becoming APPLIED.",
+          "nullable": true,
+          "name": "seal_id",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected loading temperature in degrees Fahrenheit with at most one decimal place, not rounded.",
+          "nullable": true,
+          "name": "temperature_f",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional non-empty reason, required when the corrected pickup time falls outside the request pickup window; it becomes null when the time is inside the window.",
+          "nullable": true,
+          "name": "window_exception_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "PUC-2026-0001",
+            "version": 2,
+            "previous_version": 1,
+            "dispatch_id": "DSP-2026-0001",
+            "transport_id": "TRN-2026-0117",
+            "transport_version": 1,
+            "picked_up_at": "2026-03-04T14:02:00Z",
+            "seal_applied": "SL-884212",
+            "temperature_f": 37.8,
+            "precool_verified": true,
+            "sanitary_check_passed": true,
+            "window_exception_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_confirmation",
+      "goal": "Export the declared delivery_confirmation wire from current delivery custody and emit later corrections or voids through the same producing edge as append-only versions.",
+      "behavior": "Two modes. Initial export: confirmation_id and all correction fields must be omitted; dispatch_id is required and must have current delivery and pickup custody. The recipient is derived from the pinned transport version: purpose DONATION_PICKUP with delivery_site_id HB-WAREHOUSE-01 routes to HarvestBendFoodBank; purpose AGENCY_DELIVERY with delivery_site_id CP-003 routes to CornerstonePantry; any other combination refuses RECIPIENT_MISMATCH with no write. A new confirmation_id in DEL-YYYY-NNNN form is assigned using the current_time year, version is 1, previous_version is null, status is DELIVERED, and delivered_at, received_pounds, temperature_f, condition and seal_id are copied from the current DeliveryCustody with seal_id equal to delivery_custody.seal_found. If a non-void current confirmation already exists for the same transport_id plus transport_version, refuses CONFIRMATION_EXISTS; if every existing confirmation for that transport is VOID, a new confirmation_id may be issued. Revision or void: confirmation_id is required and dispatch_id is omitted; load the current highest version across all append-only rows for that confirmation_id. A current VOID refuses VOID_TERMINAL. With status VOID, append a new version with previous_version equal to the current version, carry the full current values unchanged, return the VOID wire, and reject any correction field. With status omitted or DELIVERED, at least one of delivered_at, received_pounds, temperature_f, condition or seal_id must differ from the current version; append a new version with previous_version equal to the current version and full current values with those fields corrected. It never changes confirmation_id, transport_id or transport_version and never overwrites a prior version. Corrected delivered_at must be at or after the current pickup version's picked_up_at and at or before current_time; received_pounds must be an integer greater than or equal to 0; temperature_f must be one-decimal degrees Fahrenheit with no rounding; condition must be ACCEPTABLE, ACCEPT_WITH_EXCEPTION or REJECTED; seal_id must be non-empty. The condition consistency rule is re-evaluated against the pinned transport zone and the current pickup version's seal_applied using the same threshold and seal checks as record_delivery_custody; a conflicting ACCEPTABLE condition refuses CONDITION_EVIDENCE_CONFLICT with no write. Identical corrected values refuse NO_CHANGE with no write. On success returns the exact wire object. The local recipient is stored for routing and readback but is never added to the payload.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Omit for the first export; required to correct or void an existing confirmation.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for the first export and omitted for corrections or voids; the dispatch must have delivery custody.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED or VOID; defaults to DELIVERED. A correction (DELIVERED or omitted) needs at least one changed correction field; VOID is terminal and accepts no correction fields.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected ISO 8601 UTC delivery timestamp, at or after the pickup time and at or before current_time.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional corrected whole pounds handed over, integer greater than or equal to 0.",
+          "nullable": true,
+          "name": "received_pounds",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected unloading temperature in degrees Fahrenheit with at most one decimal place.",
+          "nullable": true,
+          "name": "temperature_f",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected ACCEPTABLE, ACCEPT_WITH_EXCEPTION or REJECTED; ACCEPTABLE needs an in-zone reading and an intact seal matching the pickup seal.",
+          "nullable": true,
+          "name": "condition",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected delivery seal serial; it must be a non-empty string.",
+          "nullable": true,
+          "name": "seal_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "DEL-2026-0219",
+            "version": 1,
+            "previous_version": null,
+            "status": "DELIVERED",
+            "transport_id": "TRN-2026-0117",
+            "transport_version": 1,
+            "delivered_at": "2026-03-04T16:12:00Z",
+            "received_pounds": 612,
+            "temperature_f": 38.4,
+            "condition": "ACCEPTABLE",
+            "seal_id": "SL-884211"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transport_status",
+      "goal": "Read the carrier-local execution state for a transport_id, including every dispatch, current and prior pickup and delivery custody versions, and confirmation summaries.",
+      "behavior": "Read-only. Requires transport_id. If the transport_id has not been imported, refuses NOT_FOUND with no write. Returns current_request_version, current_request_status and dispatches, an array sorted by transport_version and dispatch_id. Each dispatch contains dispatch_id, transport_version, vehicle_id, driver_id, planned_precool_f, status, window_exception_reason when set, pickup_custody as the current pickup version or null, previous_pickup_custody_versions as an array of older pickup versions in descending order, delivery_custody as the current delivery version or null, previous_delivery_custody_versions as an array of older delivery versions in descending order, and confirmation summaries for that dispatch. A confirmation summary contains confirmation_id, current_version, current_status and recipient. Full wire history is available through list_delivery_confirmations. Does not change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Transport request business identifier from list_transport_requests.",
+          "name": "transport_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_id": "TRN-2026-0117",
+            "current_request_version": 1,
+            "current_request_status": "REQUESTED",
+            "dispatches": [
+              {
+                "dispatch_id": "DSP-2026-0001",
+                "transport_version": 1,
+                "vehicle_id": "CRV-101",
+                "driver_id": "DRV-07",
+                "planned_precool_f": 36.0,
+                "status": "EXECUTED",
+                "window_exception_reason": null,
+                "pickup_custody": {
+                  "custody_id": "PUC-2026-0001",
+                  "version": 1,
+                  "previous_version": null,
+                  "picked_up_at": "2026-03-04T14:02:00Z",
+                  "seal_applied": "SL-884211",
+                  "temperature_f": 37.8,
+                  "precool_verified": true,
+                  "sanitary_check_passed": true,
+                  "window_exception_reason": null
+                },
+                "previous_pickup_custody_versions": [],
+                "delivery_custody": {
+                  "custody_id": "DEC-2026-0001",
+                  "version": 1,
+                  "previous_version": null,
+                  "delivered_at": "2026-03-04T16:12:00Z",
+                  "received_pounds": 612,
+                  "temperature_f": 38.4,
+                  "condition": "ACCEPTABLE",
+                  "seal_found": "SL-884211",
+                  "seal_intact": true
+                },
+                "previous_delivery_custody_versions": [],
+                "confirmations": [
+                  {
+                    "confirmation_id": "DEL-2026-0219",
+                    "current_version": 1,
+                    "current_status": "DELIVERED",
+                    "recipient": "HarvestBendFoodBank"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_transport_request",
+      "goal": "Import one version of a HarvestBendFoodBank transport_request wire exactly as produced by export_transport_request; the stored current version is the prerequisite for dispatch and custody.",
+      "behavior": "Validates the flat transport_request wire: every key except previous_version must be present and non-null; version must be positive; previous_version must be null exactly when version is 1 and must equal version minus 1 when version is greater than 1; status must be REQUESTED or CANCELLED; purpose must be DONATION_PICKUP or AGENCY_DELIVERY; temperature_zone must be REFRIGERATED, FROZEN or AMBIENT; source_type must be DONATION_OFFER or AGENCY_ORDER; pickup_window must be HH:MM-HH:MM with start before end; pickup_site_id and delivery_site_id must exist in Site. It does not require or adjudicate the upstream donation offer, agency order or manifest. For a new transport_id, version 1 is accepted and a higher first version refuses MISSING_PREDECESSOR. For an existing transport_id, an exact duplicate of transport_id plus version with identical values refuses DUPLICATE_IMPORT with no write; the same transport_id plus version with different values refuses VERSION_CONFLICT with no write; a version below the current highest refuses STALE_VERSION with no write; a version greater than current highest plus 1 refuses MISSING_PREDECESSOR with no write; only current highest plus 1 is accepted. On success the wire is stored verbatim, currentness becomes the highest version, and the accepted wire object is returned. Imported versions are never purged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fixed peer business identifier of the transport request.",
+          "name": "transport_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the first version is 1 and each later version is the prior version plus 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null only when version is 1; otherwise the immediately prior version (version minus 1).",
+          "nullable": true,
+          "name": "previous_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED or CANCELLED.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DONATION_PICKUP or AGENCY_DELIVERY.",
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pickup site identifier present in carrier site reference data.",
+          "name": "pickup_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pickup calendar date (YYYY-MM-DD) in America/Chicago.",
+          "name": "pickup_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local appointment window HH:MM-HH:MM in America/Chicago with start before end.",
+          "name": "pickup_window",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery site identifier present in carrier site reference data.",
+          "name": "delivery_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REFRIGERATED, FROZEN or AMBIENT.",
+          "name": "temperature_zone",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole-pound planning estimate, integer greater than or equal to 0.",
+          "name": "estimated_pounds",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DONATION_OFFER or AGENCY_ORDER; stored verbatim and not adjudicated.",
+          "name": "source_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream peer business identifier; stored verbatim.",
+          "name": "source_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Upstream record version, positive integer; stored verbatim.",
+          "name": "source_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_id": "TRN-2026-0117",
+            "version": 1,
+            "previous_version": null,
+            "status": "REQUESTED",
+            "purpose": "DONATION_PICKUP",
+            "pickup_site_id": "NG-MADISON-03",
+            "pickup_date": "2026-03-04",
+            "pickup_window": "08:00-10:00",
+            "delivery_site_id": "HB-WAREHOUSE-01",
+            "temperature_zone": "REFRIGERATED",
+            "estimated_pounds": 640,
+            "source_type": "DONATION_OFFER",
+            "source_id": "DON-2026-0041",
+            "source_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Transport request TRN-2026-0117 version 1 already exists with identical values.",
+              "field": "version"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Read append-only delivery_confirmation history by confirmation_id, transport_id or recipient, retaining every wire value, every prior version and the local recipient routing.",
+      "behavior": "Read-only. Optional filters confirmation_id, transport_id and recipient combine with AND. Reads all append-only rows and groups them by confirmation_id. Returns one group per confirmation_id, each containing recipient, current_version as the highest positive version, current_status as the status of current_version, and versions, an array of the exact stored wire objects in descending version order. If no match, returns an empty array. The local recipient is routing metadata and is not part of the wire payload. Does not change currentness. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional DEL-YYYY-NNNN confirmation identifier.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional transport request business identifier cited by the confirmation.",
+          "nullable": true,
+          "name": "transport_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional local routing recipient, HarvestBendFoodBank or CornerstonePantry.",
+          "nullable": true,
+          "name": "recipient",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmations": [
+              {
+                "confirmation_id": "DEL-2026-0219",
+                "recipient": "HarvestBendFoodBank",
+                "current_version": 1,
+                "current_status": "DELIVERED",
+                "versions": [
+                  {
+                    "confirmation_id": "DEL-2026-0219",
+                    "version": 1,
+                    "previous_version": null,
+                    "status": "DELIVERED",
+                    "transport_id": "TRN-2026-0117",
+                    "transport_version": 1,
+                    "delivered_at": "2026-03-04T16:12:00Z",
+                    "received_pounds": 612,
+                    "temperature_f": 38.4,
+                    "condition": "ACCEPTABLE",
+                    "seal_id": "SL-884211"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "List carrier reference rows for sites, vehicles, drivers, seals and temperature-zone bounds needed to choose and validate dispatch and custody inputs.",
+      "behavior": "Read-only. resource_type must be sites, vehicles, drivers, seals or temperature_zones. Returns an items array for that type. sites rows contain site_id, name and site_type. vehicles rows contain vehicle_id, description and supported_temperature_zones. drivers rows contain driver_id, name and cdl_expires_on. seals rows contain seal_id and status. temperature_zones rows contain zone_code, min_f and max_f. No pagination and no peer records. Invalid resource_type refuses INVALID_RESOURCE_TYPE with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "sites, vehicles, drivers, seals or temperature_zones.",
+          "name": "resource_type",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resource_type": "vehicles",
+            "items": [
+              {
+                "vehicle_id": "CRV-101",
+                "description": "Two-temperature reefer body",
+                "supported_temperature_zones": [
+                  "REFRIGERATED",
+                  "FROZEN"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transport_requests",
+      "goal": "List and read received transport_request versions, showing the current version and every retained wire value so the operator can discover transport_id and transport_version for dispatch.",
+      "behavior": "Read-only. If transport_id is omitted, returns one group per stored transport_id sorted by transport_id; if provided, returns that group or an empty list. Each group contains current_version, the highest positive version for that transport_id, and versions, an array of the exact stored wire objects in descending version order. The read does not change currentness or expose upstream peer records. Unknown filter values return an empty list. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional transport request business identifier; omit to list every stored transport request.",
+          "nullable": true,
+          "name": "transport_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_requests": [
+              {
+                "transport_id": "TRN-2026-0117",
+                "current_version": 1,
+                "versions": [
+                  {
+                    "transport_id": "TRN-2026-0117",
+                    "version": 1,
+                    "previous_version": null,
+                    "status": "REQUESTED",
+                    "purpose": "DONATION_PICKUP",
+                    "pickup_site_id": "NG-MADISON-03",
+                    "pickup_date": "2026-03-04",
+                    "pickup_window": "08:00-10:00",
+                    "delivery_site_id": "HB-WAREHOUSE-01",
+                    "temperature_zone": "REFRIGERATED",
+                    "estimated_pounds": 640,
+                    "source_type": "DONATION_OFFER",
+                    "source_id": "DON-2026-0041",
+                    "source_version": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_custody",
+      "goal": "Record the carrier's immutable delivery custody for a picked-up dispatch, including actual UTC delivery time, received pounds, unloading temperature, condition and seal verification.",
+      "behavior": "Requires dispatch_id, delivered_at, received_pounds, temperature_f, condition, seal_found and seal_intact. Dispatch must exist with current pickup custody and no delivery custody; dispatch status must be EXECUTED and not CANCELLED. delivered_at must be at or after the current pickup version's picked_up_at and at or before current_time. received_pounds must be a whole-pound integer greater than or equal to 0 and need not equal estimated_pounds. temperature_f must be one-decimal degrees Fahrenheit with no rounding. condition must be ACCEPTABLE, ACCEPT_WITH_EXCEPTION or REJECTED. If temperature_f is above the pinned request zone max_f, below min_f when a min_f exists, seal_found differs from the current pickup version's seal_applied, or seal_intact is false, condition cannot be ACCEPTABLE; such a request refuses CONDITION_EVIDENCE_CONFLICT with no write. On success creates DeliveryCustody version 1 with previous_version null and returns it. It does not export a wire; export_delivery_confirmation is required next.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispatch identifier from assign_dispatch that has pickup custody.",
+          "name": "dispatch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery timestamp with an explicit offset; at or after the pickup time and at or before current_time.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole pounds actually handed over, integer greater than or equal to 0; it need not equal estimated_pounds.",
+          "name": "received_pounds",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Unloading temperature in degrees Fahrenheit with at most one decimal place, not rounded.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTABLE, ACCEPT_WITH_EXCEPTION or REJECTED.",
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seal serial verified on the trailer at delivery.",
+          "name": "seal_found",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when the delivery seal was intact; false forces a non-ACCEPTABLE condition.",
+          "name": "seal_intact",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "DEC-2026-0001",
+            "version": 1,
+            "previous_version": null,
+            "dispatch_id": "DSP-2026-0001",
+            "transport_id": "TRN-2026-0117",
+            "transport_version": 1,
+            "delivered_at": "2026-03-04T16:12:00Z",
+            "received_pounds": 612,
+            "temperature_f": 38.4,
+            "condition": "ACCEPTABLE",
+            "seal_found": "SL-884211",
+            "seal_intact": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup_custody",
+      "goal": "Record the carrier's immutable pickup custody for an assigned dispatch, including actual UTC pickup time, applied seal, loading temperature, pre-cool verification and sanitary check.",
+      "behavior": "Requires dispatch_id, picked_up_at, seal_id, temperature_f, precool_verified, sanitary_check_passed and optional window_exception_reason. Dispatch must be ASSIGNED and its transport_version must equal the current TransportRequestVersion for that transport_id; the current request status must not be CANCELLED. picked_up_at must be at or before current_time and its America/Chicago local date must equal the request pickup_date. If the local pickup time is outside the request pickup_window, window_exception_reason must be a non-empty string and is stored on the new pickup version and mirrored to the dispatch; if inside the window, it must be omitted. precool_verified and sanitary_check_passed must both be true, otherwise refuses with no write. seal_id must exist in SealStock with status AVAILABLE; it is consumed to APPLIED. temperature_f must be one-decimal degrees Fahrenheit with no rounding. On success creates PickupCustody version 1 with previous_version null, sets the dispatch to EXECUTED, and returns the pickup custody. A second pickup for the same dispatch or transport version refuses PICKUP_ALREADY_RECORDED. A stale dispatch because a newer transport version exists refuses STALE_DISPATCH and requires assign_dispatch for the current version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispatch identifier from assign_dispatch.",
+          "name": "dispatch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC pickup timestamp with an explicit offset; at or before current_time and on the request pickup_date in America/Chicago.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Available seal serial from list_reference_data with resource_type seals; it becomes APPLIED and cannot be reused.",
+          "name": "seal_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Loading temperature in degrees Fahrenheit with at most one decimal place, not rounded.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be true, meaning the planned pre-cool set-point was verified before loading.",
+          "name": "precool_verified",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be true, meaning the vehicle sanitary-condition check passed.",
+          "name": "sanitary_check_passed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required only when the local pickup time falls outside the request pickup_window; it is stored on the dispatch and must be omitted inside the window.",
+          "nullable": true,
+          "name": "window_exception_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "PUC-2026-0001",
+            "version": 1,
+            "previous_version": null,
+            "dispatch_id": "DSP-2026-0001",
+            "transport_id": "TRN-2026-0117",
+            "transport_version": 1,
+            "picked_up_at": "2026-03-04T14:02:00Z",
+            "seal_applied": "SL-884211",
+            "temperature_f": 37.8,
+            "precool_verified": true,
+            "sanitary_check_passed": true,
+            "window_exception_reason": null
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1795 @@
+{
+  "name": "BroadkillProcessing",
+  "description": "Receiving and inspection coordinator console at Broadkill Processing (establishment P-0142) for poultry slaughter. The operator imports live-haul delivery confirmations, opens kill lots, exports inspection presentations, imports FSIS dispositions, and issues processing results only against a current PASS.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Inbound hauler evidence of custody, live weight and DOA; the required basis for opening a kill lot.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_delivery_confirmation; every version is stored verbatim and read by list_delivery_confirmations and list_kill_lots. The current version for a confirmation_id is the highest stored version if that highest version is not VOID; a VOID terminal retires that confirmation_id, and a replacement new confirmation_id may cite it via replaces_confirmation_id. The plant never edits a received confirmation.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Hauler delivery-confirmation identifier; replacement records use a new ID and cite the retired ID."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Positive version number within confirmation_id; corrections increase it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID; VOID is terminal for that confirmation_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version corrected by this version, or null when no predecessor."
+        },
+        {
+          "name": "replaces_confirmation_id",
+          "type": "string",
+          "description": "VOID confirmation_id replaced by this new ID, or null when no replacement."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason for a VOID version; null for non-VOID versions."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Live-haul request ID cited by the hauler; stored verbatim."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Live-haul request version cited by the hauler; stored verbatim."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock identifier received from the hauler; no reference row is created by import."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower identifier received from the hauler; no reference row is created by import."
+        },
+        {
+          "name": "plant_establishment",
+          "type": "string",
+          "description": "Plant establishment cited by the hauler; open_kill_lot requires P-0142."
+        },
+        {
+          "name": "catch_date",
+          "type": "string",
+          "description": "America/New_York catch date in YYYY-MM-DD form."
+        },
+        {
+          "name": "birds_loaded",
+          "type": "integer",
+          "description": "Live birds loaded at the farm, in head."
+        },
+        {
+          "name": "birds_delivered",
+          "type": "integer",
+          "description": "Live birds delivered at the plant, in head."
+        },
+        {
+          "name": "doa_count",
+          "type": "integer",
+          "description": "Dead-on-arrival count in head; must equal birds_loaded minus birds_delivered."
+        },
+        {
+          "name": "live_weight_lb",
+          "type": "number",
+          "description": "Plant certified-scale live weight in decimal lb."
+        },
+        {
+          "name": "scale_ticket_number",
+          "type": "string",
+          "description": "Plant scale-ticket identifier received from the hauler."
+        },
+        {
+          "name": "trailer_id",
+          "type": "string",
+          "description": "Trailer identifier received from the hauler."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Seal identifier received from the hauler."
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of plant arrival."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the hauler issued this version."
+        }
+      ]
+    },
+    {
+      "name": "KillLot",
+      "role": "Plant-owned slaughter unit linking one current delivery confirmation to presented inspection versions, dispositions and processing results.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_kill_lot from a current P-0142 confirmation; updated by correct_kill_lot while OPEN, by export_inspection_request for presentation and withdrawal, by import_inspection_disposition for PASSED, RETAINED, CONDEMNED and processing_result_stale, and by export_processing_result for RESULTED or reversion after a result VOID. void_kill_lot makes the lot terminal VOID. Read through list_kill_lots.",
+      "fields": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Plant kill-lot identifier; simulator-local allocation is LOT-<catch_date>-NN."
+        },
+        {
+          "name": "basis_confirmation_id",
+          "type": "string",
+          "description": "Current delivery-confirmation ID used to open or correct the lot."
+        },
+        {
+          "name": "basis_confirmation_version",
+          "type": "integer",
+          "description": "Current version of the basis confirmation."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock identifier copied from the basis confirmation."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower identifier copied from the basis confirmation."
+        },
+        {
+          "name": "establishment_number",
+          "type": "string",
+          "description": "Always P-0142 for a lot in this console."
+        },
+        {
+          "name": "birds_received",
+          "type": "integer",
+          "description": "birds_delivered copied from the basis confirmation, in head."
+        },
+        {
+          "name": "live_weight_lb",
+          "type": "number",
+          "description": "live_weight_lb copied from the basis confirmation, in decimal lb."
+        },
+        {
+          "name": "feed_withdrawal_clear_date",
+          "type": "string",
+          "description": "America/New_York date captured from flock medicated-feed documentation at lot opening, or null when no medicated feed applies. Simulator-local source because no inbound wire carries this field."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, PRESENTED, PASSED, RETAINED, CONDEMNED, RESULTED or VOID; PASSED is an inspection finding only and does not release product."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Local reason recorded by void_kill_lot; null while the lot is not VOID."
+        },
+        {
+          "name": "current_request_id",
+          "type": "string",
+          "description": "Current inspection request ID for the lot, or null when no current presentation exists."
+        },
+        {
+          "name": "current_request_version",
+          "type": "integer",
+          "description": "Current presentation version for current_request_id, or null when no current presentation exists."
+        },
+        {
+          "name": "processing_result_stale",
+          "type": "boolean",
+          "description": "True when a current disposition change makes an existing non-VOID processing result pin an older disposition; cleared by a CORRECTED or VOID processing result."
+        }
+      ]
+    },
+    {
+      "name": "InspectionPresentation",
+      "role": "Outbound lot presentation to the FSIS in-plant inspection desk; the only request version a disposition can authorize.",
+      "visibility": "direct",
+      "lifecycle": "Created, corrected, or withdrawn only by export_inspection_request; all versions are read through list_kill_lots. The current version for a request_id is its highest stored version; a WITHDRAWN terminal leaves no current version for that request_id. A disposition authorizes only the exact request_id and request_version it names.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Inspection presentation identifier; simulator-local allocation is IR-<presentation_date>-NN."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Positive version within request_id; corrections and withdrawals increase it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PRESENTED or WITHDRAWN; WITHDRAWN is terminal for that version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior presentation version superseded by this version, or null for version 1."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Plant kill-lot identifier presented; identity is preserved across corrections."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock identifier from the lot; identity is preserved across corrections."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower identifier from the lot; identity is preserved across corrections."
+        },
+        {
+          "name": "establishment_number",
+          "type": "string",
+          "description": "Always P-0142."
+        },
+        {
+          "name": "basis_confirmation_id",
+          "type": "string",
+          "description": "Current delivery-confirmation ID on which the presentation is based."
+        },
+        {
+          "name": "basis_confirmation_version",
+          "type": "integer",
+          "description": "Current version of that delivery confirmation."
+        },
+        {
+          "name": "presentation_date",
+          "type": "string",
+          "description": "America/New_York calendar date of kill_started_at."
+        },
+        {
+          "name": "kill_started_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant for the scheduled or actual kill start."
+        },
+        {
+          "name": "birds_presented",
+          "type": "integer",
+          "description": "Birds actually offered for post-mortem inspection, in head; must not exceed the basis confirmation birds_delivered."
+        },
+        {
+          "name": "live_weight_lb",
+          "type": "number",
+          "description": "Live weight of birds presented, in decimal lb; must not exceed the basis confirmation live weight."
+        },
+        {
+          "name": "feed_withdrawal_clear_date",
+          "type": "string",
+          "description": "America/New_York withdrawal-clear date, or null when no medicated feed applies."
+        },
+        {
+          "name": "flock_health_note",
+          "type": "string",
+          "description": "Plant health note sent to the inspection desk; read back with the presentation."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant this presentation version was issued; uses current_time."
+        }
+      ]
+    },
+    {
+      "name": "InspectionDisposition",
+      "role": "Inbound FSIS finding for a presented lot version; PASS, RETAIN and CONDEMN gate processing-result issuance.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_inspection_disposition; every version is stored verbatim and read by list_inspection_dispositions and list_kill_lots. The current disposition for a request_id and request_version is the non-VOID record naming that exact presentation; a VOID version retires its disposition_id, and a replacement new disposition_id may cite it via replaces_disposition_id. A disposition naming a superseded or withdrawn presentation version is historical and authorizes nothing.",
+      "fields": [
+        {
+          "name": "disposition_id",
+          "type": "string",
+          "description": "FSIS disposition identifier; replacement records use a new ID and cite the retired ID."
+        },
+        {
+          "name": "disposition_version",
+          "type": "integer",
+          "description": "Positive version within disposition_id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PASS, RETAIN, CONDEMN or VOID; VOID is terminal for that disposition_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior disposition version corrected by this version, or null for version 1."
+        },
+        {
+          "name": "replaces_disposition_id",
+          "type": "string",
+          "description": "VOID disposition_id replaced by this new ID, or null when no replacement."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason for a VOID version; null for non-VOID versions."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Inspection presentation ID this disposition names."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Exact presentation version this disposition authorizes."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Kill-lot identifier named by the disposition; must match the presentation."
+        },
+        {
+          "name": "establishment_number",
+          "type": "string",
+          "description": "Always P-0142 for this console; must match the presentation."
+        },
+        {
+          "name": "antemortem_result",
+          "type": "string",
+          "description": "PASS, RETAIN or CONDEMN finding from the live-lot examination."
+        },
+        {
+          "name": "postmortem_result",
+          "type": "string",
+          "description": "PASS, RETAIN or CONDEMN finding from post-mortem inspection."
+        },
+        {
+          "name": "condemned_count",
+          "type": "integer",
+          "description": "Individual birds condemned, in head; may be non-zero while overall status and postmortem_result are PASS."
+        },
+        {
+          "name": "condemnation_reason_code",
+          "type": "string",
+          "description": "Closed local condemnation-reason code when condemned_count is greater than zero; null when condemned_count is zero."
+        },
+        {
+          "name": "inspection_record_number",
+          "type": "string",
+          "description": "FSIS inspection record identifier received from the desk."
+        },
+        {
+          "name": "inspector_id",
+          "type": "string",
+          "description": "Inspector identifier received from the desk."
+        },
+        {
+          "name": "inspection_date",
+          "type": "string",
+          "description": "America/New_York inspection date in YYYY-MM-DD form."
+        },
+        {
+          "name": "disposition_time",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the disposition was reached."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the desk issued this version."
+        }
+      ]
+    },
+    {
+      "name": "ProcessingResult",
+      "role": "Outbound plant result to Nanticoke Poultry, pinning the authorizing PASS disposition and recording slaughter weights, condemnations and yield.",
+      "visibility": "direct",
+      "lifecycle": "Created, corrected, or voided only by export_processing_result; every version is read through list_kill_lots. The current version for a result_id is its highest stored version; a VOID terminal retires that result_id. CORRECTED preserves processing_date and kill_started_at. A wrong lot is VOID plus a new result_id.",
+      "fields": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Processing-result identifier; simulator-local allocation is PRC-<processing_date>-NN."
+        },
+        {
+          "name": "result_version",
+          "type": "integer",
+          "description": "Positive version within result_id; corrections and voids increase it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal for that result_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior result version superseded by this version, or null for version 1."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Kill-lot identifier for the slaughter unit."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock identifier from the kill lot."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower identifier from the kill lot."
+        },
+        {
+          "name": "processing_date",
+          "type": "string",
+          "description": "America/New_York processing date derived from the current presentation."
+        },
+        {
+          "name": "kill_started_at",
+          "type": "string",
+          "description": "Kill-start instant derived from the current presentation and preserved on correction."
+        },
+        {
+          "name": "birds_processed",
+          "type": "integer",
+          "description": "Birds eviscerated, in head; must not exceed the presentation birds_presented."
+        },
+        {
+          "name": "live_weight_lb",
+          "type": "number",
+          "description": "Live weight processed, in decimal lb; must not exceed the presentation live weight."
+        },
+        {
+          "name": "carcass_weight_lb",
+          "type": "number",
+          "description": "Carcass weight in decimal lb; must not exceed live_weight_lb."
+        },
+        {
+          "name": "condemnation_count",
+          "type": "integer",
+          "description": "Condemned-count value copied from the pinned disposition."
+        },
+        {
+          "name": "condemnation_reason_code",
+          "type": "string",
+          "description": "Condemnation-reason code copied from the pinned disposition, or null when condemnation_count is zero."
+        },
+        {
+          "name": "yield_pct",
+          "type": "number",
+          "description": "Carcass yield percentage to 2 decimals, computed as round(carcass_weight_lb divided by live_weight_lb times 100, 2) using half-up rounding."
+        },
+        {
+          "name": "disposition_id",
+          "type": "string",
+          "description": "Current PASS disposition ID pinned by this result."
+        },
+        {
+          "name": "disposition_version",
+          "type": "integer",
+          "description": "Exact disposition version pinned by this result."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant this result version was issued; uses current_time."
+        }
+      ]
+    },
+    {
+      "name": "EstablishmentReference",
+      "role": "Local establishment row used to validate that lots and presentations belong to P-0142.",
+      "visibility": "direct",
+      "lifecycle": "Static reference row read by list_reference_data; not created or changed by any operator tool.",
+      "fields": [
+        {
+          "name": "establishment_number",
+          "type": "string",
+          "description": "P-0142."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Broadkill Processing."
+        },
+        {
+          "name": "complex_id",
+          "type": "string",
+          "description": "NTK-04."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York."
+        }
+      ]
+    },
+    {
+      "name": "FlockReference",
+      "role": "Local flock, grower, house and breed row for the opening flock, used for display and validation context.",
+      "visibility": "direct",
+      "lifecycle": "Static reference row read by list_reference_data; a new business ID on an inbound wire does not create a row.",
+      "fields": [
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "FLK-2026-0142."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "GROWER-0142."
+        },
+        {
+          "name": "grower_name",
+          "type": "string",
+          "description": "Willow Bend Farm."
+        },
+        {
+          "name": "house_ids",
+          "type": "array",
+          "description": "HOUSE-1 through HOUSE-4 as string identifiers."
+        },
+        {
+          "name": "breed_code",
+          "type": "string",
+          "description": "ROSS-708."
+        },
+        {
+          "name": "complex_id",
+          "type": "string",
+          "description": "NTK-04."
+        }
+      ]
+    },
+    {
+      "name": "MillReference",
+      "role": "Local mill row shared across the ecosystem and displayed for plant reference.",
+      "visibility": "direct",
+      "lifecycle": "Static reference row read by list_reference_data.",
+      "fields": [
+        {
+          "name": "mill_id",
+          "type": "string",
+          "description": "MILL-DE-04."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Broad Creek Feed Mill."
+        },
+        {
+          "name": "complex_id",
+          "type": "string",
+          "description": "NTK-04."
+        }
+      ]
+    },
+    {
+      "name": "CondemnationReason",
+      "role": "Closed local catalog used to validate and label disposition condemnation codes and processing-result condemnation codes.",
+      "visibility": "direct",
+      "lifecycle": "Static reference rows read by list_reference_data; import_inspection_disposition rejects a non-null code not present here.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "One of SEPTICEMIA, TOXEMIA, AIRSACCULITIS, TUMOR, BRUISING, CACHEXIA, ASCITES, CELLULITIS, SYNOVITIS, CONTAMINATION."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable label for the code."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_kill_lot",
+      "goal": "Correct a still-OPEN kill lot's basis confirmation or withdrawal date without editing any received wire.",
+      "behavior": "Require the lot to exist with status OPEN and no non-VOID processing result. Require the new confirmation_id and confirmation_version to be the current non-VOID P-0142 confirmation, with positive birds_delivered and live_weight_lb, and not already used by another non-VOID lot. Update the lot basis, flock_id, grower_id, birds_received, live_weight_lb and feed_withdrawal_clear_date. If the lot has already been presented, use export_inspection_request with a new request version or void_kill_lot instead. Return the updated lot object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Kill-lot identifier.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New current delivery-confirmation ID.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current version of the new confirmation.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected America/New_York withdrawal-clear date, or null.",
+          "nullable": true,
+          "format": "date",
+          "name": "feed_withdrawal_clear_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lot_id": "LOT-2026-1019-04",
+            "basis_confirmation_id": "DC-2026-1019-04",
+            "basis_confirmation_version": 2,
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "establishment_number": "P-0142",
+            "birds_received": 45955,
+            "live_weight_lb": 303300.0,
+            "feed_withdrawal_clear_date": "2026-10-06",
+            "status": "OPEN",
+            "void_reason": null,
+            "current_request_id": null,
+            "current_request_version": null,
+            "processing_result_stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "lot_not_open",
+              "message": "The kill lot is not OPEN or a live processing result already exists.",
+              "field": "lot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_inspection_request",
+      "goal": "Present a kill lot to the FSIS in-plant desk, correct a current presentation, or withdraw it before disposition; this wire is the only presentation the desk can disposition.",
+      "behavior": "For status PRESENTED with request_id null, create request version 1 for an OPEN lot. Use the lot basis confirmation, which must be the current non-VOID P-0142 confirmation. Require presentation_date, kill_started_at, birds_presented, live_weight_lb and flock_health_note; feed_withdrawal_clear_date may be null. presentation_date must equal the America/New_York calendar date of kill_started_at, kill_started_at must not be before the confirmation arrived_at, birds_presented must be positive and not exceed the confirmation birds_delivered, and live_weight_lb must be positive and not exceed the confirmation live weight. For status PRESENTED with request_id supplied, correct the current version of that request by a new PRESENTED version with supersedes_version equal to the prior version, preserving lot_id, flock_id, grower_id and establishment_number. If basis_confirmation_id and basis_confirmation_version are supplied, both are required, the confirmation must be current non-VOID P-0142 with the same flock_id and grower_id as the lot, and the lot basis and received weights are updated. If feed_withdrawal_clear_date is supplied on correction, the lot value is updated to match. Corrections are refused if a non-VOID processing result exists. For status WITHDRAWN, request_id is required, the current version must be PRESENTED, no disposition of any status may exist for that request_id, and a new WITHDRAWN version is emitted preserving the prior presentation values. Withdrawal clears the lot current presentation and returns it to OPEN; any later presentation uses a new request_id. Return exactly the inspection_request wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Kill-lot identifier.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PRESENTED to create or correct, WITHDRAWN to withdraw.",
+          "enum": [
+            "PRESENTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null to create a new presentation; existing request ID to correct or withdraw.",
+          "nullable": true,
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date; required for PRESENTED.",
+          "nullable": true,
+          "format": "date",
+          "name": "presentation_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 kill-start instant; required for PRESENTED and not before the basis confirmation arrival.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "kill_started_at",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Birds offered for inspection; required for PRESENTED and not above the basis birds_delivered.",
+          "nullable": true,
+          "name": "birds_presented",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Live weight presented; required for PRESENTED and not above the basis live weight.",
+          "nullable": true,
+          "name": "live_weight_lb",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/New_York withdrawal-clear date or null; may update the lot on correction.",
+          "nullable": true,
+          "format": "date",
+          "name": "feed_withdrawal_clear_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Plant health note; required for PRESENTED.",
+          "nullable": true,
+          "name": "flock_health_note",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional current confirmation ID used when correcting a presentation; requires the version pair.",
+          "nullable": true,
+          "name": "basis_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional current confirmation version used when correcting a presentation.",
+          "nullable": true,
+          "name": "basis_confirmation_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "IR-2026-1019-04",
+            "request_version": 1,
+            "status": "PRESENTED",
+            "supersedes_version": null,
+            "lot_id": "LOT-2026-1019-04",
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "establishment_number": "P-0142",
+            "basis_confirmation_id": "DC-2026-1019-04",
+            "basis_confirmation_version": 1,
+            "presentation_date": "2026-10-19",
+            "kill_started_at": "2026-10-19T15:10:00Z",
+            "birds_presented": 45960,
+            "live_weight_lb": 303336.0,
+            "feed_withdrawal_clear_date": "2026-10-06",
+            "flock_health_note": "No clinical signs; litter dry; mortality within complex benchmark.",
+            "issued_at": "2026-10-19T15:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "presentation_blocked",
+              "message": "The lot, confirmation basis or presentation state does not permit this export.",
+              "field": "lot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_processing_result",
+      "goal": "Issue the plant's versioned processing result only when the current presentation version has a current PASS disposition, pinning that disposition and deriving condemnation and yield values.",
+      "behavior": "For status FINAL, require no non-VOID processing result for the lot, an OPEN-state path through the lot current presentation, and a current non-VOID P-0142 basis confirmation. The current presentation version must have a current disposition for its exact request_id and request_version, and that disposition must be PASS. Require positive birds_processed not exceeding the presentation birds_presented, positive live_weight_lb not exceeding the presentation live weight, and positive carcass_weight_lb not exceeding live_weight_lb. Derive processing_date and kill_started_at from the current presentation, flock_id and grower_id from the lot, condemnation_count and condemnation_reason_code from the pinned disposition, and yield_pct as round(carcass_weight_lb divided by live_weight_lb times 100, 2) with half-up rounding. Current_time must be at or after the presentation kill_started_at. Create a FINAL result version 1 and set the lot to RESULTED. For status CORRECTED, require an existing current non-VOID result_id for the lot and the same PASS and arithmetic checks; preserve processing_date and kill_started_at from the prior result, create a new CORRECTED version with supersedes_version equal to the prior version, pin the current PASS disposition, set the lot to RESULTED and clear processing_result_stale. For status VOID, require an existing current non-VOID result_id and no content fields; create a new VOID version preserving every prior wire value except status, version and supersedes_version, clear processing_result_stale, and return the lot to PASSED when a current PASS disposition exists or PRESENTED otherwise. A wrong lot is VOID plus a new result_id for the correct lot. Return exactly the processing_result wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Kill-lot identifier.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL to issue, CORRECTED to revise counts or weights, VOID to retire a wrong result.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for a new FINAL result; an existing result ID for CORRECTED or VOID.",
+          "nullable": true,
+          "name": "result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Birds eviscerated; required for FINAL and CORRECTED and not above the presentation birds_presented.",
+          "nullable": true,
+          "name": "birds_processed",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Live weight processed; required for FINAL and CORRECTED and not above the presentation live weight.",
+          "nullable": true,
+          "name": "live_weight_lb",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Carcass weight; required for FINAL and CORRECTED and not above live_weight_lb.",
+          "nullable": true,
+          "name": "carcass_weight_lb",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "PRC-2026-1019-04",
+            "result_version": 1,
+            "status": "FINAL",
+            "supersedes_version": null,
+            "lot_id": "LOT-2026-1019-04",
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "processing_date": "2026-10-19",
+            "kill_started_at": "2026-10-19T15:10:00Z",
+            "birds_processed": 45960,
+            "live_weight_lb": 303336.0,
+            "carcass_weight_lb": 218401.92,
+            "condemnation_count": 184,
+            "condemnation_reason_code": "SEPTICEMIA",
+            "yield_pct": 72.0,
+            "disposition_id": "DSP-2026-1019-04",
+            "disposition_version": 1,
+            "issued_at": "2026-10-20T14:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_current_pass",
+              "message": "No current PASS disposition authorizes the current presentation version, or the counts and weights are inconsistent.",
+              "field": "lot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receive the hauler's versioned delivery confirmation into the plant console; it becomes the custody, live-weight and DOA evidence used by open_kill_lot.",
+      "behavior": "Accept exactly the flat delivery_confirmation wire keys. Validate doa_count equals birds_loaded minus birds_delivered, all head counts are non-negative integers, live_weight_lb is positive, and issued_at is not after current_time and not before arrived_at. For status VOID require void_reason and treat that confirmation_id as retired for lot opening; for DELIVERED or CORRECTED void_reason must be null. For version 1 supersedes_version must be null; for later versions supersedes_version must be lower and not already named as the predecessor of another version. A replacement with replaces_confirmation_id must name an existing VOID confirmation_id. Import stores every wire value verbatim and does not create flock, grower or other reference rows. An exact duplicate of the same confirmation_id and confirmation_version with identical values is refused with no write; the same ID and version with different values is also refused with no write. Missing predecessors may arrive later, but a later-arriving lower version remains historical and never becomes current over a higher version. Returns the stored wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hauler delivery-confirmation identifier.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version within confirmation_id.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior corrected version, or null for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Retired VOID confirmation ID replaced by this new ID, or null.",
+          "nullable": true,
+          "name": "replaces_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty reason for VOID; null otherwise.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Live-haul request ID cited by the hauler.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Live-haul request version cited by the hauler.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock identifier from the hauler.",
+          "name": "flock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower identifier from the hauler.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plant establishment cited by the hauler.",
+          "name": "plant_establishment",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York catch date in YYYY-MM-DD form.",
+          "format": "date",
+          "name": "catch_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Live birds loaded at the farm, in head.",
+          "name": "birds_loaded",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Live birds delivered at the plant, in head.",
+          "name": "birds_delivered",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Dead-on-arrival count; must equal birds_loaded minus birds_delivered.",
+          "name": "doa_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Plant certified-scale live weight in decimal lb.",
+          "name": "live_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plant scale-ticket identifier.",
+          "name": "scale_ticket_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Trailer identifier.",
+          "name": "trailer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seal identifier.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 arrival instant.",
+          "format": "date-time",
+          "name": "arrived_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 issue instant, not after current_time and not before arrived_at.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "DC-2026-1019-04",
+            "confirmation_version": 1,
+            "status": "DELIVERED",
+            "supersedes_version": null,
+            "replaces_confirmation_id": null,
+            "void_reason": null,
+            "request_id": "LH-2026-0142",
+            "request_version": 1,
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "plant_establishment": "P-0142",
+            "catch_date": "2026-10-19",
+            "birds_loaded": 46050,
+            "birds_delivered": 45960,
+            "doa_count": 90,
+            "live_weight_lb": 303336.0,
+            "scale_ticket_number": "P0142-ST-88412",
+            "trailer_id": "TRL-2214",
+            "seal_number": "SEAL-449021",
+            "arrived_at": "2026-10-19T13:42:00Z",
+            "issued_at": "2026-10-19T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "The same delivery confirmation ID and version has already been imported.",
+              "field": "confirmation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_inspection_disposition",
+      "goal": "Receive the FSIS desk's versioned disposition for an exact presentation version, store it verbatim, and update lot authorization and status.",
+      "behavior": "Accept exactly the flat inspection_disposition wire keys. The named request_id and request_version must exist as a presentation; lot_id, flock_id, grower_id and establishment_number must match that presentation. Validate doa-independent arithmetic and enums: status is PASS, RETAIN, CONDEMN or VOID; antemortem_result and postmortem_result are PASS, RETAIN or CONDEMN; condemned_count is non-negative; condemnation_reason_code is null when condemned_count is zero and must be in the local condemnation catalog when positive; void_reason is required for VOID and null otherwise. disposition_time must not be before the presentation kill_started_at, issued_at must not be after current_time or before disposition_time, and inspection_date must equal the America/New_York date of disposition_time. For version 1 supersedes_version must be null; later versions must supersede a lower version not already used as another version's predecessor. A VOID version retires its disposition_id; a replacement new disposition_id must cite a VOID disposition_id for the same request_id and request_version. A new disposition_id without a replacement is refused when a non-VOID disposition already names that exact request version. Store every value verbatim. If the imported record becomes the current disposition for the lot current presentation, update the lot status to PASSED, RETAINED or CONDEMNED; if it is VOID, return the lot to PRESENTED awaiting a replacement. If a non-VOID processing result exists and the new current disposition ID or version differs from the one pinned by that result, set the lot processing_result_stale flag true. An exact duplicate of the same disposition_id and disposition_version with identical values is refused with no write; the same ID and version with different values is also refused with no write. Return the stored wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "FSIS disposition identifier.",
+          "name": "disposition_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version within disposition_id.",
+          "name": "disposition_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, RETAIN, CONDEMN or VOID.",
+          "enum": [
+            "PASS",
+            "RETAIN",
+            "CONDEMN",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior corrected version, or null for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Retired VOID disposition ID replaced by this new ID, or null.",
+          "nullable": true,
+          "name": "replaces_disposition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty reason for VOID; null otherwise.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Presentation ID this disposition names.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact presentation version named.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Kill-lot identifier; must match the presentation.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "P-0142; must match the presentation.",
+          "name": "establishment_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, RETAIN or CONDEMN.",
+          "enum": [
+            "PASS",
+            "RETAIN",
+            "CONDEMN"
+          ],
+          "name": "antemortem_result",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, RETAIN or CONDEMN.",
+          "enum": [
+            "PASS",
+            "RETAIN",
+            "CONDEMN"
+          ],
+          "name": "postmortem_result",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Individual birds condemned, non-negative.",
+          "name": "condemned_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed local code when condemned_count is positive, or null when zero.",
+          "enum": [
+            "SEPTICEMIA",
+            "TOXEMIA",
+            "AIRSACCULITIS",
+            "TUMOR",
+            "BRUISING",
+            "CACHEXIA",
+            "ASCITES",
+            "CELLULITIS",
+            "SYNOVITIS",
+            "CONTAMINATION"
+          ],
+          "nullable": true,
+          "name": "condemnation_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FSIS inspection record identifier.",
+          "name": "inspection_record_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inspector identifier.",
+          "name": "inspector_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York inspection date.",
+          "format": "date",
+          "name": "inspection_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the disposition was reached.",
+          "format": "date-time",
+          "name": "disposition_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 issue instant, not after current_time.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "disposition_id": "DSP-2026-1019-04",
+            "disposition_version": 1,
+            "status": "PASS",
+            "supersedes_version": null,
+            "replaces_disposition_id": null,
+            "void_reason": null,
+            "request_id": "IR-2026-1019-04",
+            "request_version": 1,
+            "lot_id": "LOT-2026-1019-04",
+            "establishment_number": "P-0142",
+            "antemortem_result": "PASS",
+            "postmortem_result": "PASS",
+            "condemned_count": 184,
+            "condemnation_reason_code": "SEPTICEMIA",
+            "inspection_record_number": "FSIS-P0142-2026-1019-04",
+            "inspector_id": "INS-2214",
+            "inspection_date": "2026-10-19",
+            "disposition_time": "2026-10-19T19:35:00Z",
+            "issued_at": "2026-10-19T19:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "disposition_basis_mismatch",
+              "message": "The disposition does not match the named presentation or its version chain is invalid.",
+              "field": "request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Discover and read every received delivery-confirmation version, including VOID and historical records, for lot opening and audit.",
+      "behavior": "Return delivery confirmations newest first, optionally filtered by confirmation_id, flock_id or status. Status accepts DELIVERED, CORRECTED or VOID. All versions are returned, not only current ones. Paginate with limit and offset. Each item contains exactly the delivery_confirmation wire keys. No write is performed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional confirmation ID filter.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional flock ID filter.",
+          "nullable": true,
+          "name": "flock_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DELIVERED, CORRECTED or VOID filter.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "confirmation_id": "DC-2026-1019-04",
+                "confirmation_version": 1,
+                "status": "DELIVERED",
+                "supersedes_version": null,
+                "replaces_confirmation_id": null,
+                "void_reason": null,
+                "request_id": "LH-2026-0142",
+                "request_version": 1,
+                "flock_id": "FLK-2026-0142",
+                "grower_id": "GROWER-0142",
+                "plant_establishment": "P-0142",
+                "catch_date": "2026-10-19",
+                "birds_loaded": 46050,
+                "birds_delivered": 45960,
+                "doa_count": 90,
+                "live_weight_lb": 303336.0,
+                "scale_ticket_number": "P0142-ST-88412",
+                "trailer_id": "TRL-2214",
+                "seal_number": "SEAL-449021",
+                "arrived_at": "2026-10-19T13:42:00Z",
+                "issued_at": "2026-10-19T14:05:00Z"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "The list filter is invalid.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspection_dispositions",
+      "goal": "Discover and read every received disposition version, including VOID and historical records, for gating processing results.",
+      "behavior": "Return dispositions newest first, optionally filtered by disposition_id, request_id, lot_id, flock_id or status. Status accepts PASS, RETAIN, CONDEMN or VOID. All versions are returned, not only current ones. Paginate with limit and offset. Each item contains exactly the inspection_disposition wire keys. No write is performed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional disposition ID filter.",
+          "nullable": true,
+          "name": "disposition_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional presentation ID filter.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional kill-lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional flock ID filter, resolved through the lot.",
+          "nullable": true,
+          "name": "flock_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional PASS, RETAIN, CONDEMN or VOID filter.",
+          "enum": [
+            "PASS",
+            "RETAIN",
+            "CONDEMN",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "disposition_id": "DSP-2026-1019-04",
+                "disposition_version": 1,
+                "status": "PASS",
+                "supersedes_version": null,
+                "replaces_disposition_id": null,
+                "void_reason": null,
+                "request_id": "IR-2026-1019-04",
+                "request_version": 1,
+                "lot_id": "LOT-2026-1019-04",
+                "establishment_number": "P-0142",
+                "antemortem_result": "PASS",
+                "postmortem_result": "PASS",
+                "condemned_count": 184,
+                "condemnation_reason_code": "SEPTICEMIA",
+                "inspection_record_number": "FSIS-P0142-2026-1019-04",
+                "inspector_id": "INS-2214",
+                "inspection_date": "2026-10-19",
+                "disposition_time": "2026-10-19T19:35:00Z",
+                "issued_at": "2026-10-19T19:40:00Z"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "The list filter is invalid.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_kill_lots",
+      "goal": "Read kill lots with their basis confirmation, every presentation version, every disposition version and every processing-result version, retaining all wire fields.",
+      "behavior": "Return lots newest first, optionally filtered by lot_id, flock_id or status. Status accepts OPEN, PRESENTED, PASSED, RETAINED, CONDEMNED, RESULTED or VOID. Paginate with limit and offset. Each item contains the lot object and arrays presentations, dispositions and processing_results. Every presentation and disposition item contains exactly its wire keys; every processing-result item contains exactly its wire keys. The lot object includes processing_result_stale so the operator can see when a current disposition change requires a corrected result.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional kill-lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional flock ID filter.",
+          "nullable": true,
+          "name": "flock_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot status filter.",
+          "enum": [
+            "OPEN",
+            "PRESENTED",
+            "PASSED",
+            "RETAINED",
+            "CONDEMNED",
+            "RESULTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum lots to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Lots to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "lot": {
+                  "lot_id": "LOT-2026-1019-04",
+                  "basis_confirmation_id": "DC-2026-1019-04",
+                  "basis_confirmation_version": 1,
+                  "flock_id": "FLK-2026-0142",
+                  "grower_id": "GROWER-0142",
+                  "establishment_number": "P-0142",
+                  "birds_received": 45960,
+                  "live_weight_lb": 303336.0,
+                  "feed_withdrawal_clear_date": "2026-10-06",
+                  "status": "RESULTED",
+                  "void_reason": null,
+                  "current_request_id": "IR-2026-1019-04",
+                  "current_request_version": 1,
+                  "processing_result_stale": false
+                },
+                "presentations": [
+                  {
+                    "request_id": "IR-2026-1019-04",
+                    "request_version": 1,
+                    "status": "PRESENTED",
+                    "supersedes_version": null,
+                    "lot_id": "LOT-2026-1019-04",
+                    "flock_id": "FLK-2026-0142",
+                    "grower_id": "GROWER-0142",
+                    "establishment_number": "P-0142",
+                    "basis_confirmation_id": "DC-2026-1019-04",
+                    "basis_confirmation_version": 1,
+                    "presentation_date": "2026-10-19",
+                    "kill_started_at": "2026-10-19T15:10:00Z",
+                    "birds_presented": 45960,
+                    "live_weight_lb": 303336.0,
+                    "feed_withdrawal_clear_date": "2026-10-06",
+                    "flock_health_note": "No clinical signs; litter dry; mortality within complex benchmark.",
+                    "issued_at": "2026-10-19T15:05:00Z"
+                  }
+                ],
+                "dispositions": [
+                  {
+                    "disposition_id": "DSP-2026-1019-04",
+                    "disposition_version": 1,
+                    "status": "PASS",
+                    "supersedes_version": null,
+                    "replaces_disposition_id": null,
+                    "void_reason": null,
+                    "request_id": "IR-2026-1019-04",
+                    "request_version": 1,
+                    "lot_id": "LOT-2026-1019-04",
+                    "establishment_number": "P-0142",
+                    "antemortem_result": "PASS",
+                    "postmortem_result": "PASS",
+                    "condemned_count": 184,
+                    "condemnation_reason_code": "SEPTICEMIA",
+                    "inspection_record_number": "FSIS-P0142-2026-1019-04",
+                    "inspector_id": "INS-2214",
+                    "inspection_date": "2026-10-19",
+                    "disposition_time": "2026-10-19T19:35:00Z",
+                    "issued_at": "2026-10-19T19:40:00Z"
+                  }
+                ],
+                "processing_results": [
+                  {
+                    "result_id": "PRC-2026-1019-04",
+                    "result_version": 1,
+                    "status": "FINAL",
+                    "supersedes_version": null,
+                    "lot_id": "LOT-2026-1019-04",
+                    "flock_id": "FLK-2026-0142",
+                    "grower_id": "GROWER-0142",
+                    "processing_date": "2026-10-19",
+                    "kill_started_at": "2026-10-19T15:10:00Z",
+                    "birds_processed": 45960,
+                    "live_weight_lb": 303336.0,
+                    "carcass_weight_lb": 218401.92,
+                    "condemnation_count": 184,
+                    "condemnation_reason_code": "SEPTICEMIA",
+                    "yield_pct": 72.0,
+                    "disposition_id": "DSP-2026-1019-04",
+                    "disposition_version": 1,
+                    "issued_at": "2026-10-20T14:15:00Z"
+                  }
+                ]
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "The list filter is invalid.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read the local reference rows (establishment, opening flock, grower, houses, mill and condemnation reasons) used to validate and label plant records.",
+      "behavior": "Return the plant establishment row, the opening flock and grower row with its house IDs and breed, the mill row, and the closed condemnation-reason catalog. These rows are read-only and are not created by inbound wires. No write is performed.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "establishments": [
+              {
+                "establishment_number": "P-0142",
+                "name": "Broadkill Processing",
+                "complex_id": "NTK-04",
+                "time_zone": "America/New_York"
+              }
+            ],
+            "flocks": [
+              {
+                "flock_id": "FLK-2026-0142",
+                "grower_id": "GROWER-0142",
+                "grower_name": "Willow Bend Farm",
+                "house_ids": [
+                  "HOUSE-1",
+                  "HOUSE-2",
+                  "HOUSE-3",
+                  "HOUSE-4"
+                ],
+                "breed_code": "ROSS-708",
+                "complex_id": "NTK-04"
+              }
+            ],
+            "mills": [
+              {
+                "mill_id": "MILL-DE-04",
+                "name": "Broad Creek Feed Mill",
+                "complex_id": "NTK-04"
+              }
+            ],
+            "condemnation_reasons": [
+              {
+                "code": "SEPTICEMIA",
+                "label": "Septicemia"
+              },
+              {
+                "code": "TOXEMIA",
+                "label": "Toxemia"
+              },
+              {
+                "code": "AIRSACCULITIS",
+                "label": "Air sacculitis"
+              },
+              {
+                "code": "TUMOR",
+                "label": "Tumor"
+              },
+              {
+                "code": "BRUISING",
+                "label": "Bruising"
+              },
+              {
+                "code": "CACHEXIA",
+                "label": "Cachexia"
+              },
+              {
+                "code": "ASCITES",
+                "label": "Ascites"
+              },
+              {
+                "code": "CELLULITIS",
+                "label": "Cellulitis"
+              },
+              {
+                "code": "SYNOVITIS",
+                "label": "Synovitis"
+              },
+              {
+                "code": "CONTAMINATION",
+                "label": "Contamination"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_kill_lot",
+      "goal": "Open a plant kill lot from a current P-0142 delivery confirmation so the load can be presented to inspection.",
+      "behavior": "Require confirmation_id and confirmation_version to name the current non-VOID version for that confirmation_id, with plant_establishment P-0142, birds_delivered greater than zero and positive live_weight_lb. Refuse if any other non-VOID lot already uses the same confirmation_id, even at another version. Create a lot with status OPEN, copy birds_received from birds_delivered and live_weight_lb from the confirmation, and store the caller-supplied feed_withdrawal_clear_date or null. Simulator-local lot IDs are allocated as LOT-<catch_date>-NN in America/New_York date order. Return the lot object with current_request_id and current_request_version null and processing_result_stale false.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current delivery-confirmation ID.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current version of that confirmation.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York withdrawal-clear date captured from flock medicated-feed documentation, or null when no medicated feed applies.",
+          "nullable": true,
+          "format": "date",
+          "name": "feed_withdrawal_clear_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lot_id": "LOT-2026-1019-04",
+            "basis_confirmation_id": "DC-2026-1019-04",
+            "basis_confirmation_version": 1,
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "establishment_number": "P-0142",
+            "birds_received": 45960,
+            "live_weight_lb": 303336.0,
+            "feed_withdrawal_clear_date": "2026-10-06",
+            "status": "OPEN",
+            "void_reason": null,
+            "current_request_id": null,
+            "current_request_version": null,
+            "processing_result_stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "confirmation_not_current",
+              "message": "The delivery confirmation version is not the current non-VOID P-0142 confirmation or a lot already uses it.",
+              "field": "confirmation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_kill_lot",
+      "goal": "Terminate a local kill lot that cannot be corrected, preserving all received and exported evidence for audit.",
+      "behavior": "Require the lot to exist and have no non-VOID processing result. Set status VOID and store void_reason. Existing delivery confirmations, presentations and dispositions remain readable historical evidence, but the VOID lot can never authorize a processing result. If a non-VOID processing result exists, refuse and require export_processing_result VOID first. Return the updated lot object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Kill-lot identifier.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty local reason the lot is retired.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lot_id": "LOT-2026-1019-04",
+            "basis_confirmation_id": "DC-2026-1019-04",
+            "basis_confirmation_version": 1,
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "establishment_number": "P-0142",
+            "birds_received": 45960,
+            "live_weight_lb": 303336.0,
+            "feed_withdrawal_clear_date": "2026-10-06",
+            "status": "VOID",
+            "void_reason": "Wrong flock on the delivery confirmation.",
+            "current_request_id": null,
+            "current_request_version": null,
+            "processing_result_stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "live_result_exists",
+              "message": "A non-VOID processing result must be voided before the lot can be voided.",
+              "field": "lot_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

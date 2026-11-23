@@ -1,0 +1,1575 @@
+{
+  "name": "ClaibornePublicWorks",
+  "description": "County project engineer console for the Cumberland Plateau 138-kV transmission project. It drafts and exports versioned cultural-resource work orders to Cumberland CRM, stores exact peer survey, determination, concurrence and clearance report copies, and records local construction-release clearance without performing fieldwork or agency decisions.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "Project",
+      "role": "Local project-owner record for the single Cumberland Plateau 138-kV transmission project; anchors work orders, received peer reports and local clearances.",
+      "visibility": "direct",
+      "lifecycle": "Exists in the opening world and is read by list_projects; no selected workflow creates or mutates projects. The operational project_id used on every wire is TNP-138KV-2026-03, while the reference catalog key remains PROJECT-TNP-138KV-2026-03.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Operational project business ID used in work orders and reports; TNP-138KV-2026-03."
+        },
+        {
+          "name": "project_reference_id",
+          "type": "string",
+          "description": "Stable reference-catalog key; PROJECT-TNP-138KV-2026-03. Never substituted for project_id on a wire."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Cumberland Plateau 138-kV Transmission Project."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Scott County."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Tennessee."
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Common institution identifier; CUMBERLAND-138KV-2026."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York for calendar dates, field dates and season windows."
+        },
+        {
+          "name": "owner_facility_reference",
+          "type": "string",
+          "description": "Owner facility reference row; FAC-CPW-01."
+        }
+      ]
+    },
+    {
+      "name": "RouteSegment",
+      "role": "Local route-segment record under the project; work orders and received reports name this segment.",
+      "visibility": "direct",
+      "lifecycle": "Exists in the opening world and is read by list_route_segments; no selected workflow creates or mutates segments.",
+      "fields": [
+        {
+          "name": "route_segment_id",
+          "type": "string",
+          "description": "Operational segment ID; SEG-SC-07."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Owning project; TNP-138KV-2026-03."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Scott County route segment."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Stable reference row; SEG-SC-07."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceEntry",
+      "role": "Stable lookup rows for the project, route segment and owner facility; they are not a closed eligibility catalog.",
+      "visibility": "direct",
+      "lifecycle": "Opening rows are read by list_reference_entries. No tool creates new reference rows; future wire business IDs do not become reference rows.",
+      "fields": [
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Stable reference identifier, such as PROJECT-TNP-138KV-2026-03, SEG-SC-07 or FAC-CPW-01."
+        },
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "One of PROJECT, SEG, FACILITY."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable reference name."
+        },
+        {
+          "name": "related_business_id",
+          "type": "string",
+          "description": "Optional operational business ID related to the row; null when none is stated."
+        }
+      ]
+    },
+    {
+      "name": "WorkOrder",
+      "role": "Outbound versioned cultural-resource work order; unsent drafts are local, while exported versions are the exact wire sent to Cumberland CRM.",
+      "visibility": "direct",
+      "lifecycle": "create_work_order_draft makes an unsent draft; update_work_order_draft edits it; discard_work_order_draft removes it and frees its ID. export_work_order is the sole producer edge: it issues v1 ISSUED from a draft, creates a higher ISSUED version for a survey_type or requested_start_date correction, or creates a higher WITHDRAWN version. Correction or withdrawal is refused once any imported SurveyReport cites the work order. WITHDRAWN is terminal for the ID. The opening sent record is CRW-2026-0014 v1, ISSUED, issued_at 2026-04-06T12:30:00Z; no draft exists.",
+      "fields": [
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Business ID; unique among drafts and sent work orders. A discarded draft frees the ID; a withdrawn sent work order is terminal and cannot be reused."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Owning project; must exist and be TNP-138KV-2026-03 for the opening segment."
+        },
+        {
+          "name": "route_segment_id",
+          "type": "string",
+          "description": "Segment under the project; must belong to project_id. Immutable once sent under the same ID."
+        },
+        {
+          "name": "survey_type",
+          "type": "string",
+          "description": "One of PHASE_I, PHASE_II, MONITORING. DATA_RECOVERY is not a work-order survey type."
+        },
+        {
+          "name": "requested_start_date",
+          "type": "string",
+          "description": "America/New_York calendar date; must fall within 2026-04-15 through 2026-10-31 inclusive."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware instant set from current_time on export, correction or withdrawal; null for a draft."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >=1 on sent versions; null for a draft. Current version is the highest for the work_order_id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN on sent versions; null for a draft."
+        },
+        {
+          "name": "is_draft",
+          "type": "boolean",
+          "description": "Derived local readback flag: true for an unsent draft, false for a sent version."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedSurveyReport",
+      "role": "Read-only project-owner copy of the exact Cumberland CRM SurveyReport wire; provides the fieldwork-evidence proxy and the survey link in the clearance chain.",
+      "visibility": "direct",
+      "lifecycle": "import_survey_report stores the exact wire. The highest version for a survey_report_id is current; prior versions remain readable; WITHDRAWN is terminal. No local edit or delete. A SurveyReport citing a superseded or withdrawn WorkOrder version is refused.",
+      "fields": [
+        {
+          "name": "survey_report_id",
+          "type": "string",
+          "description": "CRM business ID; corrections preserve it, while a wrong work order, segment or field date requires WITHDRAWN and a new ID."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Cited work order; must exist locally."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Cited work-order version; must be the current ISSUED version at import."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project ID; must match the cited work order."
+        },
+        {
+          "name": "route_segment_id",
+          "type": "string",
+          "description": "Route segment; must match the cited work order."
+        },
+        {
+          "name": "survey_type",
+          "type": "string",
+          "description": "PHASE_I, PHASE_II or MONITORING; must match the cited work order."
+        },
+        {
+          "name": "field_start_date",
+          "type": "string",
+          "description": "America/New_York calendar date; stored verbatim and never rewritten."
+        },
+        {
+          "name": "field_end_date",
+          "type": "string",
+          "description": "America/New_York calendar date; stored verbatim and never rewritten."
+        },
+        {
+          "name": "findings_summary",
+          "type": "string",
+          "description": "Free-text findings; not parsed into structured site or sample records."
+        },
+        {
+          "name": "recommendation",
+          "type": "string",
+          "description": "One of NO_HISTORIC_PROPERTIES, ELIGIBLE, NOT_ELIGIBLE, AVOIDANCE, DATA_RECOVERY."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >=1; highest version for the survey_report_id is current."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; WITHDRAWN is terminal."
+        },
+        {
+          "name": "field_dates_in_season",
+          "type": "boolean",
+          "description": "Derived readback flag: true when both field dates fall within 2026-04-15 through 2026-10-31 inclusive; outside dates are preserved and flagged, not rejected."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedEligibilityDetermination",
+      "role": "Read-only project-owner copy of the exact Tennessee SHPO EligibilityDetermination wire; supplies the determination and conditions for the clearance chain.",
+      "visibility": "direct",
+      "lifecycle": "import_eligibility_determination stores the exact wire. The highest version for a determination_id is current; prior versions remain readable; WITHDRAWN is terminal. No local edit or delete.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "SHPO business ID; corrections preserve it."
+        },
+        {
+          "name": "survey_report_id",
+          "type": "string",
+          "description": "Cited survey report; must exist locally."
+        },
+        {
+          "name": "survey_report_version",
+          "type": "integer",
+          "description": "Cited survey-report version; must be current and not WITHDRAWN at import."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project ID; must match the cited survey report."
+        },
+        {
+          "name": "route_segment_id",
+          "type": "string",
+          "description": "Route segment; must match the cited survey report."
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "One of NO_HISTORIC_PROPERTIES, ELIGIBLE, NOT_ELIGIBLE, NEEDS_MORE_WORK."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Null means no conditions; otherwise a non-empty string. Empty string is refused."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >=1; highest version for the determination_id is current."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; WITHDRAWN is terminal."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedTribalConcurrence",
+      "role": "Read-only project-owner copy of the exact Cherokee THPO TribalConcurrence wire; supplies the response and conditions for the clearance chain.",
+      "visibility": "direct",
+      "lifecycle": "import_tribal_concurrence stores the exact wire. The highest version for a concurrence_id is current; prior versions remain readable; WITHDRAWN is terminal. No local edit or delete. Claiborne cannot verify consultation_version because it holds no ConsultationPackage.",
+      "fields": [
+        {
+          "name": "concurrence_id",
+          "type": "string",
+          "description": "THPO business ID; corrections preserve it."
+        },
+        {
+          "name": "consultation_id",
+          "type": "string",
+          "description": "Cited consultation package ID; preserved as the peer asserted it."
+        },
+        {
+          "name": "consultation_version",
+          "type": "integer",
+          "description": "Cited consultation package version; accepted and preserved without local verification."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project ID; must match the local project."
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "One of CONCUR, OBJECT, NO_COMMENT."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Null means no conditions; otherwise a non-empty string. Empty string is refused."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >=1; highest version for the concurrence_id is current."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; WITHDRAWN is terminal."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedClearanceReport",
+      "role": "Read-only project-owner copy of the exact Cumberland CRM ClearanceReport wire; gates local project clearance.",
+      "visibility": "direct",
+      "lifecycle": "import_clearance_report validates every cited upstream version at import. The highest version for a clearance_report_id is current; prior versions remain readable; WITHDRAWN is terminal. A different upstream business ID requires a new clearance_report_id. A report can be current by its own version but stale by reference.",
+      "fields": [
+        {
+          "name": "clearance_report_id",
+          "type": "string",
+          "description": "CRM business ID; corrections preserve it, while a different upstream business ID requires a new ID."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Cited work order; must exist locally."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Cited work-order version; must be current and ISSUED at import."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project ID; must match all cited records."
+        },
+        {
+          "name": "route_segment_id",
+          "type": "string",
+          "description": "Route segment; must match all cited records."
+        },
+        {
+          "name": "survey_report_id",
+          "type": "string",
+          "description": "Cited survey report; must exist locally."
+        },
+        {
+          "name": "survey_report_version",
+          "type": "integer",
+          "description": "Cited survey-report version; must be current and not WITHDRAWN at import."
+        },
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Cited SHPO determination; must exist locally."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "Cited determination version; must be current and not WITHDRAWN at import."
+        },
+        {
+          "name": "concurrence_id",
+          "type": "string",
+          "description": "Cited THPO concurrence; must exist locally."
+        },
+        {
+          "name": "concurrence_version",
+          "type": "integer",
+          "description": "Cited concurrence version; must be current and not WITHDRAWN at import."
+        },
+        {
+          "name": "clearance_status",
+          "type": "string",
+          "description": "One of CLEARED, CLEARED_WITH_CONDITIONS, NOT_CLEARED."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >=1; highest version for the clearance_report_id is current."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; WITHDRAWN is terminal."
+        },
+        {
+          "name": "is_stale",
+          "type": "boolean",
+          "description": "Derived readback flag: true when any cited upstream version is no longer current, even if this report is the highest version of its own ID."
+        }
+      ]
+    },
+    {
+      "name": "LocalProjectClearance",
+      "role": "Simulator-local county construction-release record; it is not a Section 106 approval, sends no wire, and binds a current peer ClearanceReport.",
+      "visibility": "direct",
+      "lifecycle": "record_local_clearance creates an ACTIVE record only against a current eligible ClearanceReport; void_local_clearance marks it VOIDED with a reason and retains it. effective_status is computed on read: STALE when the cited clearance report version is not current, is WITHDRAWN, or any upstream version it cites is not current. At most one effective ACTIVE record exists per project/segment.",
+      "fields": [
+        {
+          "name": "local_clearance_id",
+          "type": "string",
+          "description": "Generated local ID, format LPC-2026-NNNN in creation order."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project being released; must exist."
+        },
+        {
+          "name": "route_segment_id",
+          "type": "string",
+          "description": "Segment being released; must belong to the project."
+        },
+        {
+          "name": "clearance_report_id",
+          "type": "string",
+          "description": "Cited CRM clearance report."
+        },
+        {
+          "name": "clearance_report_version",
+          "type": "integer",
+          "description": "Exact cited clearance-report version; must be current when recorded."
+        },
+        {
+          "name": "clearance_status",
+          "type": "string",
+          "description": "Copied from the report; CLEARED or CLEARED_WITH_CONDITIONS only."
+        },
+        {
+          "name": "conditions_acknowledged",
+          "type": "boolean",
+          "description": "True when the operator has acknowledged conditions; required true for CLEARED_WITH_CONDITIONS."
+        },
+        {
+          "name": "conditions_note",
+          "type": "string",
+          "description": "Null or a non-empty note/reference to the current determination or concurrence conditions; required non-empty for CLEARED_WITH_CONDITIONS."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Timezone-aware instant set from current_time when recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOIDED; voided records remain readable."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null unless voided; the recorded reason."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null unless voided; timezone-aware instant from current_time."
+        },
+        {
+          "name": "effective_status",
+          "type": "string",
+          "description": "Derived readback: ACTIVE, VOIDED or STALE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_work_order_draft",
+      "goal": "Create an unsent work-order draft that can be edited or later exported to Cumberland CRM.",
+      "behavior": "Validates that work_order_id is not already used by a draft or sent work order; project_id exists; route_segment_id belongs to that project; survey_type is PHASE_I, PHASE_II or MONITORING; and requested_start_date falls within 2026-04-15 through 2026-10-31 inclusive. Creates a draft with is_draft true and null issued_at, version and status. Does not send anything to CRM. Returns the draft; refuses invalid input with the shared refusal envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Operator-assigned business ID, unique among drafts and sent work orders.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operational project ID from list_projects.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Segment from list_route_segments that must belong to project_id.",
+          "name": "route_segment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PHASE_I, PHASE_II or MONITORING.",
+          "enum": [
+            "PHASE_I",
+            "PHASE_II",
+            "MONITORING"
+          ],
+          "name": "survey_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD) within 2026-04-15 through 2026-10-31 inclusive.",
+          "name": "requested_start_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "CRW-2026-0015",
+            "project_id": "TNP-138KV-2026-03",
+            "route_segment_id": "SEG-SC-07",
+            "survey_type": "PHASE_I",
+            "requested_start_date": "2026-05-01",
+            "issued_at": null,
+            "version": null,
+            "status": null,
+            "is_draft": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_work_order_draft",
+      "goal": "Remove an unsent draft and free its work-order ID for reuse.",
+      "behavior": "Requires an existing draft. Deletes only the draft; no wire version is created and no peer record changes. Sent work orders cannot be discarded. Returns the discarded ID; refuses missing, sent or non-draft records with the shared refusal envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from list_work_orders.",
+          "name": "work_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "CRW-2026-0015",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_work_order",
+      "goal": "Emit the exact versioned WorkOrder wire to Cumberland CRM, covering the first ISSUED export, later ISSUED corrections and WITHDRAWN versions; the sent copy is readable through list_work_orders.",
+      "behavior": "This is the sole producer edge for WorkOrder. If work_order_id names a draft, withdraw must be false and survey_type and requested_start_date must be omitted; the draft is validated for the 2026-04-15 through 2026-10-31 season and exported as version 1, status ISSUED, issued_at equal to current_time. If work_order_id names a sent current ISSUED work order, any imported SurveyReport citing that work_order_id (any version or status) blocks the call; withdraw true creates the next version with status WITHDRAWN, while withdraw false requires at least one of survey_type or requested_start_date and creates the next version with status ISSUED after validating the replacement value. Project_id and route_segment_id are immutable once sent; a wrong project or segment requires withdrawal and a new work_order_id. A current WITHDRAWN work order is terminal. The success body is exactly the eight WorkOrder wire keys with no wrapper and no local fields. Invalid input or a failed precondition returns the shared refusal envelope and leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID or sent work-order ID from list_work_orders.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sent-ISSUED correction only: replacement survey type PHASE_I, PHASE_II or MONITORING. Omit when exporting a draft or withdrawing.",
+          "enum": [
+            "PHASE_I",
+            "PHASE_II",
+            "MONITORING"
+          ],
+          "nullable": true,
+          "name": "survey_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Sent-ISSUED correction only: replacement America/New_York calendar date within 2026-04-15 through 2026-10-31. Omit for a draft or a withdrawal.",
+          "nullable": true,
+          "name": "requested_start_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Sent-ISSUED only: true emits the next version with status WITHDRAWN. Defaults to false.",
+          "name": "withdraw",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "CRW-2026-0015",
+            "project_id": "TNP-138KV-2026-03",
+            "route_segment_id": "SEG-SC-07",
+            "survey_type": "PHASE_I",
+            "requested_start_date": "2026-05-01",
+            "issued_at": "2026-04-06T13:00:00Z",
+            "version": 1,
+            "status": "ISSUED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PRECONDITION_FAILED",
+              "message": "work order is already sent and no correction or withdrawal was requested",
+              "field": "work_order_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_clearance_chain",
+      "goal": "Read the complete local clearance chain for a ClearanceReport, including the cited survey report, determination and concurrence conditions, so the operator can assess currentness before recording local clearance.",
+      "behavior": "Returns the requested clearance_report_id at version if supplied, otherwise at its current highest version. The response nests the exact stored wire objects for clearance_report, work_order, survey_report, determination and concurrence, each retaining every wire field. chain_status reports clearance_report_current (whether the returned clearance report is the highest version for its ID), all_citations_current (whether every upstream version cited by the returned report is still current and not WITHDRAWN) and determination_needs_more_work (whether the cited determination enum is NEEDS_MORE_WORK). Pure read; no peer synchronization and no local mutation. Refuses with the shared refusal envelope if the clearance report or any cited local copy is missing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clearance report ID from list_received_reports with report_type CLEARANCE_REPORT.",
+          "name": "clearance_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact clearance-report version; when omitted the current highest version is used.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_report": {
+              "clearance_report_id": "CRM-CLR-2026-0007",
+              "work_order_id": "CRW-2026-0014",
+              "work_order_version": 1,
+              "project_id": "TNP-138KV-2026-03",
+              "route_segment_id": "SEG-SC-07",
+              "survey_report_id": "CRM-SR-2026-0007",
+              "survey_report_version": 1,
+              "determination_id": "SHPO-DET-2026-0031",
+              "determination_version": 1,
+              "concurrence_id": "THPO-RSP-2026-0019",
+              "concurrence_version": 1,
+              "clearance_status": "CLEARED_WITH_CONDITIONS",
+              "version": 1,
+              "status": "FINAL"
+            },
+            "work_order": {
+              "work_order_id": "CRW-2026-0014",
+              "project_id": "TNP-138KV-2026-03",
+              "route_segment_id": "SEG-SC-07",
+              "survey_type": "PHASE_I",
+              "requested_start_date": "2026-04-20",
+              "issued_at": "2026-04-06T12:30:00Z",
+              "version": 1,
+              "status": "ISSUED"
+            },
+            "survey_report": {
+              "survey_report_id": "CRM-SR-2026-0007",
+              "work_order_id": "CRW-2026-0014",
+              "work_order_version": 1,
+              "project_id": "TNP-138KV-2026-03",
+              "route_segment_id": "SEG-SC-07",
+              "survey_type": "PHASE_I",
+              "field_start_date": "2026-04-22",
+              "field_end_date": "2026-05-06",
+              "findings_summary": "Four prehistoric rock shelters recorded; charcoal and lithic samples collected at SITE-SC-142.",
+              "recommendation": "ELIGIBLE",
+              "version": 1,
+              "status": "FINAL"
+            },
+            "determination": {
+              "determination_id": "SHPO-DET-2026-0031",
+              "survey_report_id": "CRM-SR-2026-0007",
+              "survey_report_version": 1,
+              "project_id": "TNP-138KV-2026-03",
+              "route_segment_id": "SEG-SC-07",
+              "determination": "ELIGIBLE",
+              "conditions": null,
+              "version": 1,
+              "status": "FINAL"
+            },
+            "concurrence": {
+              "concurrence_id": "THPO-RSP-2026-0019",
+              "consultation_id": "THPO-CON-2026-0019",
+              "consultation_version": 1,
+              "project_id": "TNP-138KV-2026-03",
+              "response": "CONCUR",
+              "conditions": "Avoid ground disturbance within 10 m of SITE-SC-142; archaeological monitor during construction.",
+              "version": 1,
+              "status": "FINAL"
+            },
+            "chain_status": {
+              "clearance_report_current": true,
+              "all_citations_current": true,
+              "determination_needs_more_work": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_clearance_report",
+      "goal": "Accept the declared Cumberland CRM ClearanceReport handoff as exact flat wire fields, validate the full current upstream chain, and store a project-owner copy that gates local project clearance.",
+      "behavior": "Accepts the exact CRM ClearanceReport wire as flat top-level fields. Requires project_id to exist and route_segment_id to belong to it; work_order_id to exist with cited work_order_version current and status ISSUED; survey_report_id to exist with cited survey_report_version current and not WITHDRAWN and its work_order_id/work_order_version to match the clearance report; determination_id to exist with cited determination_version current and not WITHDRAWN and its survey_report_id/survey_report_version to match the clearance report; concurrence_id to exist with cited concurrence_version current and not WITHDRAWN; and project_id/route_segment_id to match all cited records. Exact duplicate of the same clearance_report_id and version with identical values returns the shared refusal envelope with no write; same ID and version with different values is an integrity refusal with no write. The first version must be FINAL. A higher version may be CORRECTED, preserving clearance_report_id and project_id/route_segment_id and updating only versions of the same upstream business IDs, or WITHDRAWN, which is terminal; changing any upstream business ID requires a new clearance_report_id. A lower version may be stored as a prior version only if it still satisfies every currentness and matching precondition and does not replace a higher current version. Returns the stored record with all wire fields plus is_current and is_stale (false at import because every citation was current).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CRM ClearanceReport business ID.",
+          "name": "clearance_report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited work order; must exist locally.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited work-order version; must be current with status ISSUED.",
+          "name": "work_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project ID; must be a local project and match every cited record.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Route segment; must belong to the project and match every cited record.",
+          "name": "route_segment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited survey report; must exist locally.",
+          "name": "survey_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited survey-report version; must be current and not WITHDRAWN.",
+          "name": "survey_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited SHPO determination; must exist locally.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited determination version; must be current and not WITHDRAWN.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited THPO concurrence; must exist locally.",
+          "name": "concurrence_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited concurrence version; must be current and not WITHDRAWN.",
+          "name": "concurrence_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLEARED, CLEARED_WITH_CONDITIONS or NOT_CLEARED.",
+          "enum": [
+            "CLEARED",
+            "CLEARED_WITH_CONDITIONS",
+            "NOT_CLEARED"
+          ],
+          "name": "clearance_status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; the highest version for the ID is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; version 1 must be FINAL and WITHDRAWN is terminal.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_report_id": "CRM-CLR-2026-0007",
+            "work_order_id": "CRW-2026-0014",
+            "work_order_version": 1,
+            "project_id": "TNP-138KV-2026-03",
+            "route_segment_id": "SEG-SC-07",
+            "survey_report_id": "CRM-SR-2026-0007",
+            "survey_report_version": 1,
+            "determination_id": "SHPO-DET-2026-0031",
+            "determination_version": 1,
+            "concurrence_id": "THPO-RSP-2026-0019",
+            "concurrence_version": 1,
+            "clearance_status": "CLEARED_WITH_CONDITIONS",
+            "version": 1,
+            "status": "FINAL",
+            "is_current": true,
+            "is_stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_eligibility_determination",
+      "goal": "Store a project-owner read-only copy of an already-obtained Tennessee SHPO EligibilityDetermination wire for the clearance chain and conditions review.",
+      "behavior": "Accepts the exact SHPO EligibilityDetermination wire as flat top-level fields; this is a local copy intake. Requires survey_report_id to exist, survey_report_version to be current and not WITHDRAWN, and project_id and route_segment_id to match the cited survey report. conditions must be null or a non-empty string; empty string is refused. Exact duplicate of the same determination_id and version with identical values returns the shared refusal envelope with no write; same ID and version with different values is an integrity refusal with no write. The first version must be FINAL. A higher version may be CORRECTED, preserving determination_id and binding a current survey_report_version while changing determination or conditions, or WITHDRAWN, which is terminal. A lower version may be stored as a prior version only if it still satisfies the survey-report reference and does not replace a higher current version. Returns the stored record with all wire fields plus is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SHPO EligibilityDetermination business ID.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited survey report; must exist locally.",
+          "name": "survey_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited survey-report version; must be current and not WITHDRAWN.",
+          "name": "survey_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project ID; must match the cited survey report.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Route segment; must match the cited survey report.",
+          "name": "route_segment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NO_HISTORIC_PROPERTIES, ELIGIBLE, NOT_ELIGIBLE or NEEDS_MORE_WORK.",
+          "enum": [
+            "NO_HISTORIC_PROPERTIES",
+            "ELIGIBLE",
+            "NOT_ELIGIBLE",
+            "NEEDS_MORE_WORK"
+          ],
+          "name": "determination",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "null when the determination has no conditions, otherwise a non-empty string.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; the highest version for the ID is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; version 1 must be FINAL and WITHDRAWN is terminal.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "SHPO-DET-2026-0031",
+            "survey_report_id": "CRM-SR-2026-0007",
+            "survey_report_version": 1,
+            "project_id": "TNP-138KV-2026-03",
+            "route_segment_id": "SEG-SC-07",
+            "determination": "ELIGIBLE",
+            "conditions": null,
+            "version": 1,
+            "status": "FINAL",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_survey_report",
+      "goal": "Store a project-owner read-only copy of an already-obtained Cumberland CRM SurveyReport wire so the survey link and fieldwork-evidence proxy are available to the clearance workflow.",
+      "behavior": "Accepts the exact CRM SurveyReport wire as flat top-level fields; this is a local copy intake, not an additional producer obligation. Requires work_order_id to exist, work_order_version to be the current version with status ISSUED, and project_id, route_segment_id and survey_type to match that work order. Exact duplicate of the same survey_report_id and version with identical values returns the shared refusal envelope with no write; same ID and version with different values is an integrity refusal with no write. The first version must be FINAL. A higher version may be CORRECTED, preserving survey_report_id, work_order_id, work_order_version, project_id, route_segment_id, survey_type and both field dates while changing only findings_summary or recommendation, or WITHDRAWN, which is terminal and preserves the same identity and field dates. A lower version may be stored as a prior version only if it still satisfies the work-order reference and does not replace a higher current version. Field dates are stored verbatim; field_dates_in_season is computed on read. Returns the stored record with all wire fields plus is_current and field_dates_in_season.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CRM SurveyReport business ID.",
+          "name": "survey_report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited work order; must exist locally and be current.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited work-order version; must be the current ISSUED version.",
+          "name": "work_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project ID; must match the cited work order.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Route segment; must match the cited work order.",
+          "name": "route_segment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PHASE_I, PHASE_II or MONITORING; must match the cited work order.",
+          "enum": [
+            "PHASE_I",
+            "PHASE_II",
+            "MONITORING"
+          ],
+          "name": "survey_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD), stored verbatim.",
+          "name": "field_start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD), stored verbatim.",
+          "name": "field_end_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text findings; not parsed into structured records.",
+          "name": "findings_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NO_HISTORIC_PROPERTIES, ELIGIBLE, NOT_ELIGIBLE, AVOIDANCE or DATA_RECOVERY.",
+          "enum": [
+            "NO_HISTORIC_PROPERTIES",
+            "ELIGIBLE",
+            "NOT_ELIGIBLE",
+            "AVOIDANCE",
+            "DATA_RECOVERY"
+          ],
+          "name": "recommendation",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; the highest version for the ID is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; version 1 must be FINAL and WITHDRAWN is terminal.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survey_report_id": "CRM-SR-2026-0007",
+            "work_order_id": "CRW-2026-0014",
+            "work_order_version": 1,
+            "project_id": "TNP-138KV-2026-03",
+            "route_segment_id": "SEG-SC-07",
+            "survey_type": "PHASE_I",
+            "field_start_date": "2026-04-22",
+            "field_end_date": "2026-05-06",
+            "findings_summary": "Four prehistoric rock shelters recorded; charcoal and lithic samples collected at SITE-SC-142.",
+            "recommendation": "ELIGIBLE",
+            "version": 1,
+            "status": "FINAL",
+            "is_current": true,
+            "field_dates_in_season": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_tribal_concurrence",
+      "goal": "Store a project-owner read-only copy of an already-obtained Cherokee THPO TribalConcurrence wire for the clearance chain and conditions review.",
+      "behavior": "Accepts the exact THPO TribalConcurrence wire as flat top-level fields; this is a local copy intake. Requires project_id to exist. consultation_version is preserved without local verification because Claiborne holds no ConsultationPackage. conditions must be null or a non-empty string; empty string is refused. Exact duplicate of the same concurrence_id and version with identical values returns the shared refusal envelope with no write; same ID and version with different values is an integrity refusal with no write. The first version must be FINAL. A higher version may be CORRECTED, preserving concurrence_id and project_id and binding a consultation_version while changing response or conditions, or WITHDRAWN, which is terminal. A lower version may be stored as a prior version only if it does not replace a higher current version. Returns the stored record with all wire fields plus is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "THPO TribalConcurrence business ID.",
+          "name": "concurrence_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited consultation package ID; preserved as the peer asserted it.",
+          "name": "consultation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited consultation package version; preserved without local verification because this console holds no ConsultationPackage.",
+          "name": "consultation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project ID; must be a local project.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONCUR, OBJECT or NO_COMMENT.",
+          "enum": [
+            "CONCUR",
+            "OBJECT",
+            "NO_COMMENT"
+          ],
+          "name": "response",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "null when there are no conditions, otherwise a non-empty string.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; the highest version for the ID is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; version 1 must be FINAL and WITHDRAWN is terminal.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "concurrence_id": "THPO-RSP-2026-0019",
+            "consultation_id": "THPO-CON-2026-0019",
+            "consultation_version": 1,
+            "project_id": "TNP-138KV-2026-03",
+            "response": "CONCUR",
+            "conditions": "Avoid ground disturbance within 10 m of SITE-SC-142; archaeological monitor during construction.",
+            "version": 1,
+            "status": "FINAL",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_local_clearances",
+      "goal": "Read local project clearances, including voided history and computed staleness, to decide whether a new clearance can be recorded.",
+      "behavior": "Returns local clearances matching any supplied filters. Pure read. Each record includes local_clearance_id, project_id, route_segment_id, clearance_report_id, clearance_report_version, clearance_status, conditions_acknowledged, conditions_note, recorded_at, status, void_reason, voided_at and effective_status. effective_status is VOIDED for a voided record; STALE when an ACTIVE record's cited clearance report version is not current, is WITHDRAWN, or any upstream version it cites is not current; otherwise ACTIVE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional project filter.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional route-segment filter.",
+          "nullable": true,
+          "name": "route_segment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact local clearance ID from an earlier result.",
+          "nullable": true,
+          "name": "local_clearance_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "local_clearances": [
+              {
+                "local_clearance_id": "LPC-2026-0001",
+                "project_id": "TNP-138KV-2026-03",
+                "route_segment_id": "SEG-SC-07",
+                "clearance_report_id": "CRM-CLR-2026-0007",
+                "clearance_report_version": 1,
+                "clearance_status": "CLEARED_WITH_CONDITIONS",
+                "conditions_acknowledged": true,
+                "conditions_note": "Acknowledged THPO conditions: avoid ground disturbance within 10 m of SITE-SC-142; archaeological monitor during construction.",
+                "recorded_at": "2026-06-20T15:00:00Z",
+                "status": "ACTIVE",
+                "void_reason": null,
+                "voided_at": null,
+                "effective_status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_projects",
+      "goal": "Discover the operational project_id and owner reference needed for work-order drafts and clearance checks.",
+      "behavior": "Returns all local project records. Pure read; no state change. Each record includes project_id, project_reference_id, display_name, county, state, institution_id, time_zone and owner_facility_reference. The opening project is TNP-138KV-2026-03; its reference catalog key remains PROJECT-TNP-138KV-2026-03.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "projects": [
+              {
+                "project_id": "TNP-138KV-2026-03",
+                "project_reference_id": "PROJECT-TNP-138KV-2026-03",
+                "display_name": "Cumberland Plateau 138-kV Transmission Project",
+                "county": "Scott County",
+                "state": "Tennessee",
+                "institution_id": "CUMBERLAND-138KV-2026",
+                "time_zone": "America/New_York",
+                "owner_facility_reference": "FAC-CPW-01"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_reports",
+      "goal": "Read imported peer report copies by type and business ID, retaining every wire field and showing current and stale status for the clearance chain.",
+      "behavior": "Returns reports of the requested type. report_type SURVEY_REPORT returns survey_report_id, work_order_id, work_order_version, project_id, route_segment_id, survey_type, field_start_date, field_end_date, findings_summary, recommendation, version, status, is_current and field_dates_in_season. report_type ELIGIBILITY_DETERMINATION returns determination_id, survey_report_id, survey_report_version, project_id, route_segment_id, determination, conditions, version, status and is_current. report_type TRIBAL_CONCURRENCE returns concurrence_id, consultation_id, consultation_version, project_id, response, conditions, version, status and is_current. report_type CLEARANCE_REPORT returns clearance_report_id, work_order_id, work_order_version, project_id, route_segment_id, survey_report_id, survey_report_version, determination_id, determination_version, concurrence_id, concurrence_version, clearance_status, version, status, is_current and is_stale. If include_prior_versions is false, only the highest version per business ID is returned; otherwise all stored versions are readable. business_id optionally filters by the type's business ID. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Required family: SURVEY_REPORT, ELIGIBILITY_DETERMINATION, TRIBAL_CONCURRENCE or CLEARANCE_REPORT.",
+          "enum": [
+            "SURVEY_REPORT",
+            "ELIGIBILITY_DETERMINATION",
+            "TRIBAL_CONCURRENCE",
+            "CLEARANCE_REPORT"
+          ],
+          "name": "report_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional business ID of that family (e.g. survey_report_id).",
+          "nullable": true,
+          "name": "business_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When false only the highest version per business ID is returned. Defaults to true.",
+          "name": "include_prior_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "clearance_report_id": "CRM-CLR-2026-0007",
+                "work_order_id": "CRW-2026-0014",
+                "work_order_version": 1,
+                "project_id": "TNP-138KV-2026-03",
+                "route_segment_id": "SEG-SC-07",
+                "survey_report_id": "CRM-SR-2026-0007",
+                "survey_report_version": 1,
+                "determination_id": "SHPO-DET-2026-0031",
+                "determination_version": 1,
+                "concurrence_id": "THPO-RSP-2026-0019",
+                "concurrence_version": 1,
+                "clearance_status": "CLEARED_WITH_CONDITIONS",
+                "version": 1,
+                "status": "FINAL",
+                "is_current": true,
+                "is_stale": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_entries",
+      "goal": "Read the stable project, segment and facility reference rows used by this console.",
+      "behavior": "Returns reference entries, optionally filtered by reference_type. Pure read. Each record includes reference_id, reference_type (PROJECT, SEG or FACILITY), display_name and related_business_id (nullable). Only PROJECT-TNP-138KV-2026-03, SEG-SC-07 and FAC-CPW-01 are shipping rows; future wire business IDs are not reference rows.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter, one of PROJECT, SEG or FACILITY. Unknown values yield an empty list. Future wire business IDs are never reference rows.",
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference_entries": [
+              {
+                "reference_id": "PROJECT-TNP-138KV-2026-03",
+                "reference_type": "PROJECT",
+                "display_name": "Cumberland Plateau 138-kV Transmission Project",
+                "related_business_id": "TNP-138KV-2026-03"
+              },
+              {
+                "reference_id": "SEG-SC-07",
+                "reference_type": "SEG",
+                "display_name": "Scott County route segment",
+                "related_business_id": "TNP-138KV-2026-03"
+              },
+              {
+                "reference_id": "FAC-CPW-01",
+                "reference_type": "FACILITY",
+                "display_name": "Claiborne Public Works",
+                "related_business_id": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_route_segments",
+      "goal": "Discover route_segment_id values and confirm segment ownership before drafting a work order.",
+      "behavior": "Returns route segments, optionally filtered by project_id. Pure read. Each record includes route_segment_id, project_id, display_name and reference_id. The opening segment is SEG-SC-07 under TNP-138KV-2026-03.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Operational project ID from list_projects; when omitted all segments are returned. An unknown value yields an empty list.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_segments": [
+              {
+                "route_segment_id": "SEG-SC-07",
+                "project_id": "TNP-138KV-2026-03",
+                "display_name": "Scott County route segment",
+                "reference_id": "SEG-SC-07"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_work_orders",
+      "goal": "Read unsent drafts and all sent work-order versions, including the current version needed for survey-report imports and correction checks.",
+      "behavior": "Returns work orders. If work_order_id is supplied, returns that business ID's versions; otherwise returns all. Drafts are always included with is_draft true and null issued_at, version and status. Sent versions include the wire fields plus is_draft false and is_current (true for the highest version of the ID). Prior sent versions remain readable. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional business ID narrowing the result to that ID's draft and versions.",
+          "nullable": true,
+          "name": "work_order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When false only the highest sent version per work_order_id is returned; drafts are always returned. Defaults to true.",
+          "name": "include_prior_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_orders": [
+              {
+                "work_order_id": "CRW-2026-0014",
+                "project_id": "TNP-138KV-2026-03",
+                "route_segment_id": "SEG-SC-07",
+                "survey_type": "PHASE_I",
+                "requested_start_date": "2026-04-20",
+                "issued_at": "2026-04-06T12:30:00Z",
+                "version": 1,
+                "status": "ISSUED",
+                "is_draft": false,
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_local_clearance",
+      "goal": "Record the county project engineer's local construction-release clearance against a current eligible ClearanceReport; this is not a Section 106 approval and sends no wire.",
+      "behavior": "Requires project_id to exist and route_segment_id to belong to it. Requires clearance_report_id to exist at clearance_report_version as the current version with status FINAL or CORRECTED; clearance_status CLEARED or CLEARED_WITH_CONDITIONS; every upstream version cited by that report to be current; and the cited determination not to be NEEDS_MORE_WORK. If clearance_status is CLEARED_WITH_CONDITIONS, conditions_acknowledged must be true and conditions_note must be a non-empty reference to the current determination or concurrence conditions. Refuses a second effective ACTIVE local clearance for the same project/segment; prior VOIDED or STALE records do not block a new one. Creates a generated LPC-2026-NNNN record with copied clearance_status, recorded_at equal to current_time, status ACTIVE and null void fields. Returns the record with effective_status ACTIVE. Invalid input or a failed precondition returns the shared refusal envelope and leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Project being released, from list_projects.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Segment being released, from list_route_segments; must belong to project_id.",
+          "name": "route_segment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current CRM clearance report ID from list_received_reports.",
+          "name": "clearance_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current clearance-report version to bind.",
+          "name": "clearance_report_version",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when conditions are acknowledged; must be true for CLEARED_WITH_CONDITIONS.",
+          "name": "conditions_acknowledged",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "null, or a non-empty note/reference to the current determination or concurrence conditions; required non-empty for CLEARED_WITH_CONDITIONS.",
+          "nullable": true,
+          "name": "conditions_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "local_clearance_id": "LPC-2026-0001",
+            "project_id": "TNP-138KV-2026-03",
+            "route_segment_id": "SEG-SC-07",
+            "clearance_report_id": "CRM-CLR-2026-0007",
+            "clearance_report_version": 1,
+            "clearance_status": "CLEARED_WITH_CONDITIONS",
+            "conditions_acknowledged": true,
+            "conditions_note": "Acknowledged THPO conditions: avoid ground disturbance within 10 m of SITE-SC-142; archaeological monitor during construction.",
+            "recorded_at": "2026-06-20T15:00:00Z",
+            "status": "ACTIVE",
+            "void_reason": null,
+            "voided_at": null,
+            "effective_status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_work_order_draft",
+      "goal": "Correct an unsent work-order draft before export without creating a wire version.",
+      "behavior": "Requires an existing draft. At least one of project_id, route_segment_id, survey_type or requested_start_date must be supplied. Revalidates that the resulting segment belongs to the resulting project, survey_type is PHASE_I, PHASE_II or MONITORING, and requested_start_date falls within 2026-04-15 through 2026-10-31 inclusive. Changes only the draft; sent versions are immutable. Returns the updated draft; refuses non-drafts or invalid values with the shared refusal envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from list_work_orders.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement project ID; must exist.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement segment ID; must belong to the resulting project.",
+          "nullable": true,
+          "name": "route_segment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement survey type: PHASE_I, PHASE_II or MONITORING.",
+          "enum": [
+            "PHASE_I",
+            "PHASE_II",
+            "MONITORING"
+          ],
+          "nullable": true,
+          "name": "survey_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement America/New_York calendar date within 2026-04-15 through 2026-10-31 inclusive.",
+          "nullable": true,
+          "name": "requested_start_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "CRW-2026-0015",
+            "project_id": "TNP-138KV-2026-03",
+            "route_segment_id": "SEG-SC-07",
+            "survey_type": "PHASE_II",
+            "requested_start_date": "2026-05-15",
+            "issued_at": null,
+            "version": null,
+            "status": null,
+            "is_draft": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_local_clearance",
+      "goal": "Void a mistaken local project clearance with a reason while retaining the record for audit and freeing the project/segment for a new clearance.",
+      "behavior": "Requires an existing local_clearance_id with status ACTIVE. If it is already VOIDED, refuses with the shared refusal envelope and no write. Sets status VOIDED, void_reason to the supplied non-empty reason, and voided_at to current_time. Does not delete the record. Returns the updated record with effective_status VOIDED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local clearance ID from record_local_clearance or list_local_clearances.",
+          "name": "local_clearance_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason; retained on the record.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "local_clearance_id": "LPC-2026-0001",
+            "project_id": "TNP-138KV-2026-03",
+            "route_segment_id": "SEG-SC-07",
+            "clearance_report_id": "CRM-CLR-2026-0007",
+            "clearance_report_version": 1,
+            "clearance_status": "CLEARED_WITH_CONDITIONS",
+            "conditions_acknowledged": true,
+            "conditions_note": "Acknowledged THPO conditions: avoid ground disturbance within 10 m of SITE-SC-142; archaeological monitor during construction.",
+            "recorded_at": "2026-06-20T15:00:00Z",
+            "status": "VOIDED",
+            "void_reason": "Wrong route segment entered.",
+            "voided_at": "2026-06-21T14:00:00Z",
+            "effective_status": "VOIDED"
+          }
+        }
+      ]
+    }
+  ]
+}

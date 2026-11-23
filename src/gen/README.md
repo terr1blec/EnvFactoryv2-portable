@@ -360,3 +360,21 @@ test fixtures, run the complete suite:
 python -m pytest -q tests
 ```
 
+
+## Published environment library
+
+The canonical registries `configs/environment_config.json` and
+`configs/ecosystem_config.json` contain 264 environments and 24 ecosystems.
+The 2026-11-23 devbox publication adds 257 environments and 22 ecosystems;
+the previous seven environments and two ecosystem definitions remain unchanged.
+Each new environment ships its source, sketch, research and source-bound Judge
+record. Each new ecosystem ships a current-protocol native replay receipt under
+`envs_new/verification/ecosystems/`, referenced by its registry entry.
+
+`envs_new/publication_manifest.json` records the included source/asset hashes,
+replayed public-call counts, and withheld candidates. These proofs cover their
+recorded business scenarios, not all possible inputs, concurrency or training
+yield. Raw logs, temporary candidates, evidence archives and `envs_v2` are not
+published. The older KestrelLift receipt was not refreshed: its per-member
+`advance_time` ledger does not replay under the current shared-clock driver.
+

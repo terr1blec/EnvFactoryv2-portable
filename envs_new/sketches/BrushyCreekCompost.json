@@ -1,0 +1,1974 @@
+{
+  "name": "BrushyCreekCompost",
+  "description": "Operations-manager console for Brushy Creek Compost Facility FAC-BCC-01 in Greenville's commercial organics program. It imports hauler load deliveries, issues versioned intake decisions, records windrows and screening evidence, exports spec-based batch quality reports, receives purchase orders, and files monthly throughput reports.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "ReferenceData",
+      "role": "Read-only facility, permit, product-spec, program-period and counterparty rows used to validate imports, enforce batch class, compute quality results and identify reporting periods.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening; read by list_reference_data and consumed by export_intake_decision, export_batch_quality_report and export_throughput_report. No tool creates or edits these rows.",
+      "fields": [
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "FACILITY, PRODUCT_SPEC, PROGRAM_PERIOD or COUNTERPARTY."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Shared reference business ID, such as FAC-BCC-01, BRS-SPEC-2026-02, BG-0142 or SITE-BG-0142."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable reference name."
+        },
+        {
+          "name": "details",
+          "type": "object",
+          "description": "Type-specific keys: FACILITY has permit_id, feedstock_category, permitted_onsite_capacity_cu_yd and time_zone; PRODUCT_SPEC has pathogen_rule, fecal_coliform_max_mpn_per_g, salmonella_allowed, inert_pct_max and maturity_index_min; PROGRAM_PERIOD has period_start, period_end and time_zone; COUNTERPARTY has applicable participant_id, site_id, agreement_id, hauler_id or buyer_id."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedLoadDelivery",
+      "role": "Verbatim hauler-owned load delivery versions that supply the facility's intake evidence; only the current version for a delivery_id may be decided.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_load_delivery; immutable; every version is retained, the highest version is current, and list_load_deliveries reads it. Superseded versions no longer support current intake decisions.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Hauler business ID for the delivery."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; each correction is the next integer."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "string",
+          "description": "Null at version 1; otherwise the immediately preceding version of the same delivery_id."
+        },
+        {
+          "name": "collection_request_id",
+          "type": "string",
+          "description": "Store collection request business ID carried from the hauler wire."
+        },
+        {
+          "name": "service_confirmation_id",
+          "type": "string",
+          "description": "Hauler service-confirmation business ID."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Program participant ID, normally BG-0142."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Generator site ID, normally SITE-BG-0142 or SITE-BG-0207."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Destination facility ID; intake decisions require FAC-BCC-01."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Hauler truck identifier."
+        },
+        {
+          "name": "scale_ticket_no",
+          "type": "string",
+          "description": "Hauler scale-ticket identifier."
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "description": "Timezone-aware arrival instant; intake decided_at may not precede it."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "Hauler truck-scale mass in whole pounds net of tare; a claim used for tolerance comparison."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Number of containers collected."
+        },
+        {
+          "name": "hauler_contamination_pct",
+          "type": "number",
+          "description": "Hauler visual estimate, 0.0-100.0 with one decimal; never the governing intake measurement."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant; audit metadata outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True exactly for the highest received version of this delivery_id."
+        }
+      ]
+    },
+    {
+      "name": "IntakeDecision",
+      "role": "Facility-owned versioned intake decision exported to the hauler, containing the governing platform weight, governing contamination measurement, outcome, reason and windrow assignment.",
+      "visibility": "direct",
+      "lifecycle": "Created and exported by export_intake_decision; corrections re-export the same intake_decision_id at version n+1. list_intake_decisions reads every version. A version is effective for reporting only while it is current and cites the current delivery version.",
+      "fields": [
+        {
+          "name": "intake_decision_id",
+          "type": "string",
+          "description": "Facility-owned business ID for this decision."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; each correction increments by one."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "string",
+          "description": "Null at version 1; otherwise the immediately preceding decision version."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Received hauler delivery business ID; never changes within a correction."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Exact received delivery version acted on; may be corrected to a later current version of the same delivery_id."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Always FAC-BCC-01."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware decision instant; corrected only when the event instant itself was wrong."
+        },
+        {
+          "name": "intake_weight_lb",
+          "type": "integer",
+          "description": "Facility platform-scale mass in whole pounds net of tare; governs intake and batching."
+        },
+        {
+          "name": "contamination_pct",
+          "type": "number",
+          "description": "Facility governing contamination measurement, 0.0-100.0 with one decimal."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "ACCEPTED, DOWNGRADED or REJECTED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null exactly for ACCEPTED; otherwise CONTAMINATION_OVER_LIMIT, PROHIBITED_MATERIAL, OVER_CAPACITY or WEIGHT_OUT_OF_TOLERANCE."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Assigned windrow business ID; required for ACCEPTED and DOWNGRADED and null for REJECTED."
+        },
+        {
+          "name": "prohibited_material_recovered",
+          "type": "boolean",
+          "description": "Local tipping-floor evidence supporting reason selection."
+        },
+        {
+          "name": "prohibited_material_separable",
+          "type": "boolean",
+          "description": "Local evidence when prohibited material was recovered; null when none was recovered."
+        },
+        {
+          "name": "capacity_exceeded",
+          "type": "boolean",
+          "description": "Manager's determination that the permitted on-site material cap would be exceeded; supports OVER_CAPACITY."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export instant; audit metadata outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True exactly for the highest version of this intake_decision_id."
+        },
+        {
+          "name": "is_effective",
+          "type": "boolean",
+          "description": "True only for a current decision whose delivery_version is the current received version for delivery_id."
+        }
+      ]
+    },
+    {
+      "name": "Batch",
+      "role": "Facility windrow or screened batch that provides custody destinations for accepted and downgraded loads and the product unit for screening and quality reporting.",
+      "visibility": "direct",
+      "lifecycle": "Created OPEN by create_batch; record_batch_screening changes it to SCREENED and closes it to further intake, while later screening events may re-test the same batch. list_batches reads it.",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Immutable facility batch business ID."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Always FAC-BCC-01."
+        },
+        {
+          "name": "opened_on",
+          "type": "string",
+          "description": "Calendar date the windrow opened in America/New_York; not after the current local date."
+        },
+        {
+          "name": "eligibility_class",
+          "type": "string",
+          "description": "SPEC_PRODUCT for product-eligible material or OVERS_PROCESS_ONLY for downgraded/process-only material."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN while accepting intake; SCREENED after the first screening event."
+        },
+        {
+          "name": "screened_on",
+          "type": "string",
+          "description": "Calendar date of the current screening event; null while OPEN."
+        },
+        {
+          "name": "volume_cu_yd",
+          "type": "number",
+          "description": "Screened product volume in cubic yards to one decimal; null while OPEN."
+        },
+        {
+          "name": "current_screening_id",
+          "type": "string",
+          "description": "Screening event currently used for the batch; null while OPEN."
+        }
+      ]
+    },
+    {
+      "name": "BatchScreeningEvent",
+      "role": "Facility-local screening and laboratory evidence for a batch, including the re-test and transcription-correction history needed for quality reports.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_batch_screening; a later screened_on is a new re-test sample, while a superseding event with the same screened_on is a transcription correction. list_batch_screenings reads every event and currentness.",
+      "fields": [
+        {
+          "name": "screening_id",
+          "type": "string",
+          "description": "Facility-owned screening event ID."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Batch being screened."
+        },
+        {
+          "name": "screened_on",
+          "type": "string",
+          "description": "Calendar date of the screening or sampling event in America/New_York."
+        },
+        {
+          "name": "volume_cu_yd",
+          "type": "number",
+          "description": "Screened product volume in cubic yards to one decimal."
+        },
+        {
+          "name": "maturity_index",
+          "type": "number",
+          "description": "BRS-SPEC-2026-02 maturity index, unitless 0.00-1.00; null while laboratory evidence is pending."
+        },
+        {
+          "name": "inert_pct",
+          "type": "number",
+          "description": "Human-made foreign matter percentage, 0.0-100.0 with one decimal; null while pending."
+        },
+        {
+          "name": "fecal_coliform_mpn_per_g",
+          "type": "integer",
+          "description": "Fecal coliform MPN/g dry-weight basis; null while pending."
+        },
+        {
+          "name": "salmonella_present",
+          "type": "boolean",
+          "description": "Salmonella presence result; null while pending."
+        },
+        {
+          "name": "supersedes_screening_id",
+          "type": "string",
+          "description": "Null for a first or re-test sample; the prior screening_id for a same-date transcription correction."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local recording instant."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the latest non-superseded screening event of the batch."
+        }
+      ]
+    },
+    {
+      "name": "BatchQualityReport",
+      "role": "Facility-owned unsent draft and versioned BRS-SPEC-2026-02 quality report exported to Broad River Soils.",
+      "visibility": "direct",
+      "lifecycle": "save_batch_quality_report_draft creates or replaces an unsent draft; discard_batch_quality_report_draft removes it; export_batch_quality_report derives the result, writes the next version and deletes the draft. list_batch_quality_reports reads drafts and all exported versions.",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Report business ID keyed by batch; never changes within a correction."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Null for an unsent draft; starts at 1 for the first export and increments for each correction or re-test export."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "string",
+          "description": "Null for a draft or version 1; otherwise the immediately preceding exported version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT or EXPORTED."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Always FAC-BCC-01."
+        },
+        {
+          "name": "spec_id",
+          "type": "string",
+          "description": "Always BRS-SPEC-2026-02."
+        },
+        {
+          "name": "screening_event_id",
+          "type": "string",
+          "description": "Local screening event copied into the report; used to detect stale drafts."
+        },
+        {
+          "name": "screened_on",
+          "type": "string",
+          "description": "Calendar date copied from the screening event."
+        },
+        {
+          "name": "volume_cu_yd",
+          "type": "number",
+          "description": "Screened product volume in cubic yards to one decimal."
+        },
+        {
+          "name": "maturity_index",
+          "type": "number",
+          "description": "BRS-SPEC-2026-02 maturity index, 0.00-1.00; null while a draft is incomplete."
+        },
+        {
+          "name": "inert_pct",
+          "type": "number",
+          "description": "Human-made foreign matter percentage, 0.0-100.0 with one decimal."
+        },
+        {
+          "name": "fecal_coliform_mpn_per_g",
+          "type": "integer",
+          "description": "Fecal coliform MPN/g dry-weight basis."
+        },
+        {
+          "name": "salmonella_present",
+          "type": "boolean",
+          "description": "Salmonella presence result."
+        },
+        {
+          "name": "report_result",
+          "type": "string",
+          "description": "COMPLIANT or NONCOMPLIANT for an exported version; null for an incomplete draft."
+        },
+        {
+          "name": "nonconformance_code",
+          "type": "string",
+          "description": "Null exactly when COMPLIANT; otherwise PATHOGEN, FOREIGN_MATTER or MATURITY."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export instant; null for a draft."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedPurchaseOrder",
+      "role": "Verbatim buyer-owned purchase order versions that authorize only the batch and quality_report_version they name.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_purchase_order; immutable; every version is retained, the highest is current, and preview_product_release reads current active orders. The facility never edits a purchase order.",
+      "fields": [
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Buyer business ID for the order."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; each buyer correction is the next integer."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "string",
+          "description": "Null at version 1; otherwise the immediately preceding version of the same purchase_order_id."
+        },
+        {
+          "name": "buyer_id",
+          "type": "string",
+          "description": "Buyer business ID, normally BRS-01."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Facility business ID named by the buyer."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Batch authorized by this order version."
+        },
+        {
+          "name": "quality_report_version",
+          "type": "integer",
+          "description": "Exact quality-report version authorized; a later report version makes this citation stale."
+        },
+        {
+          "name": "volume_cu_yd",
+          "type": "number",
+          "description": "Ordered product volume in cubic yards to one decimal."
+        },
+        {
+          "name": "price_per_cu_yd_usd",
+          "type": "number",
+          "description": "Buyer price in USD per cubic yard."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "Timezone-aware pickup-window start instant."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "Timezone-aware pickup-window end instant."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "PLACED, REDUCED or CANCELLED."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant; audit metadata outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True exactly for the highest received version of this purchase_order_id."
+        }
+      ]
+    },
+    {
+      "name": "ThroughputReport",
+      "role": "Facility-owned versioned monthly throughput report exported to Greenville Organics, reconciling intake, rejects, screened product volume and batch count.",
+      "visibility": "direct",
+      "lifecycle": "Created and exported by export_throughput_report after the program month closes; corrections re-export the same throughput_report_id at version n+1. list_throughput_reports reads every version.",
+      "fields": [
+        {
+          "name": "throughput_report_id",
+          "type": "string",
+          "description": "Derived as TH-FAC-BCC-01-YYYY-MM; fixed for the facility and program month."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; each correction increments by one."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "string",
+          "description": "Null at version 1; otherwise the immediately preceding report version."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Always FAC-BCC-01."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Inclusive program-month start date in America/New_York."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Inclusive program-month end date in America/New_York."
+        },
+        {
+          "name": "intake_weight_lb",
+          "type": "integer",
+          "description": "Sum of governing platform weights for current effective ACCEPTED and DOWNGRADED decisions in the month."
+        },
+        {
+          "name": "rejected_weight_lb",
+          "type": "integer",
+          "description": "Sum of governing platform weights for current effective REJECTED decisions in the month."
+        },
+        {
+          "name": "product_volume_cu_yd",
+          "type": "number",
+          "description": "Screened product volume in cubic yards to one decimal for batches screened in the month."
+        },
+        {
+          "name": "batch_count",
+          "type": "integer",
+          "description": "Distinct batches with at least one screening event in the month."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export instant; audit metadata outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True exactly for the highest version for this facility and period."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_batch",
+      "goal": "Open a facility windrow or screened-batch custody destination with an immutable batch_id and an eligibility class that controls whether accepted or downgraded loads may be assigned.",
+      "behavior": "Requires a unique batch_id and an opened_on not after the current America/New_York calendar date. The batch is created OPEN with no screening fields. Returns the batch record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New immutable facility batch business ID, unique at this facility.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date the windrow opens (YYYY-MM-DD), not after the current local date.",
+          "format": "date",
+          "name": "opened_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEC_PRODUCT to receive ACCEPTED loads or OVERS_PROCESS_ONLY for DOWNGRADED loads.",
+          "enum": [
+            "SPEC_PRODUCT",
+            "OVERS_PROCESS_ONLY"
+          ],
+          "name": "eligibility_class",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "B-2026-0714",
+            "facility_id": "FAC-BCC-01",
+            "opened_on": "2026-07-21",
+            "eligibility_class": "SPEC_PRODUCT",
+            "status": "OPEN",
+            "screened_on": null,
+            "volume_cu_yd": null,
+            "current_screening_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_BATCH",
+              "message": "batch_id already exists",
+              "field": "batch_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_batch_quality_report_draft",
+      "goal": "Discard an unsent batch quality-report draft so known-wrong values are never transmitted and the operator can start again.",
+      "behavior": "Requires an existing DRAFT for batch_id. Deletes only that draft and returns batch_id with draft_discarded true. Exported report versions are untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch whose unsent draft is discarded.",
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "B-2026-06",
+            "draft_discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "no unsent quality-report draft exists for batch_id",
+              "field": "batch_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_batch_quality_report",
+      "goal": "Export a versioned BRS-SPEC-2026-02 batch quality report to Broad River Soils, deriving the report result and nonconformance code from current screening evidence.",
+      "behavior": "Requires an unsent draft for batch_id whose screening_event_id equals the batch's current_screening_id and whose screening values are complete. Derives report_result against the read-only spec: the pathogen alternative passes when fecal_coliform_mpn_per_g < 1000 or salmonella_present is false; inert_pct > 1.0 fails foreign matter; maturity_index < 0.70 fails maturity; the first failing check in PATHOGEN, FOREIGN_MATTER, MATURITY order sets the single nonconformance_code. A NONCOMPLIANT result is a successful terminal outcome for that screening event. Assigns version 1 with null supersedes_version, or the next version superseding the current highest report for the batch. Deletes the draft, stores the exported version and returns the exact quality-report wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch whose quality report is exported from its current draft.",
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "B-2026-06",
+            "version": 1,
+            "supersedes_version": null,
+            "facility_id": "FAC-BCC-01",
+            "spec_id": "BRS-SPEC-2026-02",
+            "screened_on": "2026-07-15",
+            "volume_cu_yd": 118.5,
+            "maturity_index": 0.82,
+            "inert_pct": 0.3,
+            "fecal_coliform_mpn_per_g": 210,
+            "salmonella_present": false,
+            "report_result": "COMPLIANT",
+            "nonconformance_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_DRAFT",
+              "message": "draft does not reference the batch's current screening event",
+              "field": "batch_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_intake_decision",
+      "goal": "Record and export a versioned intake decision to ReedyRiver Hauling, using the facility platform weight and governing contamination measurement and enforcing the facility's batch and outcome policy.",
+      "behavior": "Omit intake_decision_id to create a new decision and generated ID; supply an existing ID from list_intake_decisions to export a correction. The cited delivery must exist at delivery_version, must be the current received version for delivery_id, and must have facility_id FAC-BCC-01 with participant and site reference rows. decided_at must be at or after delivery.arrived_at and not after current_time. The acceptance limits are simulator facility policy: ACCEPTED only at contamination_pct <= 2.0 with no prohibited material and platform weight within 5.0% of delivery.net_weight_lb using the unrounded ratio; DOWNGRADED for contamination_pct > 2.0 and < 8.0 or separable prohibited material; REJECTED at contamination_pct >= 8.0, non-separable prohibited material, capacity_exceeded, or weight difference > 5.0%. ACCEPTED requires reason_code null and an OPEN SPEC_PRODUCT batch; DOWNGRADED requires a reason and an OPEN OVERS_PROCESS_ONLY batch; REJECTED requires a reason and batch_id null. A correction keeps delivery_id fixed, may change delivery_version only to a later current version of the same delivery, and keeps the prior batch_id except that a change to or from REJECTED clears or sets it. A correction that preserves a batch may reuse it even if it has since been screened; batch class is checked only when a batch is first assigned or newly set after REJECTED. No-change corrections and invalid outcome/reason pairings refuse without write. Returns the exact intake-decision wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received delivery business ID.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact current received delivery version acted on.",
+          "name": "delivery_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware decision instant, at or after the delivery arrival and not after current_time.",
+          "format": "date-time",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Facility platform-scale whole pounds net of tare.",
+          "name": "intake_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Governing facility contamination measurement, 0.0-100.0.",
+          "name": "contamination_pct",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, DOWNGRADED or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "DOWNGRADED",
+            "REJECTED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for ACCEPTED; otherwise the operating trigger code.",
+          "enum": [
+            "CONTAMINATION_OVER_LIMIT",
+            "PROHIBITED_MATERIAL",
+            "OVER_CAPACITY",
+            "WEIGHT_OUT_OF_TOLERANCE"
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Batch for ACCEPTED (OPEN SPEC_PRODUCT) or DOWNGRADED (OPEN OVERS_PROCESS_ONLY); null for REJECTED.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether prohibited material was recovered on the tipping floor; default false.",
+          "name": "prohibited_material_recovered",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether recovered prohibited material could be separated; required when recovery is true and null otherwise.",
+          "nullable": true,
+          "name": "prohibited_material_separable",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the permitted on-site material cap would be exceeded; default false.",
+          "name": "capacity_exceeded",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Omit to create a new decision; pass an existing ID to export the next version.",
+          "nullable": true,
+          "name": "intake_decision_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_decision_id": "ID-2026-0188",
+            "version": 1,
+            "supersedes_version": null,
+            "delivery_id": "LDL-2026-0217",
+            "delivery_version": 1,
+            "facility_id": "FAC-BCC-01",
+            "decided_at": "2026-07-22T17:05:00Z",
+            "intake_weight_lb": 951,
+            "contamination_pct": 0.6,
+            "outcome": "ACCEPTED",
+            "reason_code": null,
+            "batch_id": "B-2026-0714"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "delivery_version is not the current received version for delivery_id",
+              "field": "delivery_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_throughput_report",
+      "goal": "Export a versioned monthly throughput report to Greenville Organics after the program month closes, derived from current effective decisions and screening events.",
+      "behavior": "Validates one 2026-07 through 2027-06 program month in America/New_York and requires the current local date to be later than period_end. Derives throughput_report_id as TH-FAC-BCC-01-YYYY-MM and computes intake_weight_lb, rejected_weight_lb, product_volume_cu_yd and batch_count using the same current-effective-decision and screening rules as preview_throughput_report. Creates version 1 with null supersedes_version, or the next version superseding the current highest report for the same facility and period. Returns the exact throughput-report wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inclusive program-month start date in America/New_York (YYYY-MM-DD).",
+          "format": "date",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive program-month end date in America/New_York (YYYY-MM-DD).",
+          "format": "date",
+          "name": "period_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "throughput_report_id": "TH-FAC-BCC-01-2026-07",
+            "version": 1,
+            "supersedes_version": null,
+            "facility_id": "FAC-BCC-01",
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+            "intake_weight_lb": 486300,
+            "rejected_weight_lb": 2140,
+            "product_volume_cu_yd": 612.0,
+            "batch_count": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERIOD_NOT_CLOSED",
+              "message": "throughput report cannot be exported before the program month ends",
+              "field": "period_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_load_delivery",
+      "goal": "Receive one ReedyRiver Hauling load-delivery version verbatim so it can be weighed, inspected and decided; list_load_deliveries and export_intake_decision consume it.",
+      "behavior": "Requires version 1 with null supersedes_version for an unknown delivery_id, and each later version to equal the current version plus one with supersedes_version equal to the current version. Stores every accepted version verbatim. An exact duplicate delivery_id plus version is refused with no write, as is a same-version payload with different values. A delivery whose facility_id is not FAC-BCC-01 is still stored but cannot support an intake decision here. Returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hauler delivery business ID, e.g. LDL-2026-0217.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Delivery version; the first received version is 1, each correction is the next integer.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1, otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Store collection request business ID carried on the wire.",
+          "name": "collection_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hauler service confirmation business ID carried on the wire.",
+          "name": "service_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Program participant ID carried on the wire.",
+          "name": "participant_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Generator site ID carried on the wire.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination facility ID; only FAC-BCC-01 loads are decidable.",
+          "name": "facility_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hauler truck identifier.",
+          "name": "truck_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hauler scale-ticket number.",
+          "name": "scale_ticket_no",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware arrival instant.",
+          "format": "date-time",
+          "name": "arrived_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Hauler truck-scale whole pounds net of tare; a claim, not the governing weight.",
+          "name": "net_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of containers collected.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Hauler visual contamination estimate, 0.0-100.0.",
+          "name": "hauler_contamination_pct",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "LDL-2026-0217",
+            "version": 1,
+            "supersedes_version": null,
+            "collection_request_id": "CR-2026-0031",
+            "service_confirmation_id": "SC-2026-0118",
+            "participant_id": "BG-0142",
+            "site_id": "SITE-BG-0142",
+            "facility_id": "FAC-BCC-01",
+            "truck_id": "RRH-114",
+            "scale_ticket_no": "WT-2026-0451",
+            "arrived_at": "2026-07-22T16:10:00Z",
+            "net_weight_lb": 968,
+            "container_count": 6,
+            "hauler_contamination_pct": 0.4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "delivery_id and version were already received; no write occurred",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_purchase_order",
+      "goal": "Receive one Broad River Soils purchase-order version verbatim so the facility can honor only the batch and quality_report_version that version names.",
+      "behavior": "Requires version 1 with null supersedes_version for an unknown purchase_order_id, and each later version to equal the current version plus one with supersedes_version equal to the current version. Stores every accepted version verbatim, including orders naming an unknown batch or an unissued report version; those are non-honorable at preview rather than wire refusals. An exact duplicate is refused with no write, as is a same-version payload with different values. Returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Buyer purchase-order business ID.",
+          "name": "purchase_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Order version; the first received version is 1, each buyer correction is the next integer.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1, otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Buyer business ID, normally BRS-01.",
+          "name": "buyer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Facility named by the buyer, normally FAC-BCC-01.",
+          "name": "facility_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Batch authorized by this order version.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact quality-report version authorized; a later report version makes it stale.",
+          "name": "quality_report_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Ordered product volume in cubic yards to one decimal.",
+          "name": "volume_cu_yd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Buyer price in USD per cubic yard.",
+          "name": "price_per_cu_yd_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware pickup-window start instant.",
+          "format": "date-time",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware pickup-window end instant.",
+          "format": "date-time",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PLACED, REDUCED or CANCELLED.",
+          "enum": [
+            "PLACED",
+            "REDUCED",
+            "CANCELLED"
+          ],
+          "name": "order_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_order_id": "PO-2026-0142",
+            "version": 1,
+            "supersedes_version": null,
+            "buyer_id": "BRS-01",
+            "facility_id": "FAC-BCC-01",
+            "batch_id": "B-2026-06",
+            "quality_report_version": 1,
+            "volume_cu_yd": 100.0,
+            "price_per_cu_yd_usd": 18.5,
+            "pickup_window_start": "2026-08-03T12:00:00Z",
+            "pickup_window_end": "2026-08-03T20:00:00Z",
+            "order_status": "PLACED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_CONFLICT",
+              "message": "supersedes_version must equal the current version",
+              "field": "supersedes_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_batch_quality_reports",
+      "goal": "Publicly read unsent drafts and every exported quality-report version with full wire values and currentness for buyer release review.",
+      "behavior": "Filters by batch_id. current_only returns only the highest exported version per batch and excludes drafts. Without current_only, returns drafts and all exported versions. Items include all wire fields plus status, screening_event_id and exported_at, with page and page_size.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional batch business ID filter.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest exported version per batch and exclude drafts; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "batch_id": "B-2026-06",
+                "version": 1,
+                "supersedes_version": null,
+                "status": "EXPORTED",
+                "facility_id": "FAC-BCC-01",
+                "spec_id": "BRS-SPEC-2026-02",
+                "screening_event_id": "BS-2026-06-02",
+                "screened_on": "2026-07-15",
+                "volume_cu_yd": 118.5,
+                "maturity_index": 0.82,
+                "inert_pct": 0.3,
+                "fecal_coliform_mpn_per_g": 210,
+                "salmonella_present": false,
+                "report_result": "COMPLIANT",
+                "nonconformance_code": null,
+                "exported_at": "2026-07-20T14:30:00Z"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "page must be at least 1",
+              "field": "page"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_batch_screenings",
+      "goal": "Publicly read screening events, including pending, current, superseded, re-test and transcription-correction records used by quality reports and throughput.",
+      "behavior": "Filters by batch_id and current_only. Returns items with screening_id, batch_id, screened_on, volume_cu_yd, maturity_index, inert_pct, fecal_coliform_mpn_per_g, salmonella_present, supersedes_screening_id, recorded_at and is_current, with page and page_size.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional batch business ID filter.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the current screening event per batch; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "screening_id": "BS-2026-06-01",
+                "batch_id": "B-2026-06",
+                "screened_on": "2026-07-15",
+                "volume_cu_yd": 118.5,
+                "maturity_index": null,
+                "inert_pct": null,
+                "fecal_coliform_mpn_per_g": null,
+                "salmonella_present": null,
+                "supersedes_screening_id": null,
+                "recorded_at": "2026-07-15T18:00:00Z",
+                "is_current": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "page_size must be between 1 and 100",
+              "field": "page_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_batches",
+      "goal": "Publicly read facility batches, their eligibility class, open or screened status and current screening summary for intake assignment and product review.",
+      "behavior": "Filters by batch_id, status and eligibility_class. Returns items with batch_id, facility_id, opened_on, eligibility_class, status, screened_on, volume_cu_yd and current_screening_id, with page and page_size.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional batch business ID filter.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional OPEN or SCREENED filter.",
+          "enum": [
+            "OPEN",
+            "SCREENED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SPEC_PRODUCT or OVERS_PROCESS_ONLY filter.",
+          "enum": [
+            "SPEC_PRODUCT",
+            "OVERS_PROCESS_ONLY"
+          ],
+          "nullable": true,
+          "name": "eligibility_class",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "batch_id": "B-2026-06",
+                "facility_id": "FAC-BCC-01",
+                "opened_on": "2026-06-10",
+                "eligibility_class": "SPEC_PRODUCT",
+                "status": "SCREENED",
+                "screened_on": "2026-07-15",
+                "volume_cu_yd": 118.5,
+                "current_screening_id": "BS-2026-06-01"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "status must be OPEN or SCREENED",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_intake_decisions",
+      "goal": "Publicly read every intake-decision version with the exact wire values, local inspection evidence, export time, currentness and effectiveness for throughput.",
+      "behavior": "Filters by intake_decision_id and delivery_id. current_only returns only the highest version per decision ID. Returns items with all wire fields plus prohibited_material_recovered, prohibited_material_separable, capacity_exceeded, exported_at, is_current and is_effective. is_effective is true only when current and the cited delivery_version is current for delivery_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional decision business ID filter.",
+          "nullable": true,
+          "name": "intake_decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional received delivery ID filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per intake_decision_id; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "intake_decision_id": "ID-2026-0188",
+                "version": 1,
+                "supersedes_version": null,
+                "delivery_id": "LDL-2026-0217",
+                "delivery_version": 1,
+                "facility_id": "FAC-BCC-01",
+                "decided_at": "2026-07-22T17:05:00Z",
+                "intake_weight_lb": 951,
+                "contamination_pct": 0.6,
+                "outcome": "ACCEPTED",
+                "reason_code": null,
+                "batch_id": "B-2026-0714",
+                "prohibited_material_recovered": false,
+                "prohibited_material_separable": null,
+                "capacity_exceeded": false,
+                "exported_at": "2026-07-22T17:06:00Z",
+                "is_current": true,
+                "is_effective": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "page must be at least 1",
+              "field": "page"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_load_deliveries",
+      "goal": "Publicly read received load-delivery versions, including every wire field and currentness, for intake decisions and custody-chain review.",
+      "behavior": "Filters by delivery_id, exact version and collection_request_id. current_only returns only the highest version for each delivery_id. Returns items with all wire fields plus received_at and is_current, with page and page_size. Invalid page values refuse.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional delivery business ID filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional store collection request ID filter.",
+          "nullable": true,
+          "name": "collection_request_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest received version per delivery_id; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "delivery_id": "LDL-2026-0217",
+                "version": 1,
+                "supersedes_version": null,
+                "collection_request_id": "CR-2026-0031",
+                "service_confirmation_id": "SC-2026-0118",
+                "participant_id": "BG-0142",
+                "site_id": "SITE-BG-0142",
+                "facility_id": "FAC-BCC-01",
+                "truck_id": "RRH-114",
+                "scale_ticket_no": "WT-2026-0451",
+                "arrived_at": "2026-07-22T16:10:00Z",
+                "net_weight_lb": 968,
+                "container_count": 6,
+                "hauler_contamination_pct": 0.4,
+                "received_at": "2026-07-22T16:12:00Z",
+                "is_current": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "page_size must be between 1 and 100",
+              "field": "page_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_orders",
+      "goal": "Publicly read received purchase-order versions, including every wire field and currentness, for gate and volume review.",
+      "behavior": "Filters by purchase_order_id and batch_id. current_only returns only the highest version per purchase_order_id. Returns items with all wire fields plus received_at and is_current, with page and page_size.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional purchase-order business ID filter.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional batch business ID filter.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest received version per purchase_order_id; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "purchase_order_id": "PO-2026-0142",
+                "version": 1,
+                "supersedes_version": null,
+                "buyer_id": "BRS-01",
+                "facility_id": "FAC-BCC-01",
+                "batch_id": "B-2026-06",
+                "quality_report_version": 1,
+                "volume_cu_yd": 100.0,
+                "price_per_cu_yd_usd": 18.5,
+                "pickup_window_start": "2026-08-03T12:00:00Z",
+                "pickup_window_end": "2026-08-03T20:00:00Z",
+                "order_status": "PLACED",
+                "received_at": "2026-07-25T14:00:00Z",
+                "is_current": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "page_size must be between 1 and 100",
+              "field": "page_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Publicly read the facility, permit, product-spec, program-period and counterparty reference rows used by intake, quality and throughput workflows.",
+      "behavior": "Filters by reference_type and reference_id. Returns items with reference_type, reference_id, display_name and details. The facility row supplies SC-COMP-2026-014, SC_CATEGORY_TWO feedstock and the permitted on-site capacity in cubic yards; the product-spec row supplies the BRS-SPEC-2026-02 limit sheet; program-period rows span 2026-07-01 through 2027-06-30; counterparty rows identify BG-0142, SITE-BG-0142, SITE-BG-0207, RRH-2026, BRS-01 and FR-2026-0142. Reference rows authorize no new business ID or capacity.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional FACILITY, PRODUCT_SPEC, PROGRAM_PERIOD or COUNTERPARTY filter.",
+          "enum": [
+            "FACILITY",
+            "PRODUCT_SPEC",
+            "PROGRAM_PERIOD",
+            "COUNTERPARTY"
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact reference ID filter, e.g. FAC-BCC-01 or BRS-SPEC-2026-02.",
+          "nullable": true,
+          "name": "reference_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "reference_type": "FACILITY",
+                "reference_id": "FAC-BCC-01",
+                "display_name": "Brushy Creek Compost Facility",
+                "details": {
+                  "permit_id": "SC-COMP-2026-014",
+                  "feedstock_category": "SC_CATEGORY_TWO",
+                  "permitted_onsite_capacity_cu_yd": 2500.0,
+                  "time_zone": "America/New_York"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "reference_type is not a supported reference type",
+              "field": "reference_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_throughput_reports",
+      "goal": "Publicly read every throughput-report version with full wire values and currentness for city reconciliation and correction review.",
+      "behavior": "Filters by throughput_report_id, period_start and period_end. current_only returns only the highest version for the facility and period. Returns items with all wire fields plus exported_at and is_current, with page and page_size.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional report business ID filter.",
+          "nullable": true,
+          "name": "throughput_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional program-month start date filter (YYYY-MM-DD).",
+          "nullable": true,
+          "format": "date",
+          "name": "period_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional program-month end date filter (YYYY-MM-DD).",
+          "nullable": true,
+          "format": "date",
+          "name": "period_end",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per facility and period; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "throughput_report_id": "TH-FAC-BCC-01-2026-07",
+                "version": 1,
+                "supersedes_version": null,
+                "facility_id": "FAC-BCC-01",
+                "period_start": "2026-07-01",
+                "period_end": "2026-07-31",
+                "intake_weight_lb": 486300,
+                "rejected_weight_lb": 2140,
+                "product_volume_cu_yd": 612.0,
+                "batch_count": 5,
+                "exported_at": "2026-08-12T15:00:00Z",
+                "is_current": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "page must be at least 1",
+              "field": "page"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_product_release",
+      "goal": "Read-only gate that shows whether a batch may be released to Broad River Soils against current quality evidence and current purchase orders, including every blocker.",
+      "behavior": "Requires an existing batch. Uses the batch's current screening volume, current quality-report version and every current active purchase order for that batch where order_status is PLACED or REDUCED. Blocks release when the batch is not screened, is not SPEC_PRODUCT, has no current quality report, has a current report that is NONCOMPLIANT or stale against the current screening event, has no active order, has an active order citing a non-current report version, or has total active order volume greater than screened volume. Committed volume counts all current active order versions regardless of report staleness. Returns release_ready, blockers and per-order blockers without changing state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch whose release gate is previewed.",
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "B-2026-06",
+            "eligibility_class": "SPEC_PRODUCT",
+            "screened_volume_cu_yd": 118.5,
+            "current_quality_report_version": 1,
+            "current_report_result": "COMPLIANT",
+            "committed_volume_cu_yd": 100.0,
+            "remaining_volume_cu_yd": 18.5,
+            "release_ready": true,
+            "blockers": [],
+            "orders": [
+              {
+                "purchase_order_id": "PO-2026-0142",
+                "version": 1,
+                "order_status": "PLACED",
+                "quality_report_version": 1,
+                "volume_cu_yd": 100.0,
+                "blockers": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BATCH_NOT_FOUND",
+              "message": "batch_id does not exist",
+              "field": "batch_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_throughput_report",
+      "goal": "Read-only preview of one program month's throughput totals and whether export is currently allowed, using the same calculations as export_throughput_report.",
+      "behavior": "Validates that period_start and period_end are the inclusive bounds of one 2026-07 through 2027-06 program month in America/New_York. Computes intake pounds from current effective ACCEPTED and DOWNGRADED decisions whose decided_at local date is in the month, rejected pounds from current effective REJECTED decisions, batch_count from distinct batches with a screening event in the month, and product volume from the latest screening event per batch with screened_on on or before period_end. Returns exportable false and a blocker before the current local date passes period_end or when the period is outside the program year. Does not write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inclusive program-month start date in America/New_York (YYYY-MM-DD).",
+          "format": "date",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive program-month end date in America/New_York (YYYY-MM-DD).",
+          "format": "date",
+          "name": "period_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "facility_id": "FAC-BCC-01",
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+            "intake_weight_lb": 486300,
+            "rejected_weight_lb": 2140,
+            "product_volume_cu_yd": 612.0,
+            "batch_count": 5,
+            "exportable": false,
+            "blockers": [
+              "PERIOD_NOT_CLOSED"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PERIOD",
+              "message": "period_start and period_end must be one program month",
+              "field": "period_start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_batch_screening",
+      "goal": "Record facility screening and laboratory evidence for a batch, close an open batch to intake, and preserve re-test or same-date transcription-correction history used by quality reports and throughput.",
+      "behavior": "Requires an existing batch, screened_on at or after batch.opened_on and not after the current America/New_York date, and complete numeric and pathogen values. A first event changes the batch to SCREENED. A later event without supersedes_screening_id must have screened_on later than the current event and is a re-test. A same-date event with supersedes_screening_id equal to the current event is a transcription correction and supersedes it. Updates the batch screened_on, volume_cu_yd and current_screening_id. Returns the new screening record with is_current true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing batch receiving the evidence.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date of the screening or sampling event (YYYY-MM-DD).",
+          "format": "date",
+          "name": "screened_on",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Screened product volume in cubic yards to one decimal.",
+          "name": "volume_cu_yd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "BRS-SPEC-2026-02 maturity index, 0.00-1.00.",
+          "name": "maturity_index",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Human-made foreign matter percentage, 0.0-100.0.",
+          "name": "inert_pct",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Fecal coliform MPN/g dry-weight basis.",
+          "name": "fecal_coliform_mpn_per_g",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Salmonella presence result.",
+          "name": "salmonella_present",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The batch's current screening_id only when correcting a transcription on the same screened_on; omit for a first sample or later re-test.",
+          "nullable": true,
+          "name": "supersedes_screening_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "screening_id": "BS-2026-06-02",
+            "batch_id": "B-2026-06",
+            "screened_on": "2026-07-15",
+            "volume_cu_yd": 118.5,
+            "maturity_index": 0.82,
+            "inert_pct": 0.3,
+            "fecal_coliform_mpn_per_g": 210,
+            "salmonella_present": false,
+            "supersedes_screening_id": "BS-2026-06-01",
+            "recorded_at": "2026-07-20T14:15:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "screened_on must not be after the current America/New_York date",
+              "field": "screened_on"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_batch_quality_report_draft",
+      "goal": "Create or replace the one unsent quality-report draft for a batch from a current screening event so values can be reviewed before export.",
+      "behavior": "Requires an existing batch and screening_event_id belonging to it. Copies the event's screening and laboratory values and fixed spec_id BRS-SPEC-2026-02 into a DRAFT with version null. Replaces an existing draft for the batch. Does not transmit anything. Returns the draft record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch whose draft is saved.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Screening event belonging to batch_id to copy into the draft.",
+          "name": "screening_event_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "B-2026-06",
+            "status": "DRAFT",
+            "version": null,
+            "supersedes_version": null,
+            "facility_id": "FAC-BCC-01",
+            "spec_id": "BRS-SPEC-2026-02",
+            "screening_event_id": "BS-2026-06-01",
+            "screened_on": "2026-07-15",
+            "volume_cu_yd": 118.5,
+            "maturity_index": null,
+            "inert_pct": null,
+            "fecal_coliform_mpn_per_g": null,
+            "salmonella_present": null,
+            "report_result": null,
+            "nonconformance_code": null,
+            "exported_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "screening_event_id does not belong to batch_id",
+              "field": "screening_event_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

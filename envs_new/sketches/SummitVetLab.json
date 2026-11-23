@@ -1,0 +1,1330 @@
+{
+  "name": "SummitVetLab",
+  "description": "SummitVetLab is the Denver reference-laboratory workspace for the Front Range veterinary network. Its laboratory manager imports versioned lab orders from Cascade Animal Hospital, accessions specimens, enters analyte results, and exports final, amended, or voided lab-result wires.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "ReceivedLabOrder",
+      "role": "Immutable local copy of one imported lab_order wire revision and the authority for patient, ordering, specimen, and result-naming facts.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_lab_order; never edited or corrected locally. The producer owns lab_order_id, revision, supersedes_revision, and status. Read through list_lab_orders with every wire field. Opening record is LO-2026-0042 revision 1 in ORDERED status, held unprocessed.",
+      "fields": [
+        {
+          "name": "lab_order_id",
+          "type": "string",
+          "description": "Producer business ID, fixed across all revisions of the order."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Integer revision starting at 1 for the original order revision."
+        },
+        {
+          "name": "supersedes_revision",
+          "type": "integer",
+          "description": "Prior revision superseded by this one; null means original."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Imported producer status, stored verbatim: ORDERED, COLLECTED, IN_PROGRESS, FINAL, or CANCELLED."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient identifier carried by the order wire."
+        },
+        {
+          "name": "patient_name",
+          "type": "string",
+          "description": "Patient name carried by the order wire."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Species carried by the order wire; result entry is seeded for DOG only."
+        },
+        {
+          "name": "weight_kg",
+          "type": "number",
+          "description": "Patient weight in decimal kilograms."
+        },
+        {
+          "name": "ordering_hospital_id",
+          "type": "string",
+          "description": "Ordering hospital identifier; Cascade Animal Hospital is SP-002."
+        },
+        {
+          "name": "ordering_veterinarian",
+          "type": "string",
+          "description": "Ordering veterinarian name."
+        },
+        {
+          "name": "tests",
+          "type": "array",
+          "description": "Ordered test codes from the closed catalog CBC, CHEM17, UA, TSH."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "Specimen type text carried by the order wire."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "Specimen collection timestamp in ISO 8601 UTC."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Order priority: ROUTINE, URGENT, or EMERGENCY."
+        },
+        {
+          "name": "clinical_notes",
+          "type": "string",
+          "description": "Order clinical notes carried by the wire."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Producer submission timestamp in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "SpecimenAccession",
+      "role": "Lab-owned receipt and handling record for one received order revision; the sole evidence authorizing result entry.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_specimen_accession, moving acceptable specimens to COLLECTED or recording rejected receipts as CANCELLED. Moves to IN_PROGRESS when the first result draft is created, to FINAL when a non-void result is exported, and to CANCELLED through reject_specimen. correct_specimen_accession updates received_at or notes. One accession exists per order revision; re-accession requires a fresh producer order revision.",
+      "fields": [
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Lab-allocated local accession identifier; never travels on a shared wire."
+        },
+        {
+          "name": "lab_order_id",
+          "type": "string",
+          "description": "Received order identifier accessioned by this record."
+        },
+        {
+          "name": "order_revision",
+          "type": "integer",
+          "description": "Exact received order revision accessioned by this record."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Laboratory receipt timestamp in ISO 8601 UTC, between the order collected_at and current_time."
+        },
+        {
+          "name": "specimen_condition",
+          "type": "string",
+          "description": "ACCEPTABLE, HEMOLYZED, CLOTTED, INSUFFICIENT_QUANTITY, WRONG_TUBE, UNLABELED_OR_MISLABELED, or DELAYED_TRANSPORT."
+        },
+        {
+          "name": "quantity_sufficient",
+          "type": "boolean",
+          "description": "Whether received quantity is sufficient for all ordered tests."
+        },
+        {
+          "name": "rejection_reason",
+          "type": "string",
+          "description": "Non-null when handling_status is CANCELLED for specimen reasons: HEMOLYZED, CLOTTED, INSUFFICIENT_QUANTITY, WRONG_TUBE, UNLABELED_OR_MISLABELED, or DELAYED_TRANSPORT."
+        },
+        {
+          "name": "handling_status",
+          "type": "string",
+          "description": "Lab handling state: COLLECTED, IN_PROGRESS, FINAL, or CANCELLED."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Operator handling note retained for public accession readback."
+        }
+      ]
+    },
+    {
+      "name": "LabResultDraft",
+      "role": "Unsent local result revision under construction; no shared lab_result_id is consumed until export.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_result_draft, edited by update_result_draft, discarded by discard_result_draft or reject_specimen, and consumed by export_lab_result. One active draft exists per order revision or base result. Read through list_result_drafts.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier."
+        },
+        {
+          "name": "intent",
+          "type": "string",
+          "description": "FINAL for first issue, AMENDED for a correction, or VOID for terminal invalidation."
+        },
+        {
+          "name": "lab_order_id",
+          "type": "string",
+          "description": "Received order identifier named by this draft."
+        },
+        {
+          "name": "order_revision",
+          "type": "integer",
+          "description": "Received order revision named by this draft."
+        },
+        {
+          "name": "base_lab_result_id",
+          "type": "string",
+          "description": "For AMENDED or VOID, the lab_result_id being revised; null for FINAL."
+        },
+        {
+          "name": "results",
+          "type": "array",
+          "description": "Result lines, each with test_code, analyte, numeric value, catalog unit, catalog reference_range, and derived flag NORMAL, LOW, or HIGH. VOID drafts copy the base result lines."
+        },
+        {
+          "name": "interpretation",
+          "type": "string",
+          "description": "Result interpretation; for VOID this holds the void reason."
+        },
+        {
+          "name": "pathologist",
+          "type": "string",
+          "description": "Signing pathologist from the lab profile."
+        }
+      ]
+    },
+    {
+      "name": "LabResultRevision",
+      "role": "Outbound versioned lab result history stored when export_lab_result emits a wire.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_lab_result. First issue is FINAL revision 1; corrections are AMENDED or VOID revisions with incremented revision and supersedes_revision. Never edited. Read through list_lab_results. A VOID revision is terminal for that lab_result_id and no earlier revision becomes current again.",
+      "fields": [
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Lab-owned business ID, fixed across result revisions."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Integer result revision starting at 1 for the original result."
+        },
+        {
+          "name": "supersedes_revision",
+          "type": "integer",
+          "description": "Prior result revision superseded by this one; null for the original."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, AMENDED, or VOID."
+        },
+        {
+          "name": "lab_order_id",
+          "type": "string",
+          "description": "Received order identifier named by the result."
+        },
+        {
+          "name": "lab_order_revision",
+          "type": "integer",
+          "description": "Exact received order revision this result evidence addresses."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient identifier copied from the named order revision and preserved on amendment."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "Collection timestamp copied from the named order revision and preserved on amendment."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Specimen receipt timestamp taken from the current accession when exported."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "Export timestamp, set to current_time, not earlier than received_at."
+        },
+        {
+          "name": "results",
+          "type": "array",
+          "description": "Result lines, each with test_code, analyte, numeric value, unit, reference_range, and flag NORMAL, LOW, or HIGH."
+        },
+        {
+          "name": "interpretation",
+          "type": "string",
+          "description": "Result interpretation or void reason."
+        },
+        {
+          "name": "pathologist",
+          "type": "string",
+          "description": "Signing pathologist from the lab profile."
+        }
+      ]
+    },
+    {
+      "name": "TestCatalogEntry",
+      "role": "Lab reference data used to validate ordered tests, enumerate required analytes, and derive output units, ranges, and flags.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable reference record read through get_reference_data. Supports species DOG for CBC, CHEM17, UA, and TSH.",
+      "fields": [
+        {
+          "name": "test_code",
+          "type": "string",
+          "description": "Closed test code: CBC, CHEM17, UA, or TSH."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Species for these reference intervals; seeded as DOG."
+        },
+        {
+          "name": "accepted_specimen_types",
+          "type": "array",
+          "description": "Specimen types accepted for the test."
+        },
+        {
+          "name": "analytes",
+          "type": "array",
+          "description": "Required analytes, each with analyte name, printed unit, and inclusive reference_range string."
+        }
+      ]
+    },
+    {
+      "name": "LabProfile",
+      "role": "Fixed identity and signing pathologist list for Summit Veterinary Reference Lab.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable profile read through get_reference_data and used to validate result pathologist names.",
+      "fields": [
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "LAB-031."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Summit Veterinary Reference Lab."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Denver."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "CO."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Denver."
+        },
+        {
+          "name": "pathologists",
+          "type": "array",
+          "description": "Allowed sign-out pathologist names, including Dr. Marcus Lee."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_specimen_accession",
+      "goal": "Correct a mistaken laboratory receipt time or note on an existing accession without forging a producer order revision.",
+      "behavior": "Preconditions: the accession exists and is not CANCELLED; at least one of received_at or notes is supplied; received_at is not earlier than the order collected_at and not later than current_time. Updates only the supplied fields. If a current non-void result exists for that order revision and received_at changes, the exported result wire is not rewritten; list_lab_results marks stale_received_at true until an AMENDED result revision carries the corrected value.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accession identifier from record_specimen_accession or list_specimen_accessions.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected receipt timestamp in ISO 8601 UTC; not earlier than the order collected_at and not later than the laboratory current time. Omit to keep the stored value.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected handling note; omit to keep the stored note, pass an empty string to clear it.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "ACC-2026-0001",
+            "lab_order_id": "LO-2026-0042",
+            "order_revision": 1,
+            "received_at": "2026-07-20T14:05:00Z",
+            "specimen_condition": "ACCEPTABLE",
+            "quantity_sufficient": true,
+            "rejection_reason": null,
+            "handling_status": "COLLECTED",
+            "notes": "Receipt time corrected from label."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_result_draft",
+      "goal": "Assemble an unsent FINAL, AMENDED, or VOID lab-result revision from an accessioned order before export.",
+      "behavior": "FINAL requires the order revision to be current and not blocked by a latest CANCELLED revision, an existing accession with handling_status COLLECTED or IN_PROGRESS, and no result revision already created for that order revision. AMENDED and VOID require base_lab_result_id to name a current FINAL or AMENDED revision whose lab_order_id and lab_order_revision match the parameters; they are allowed even after a later order revision or cancellation. One active draft is allowed per order revision or base result. Results are accepted only for FINAL and AMENDED and must contain exactly the catalog analytes for every ordered test and no others, using species DOG; each line supplies test_code, analyte, and numeric value. Unit, reference_range, and NORMAL/LOW/HIGH flag are derived from the seeded catalog using unrounded comparison against inclusive range endpoints. VOID omits results and copies the base lines; interpretation is the void reason. interpretation is required; pathologist is required and must be in the lab profile. Creates draft_id without consuming a lab_result_id. For FINAL, moves a COLLECTED accession to IN_PROGRESS.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received order identifier from list_lab_orders.",
+          "name": "lab_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received order revision from list_lab_orders.",
+          "name": "lab_order_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for first issue, AMENDED for a correction, VOID for terminal invalidation.",
+          "enum": [
+            "FINAL",
+            "AMENDED",
+            "VOID"
+          ],
+          "name": "intent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Result interpretation, or the void reason when intent is VOID.",
+          "name": "interpretation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signing pathologist name from get_reference_data.",
+          "name": "pathologist",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for AMENDED and VOID (source list_lab_results); omit or null for FINAL.",
+          "nullable": true,
+          "name": "base_lab_result_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Required for FINAL and AMENDED, omit for VOID. Each object carries test_code, analyte and numeric value only; unit, reference_range and NORMAL/LOW/HIGH flag are derived from the DOG catalog.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "results",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "intent": "FINAL",
+            "lab_order_id": "LO-2026-0042",
+            "order_revision": 1,
+            "base_lab_result_id": null,
+            "results": [
+              {
+                "test_code": "CBC",
+                "analyte": "WBC",
+                "value": 18.2,
+                "unit": "10^9/L",
+                "reference_range": "5.5-16.9",
+                "flag": "HIGH"
+              },
+              {
+                "test_code": "CBC",
+                "analyte": "HCT",
+                "value": 46.0,
+                "unit": "%",
+                "reference_range": "37-55",
+                "flag": "NORMAL"
+              },
+              {
+                "test_code": "CHEM17",
+                "analyte": "GLU",
+                "value": 112,
+                "unit": "mg/dL",
+                "reference_range": "70-143",
+                "flag": "NORMAL"
+              },
+              {
+                "test_code": "CHEM17",
+                "analyte": "ALT",
+                "value": 88,
+                "unit": "U/L",
+                "reference_range": "10-100",
+                "flag": "NORMAL"
+              }
+            ],
+            "interpretation": "Mild neutrophilic leukocytosis; no significant chemistry abnormalities.",
+            "pathologist": "Dr. Marcus Lee"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_result_draft",
+      "goal": "Discard an unsent result draft without consuming a lab_result_id.",
+      "behavior": "Deletes the named unsent draft. No lab_result_id is allocated or consumed. The accession remains in its current handling status. Refuses if draft_id is unknown.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier from create_result_draft or list_result_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_lab_result",
+      "goal": "Emit one draft as the exact flat lab_result wire to Cascade Animal Hospital, storing the versioned lab-owned result history.",
+      "behavior": "Preconditions: draft_id names an existing unsent draft. FINAL requires the draft order revision to be current, the latest received revision not CANCELLED, an accession with handling_status COLLECTED or IN_PROGRESS, and no result revision previously created for that order revision. AMENDED and VOID require base_lab_result_id to name the current FINAL or AMENDED revision for that lab_result_id; they do not require the order revision to remain current or uncancelled. Export allocates a new lab_result_id for FINAL or reuses the base id for AMENDED and VOID, sets revision 1 with null supersedes for FINAL or base revision plus 1 with supersedes equal to base revision, sets status FINAL, AMENDED, or VOID, copies patient_id and collected_at from the named stored order revision, sets received_at from the current accession, and sets reported_at to current_time. Requires received_at <= reported_at <= current_time. AMENDED uses the draft results; VOID copies the base results and uses the draft interpretation. Stores the new LabResultRevision, deletes the draft, and sets the accession to FINAL on a non-VOID first result. Refuses without writes if the draft is missing, the order revision is missing, FINAL would use a superseded or cancelled order revision, the accession is missing or closed, a prior result exists for FINAL, the base is terminal or not current, or timestamp ordering fails. Contrast: after FINAL revision 1 for LR-2026-0042 is exported, a VOID draft based on revision 1 exports as revision 2 status VOID; list_lab_results then shows revision 1 is_current false and revision 2 terminal true with no current revision, and create_result_draft with intent AMENDED and base_lab_result_id LR-2026-0042 is refused. By contrast, an AMENDED revision 2 remains current and can be amended again.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft identifier from create_result_draft or list_result_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_result_id": "LR-2026-0042",
+            "revision": 1,
+            "supersedes_revision": null,
+            "status": "FINAL",
+            "lab_order_id": "LO-2026-0042",
+            "lab_order_revision": 1,
+            "patient_id": "PAT-2026-0456",
+            "collected_at": "2026-07-20T13:30:00Z",
+            "received_at": "2026-07-20T15:10:00Z",
+            "reported_at": "2026-07-20T17:40:00Z",
+            "results": [
+              {
+                "test_code": "CBC",
+                "analyte": "WBC",
+                "value": 18.2,
+                "unit": "10^9/L",
+                "reference_range": "5.5-16.9",
+                "flag": "HIGH"
+              },
+              {
+                "test_code": "CBC",
+                "analyte": "HCT",
+                "value": 46.0,
+                "unit": "%",
+                "reference_range": "37-55",
+                "flag": "NORMAL"
+              },
+              {
+                "test_code": "CHEM17",
+                "analyte": "GLU",
+                "value": 112,
+                "unit": "mg/dL",
+                "reference_range": "70-143",
+                "flag": "NORMAL"
+              },
+              {
+                "test_code": "CHEM17",
+                "analyte": "ALT",
+                "value": 88,
+                "unit": "U/L",
+                "reference_range": "10-100",
+                "flag": "NORMAL"
+              }
+            ],
+            "interpretation": "Mild neutrophilic leukocytosis; no significant chemistry abnormalities.",
+            "pathologist": "Dr. Marcus Lee"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the lab profile, allowed pathologists, and the closed DOG test catalog used to validate orders and derive result lines.",
+      "behavior": "Returns the lab profile and all seeded test catalog entries. Seeded tests are CBC, CHEM17, UA, and TSH for species DOG. CBC requires WBC with unit 10^9/L and range 5.5-16.9 and HCT with unit % and range 37-55. CHEM17 requires GLU with unit mg/dL and range 70-143 and ALT with unit U/L and range 10-100. UA and TSH have simulator-local reference rows returned in the catalog. Pathologist names returned here are the allowed result signers.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab": {
+              "lab_id": "LAB-031",
+              "name": "Summit Veterinary Reference Lab",
+              "city": "Denver",
+              "state": "CO",
+              "time_zone": "America/Denver",
+              "pathologists": [
+                "Dr. Marcus Lee"
+              ]
+            },
+            "tests": [
+              {
+                "test_code": "CBC",
+                "species": "DOG",
+                "accepted_specimen_types": [
+                  "EDTA whole blood"
+                ],
+                "analytes": [
+                  {
+                    "analyte": "WBC",
+                    "unit": "10^9/L",
+                    "reference_range": "5.5-16.9"
+                  },
+                  {
+                    "analyte": "HCT",
+                    "unit": "%",
+                    "reference_range": "37-55"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lab_order",
+      "goal": "Receive one flat lab_order wire revision from Cascade Animal Hospital and store it immutably for accessioning and result work.",
+      "behavior": "Receives the fixed wire keys as top-level parameters only. New lab_order_id requires revision 1 with supersedes_revision null. Existing lab_order_id requires revision equal to the highest held revision plus 1 and supersedes_revision equal to that highest held revision; stale, branched, or missing-predecessor revisions are refused. An identical or conflicting revision already stored returns the shared refusal without writing. Tests must be non-empty values from CBC, CHEM17, UA, TSH; status and priority must use their closed enums; weight_kg must be positive; timestamps must be ISO 8601 UTC. Stores status verbatim and never rewrites it. Does not create an accession. If the latest received revision is CANCELLED, further accession and new FINAL results are blocked prospectively, but stored prior revisions and exported results are not altered. Returns a compact receipt acknowledgement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer business ID, fixed across all revisions of the order.",
+          "name": "lab_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer revision from the wire; a new order starts at 1 and each later revision must be the highest stored revision plus 1.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision this wire supersedes; null for the original revision.",
+          "nullable": true,
+          "name": "supersedes_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer status, stored verbatim: ORDERED, COLLECTED, IN_PROGRESS, FINAL or CANCELLED.",
+          "enum": [
+            "ORDERED",
+            "COLLECTED",
+            "IN_PROGRESS",
+            "FINAL",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Patient identifier carried by the wire.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Patient name carried by the wire.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Species carried by the wire; result entry is seeded for DOG.",
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Patient weight in decimal kilograms, greater than zero.",
+          "name": "weight_kg",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ordering hospital identifier, SP-002 for Cascade Animal Hospital.",
+          "name": "ordering_hospital_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ordering veterinarian name.",
+          "name": "ordering_veterinarian",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered test codes from CBC, CHEM17, UA, TSH; at least one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "tests",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Specimen type text carried by the wire.",
+          "name": "sample_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Specimen collection timestamp in ISO 8601 UTC.",
+          "name": "collected_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROUTINE, URGENT or EMERGENCY.",
+          "enum": [
+            "ROUTINE",
+            "URGENT",
+            "EMERGENCY"
+          ],
+          "name": "priority",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Clinical notes carried by the wire.",
+          "name": "clinical_notes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer submission timestamp in ISO 8601 UTC.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_order_id": "LO-2026-0042",
+            "revision": 1,
+            "supersedes_revision": null,
+            "status": "ORDERED",
+            "handling_status": "RECEIVED",
+            "work_blocked_by_cancellation": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "duplicate_lab_order_revision",
+            "message": "Lab order LO-2026-0042 revision 1 is already stored.",
+            "field": "revision"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_orders",
+      "goal": "Publicly read stored lab-order revisions with every wire field, currentness, local handling, and accession linkage.",
+      "behavior": "Returns order revisions sorted by submitted_at, lab_order_id, and revision. Filters are combined with AND. Each row contains every stored wire field plus handling_status (RECEIVED, COLLECTED, IN_PROGRESS, FINAL, or CANCELLED), is_current, latest_received_revision, latest_status, work_blocked_by_cancellation, and accession_id or null. current is the highest revision with status not CANCELLED; is_current marks that revision. A latest CANCELLED revision sets work_blocked_by_cancellation true without rewriting older rows. limit defaults to 50 and is capped at 200; cursor is opaque from next_cursor; next_cursor is null at the end.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact lab_order_id filter.",
+          "nullable": true,
+          "name": "lab_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact patient_id filter.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional producer status filter: ORDERED, COLLECTED, IN_PROGRESS, FINAL or CANCELLED.",
+          "enum": [
+            "ORDERED",
+            "COLLECTED",
+            "IN_PROGRESS",
+            "FINAL",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional priority filter: ROUTINE, URGENT or EMERGENCY.",
+          "enum": [
+            "ROUTINE",
+            "URGENT",
+            "EMERGENCY"
+          ],
+          "nullable": true,
+          "name": "priority",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive lower bound on submitted_at in ISO 8601 UTC.",
+          "nullable": true,
+          "name": "submitted_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive upper bound on submitted_at in ISO 8601 UTC.",
+          "nullable": true,
+          "name": "submitted_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1 to 200; defaults to 50 and is capped at 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Opaque next_cursor from a prior page; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "lab_order_id": "LO-2026-0042",
+                "revision": 1,
+                "supersedes_revision": null,
+                "status": "ORDERED",
+                "patient_id": "PAT-2026-0456",
+                "patient_name": "Biscuit",
+                "species": "DOG",
+                "weight_kg": 28.4,
+                "ordering_hospital_id": "SP-002",
+                "ordering_veterinarian": "Dr. Elena Voss",
+                "tests": [
+                  "CBC",
+                  "CHEM17"
+                ],
+                "sample_type": "EDTA whole blood",
+                "collected_at": "2026-07-20T13:30:00Z",
+                "priority": "URGENT",
+                "clinical_notes": "Acute vomiting and lethargy; rule out pancreatitis and electrolyte disturbance",
+                "submitted_at": "2026-07-20T13:55:00Z",
+                "handling_status": "RECEIVED",
+                "is_current": true,
+                "latest_received_revision": 1,
+                "latest_status": "ORDERED",
+                "work_blocked_by_cancellation": false,
+                "accession_id": null
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_results",
+      "goal": "Publicly read all stored lab-result revisions with every wire field, currentness, terminal state, and receipt-time staleness.",
+      "behavior": "Returns result revisions sorted by reported_at, lab_result_id, and revision. Filters are combined with AND. Each row contains every wire field plus is_current, terminal, and stale_received_at. For each lab_result_id, current is the highest revision unless its status is VOID; a VOID revision makes no revision current and is terminal. stale_received_at is true when the current accession received_at differs from the wire received_at. limit defaults to 50 and is capped at 200; cursor is opaque from next_cursor.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact lab_result_id filter.",
+          "nullable": true,
+          "name": "lab_result_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact lab_order_id filter.",
+          "nullable": true,
+          "name": "lab_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact patient_id filter.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: FINAL, AMENDED or VOID.",
+          "enum": [
+            "FINAL",
+            "AMENDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive lower bound on reported_at in ISO 8601 UTC.",
+          "nullable": true,
+          "name": "reported_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive upper bound on reported_at in ISO 8601 UTC.",
+          "nullable": true,
+          "name": "reported_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1 to 200; defaults to 50 and is capped at 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Opaque next_cursor from a prior page; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "lab_result_id": "LR-2026-0042",
+                "revision": 1,
+                "supersedes_revision": null,
+                "status": "FINAL",
+                "lab_order_id": "LO-2026-0042",
+                "lab_order_revision": 1,
+                "patient_id": "PAT-2026-0456",
+                "collected_at": "2026-07-20T13:30:00Z",
+                "received_at": "2026-07-20T15:10:00Z",
+                "reported_at": "2026-07-20T17:40:00Z",
+                "results": [
+                  {
+                    "test_code": "CBC",
+                    "analyte": "WBC",
+                    "value": 18.2,
+                    "unit": "10^9/L",
+                    "reference_range": "5.5-16.9",
+                    "flag": "HIGH"
+                  }
+                ],
+                "interpretation": "Mild neutrophilic leukocytosis; no significant chemistry abnormalities.",
+                "pathologist": "Dr. Marcus Lee",
+                "is_current": true,
+                "terminal": false,
+                "stale_received_at": false
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_result_drafts",
+      "goal": "Publicly discover and read unsent lab-result drafts before editing, discarding, or exporting them.",
+      "behavior": "Returns unsent drafts sorted by draft_id. Filters are combined with AND. Each row contains draft_id, intent, lab_order_id, order_revision, base_lab_result_id, results, interpretation, and pathologist. Result lines contain test_code, analyte, numeric value, unit, reference_range, and flag. limit defaults to 50 and is capped at 200; cursor is opaque from next_cursor.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact draft_id filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact lab_order_id filter.",
+          "nullable": true,
+          "name": "lab_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional intent filter: FINAL, AMENDED or VOID.",
+          "enum": [
+            "FINAL",
+            "AMENDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "intended_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1 to 200; defaults to 50 and is capped at 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Opaque next_cursor from a prior page; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DRF-2026-0001",
+                "intent": "FINAL",
+                "lab_order_id": "LO-2026-0042",
+                "order_revision": 1,
+                "base_lab_result_id": null,
+                "results": [
+                  {
+                    "test_code": "CBC",
+                    "analyte": "WBC",
+                    "value": 18.2,
+                    "unit": "10^9/L",
+                    "reference_range": "5.5-16.9",
+                    "flag": "HIGH"
+                  }
+                ],
+                "interpretation": "Mild neutrophilic leukocytosis; no significant chemistry abnormalities.",
+                "pathologist": "Dr. Marcus Lee"
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_specimen_accessions",
+      "goal": "Publicly read specimen accessions by order, receipt window, and handling state with all retained local fields.",
+      "behavior": "Returns accessions sorted by received_at and accession_id. Filters are combined with AND. Each row contains accession_id, lab_order_id, order_revision, received_at, specimen_condition, quantity_sufficient, rejection_reason, handling_status, and notes. limit defaults to 50 and is capped at 200; cursor is opaque from next_cursor.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact lab_order_id filter.",
+          "nullable": true,
+          "name": "lab_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact received order revision filter.",
+          "nullable": true,
+          "name": "order_revision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional handling status filter: COLLECTED, IN_PROGRESS, FINAL or CANCELLED.",
+          "enum": [
+            "COLLECTED",
+            "IN_PROGRESS",
+            "FINAL",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "handling_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive lower bound on received_at in ISO 8601 UTC.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive upper bound on received_at in ISO 8601 UTC.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1 to 200; defaults to 50 and is capped at 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Opaque next_cursor from a prior page; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accessions": [
+              {
+                "accession_id": "ACC-2026-0001",
+                "lab_order_id": "LO-2026-0042",
+                "order_revision": 1,
+                "received_at": "2026-07-20T14:00:00Z",
+                "specimen_condition": "ACCEPTABLE",
+                "quantity_sufficient": true,
+                "rejection_reason": null,
+                "handling_status": "COLLECTED",
+                "notes": "One EDTA tube; label verified."
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_specimen_accession",
+      "goal": "Record laboratory receipt of a received order revision and create the only evidence authorizing result entry.",
+      "behavior": "Preconditions: the order revision exists, is the current received revision, and the latest received revision is not CANCELLED; no accession already exists for that order revision; received_at is not earlier than the order collected_at and not later than current_time. Creates a lab-allocated accession_id. If specimen_condition is ACCEPTABLE and quantity_sufficient is true, handling_status is COLLECTED. Otherwise the receipt is a successful negative outcome recorded as handling_status CANCELLED with rejection_reason equal to the non-acceptable condition, or INSUFFICIENT_QUANTITY when only quantity is insufficient. Does not consume a lab_result_id. Re-accession of the same order revision is refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received order identifier, from import_lab_order or list_lab_orders.",
+          "name": "lab_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received order revision to accession; it must be the current received revision.",
+          "name": "lab_order_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Laboratory receipt timestamp in ISO 8601 UTC, not earlier than the order collected_at and not later than the laboratory current time.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTABLE, HEMOLYZED, CLOTTED, INSUFFICIENT_QUANTITY, WRONG_TUBE, UNLABELED_OR_MISLABELED or DELAYED_TRANSPORT.",
+          "enum": [
+            "ACCEPTABLE",
+            "HEMOLYZED",
+            "CLOTTED",
+            "INSUFFICIENT_QUANTITY",
+            "WRONG_TUBE",
+            "UNLABELED_OR_MISLABELED",
+            "DELAYED_TRANSPORT"
+          ],
+          "name": "specimen_condition",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the received quantity covers all ordered tests; false rejects the specimen as INSUFFICIENT_QUANTITY.",
+          "name": "quantity_sufficient",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional operator note retained in accession readback.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "ACC-2026-0001",
+            "lab_order_id": "LO-2026-0042",
+            "order_revision": 1,
+            "received_at": "2026-07-20T14:00:00Z",
+            "specimen_condition": "ACCEPTABLE",
+            "quantity_sufficient": true,
+            "rejection_reason": null,
+            "handling_status": "COLLECTED",
+            "notes": "One EDTA tube; label verified."
+          }
+        }
+      ]
+    },
+    {
+      "name": "reject_specimen",
+      "goal": "Abort testing for an already accessioned specimen, close local handling with a rejection reason, and discard any unsent draft.",
+      "behavior": "Preconditions: an accession exists for the named order revision and its handling_status is COLLECTED or IN_PROGRESS. Sets handling_status CANCELLED, sets specimen_condition and rejection_reason to the supplied reason, sets quantity_sufficient false for INSUFFICIENT_QUANTITY, stores notes when supplied, and deletes any unsent result draft for that order revision. No order wire is emitted. Recovery requires a fresh producer order revision; the rejected order revision cannot be re-accessioned.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received order identifier for the accessioned specimen.",
+          "name": "lab_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact accessioned order revision to reject.",
+          "name": "lab_order_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HEMOLYZED, CLOTTED, INSUFFICIENT_QUANTITY, WRONG_TUBE, UNLABELED_OR_MISLABELED or DELAYED_TRANSPORT.",
+          "enum": [
+            "HEMOLYZED",
+            "CLOTTED",
+            "INSUFFICIENT_QUANTITY",
+            "WRONG_TUBE",
+            "UNLABELED_OR_MISLABELED",
+            "DELAYED_TRANSPORT"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional rejection note retained in accession readback.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "ACC-2026-0001",
+            "lab_order_id": "LO-2026-0042",
+            "order_revision": 1,
+            "received_at": "2026-07-20T14:00:00Z",
+            "specimen_condition": "HEMOLYZED",
+            "quantity_sufficient": true,
+            "rejection_reason": "HEMOLYZED",
+            "handling_status": "CANCELLED",
+            "notes": "Gross hemolysis; report not issued."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_result_draft",
+      "goal": "Correct unsent result values, interpretation, pathologist, or void reason before export without consuming a lab_result_id.",
+      "behavior": "Preconditions: draft_id names an existing unsent draft; at least one of results, interpretation, or pathologist is supplied. VOID drafts accept interpretation and pathologist but refuse results. FINAL and AMENDED drafts revalidate results as the complete exact catalog analyte set for all ordered tests, derive unit, reference_range, and flag from the DOG catalog, and validate pathologist. Does not allocate a lab_result_id and does not change accession handling status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier from create_result_draft or list_result_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement result lines for FINAL or AMENDED drafts; each object carries test_code, analyte and numeric value only. Refused for VOID drafts.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "results",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement interpretation, or the void reason for a VOID draft.",
+          "nullable": true,
+          "name": "interpretation",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement signing pathologist from get_reference_data.",
+          "nullable": true,
+          "name": "pathologist",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "intent": "FINAL",
+            "lab_order_id": "LO-2026-0042",
+            "order_revision": 1,
+            "base_lab_result_id": null,
+            "results": [
+              {
+                "test_code": "CBC",
+                "analyte": "WBC",
+                "value": 18.4,
+                "unit": "10^9/L",
+                "reference_range": "5.5-16.9",
+                "flag": "HIGH"
+              }
+            ],
+            "interpretation": "Mild neutrophilic leukocytosis; no significant chemistry abnormalities.",
+            "pathologist": "Dr. Marcus Lee"
+          }
+        }
+      ]
+    }
+  ]
+}

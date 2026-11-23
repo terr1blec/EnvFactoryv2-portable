@@ -1,0 +1,1074 @@
+{
+  "name": "SuperiorWaterQuality",
+  "description": "Municipal industrial-pretreatment compliance desk for Northshore Textile Services account ACCT-PRET-0142 in Duluth, Minnesota. The officer imports versioned monthly monitoring reports, records sample reviews and calculated exceedances against local limits, and issues, corrects or withdraws versioned compliance determinations exported to NorthshoreLinen.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "PretreatmentAccount",
+      "role": "Authority-owned reference record for the industrial user, local permit limits and programme calendar used to validate imports and calculate review findings.",
+      "visibility": "direct",
+      "lifecycle": "Ships as static reference data; read by get_account_reference. Limits and flow reference are consumed by record_sample_review and export_compliance_determination; season and time zone are consumed by import_pretreatment_report.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Fixed account identifier ACCT-PRET-0142."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Fixed facility name Northshore Textile Services."
+        },
+        {
+          "name": "facility_type",
+          "type": "string",
+          "description": "Commercial laundry."
+        },
+        {
+          "name": "permit_number",
+          "type": "string",
+          "description": "Local permit identifier IPP-2026-0142."
+        },
+        {
+          "name": "discharge_point_id",
+          "type": "string",
+          "description": "Local sampling point OUT-001."
+        },
+        {
+          "name": "reporting_frequency",
+          "type": "string",
+          "description": "MONTHLY for this account."
+        },
+        {
+          "name": "significant_industrial_user",
+          "type": "boolean",
+          "description": "True because the account is designated an SIU."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE."
+        },
+        {
+          "name": "ph_min",
+          "type": "number",
+          "description": "Inclusive pH lower limit 5.0 standard units."
+        },
+        {
+          "name": "ph_max",
+          "type": "number",
+          "description": "Inclusive pH upper limit 10.0 standard units."
+        },
+        {
+          "name": "bod5_limit_mg_l",
+          "type": "number",
+          "description": "BOD5 maximum 250.0 mg/L."
+        },
+        {
+          "name": "tss_limit_mg_l",
+          "type": "number",
+          "description": "TSS maximum 200.0 mg/L."
+        },
+        {
+          "name": "oil_grease_limit_mg_l",
+          "type": "number",
+          "description": "Oil and grease maximum 10.0 mg/L."
+        },
+        {
+          "name": "flow_reference_mgd",
+          "type": "number",
+          "description": "Flow reference 0.050 MGD; no flow finding code exists in the wire."
+        },
+        {
+          "name": "finding_code_order",
+          "type": "array",
+          "description": "Canonical finding order: OIL_GREASE_EXCEEDANCE, BOD5_EXCEEDANCE, TSS_EXCEEDANCE, PH_EXCEEDANCE."
+        },
+        {
+          "name": "programme_id",
+          "type": "string",
+          "description": "NSL-2026; a reference label, not a wire key."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Chicago for reporting-period dates, local date tests and due dates."
+        },
+        {
+          "name": "season_start",
+          "type": "string",
+          "description": "2026-06-01; earliest reporting period."
+        },
+        {
+          "name": "season_end",
+          "type": "string",
+          "description": "2026-09-30; latest reporting period."
+        }
+      ]
+    },
+    {
+      "name": "PretreatmentReport",
+      "role": "Immutable versioned monitoring report received from NorthshoreLinen through the fixed import edge; supplies the asserted values reviewed by the authority.",
+      "visibility": "direct",
+      "lifecycle": "No report exists at opening. import_pretreatment_report creates immutable versions; a later version of the same report_id supersedes the prior. get_pretreatment_report and list_pretreatment_reports read all versions; record_sample_review consumes a version; export_compliance_determination cites the current version. No local tool edits or deletes received values.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Producer-owned business ID, such as PRET-NSL-2026-06."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "At least 1; currentness is the highest version for the report_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; otherwise the immediately previous version of the same report_id.",
+          "nullable": true
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Must be ACCT-PRET-0142."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Must be Northshore Textile Services."
+        },
+        {
+          "name": "reporting_period_start",
+          "type": "string",
+          "description": "YYYY-MM-DD America/Chicago start of the calendar-month reporting period."
+        },
+        {
+          "name": "reporting_period_end",
+          "type": "string",
+          "description": "YYYY-MM-DD America/Chicago end of the calendar-month reporting period."
+        },
+        {
+          "name": "sampled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC sample timestamp."
+        },
+        {
+          "name": "flow_mgd",
+          "type": "number",
+          "description": "Reported average daily flow in decimal million gallons per day; non-negative."
+        },
+        {
+          "name": "ph",
+          "type": "number",
+          "description": "Decimal standard units, 0 through 14 inclusive."
+        },
+        {
+          "name": "bod5_mg_l",
+          "type": "number",
+          "description": "Decimal mg/L; non-negative."
+        },
+        {
+          "name": "tss_mg_l",
+          "type": "number",
+          "description": "Decimal mg/L; non-negative."
+        },
+        {
+          "name": "oil_grease_mg_l",
+          "type": "number",
+          "description": "Decimal mg/L; non-negative."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED; the only report wire status."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC submission timestamp; not after current_time at import."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt timestamp set to current_time; not a wire key."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local currentness flag; true only for the highest version of the report_id."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Local link to the replacing version; null while current.",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "name": "SampleReview",
+      "role": "Local authority desk-review evidence for one exact report version; its calculated exceedances constrain the compliance determination.",
+      "visibility": "direct",
+      "lifecycle": "No review exists at opening. record_sample_review creates a review for an exact report version and computes findings; void_sample_review marks it voided. get_sample_review and list_sample_reviews read all reviews, including voided and superseded-version audit records. export_compliance_determination uses the latest non-voided review for the exact current report version.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Authority-local business ID generated by record_sample_review, such as REV-SWQ-0001."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Reviewed report business ID."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Exact reviewed report version."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "Review timestamp set to current_time."
+        },
+        {
+          "name": "reviewer",
+          "type": "string",
+          "description": "Fixed signed-in officer identity for the authority desk."
+        },
+        {
+          "name": "sample_accepted",
+          "type": "boolean",
+          "description": "Whether the reported sample is usable as compliance evidence."
+        },
+        {
+          "name": "period_complete",
+          "type": "boolean",
+          "description": "Whether the report covers the full reported period; true is refused when submitted_at precedes the America/Chicago end of the reporting period."
+        },
+        {
+          "name": "exceedance_codes",
+          "type": "array",
+          "description": "Deterministically calculated finding codes in canonical order: OIL_GREASE_EXCEEDANCE, BOD5_EXCEEDANCE, TSS_EXCEEDANCE, PH_EXCEEDANCE; empty when no limit is exceeded."
+        },
+        {
+          "name": "flow_above_reference",
+          "type": "boolean",
+          "description": "True when flow_mgd is strictly greater than 0.050; local note because the wire has no flow finding code."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional method, QA/QC, flow or review text; null when omitted.",
+          "nullable": true
+        },
+        {
+          "name": "voided",
+          "type": "boolean",
+          "description": "True after void_sample_review; a voided review remains readable but cannot support a determination."
+        }
+      ]
+    },
+    {
+      "name": "ComplianceDetermination",
+      "role": "Immutable versioned authority decision exported to NorthshoreLinen through the fixed handoff; covers only the cited report version and its reporting period.",
+      "visibility": "direct",
+      "lifecycle": "No determination exists at opening. export_compliance_determination creates first, correction, withdrawal and reissue versions. get_compliance_determination and list_compliance_determinations read all versions; currentness is the highest version for the determination_id. A WITHDRAWN current version is non-operative but remains readable.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Authority-owned business ID for the decision chain, such as DET-SWQ-2026-0042."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "At least 1; currentness is the highest version for the determination_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; otherwise the immediately previous version of the same determination_id.",
+          "nullable": true
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Cited report business ID."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Exact cited report version evaluated."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Derived from the cited report; ACCT-PRET-0142."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Derived from the cited report; Northshore Textile Services."
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "COMPLIANT, NONCOMPLIANT or CONDITIONAL; retained when a version is WITHDRAWN."
+        },
+        {
+          "name": "finding_codes",
+          "type": "array",
+          "description": "Empty when there is no finding; otherwise the canonical supported exceedance codes. Retained when a version is WITHDRAWN."
+        },
+        {
+          "name": "corrective_action_due_date",
+          "type": "string",
+          "description": "YYYY-MM-DD due date for NONCOMPLIANT or CONDITIONAL; null for COMPLIANT and WITHDRAWN.",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC decision timestamp; set to current_time at export."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export timestamp set to current_time; not a wire key."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local currentness flag; true only for the highest version of the determination_id."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Local audit link to the SampleReview used as evidence; not a wire key."
+        },
+        {
+          "name": "local_reason",
+          "type": "string",
+          "description": "Local correction, withdrawal or reissue reason; required for those versions and not a wire key.",
+          "nullable": true
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_compliance_determination",
+      "goal": "Issue, correct, withdraw or reissue a versioned compliance determination for NorthshoreLinen through the fixed handoff, using the current report and latest usable review. The returned body is the handoff payload with payload_path [] and exactly the 12 wire keys.",
+      "behavior": "Produces the exact shared determination wire at payload_path []: determination_id, version, supersedes_version, report_id, report_version, account_id, facility_name, determination, finding_codes, corrective_action_due_date, status and issued_at; no local review id, reason or export metadata is in the returned payload. account_id and facility_name are derived from the cited report; version and supersedes_version are derived from the chain; issued_at is current_time. Requires report_id and report_version to identify an existing report and report_version to be the current highest version for that report_id, and requires the latest non-voided review for that exact report version; no usable review refuses. At most one operative determination chain exists per report and period: a first chain may be started only while no ISSUED chain exists for that report_id, and corrections and withdrawals use the existing determination_id. Simulator choice: after the only chain is WITHDRAWN, a new determination_id chain for the same report and period may be started as recovery for a mistaken determination_id, with issued_at later than the withdrawn chain's issued_at, while the withdrawn chain remains readable. If the current chain is WITHDRAWN, status ISSUED is a reissue only after a fresh usable review of the cited report_version recorded after the withdrawal issued_at; status WITHDRAWN on a WITHDRAWN current version is refused. For a first issuance, version is 1, supersedes_version is null and status is ISSUED. For a correction, determination_id and report_id remain the same, version is current plus one, supersedes_version is current, status is ISSUED, issued_at is later than current issued_at, and local_reason is required. For withdrawal, determination_id, report_id and report_version remain the same, version is current plus one, supersedes_version is current, issued_at is later than current issued_at, status is WITHDRAWN, and local_reason is required; the output retains the current determination and finding_codes and sets corrective_action_due_date null. For any ISSUED result, determination and finding_codes are required and must match the selected review: NONCOMPLIANT only when sample_accepted is true and the review exceedance_codes are non-empty, with finding_codes exactly those codes in canonical order; COMPLIANT only when sample_accepted is true, period_complete is true, exceedance_codes are empty and flow_above_reference is false, with empty findings and null due date; CONDITIONAL when no exceedance is confirmed but sample_accepted is false, period_complete is false or flow_above_reference is true, with empty findings and a due date. A raw exceedance on a non-accepted sample does not support NONCOMPLIANT. A missing, extra, misordered or unsupported finding code is refused. corrective_action_due_date is required for NONCOMPLIANT and CONDITIONAL, must be strictly later than the America/Chicago calendar date of issued_at, has no maximum interval, and must be null for COMPLIANT and WITHDRAWN. issued_at is current_time and must be at or after report submitted_at and the selected review reviewed_at, and later than the prior version for a correction, withdrawal or reissue. A wrong report_id on a correction, a non-current report version, a report identity with a conflicting operative chain, or a premature due date is refused. On success writes an immutable determination version, marks the prior current version is_current false, sets new exported_at to current_time, is_current true, review_id to the selected review and local_reason, and returns only the wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authority-owned chain ID; a new ID starts a chain, an existing ID corrects, withdraws or reissues it.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited report business ID from import or list readback.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited report version, which must be the current version of report_id.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED for a first issuance, correction or reissue; WITHDRAWN for a withdrawal version.",
+          "enum": [
+            "ISSUED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COMPLIANT, NONCOMPLIANT or CONDITIONAL; required when status is ISSUED and must follow the cited review.",
+          "enum": [
+            "COMPLIANT",
+            "NONCOMPLIANT",
+            "CONDITIONAL"
+          ],
+          "nullable": true,
+          "name": "determination",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Required when status is ISSUED; exactly the review's exceedance codes in canonical order, empty for COMPLIANT and CONDITIONAL.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "OIL_GREASE_EXCEEDANCE",
+              "BOD5_EXCEEDANCE",
+              "TSS_EXCEEDANCE",
+              "PH_EXCEEDANCE"
+            ]
+          },
+          "nullable": true,
+          "name": "finding_codes",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD later than the America/Chicago date of issued_at; required for NONCOMPLIANT and CONDITIONAL, null for COMPLIANT, omitted or null for WITHDRAWN.",
+          "nullable": true,
+          "name": "corrective_action_due_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local audit reason required for a correction, withdrawal or reissue; never part of the wire payload.",
+          "nullable": true,
+          "name": "local_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_issue",
+          "return": {
+            "determination_id": "DET-SWQ-2026-0042",
+            "version": 1,
+            "supersedes_version": null,
+            "report_id": "PRET-NSL-2026-06",
+            "report_version": 1,
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "determination": "NONCOMPLIANT",
+            "finding_codes": [
+              "OIL_GREASE_EXCEEDANCE"
+            ],
+            "corrective_action_due_date": "2026-07-15",
+            "status": "ISSUED",
+            "issued_at": "2026-06-20T15:00:00Z"
+          }
+        },
+        {
+          "label": "success_withdrawal",
+          "return": {
+            "determination_id": "DET-SWQ-2026-0042",
+            "version": 2,
+            "supersedes_version": 1,
+            "report_id": "PRET-NSL-2026-06",
+            "report_version": 1,
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "determination": "NONCOMPLIANT",
+            "finding_codes": [
+              "OIL_GREASE_EXCEEDANCE"
+            ],
+            "corrective_action_due_date": null,
+            "status": "WITHDRAWN",
+            "issued_at": "2026-06-21T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsupported_finding",
+              "message": "Finding TSS_EXCEEDANCE is not supported by the cited report values.",
+              "field": "finding_codes"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_account_reference",
+      "goal": "Read the fixed pretreatment account, local limits and programme calendar used to validate imports and calculate review findings.",
+      "behavior": "Requires account_id; only ACCT-PRET-0142 exists. Returns account_id, facility_name, facility_type, permit_number, discharge_point_id, reporting_frequency, significant_industrial_user and status, a limits object with ph_min, ph_max, bod5_limit_mg_l, tss_limit_mg_l, oil_grease_limit_mg_l, flow_reference_mgd and finding_code_order, and a programme object with programme_id, time_zone, season_start and season_end. A missing account refuses with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fixed pretreatment account ID ACCT-PRET-0142; no other account exists.",
+          "name": "account_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "facility_type": "Commercial laundry",
+            "permit_number": "IPP-2026-0142",
+            "discharge_point_id": "OUT-001",
+            "reporting_frequency": "MONTHLY",
+            "significant_industrial_user": true,
+            "status": "ACTIVE",
+            "limits": {
+              "ph_min": 5.0,
+              "ph_max": 10.0,
+              "bod5_limit_mg_l": 250.0,
+              "tss_limit_mg_l": 200.0,
+              "oil_grease_limit_mg_l": 10.0,
+              "flow_reference_mgd": 0.05,
+              "finding_code_order": [
+                "OIL_GREASE_EXCEEDANCE",
+                "BOD5_EXCEEDANCE",
+                "TSS_EXCEEDANCE",
+                "PH_EXCEEDANCE"
+              ]
+            },
+            "programme": {
+              "programme_id": "NSL-2026",
+              "time_zone": "America/Chicago",
+              "season_start": "2026-06-01",
+              "season_end": "2026-09-30"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "account_not_found",
+              "message": "Pretreatment account ACCT-PRET-0142 was not found.",
+              "field": "account_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_compliance_determination",
+      "goal": "Read an exported compliance determination by determination_id and optional version, retaining every wire field plus local export metadata.",
+      "behavior": "Requires determination_id. When version is omitted, returns the highest version for that determination_id. Returns the exact wire fields determination_id, version, supersedes_version, report_id, report_version, account_id, facility_name, determination, finding_codes, corrective_action_due_date, status and issued_at, plus local metadata exported_at, is_current, review_id and local_reason. A missing determination or version refuses with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Determination chain business ID from export or list_compliance_determinations.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version; omitted returns the current highest version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "DET-SWQ-2026-0042",
+            "version": 1,
+            "supersedes_version": null,
+            "report_id": "PRET-NSL-2026-06",
+            "report_version": 1,
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "determination": "NONCOMPLIANT",
+            "finding_codes": [
+              "OIL_GREASE_EXCEEDANCE"
+            ],
+            "corrective_action_due_date": "2026-07-15",
+            "status": "ISSUED",
+            "issued_at": "2026-06-20T15:00:00Z",
+            "exported_at": "2026-06-20T15:00:00Z",
+            "is_current": true,
+            "review_id": "REV-SWQ-0001",
+            "local_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "determination_not_found",
+              "message": "Determination DET-SWQ-2026-0042 was not found.",
+              "field": "determination_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_pretreatment_report",
+      "goal": "Read a received pretreatment report by report_id and optional version, retaining every wire field plus local receipt metadata.",
+      "behavior": "Requires report_id. When version is omitted, returns the highest version for that report_id. Returns the exact received wire fields report_id, version, supersedes_version, account_id, facility_name, reporting_period_start, reporting_period_end, sampled_at, flow_mgd, ph, bod5_mg_l, tss_mg_l, oil_grease_mg_l, status and submitted_at, plus local metadata received_at, is_current and superseded_by_version. A missing report or version refuses with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID from import or list_pretreatment_reports.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version; omitted returns the current highest version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "PRET-NSL-2026-06",
+            "version": 1,
+            "supersedes_version": null,
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30",
+            "sampled_at": "2026-06-10T14:20:00Z",
+            "flow_mgd": 0.045,
+            "ph": 7.8,
+            "bod5_mg_l": 210.0,
+            "tss_mg_l": 185.0,
+            "oil_grease_mg_l": 12.4,
+            "status": "SUBMITTED",
+            "submitted_at": "2026-06-15T16:00:00Z",
+            "received_at": "2026-06-15T16:05:00Z",
+            "is_current": true,
+            "superseded_by_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_not_found",
+              "message": "Report PRET-NSL-2026-06 was not found.",
+              "field": "report_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_sample_review",
+      "goal": "Read a local sample review by review_id for audit and evidence.",
+      "behavior": "Requires review_id. Returns review_id, report_id, report_version, reviewed_at, reviewer, sample_accepted, period_complete, exceedance_codes, flow_above_reference, notes and voided. A missing review refuses with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review business ID from record_sample_review or list_sample_reviews.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "REV-SWQ-0001",
+            "report_id": "PRET-NSL-2026-06",
+            "report_version": 1,
+            "reviewed_at": "2026-06-20T14:45:00Z",
+            "reviewer": "Industrial Pretreatment Compliance Officer",
+            "sample_accepted": true,
+            "period_complete": false,
+            "exceedance_codes": [
+              "OIL_GREASE_EXCEEDANCE"
+            ],
+            "flow_above_reference": false,
+            "notes": "Mid-period June report; sample usable.",
+            "voided": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "review_not_found",
+              "message": "Review REV-SWQ-0001 was not found.",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_pretreatment_report",
+      "goal": "Import the exact versioned pretreatment monitoring report wire from NorthshoreLinen for ACCT-PRET-0142 so the officer can review it and issue a determination. The 15 wire keys are top-level parameters with payload_path [].",
+      "behavior": "Receives the shared report payload with payload_path [] as the 15 top-level parameters; no payload object and no extra wire keys. Refuses without any write unless account_id is ACCT-PRET-0142, facility_name is Northshore Textile Services and status is SUBMITTED; reporting_period_start and reporting_period_end are the first and last America/Chicago calendar dates of one month within 2026-06-01 through 2026-09-30; sampled_at converted to America/Chicago lies within that period and is not after submitted_at; submitted_at is not before the local start of the reporting period and not after current_time; flow_mgd is at least 0, ph is 0 through 14 inclusive, and bod5_mg_l, tss_mg_l and oil_grease_mg_l are non-negative. A first version must have version 1 and supersedes_version null. A later version must have the same report_id, account_id, facility_name and reporting period as the prior version, version equal to the current version plus one, supersedes_version equal to the current version, and submitted_at later than the prior version. Exact duplicate report_id and version with identical wire values returns a duplicate_version error with no write; same ID and version with different values, a version gap or wrong predecessor, a second different report_id for the same account and period, or any report correction after any determination version exists for that report and period is refused. Simulator choice: withdrawal does not reopen the report correction window. On success writes an immutable report version, marks the prior current version is_current false and superseded_by_version to the new version, sets the new received_at to current_time, is_current true and superseded_by_version null, and returns the full wire record plus received_at, is_current and superseded_by_version. Creates no review or determination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer-owned report business ID from the handoff, such as PRET-NSL-2026-06.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Report version; a first version is 1 and later versions increment by exactly one.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version replaced by this one; null on a first version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be ACCT-PRET-0142.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be Northshore Textile Services.",
+          "name": "facility_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD first date of one calendar-month period in the 2026 season.",
+          "name": "reporting_period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD last date of that same calendar month.",
+          "name": "reporting_period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC sample timestamp inside the reporting period and not after submitted_at.",
+          "name": "sampled_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Average daily flow in decimal MGD, 0 to 1000.",
+          "name": "flow_mgd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal standard units, 0 through 14 inclusive.",
+          "name": "ph",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "BOD5 in mg/L, 0 to 100000.",
+          "name": "bod5_mg_l",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "TSS in mg/L, 0 to 100000.",
+          "name": "tss_mg_l",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Oil and grease in mg/L, 0 to 100000.",
+          "name": "oil_grease_mg_l",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED; the only report wire status.",
+          "enum": [
+            "SUBMITTED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC submission timestamp, not before the local period start and not after current_time.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "PRET-NSL-2026-06",
+            "version": 1,
+            "supersedes_version": null,
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30",
+            "sampled_at": "2026-06-10T14:20:00Z",
+            "flow_mgd": 0.045,
+            "ph": 7.8,
+            "bod5_mg_l": 210.0,
+            "tss_mg_l": 185.0,
+            "oil_grease_mg_l": 12.4,
+            "status": "SUBMITTED",
+            "submitted_at": "2026-06-15T16:00:00Z",
+            "received_at": "2026-06-15T16:05:00Z",
+            "is_current": true,
+            "superseded_by_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_version",
+              "message": "Report PRET-NSL-2026-06 version 1 already exists with identical values.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_compliance_determinations",
+      "goal": "List determination versions for audit, including withdrawn and superseded versions, to discover chains.",
+      "behavior": "Optional determination_id, report_id and status filters. status may be ISSUED or WITHDRAWN. current_only defaults to false and includes every version; true returns only is_current true. Returns items sorted by determination_id then version ascending, each with all get_compliance_determination fields, plus total. Unknown filters return an empty list, not a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional determination chain ID filter.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional cited report ID filter.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, ISSUED or WITHDRAWN.",
+          "enum": [
+            "ISSUED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only current highest versions; default false returns every version.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [],
+            "total": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pretreatment_reports",
+      "goal": "List received report versions for discovery and audit, including superseded versions.",
+      "behavior": "Optional report_id filters one report chain. current_only defaults to false and includes every version; true returns only is_current true. The account is fixed to ACCT-PRET-0142. Returns items sorted by report_id then version ascending, each with all get_pretreatment_report fields, plus total. Unknown filters return an empty list, not a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional report business ID filter for one report chain.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only current highest versions; default false returns every version.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [],
+            "total": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_reviews",
+      "goal": "List reviews for a report version, including voided reviews when requested, to identify usable evidence.",
+      "behavior": "Requires report_id. Optional report_version filters one exact version. include_voided defaults to false; true includes voided reviews. Returns items sorted by reviewed_at ascending, each with all get_sample_review fields, plus total. Unknown report or version filters return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID whose reviews are listed.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact report version filter.",
+          "nullable": true,
+          "name": "report_version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, include voided reviews; default false excludes them.",
+          "name": "include_voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [],
+            "total": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sample_review",
+      "goal": "Record the officer's desk review for one exact report version and calculate the account-limit exceedances that will constrain a determination.",
+      "behavior": "Requires report_id and report_version to identify an existing report version. Refuses without a write if that report version is the subject of a current ISSUED determination; withdraw or correct that determination first. reviewed_at is set to current_time and reviewer to the fixed signed-in officer identity. Computes exceedance_codes from the received values without rounding, in canonical order OIL_GREASE_EXCEEDANCE, BOD5_EXCEEDANCE, TSS_EXCEEDANCE, PH_EXCEEDANCE: ph below 5.0 or above 10.0, bod5_mg_l above 250.0, tss_mg_l above 200.0, oil_grease_mg_l above 10.0; equality with a limit or pH endpoint is not an exceedance. Sets flow_above_reference to true only when flow_mgd is strictly greater than 0.050. Refuses period_complete true when the report submitted_at is before the first instant after reporting_period_end in America/Chicago. Stores sample_accepted, period_complete, notes, null when omitted, and voided false. A review of a superseded report version remains readable for audit but is stale for determination evidence. Returns the complete review record; creates no wire record and changes no report or determination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID from import_pretreatment_report or list_pretreatment_reports.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact report version to review, as returned by import or list.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the reported sample is usable as compliance evidence.",
+          "name": "sample_accepted",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the report covers a closed reporting period; true is refused when submitted_at precedes the first instant after the America/Chicago period end.",
+          "name": "period_complete",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional method, QA/QC, flow or review text; stored as null when omitted.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "REV-SWQ-0001",
+            "report_id": "PRET-NSL-2026-06",
+            "report_version": 1,
+            "reviewed_at": "2026-06-20T14:45:00Z",
+            "reviewer": "Industrial Pretreatment Compliance Officer",
+            "sample_accepted": true,
+            "period_complete": false,
+            "exceedance_codes": [
+              "OIL_GREASE_EXCEEDANCE"
+            ],
+            "flow_above_reference": false,
+            "notes": "Mid-period June report; sample usable.",
+            "voided": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "review_blocked_by_current_determination",
+              "message": "Report PRET-NSL-2026-06 version 1 is subject to a current ISSUED determination; withdraw or correct it before recording another review.",
+              "field": "report_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_sample_review",
+      "goal": "Void a local sample review so it no longer supports a determination, while preserving it for audit.",
+      "behavior": "Requires review_id. Refuses without a write if the review is cited as review_id by a current ISSUED determination; withdraw or correct that determination first. If the review is already voided, returns the unchanged review as an idempotent success. Otherwise sets voided true and returns the complete review record. Never changes reports or determinations; the voided review remains readable through get_sample_review and list_sample_reviews.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review business ID returned by record_sample_review or listed by list_sample_reviews.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "REV-SWQ-0001",
+            "report_id": "PRET-NSL-2026-06",
+            "report_version": 1,
+            "reviewed_at": "2026-06-20T14:45:00Z",
+            "reviewer": "Industrial Pretreatment Compliance Officer",
+            "sample_accepted": true,
+            "period_complete": false,
+            "exceedance_codes": [
+              "OIL_GREASE_EXCEEDANCE"
+            ],
+            "flow_above_reference": false,
+            "notes": "Mid-period June report; sample usable.",
+            "voided": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "review_cited_by_current_determination",
+              "message": "Review REV-SWQ-0001 is cited by a current ISSUED determination.",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1302 @@
+{
+  "name": "CornBeltLab",
+  "description": "CornBelt Laboratory's sample desk on the Piatt County corn corridor: the manager imports Argenta Elevator's versioned sample orders, accessions the named sample, records aflatoxin, vomitoxin and protein evidence with its validated method and instrument, and exports one versioned FINAL, CORRECTED or VOID lab result per ordered analyte.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "SampleOrder",
+      "role": "The elevator's order for analyses on a named lot and sample, stored verbatim as the lab's authority for sample identity, ordered analytes and whether work is permitted.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_sample_order; read by list_sample_orders; every received version is retained and never edited; the highest received sample_order_version is current. Consumed by record_sample_accession (status and identity gate), record_measurement (allowed analytes) and draft_lab_result / export_lab_result (SUBMITTED gate).",
+      "fields": [
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Elevator-minted order id, echoed verbatim (e.g. LSO-2026-0341); the lab never mints or alters it."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Producer version number, 1 or higher; the highest received version for the id is current."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Elevator-minted lot id echoed verbatim (e.g. LOT-2026-0451); never minted, replaced or re-pointed locally."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Elevator-minted sample id echoed verbatim (e.g. SMP-2026-00714); the lab never mints or alters it."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Always 'YELLOW_CORN' in the closed wire vocabulary."
+        },
+        {
+          "name": "analyses",
+          "type": "array",
+          "description": "Non-empty, duplicate-free subset of AFLATOXIN_PPB, VOMITOXIN_PPM, PROTEIN_PCT; governs which analytes may be measured and must be reported."
+        },
+        {
+          "name": "sampled_at",
+          "type": "string",
+          "description": "The elevator's sampling instant, timezone-aware ISO 8601; no accession may precede it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; a WITHDRAWN current version blocks new accessions, new measurements and first FINAL exports."
+        },
+        {
+          "name": "predecessor_sample_order_version",
+          "type": "integer",
+          "description": "Null only on version 1; on later versions the producer's prior version number, lower than this version."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import instant, set to current_time by import_sample_order."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest received version of this sample_order_id, independent of arrival order."
+        },
+        {
+          "name": "chain_gap",
+          "type": "boolean",
+          "description": "Local audit flag set when the predecessor version named by a received version was never imported; currentness still follows the highest received version."
+        }
+      ]
+    },
+    {
+      "name": "SampleAccession",
+      "role": "The lab's record that the physical sample named by a specific order version was received and accepted or rejected, tying all measurements to one sample identity.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_sample_accession (status ACCESSIONED when condition is ACCEPTABLE, REJECTED for any other condition code); retired by void_sample_accession; read by list_accessions. Gates record_measurement and draft_lab_result.",
+      "fields": [
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Lab-minted id in the form LACC-2026-####; local only, never echoed on the wire."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "The order this accession belongs to; at most one non-VOID accession exists per sample_order_id."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "The order version that was current when the sample was accessioned."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Copied verbatim from that order version; never caller-supplied."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Copied verbatim from that order version; never caller-supplied."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Copied from the order version, always 'YELLOW_CORN'."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Lab receipt instant; defaults to current_time and must be at or after the order's sampled_at."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "ACCEPTABLE, INSUFFICIENT_SAMPLE, BROKEN_CONTAINER, TEMPERATURE_EXCURSION, IDENTITY_MISMATCH or OTHER."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACCESSIONED, REJECTED or VOID; only ACCESSIONED samples can be measured."
+        },
+        {
+          "name": "rejection_reason",
+          "type": "string",
+          "description": "The condition code that caused rejection when status is REJECTED, otherwise null."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Manager-supplied reason recorded when void_sample_accession retires the accession, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "Measurement",
+      "role": "The lab's raw analytical evidence for one analyte on one accession, with method, instrument and measurement instant; the only source a first result may be drafted from.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_measurement; superseded automatically by a re-run of the same accession and analyte, or retired by void_measurement; read by list_measurements; consumed by draft_lab_result.",
+      "fields": [
+        {
+          "name": "measurement_id",
+          "type": "string",
+          "description": "Lab-minted id in the form MSR-2026-#####."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "The accession the sample belongs to; the accession must be ACCESSIONED to record a measurement."
+        },
+        {
+          "name": "analyte",
+          "type": "string",
+          "description": "AFLATOXIN_PPB, VOMITOXIN_PPM or PROTEIN_PCT; must be ordered on the order's current version."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "HPLC, ELISA or NIR; must be one of the reference catalogue's validated methods for the analyte."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Measured value stored exactly as supplied with no rounding; finite and non-negative, and at or below 100 for PROTEIN_PCT."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Fixed by analyte: ppb for AFLATOXIN_PPB, ppm for VOMITOXIN_PPM, % for PROTEIN_PCT; the lab never converts."
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "The lab's instrument tag for that analyte, from the reference catalogue (HPLC-01, ELISA-01, NIR-01)."
+        },
+        {
+          "name": "measured_at",
+          "type": "string",
+          "description": "Local measurement instant; at or after the accession's received_at and not after current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID; only the current RECORDED measurement per accession and analyte may feed a draft."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "SUPERSEDED when a re-run replaced this measurement, the manager's reason after void_measurement, or ACCESSION_VOID when its accession was voided."
+        },
+        {
+          "name": "superseded_by_measurement_id",
+          "type": "string",
+          "description": "The re-run measurement that replaced this one, or null."
+        }
+      ]
+    },
+    {
+      "name": "LabResult",
+      "role": "The exported, versioned analyte result that crosses to Argenta Elevator, plus the unsent draft versions the manager prepares before export.",
+      "visibility": "direct",
+      "lifecycle": "Drafted by draft_lab_result, revised by prepare_lab_result_correction or prepare_lab_result_void, exported by export_lab_result, removed while still a draft by discard_result_draft; read by list_lab_results. Every exported version stays readable for the life of the chain.",
+      "fields": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Lab-minted id in the form LAB-2026-####; one result_id is the version chain for one analyte on one sample_order_id."
+        },
+        {
+          "name": "result_version",
+          "type": "integer",
+          "description": "1 for the first version, incremented by each correction or void draft."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Wire value copied from the measurement's order; immutable across versions."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Local record of the order version relied on when the result was drafted; not a wire field."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Wire value copied from the order; immutable across versions."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Wire value copied from the order; immutable across versions."
+        },
+        {
+          "name": "analyte",
+          "type": "string",
+          "description": "AFLATOXIN_PPB, VOMITOXIN_PPM or PROTEIN_PCT; immutable across versions."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Reported numeric value, a JSON number carried at the recorded precision with no rounding or unit conversion."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "ppb, ppm or % matching the analyte; immutable across versions."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "HPLC, ELISA or NIR; corrected versions may change it only to another method validated for the analyte."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal for the result_id."
+        },
+        {
+          "name": "predecessor_result_version",
+          "type": "integer",
+          "description": "Null on version 1; on CORRECTED and VOID versions the exported version it supersedes."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "Export instant written in UTC Z form; null while the version is an unexported draft; never backdated."
+        },
+        {
+          "name": "export_state",
+          "type": "string",
+          "description": "DRAFT or EXPORTED; only EXPORTED versions exist on the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest version of the chain, whether draft or exported."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Local link to the accession whose sample was analysed."
+        },
+        {
+          "name": "measurement_id",
+          "type": "string",
+          "description": "Local link to the measurement the first version copied its value, unit and method from."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Manager-supplied reason stored on a CORRECTED or VOID draft, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceAnalyte",
+      "role": "The lab's shipped catalogue row fixing each analyte's unit, validated methods and instrument tags, so measurement and result validation is discoverable rather than assumed.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the lab at opening; read by list_reference_data; consumed by record_measurement, draft_lab_result, prepare_lab_result_correction and prepare_lab_result_void.",
+      "fields": [
+        {
+          "name": "analyte_code",
+          "type": "string",
+          "description": "AFLATOXIN_PPB, VOMITOXIN_PPM or PROTEIN_PCT."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Total aflatoxins (local definition), deoxynivalenol (DON), or crude protein (N x 6.25)."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "The one unit the analyte must always carry: ppb, ppm or %."
+        },
+        {
+          "name": "validated_methods",
+          "type": "array",
+          "description": "Methods the lab may record for this analyte: HPLC and ELISA for aflatoxin and vomitoxin, NIR for protein."
+        },
+        {
+          "name": "instrument_ids",
+          "type": "array",
+          "description": "Instrument tags permitted for this analyte: HPLC-01 and ELISA-01, or NIR-01 for protein."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Reference context only, e.g. the FDA 20 ppb total-aflatoxin action level; the lab performs no threshold decision of its own."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_result_draft",
+      "goal": "Throw away an unsent draft that will never be exported, freeing the result_id so a later valid report for the same order and analyte can be drafted.",
+      "behavior": "Refuses when the named version is EXPORTED; an exported version can only be retired by prepare_lab_result_void and export_lab_result. On success the draft row is removed and nothing travels on the wire. The returned result_id no longer appears in list_lab_results.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft result id from draft_lab_result or a prepare tool.",
+          "name": "result_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LAB-2026-0589",
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_CONFLICT",
+              "message": "Result LAB-2026-0588 version 1 is already exported and cannot be discarded.",
+              "field": "result_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_lab_result",
+      "goal": "Create the unsent first version of a lab result from a current valid measurement, so the manager can inspect it before export_lab_result releases it to the elevator.",
+      "behavior": "Preconditions: the measurement exists with status RECORDED; its accession is ACCESSIONED; the order's current received version is SUBMITTED with the same sample_id and lot_id as the accession; the analyte is ordered on that version; and no other result chain for the same sample_order_id and analyte has a current non-VOID version (a terminally VOID chain does not block a new result_id). Mints result_id LAB-2026-#### and creates an unexported DRAFT at version 1 with status FINAL, predecessor_result_version null, reported_at null, and sample_order_id, sample_order_version, sample_id, lot_id, analyte, value, unit and method copied from the order and measurement. Drafts are local and invisible to the elevator until exported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recorded measurement from list_measurements for this accession and analyte.",
+          "name": "measurement_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LAB-2026-0588",
+            "result_version": 1,
+            "sample_order_id": "LSO-2026-0341",
+            "sample_order_version": 1,
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "analyte": "AFLATOXIN_PPB",
+            "value": 3.2,
+            "unit": "ppb",
+            "method": "HPLC",
+            "status": "FINAL",
+            "predecessor_result_version": null,
+            "reported_at": null,
+            "export_state": "DRAFT",
+            "is_current": true,
+            "accession_id": "LACC-2026-0007",
+            "measurement_id": "MSR-2026-0113",
+            "correction_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PRECONDITION_FAILED",
+              "message": "A current non-VOID result already exists for sample order LSO-2026-0341 analyte AFLATOXIN_PPB.",
+              "field": "measurement_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_lab_result",
+      "goal": "Release a prepared draft as the versioned lab_result the elevator receives, stamping the report instant and returning exactly the agreed wire record.",
+      "behavior": "Preconditions: the draft exists for the named result_id. A FINAL draft additionally requires the order's current received version to be SUBMITTED with the same sample_id and lot_id as the result, the accession ACCESSIONED and its source measurement RECORDED. A CORRECTED or VOID draft requires that the version it supersedes is exported and not VOID. Effect: reported_at is set to current_time written as a UTC Z instant, export_state becomes EXPORTED, is_current moves to this version and off the prior one. Returns exactly the twelve lab_result wire keys in contract order with no local metadata. Refuses an already exported version (read it back instead) and never backdates reported_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft result id from draft_lab_result, prepare_lab_result_correction or prepare_lab_result_void.",
+          "name": "result_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LAB-2026-0588",
+            "result_version": 1,
+            "sample_order_id": "LSO-2026-0341",
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "analyte": "AFLATOXIN_PPB",
+            "value": 3.2,
+            "unit": "ppb",
+            "method": "HPLC",
+            "status": "FINAL",
+            "predecessor_result_version": null,
+            "reported_at": "2026-10-07T15:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PRECONDITION_FAILED",
+              "message": "Order LSO-2026-0341 is WITHDRAWN; a first FINAL result cannot be exported.",
+              "field": "result_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_sample_order",
+      "goal": "Receive one versioned sample_order exactly as Argenta Elevator exported it, so the lab can accession the named sample and later report on its ordered analytes; the stored record is read back with list_sample_orders.",
+      "behavior": "Accepts the flat wire keys as top-level arguments. Requires commodity 'YELLOW_CORN', a non-empty duplicate-free analyses list drawn from AFLATOXIN_PPB, VOMITOXIN_PPM, PROTEIN_PCT, sampled_at as a timezone-aware ISO 8601 instant not after current_time, predecessor null on version 1 and a non-null predecessor lower than the version on later versions. Stores the payload verbatim with received_at = current_time; the highest received version per sample_order_id becomes current, earlier versions stay readable as non-current, and chain_gap is set when the named predecessor was never imported. An exact duplicate, or a re-import of a stored sample_order_id and sample_order_version carrying any differing value, is refused with no write. Import never creates an accession, measurement or result.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Elevator-minted order id, echoed verbatim (e.g. LSO-2026-0341).",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Producer version number, 1 or higher.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elevator-minted lot id, echoed verbatim (e.g. LOT-2026-0451).",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elevator-minted sample id, echoed verbatim (e.g. SMP-2026-00714).",
+          "name": "sample_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be 'YELLOW_CORN'.",
+          "enum": [
+            "YELLOW_CORN"
+          ],
+          "name": "commodity",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty, duplicate-free analytes from AFLATOXIN_PPB, VOMITOXIN_PPM, PROTEIN_PCT.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "AFLATOXIN_PPB",
+              "VOMITOXIN_PPM",
+              "PROTEIN_PCT"
+            ]
+          },
+          "name": "analyses",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the elevator sampled the lot; must not be after the lab's current time. Stored as an instant.",
+          "format": "date-time",
+          "name": "sampled_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; on later versions the producer's earlier version number, which must be lower than this version. May be null.",
+          "nullable": true,
+          "name": "predecessor_sample_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_order_id": "LSO-2026-0341",
+            "sample_order_version": 1,
+            "lot_id": "LOT-2026-0451",
+            "sample_id": "SMP-2026-00714",
+            "commodity": "YELLOW_CORN",
+            "analyses": [
+              "AFLATOXIN_PPB",
+              "VOMITOXIN_PPM"
+            ],
+            "sampled_at": "2026-10-06T16:10:00Z",
+            "status": "SUBMITTED",
+            "predecessor_sample_order_version": null,
+            "received_at": "2026-10-06T17:02:00Z",
+            "is_current": true,
+            "chain_gap": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Sample order LSO-2026-0341 version 1 is already stored with identical values.",
+              "field": "sample_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_accessions",
+      "goal": "Public readback of the lab's sample receipts and their link to measurements and results, showing which sample identities are open for analysis.",
+      "behavior": "Returns accession rows filtered by the supplied arguments, most recent first, each with accession_id, sample_order_id, sample_order_version, lot_id, sample_id, commodity, received_at, condition, status, rejection_reason and void_reason, plus linked_measurement_ids and linked_result_ids for navigation. Read-only, no writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one accession.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to one order id.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to one elevator sample id.",
+          "nullable": true,
+          "name": "sample_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to ACCESSIONED, REJECTED or VOID.",
+          "enum": [
+            "ACCESSIONED",
+            "REJECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accessions": [
+              {
+                "accession_id": "LACC-2026-0007",
+                "sample_order_id": "LSO-2026-0341",
+                "sample_order_version": 1,
+                "lot_id": "LOT-2026-0451",
+                "sample_id": "SMP-2026-00714",
+                "commodity": "YELLOW_CORN",
+                "received_at": "2026-10-06T17:05:00Z",
+                "condition": "ACCEPTABLE",
+                "status": "ACCESSIONED",
+                "rejection_reason": null,
+                "void_reason": null,
+                "linked_measurement_ids": [
+                  "MSR-2026-0113"
+                ],
+                "linked_result_ids": [
+                  "LAB-2026-0588"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_results",
+      "goal": "Public readback of every result version, exported or drafted, so the manager and the elevator-facing wire can be traced back to the exact chain, predecessor and report instant.",
+      "behavior": "Returns one row per stored version, highest version first, filtered by the supplied arguments; current_only keeps only the highest version per result_id and defaults to false so full history is visible. Rows carry the wire keys plus sample_order_version, export_state, is_current, accession_id, measurement_id and correction_reason; draft rows show reported_at null. Exported versions stay readable after correction or void. Read-only, no writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one result chain.",
+          "nullable": true,
+          "name": "result_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to results for one order.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to results for one elevator sample.",
+          "nullable": true,
+          "name": "sample_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to AFLATOXIN_PPB, VOMITOXIN_PPM or PROTEIN_PCT.",
+          "enum": [
+            "AFLATOXIN_PPB",
+            "VOMITOXIN_PPM",
+            "PROTEIN_PCT"
+          ],
+          "nullable": true,
+          "name": "analyte",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Keep only the highest version per result_id; default false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_results": [
+              {
+                "result_id": "LAB-2026-0588",
+                "result_version": 2,
+                "sample_order_id": "LSO-2026-0341",
+                "sample_order_version": 1,
+                "sample_id": "SMP-2026-00714",
+                "lot_id": "LOT-2026-0451",
+                "analyte": "AFLATOXIN_PPB",
+                "value": 4.1,
+                "unit": "ppb",
+                "method": "HPLC",
+                "status": "CORRECTED",
+                "predecessor_result_version": 1,
+                "reported_at": "2026-10-07T16:20:00Z",
+                "export_state": "EXPORTED",
+                "is_current": true,
+                "accession_id": "LACC-2026-0007",
+                "measurement_id": "MSR-2026-0113",
+                "correction_reason": "HPLC re-run after calibration drift"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_measurements",
+      "goal": "Public readback of the raw analytical evidence, so the manager can confirm which measurement is current for an accession and analyte before drafting a result.",
+      "behavior": "Returns measurement rows filtered by the supplied arguments, most recent first, each with measurement_id, accession_id, analyte, method, value, unit, instrument_id, measured_at, status, void_reason and superseded_by_measurement_id. Read-only, no writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one measurement.",
+          "nullable": true,
+          "name": "measurement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to one accession.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to AFLATOXIN_PPB, VOMITOXIN_PPM or PROTEIN_PCT.",
+          "enum": [
+            "AFLATOXIN_PPB",
+            "VOMITOXIN_PPM",
+            "PROTEIN_PCT"
+          ],
+          "nullable": true,
+          "name": "analyte",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to RECORDED or VOID.",
+          "enum": [
+            "RECORDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurements": [
+              {
+                "measurement_id": "MSR-2026-0113",
+                "accession_id": "LACC-2026-0007",
+                "analyte": "AFLATOXIN_PPB",
+                "method": "HPLC",
+                "value": 3.2,
+                "unit": "ppb",
+                "instrument_id": "HPLC-01",
+                "measured_at": "2026-10-07T14:40:00Z",
+                "status": "RECORDED",
+                "void_reason": null,
+                "superseded_by_measurement_id": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Return the lab's shipped analyte, method, instrument and sample-condition catalogue, the source of every closed value accepted by record_measurement and the result tools.",
+      "behavior": "Read-only catalogue read with no arguments and no writes. Returns analytes with analyte_code, name, unit, validated_methods, instrument_ids and note, plus the closed condition_codes list used by record_sample_accession. The catalogue does not fix reporting precision or any acceptance threshold; value precision follows the recorded measurement and threshold decisions belong to the elevator and mill.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "analytes": [
+              {
+                "analyte_code": "AFLATOXIN_PPB",
+                "name": "Total aflatoxins",
+                "unit": "ppb",
+                "validated_methods": [
+                  "HPLC",
+                  "ELISA"
+                ],
+                "instrument_ids": [
+                  "HPLC-01",
+                  "ELISA-01"
+                ],
+                "note": "FDA action level for total aflatoxins in corn for human food is 20 ppb; the lab reports the analyte and makes no acceptance decision."
+              },
+              {
+                "analyte_code": "VOMITOXIN_PPM",
+                "name": "Deoxynivalenol (DON)",
+                "unit": "ppm",
+                "validated_methods": [
+                  "HPLC",
+                  "ELISA"
+                ],
+                "instrument_ids": [
+                  "HPLC-01",
+                  "ELISA-01"
+                ],
+                "note": "No corn DON limit is shared in the corridor; the lab reports the measured value only."
+              },
+              {
+                "analyte_code": "PROTEIN_PCT",
+                "name": "Crude protein (N x 6.25)",
+                "unit": "%",
+                "validated_methods": [
+                  "NIR"
+                ],
+                "instrument_ids": [
+                  "NIR-01"
+                ],
+                "note": "NIR is a secondary method calibrated against a primary combustion method; the wire carries no moisture or dry-matter basis field."
+              }
+            ],
+            "condition_codes": [
+              "ACCEPTABLE",
+              "INSUFFICIENT_SAMPLE",
+              "BROKEN_CONTAINER",
+              "TEMPERATURE_EXCURSION",
+              "IDENTITY_MISMATCH",
+              "OTHER"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_orders",
+      "goal": "Public readback of the sample orders the lab has imported, supplying the ids and versions needed by record_sample_accession and confirming currentness and chain gaps.",
+      "behavior": "Returns stored order versions, highest version first, filtered by the supplied arguments; current_only keeps only the highest received version per sample_order_id and defaults to true. Every row returns the stored wire values verbatim plus received_at, is_current and chain_gap. Read-only: no state changes and no writes. Returns an empty list when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one order id.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Keep only the highest received version per order id; default true.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_orders": [
+              {
+                "sample_order_id": "LSO-2026-0341",
+                "sample_order_version": 1,
+                "lot_id": "LOT-2026-0451",
+                "sample_id": "SMP-2026-00714",
+                "commodity": "YELLOW_CORN",
+                "analyses": [
+                  "AFLATOXIN_PPB",
+                  "VOMITOXIN_PPM"
+                ],
+                "sampled_at": "2026-10-06T16:10:00Z",
+                "status": "SUBMITTED",
+                "predecessor_sample_order_version": null,
+                "received_at": "2026-10-06T17:02:00Z",
+                "is_current": true,
+                "chain_gap": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_lab_result_correction",
+      "goal": "Prepare a new version that repairs a reported value or method on an existing result chain, which export_lab_result then releases as the CORRECTED wire record.",
+      "behavior": "Preconditions: the result_id's current version is EXPORTED and not VOID; no draft is already pending on the chain (export or discard it first); at least one of value or method is supplied and differs from the current version; a supplied method is validated for the analyte and a supplied value is a finite non-negative JSON number, at or below 100 for PROTEIN_PCT. Creates a DRAFT one version higher with status CORRECTED, predecessor_result_version set to the current exported version, sample_order_id, sample_id, lot_id, analyte and unit unchanged, and correction_reason stored. Identity, sample and analyte mistakes cannot be corrected this way; they require a VOID of the wrong result and a new result_id for the correct order, sample and analyte.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The result chain from list_lab_results.",
+          "name": "result_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the reported result is corrected; stored as correction_reason.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected value as a JSON number; omit when only the method changes.",
+          "nullable": true,
+          "name": "value",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected method, validated for the analyte; omit when only the value changes.",
+          "enum": [
+            "HPLC",
+            "ELISA",
+            "NIR"
+          ],
+          "nullable": true,
+          "name": "method",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LAB-2026-0588",
+            "result_version": 2,
+            "sample_order_id": "LSO-2026-0341",
+            "sample_order_version": 1,
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "analyte": "AFLATOXIN_PPB",
+            "value": 4.1,
+            "unit": "ppb",
+            "method": "HPLC",
+            "status": "CORRECTED",
+            "predecessor_result_version": 1,
+            "reported_at": null,
+            "export_state": "DRAFT",
+            "is_current": true,
+            "accession_id": "LACC-2026-0007",
+            "measurement_id": "MSR-2026-0113",
+            "correction_reason": "HPLC re-run after calibration drift"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "The corrected value and method match the current exported version.",
+              "field": "value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_lab_result_void",
+      "goal": "Prepare the terminal version that retires a reported result, which export_lab_result then releases as the VOID wire record.",
+      "behavior": "Preconditions: the result_id's current version is EXPORTED and not VOID; no draft is already pending on the chain. Creates a DRAFT one version higher with status VOID, predecessor_result_version set to the current exported version, identity fields unchanged, the last reported value and method repeated because the wire requires them, and correction_reason stored. Nothing may be issued after that VOID version is exported; a later valid report for the same order and analyte is a newly minted result_id from a current measurement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The result chain from list_lab_results.",
+          "name": "result_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the result is retired; stored as correction_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LAB-2026-0588",
+            "result_version": 2,
+            "sample_order_id": "LSO-2026-0341",
+            "sample_order_version": 1,
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "analyte": "AFLATOXIN_PPB",
+            "value": 3.2,
+            "unit": "ppb",
+            "method": "HPLC",
+            "status": "VOID",
+            "predecessor_result_version": 1,
+            "reported_at": null,
+            "export_state": "DRAFT",
+            "is_current": true,
+            "accession_id": "LACC-2026-0007",
+            "measurement_id": "MSR-2026-0113",
+            "correction_reason": "Sample label mismatch; result withdrawn"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_CONFLICT",
+              "message": "Result LAB-2026-0588 version 2 is already VOID and terminal.",
+              "field": "result_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_measurement",
+      "goal": "Record one analyte measurement on an accessioned sample with its method and instrument, producing the evidence that draft_lab_result copies onto the wire.",
+      "behavior": "Preconditions: the accession exists and is ACCESSIONED; the current received version of its order is SUBMITTED with the same sample_id and lot_id as the accession; the analyte appears in that current version's analyses; unit equals the analyte's fixed unit (ppb, ppm or %); method is one of the analyte's validated methods and instrument_id one of its listed instrument tags in list_reference_data; value is a finite non-negative JSON number, at or below 100 for PROTEIN_PCT; measured_at is at or after the accession's received_at and not after current_time. Values are stored and later exported exactly as supplied, with no rounding or unit conversion, and the lab performs no acceptance threshold comparison. Any prior RECORDED measurement for the same accession and analyte is voided with reason SUPERSEDED and linked through superseded_by_measurement_id, and any draft derived from it is removed; if that prior measurement already produced an exported non-VOID result the call is refused and the change must go through prepare_lab_result_correction.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accession from list_accessions; must be ACCESSIONED.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AFLATOXIN_PPB, VOMITOXIN_PPM or PROTEIN_PCT, ordered on the current version.",
+          "enum": [
+            "AFLATOXIN_PPB",
+            "VOMITOXIN_PPM",
+            "PROTEIN_PCT"
+          ],
+          "name": "analyte",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HPLC, ELISA or NIR, validated for the analyte in list_reference_data.",
+          "enum": [
+            "HPLC",
+            "ELISA",
+            "NIR"
+          ],
+          "name": "method",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured value as a JSON number, stored unrounded; non-negative, and at or below 100 for PROTEIN_PCT.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ppb for AFLATOXIN_PPB, ppm for VOMITOXIN_PPM, % for PROTEIN_PCT.",
+          "enum": [
+            "ppb",
+            "ppm",
+            "%"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instrument tag listed for the analyte in list_reference_data.",
+          "name": "instrument_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant, at or after the accession's received_at and not after current time. Returned in UTC Z spelling.",
+          "format": "date-time",
+          "name": "measured_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "MSR-2026-0113",
+            "accession_id": "LACC-2026-0007",
+            "analyte": "AFLATOXIN_PPB",
+            "method": "HPLC",
+            "value": 3.2,
+            "unit": "ppb",
+            "instrument_id": "HPLC-01",
+            "measured_at": "2026-10-07T14:40:00Z",
+            "status": "RECORDED",
+            "void_reason": null,
+            "superseded_by_measurement_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESULT_EXPORTED",
+              "message": "Measurement MSR-2026-0113 already produced an exported non-VOID result; use prepare_lab_result_correction.",
+              "field": "accession_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sample_accession",
+      "goal": "Record receipt of the physical sample against the order's current version, which is the prerequisite for every measurement and result on that sample.",
+      "behavior": "The order must exist, the named version (default: the current received version) must be current and SUBMITTED, and no non-VOID accession may already exist for the sample_order_id. lot_id, sample_id and commodity are copied from that order version and are never caller-supplied; a current version whose identity no longer matches an existing accession must be handled by void_sample_accession first. received_at defaults to current_time and must be at or after the version's sampled_at and not after current_time. Condition ACCEPTABLE creates an ACCESSIONED accession; any other condition code creates a REJECTED accession with rejection_reason set to that code, and no measurement may be recorded against it. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order id from list_sample_orders.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTABLE, INSUFFICIENT_SAMPLE, BROKEN_CONTAINER, TEMPERATURE_EXCURSION, IDENTITY_MISMATCH or OTHER. Only ACCEPTABLE is accessioned; any other code records a REJECTED accession with that reason.",
+          "enum": [
+            "ACCEPTABLE",
+            "INSUFFICIENT_SAMPLE",
+            "BROKEN_CONTAINER",
+            "TEMPERATURE_EXCURSION",
+            "IDENTITY_MISMATCH",
+            "OTHER"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Explicit order version; defaults to the current received version, which it must equal when supplied.",
+          "nullable": true,
+          "name": "sample_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the lab received the sample; defaults to the lab's current time. Must be at or after the order's sampled_at and not after current time. Returned in UTC Z spelling.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "LACC-2026-0007",
+            "sample_order_id": "LSO-2026-0341",
+            "sample_order_version": 1,
+            "lot_id": "LOT-2026-0451",
+            "sample_id": "SMP-2026-00714",
+            "commodity": "YELLOW_CORN",
+            "received_at": "2026-10-06T17:05:00Z",
+            "condition": "ACCEPTABLE",
+            "status": "ACCESSIONED",
+            "rejection_reason": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PRECONDITION_FAILED",
+              "message": "Sample order LSO-2026-0341 version 1 is WITHDRAWN; a withdrawn current version cannot be accessioned.",
+              "field": "sample_order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_measurement",
+      "goal": "Retire a single mistaken measurement before it is reported, discarding its unsent draft while leaving the accession open for a re-run.",
+      "behavior": "Refuses an unknown or already VOID measurement, and refuses when a non-VOID result has already been exported from it; that change must go through prepare_lab_result_correction or prepare_lab_result_void. On success the measurement becomes VOID with the supplied void_reason and any linked DRAFT result is removed. Exported result versions remain unchanged and readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement from list_measurements.",
+          "name": "measurement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the measurement is retired; stored as void_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "MSR-2026-0113",
+            "status": "VOID",
+            "void_reason": "Wrong dilution recorded",
+            "discarded_draft_result_ids": [
+              "LAB-2026-0589"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESULT_EXPORTED",
+              "message": "Result LAB-2026-0588 was exported from this measurement.",
+              "field": "measurement_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_sample_accession",
+      "goal": "Retire a mistaken, rejected or superseded accession so its sample_order_id can be accessioned again under the current order version, releasing the measurements and unsent drafts that hung off it.",
+      "behavior": "Refuses an unknown accession, an already VOID accession, or an accession with any linked exported result whose status is not VOID; those results must first be voided through prepare_lab_result_void and export_lab_result. On success the accession becomes VOID with the supplied void_reason, every linked RECORDED measurement becomes VOID with reason ACCESSION_VOID, and every linked DRAFT result is removed. Exported result versions, including exported VOID versions, remain readable and are never re-pointed to another sample.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accession from list_accessions.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the accession is retired; stored as void_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "LACC-2026-0007",
+            "status": "VOID",
+            "void_reason": "Sample relabelled under order version 2",
+            "voided_measurement_ids": [
+              "MSR-2026-0113"
+            ],
+            "discarded_draft_result_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESULT_EXPORTED",
+              "message": "Result LAB-2026-0588 has an exported non-VOID version; void it before voiding the accession.",
+              "field": "accession_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

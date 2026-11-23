@@ -1,0 +1,2293 @@
+{
+  "name": "NanticokePoultry",
+  "description": "Live-production manager console for Nanticoke Poultry's Nanticoke Complex (NTK-04) on Delaware's Delmarva Peninsula. The manager issues chick placements and ration orders, imports grower and mill evidence, gates live-haul releases on readiness, feed-withdrawal clearance and bird balance, and settles growers from processing results.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "FlockProgram",
+      "role": "Local join of one grow-out that links placements, feed orders, received evidence, live-haul releases and settlements by flock_id.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_placement_order on the first ISSUED placement version; house_ids and target fields follow only pre-placement placement corrections; read-only after placement_date; read by get_record/list_records and consumed by feed orders, live-haul releases and settlement.",
+      "fields": [
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Business flock identifier, e.g. FLK-2026-0142."
+        },
+        {
+          "name": "complex_code",
+          "type": "string",
+          "description": "Integrator complex code; fixed NTK-04 for this console."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Contract grower business identifier, e.g. GROWER-0142."
+        },
+        {
+          "name": "house_ids",
+          "type": "array",
+          "description": "Non-empty list of house identifiers belonging to the grower, e.g. [HOUSE-1, HOUSE-2]."
+        },
+        {
+          "name": "breed_code",
+          "type": "string",
+          "description": "Broiler breed code; ROSS-708 in the opening world."
+        },
+        {
+          "name": "sex",
+          "type": "string",
+          "description": "MALE, FEMALE or MIXED."
+        },
+        {
+          "name": "hatch_date",
+          "type": "string",
+          "description": "Hatch date as an America/New_York calendar date."
+        },
+        {
+          "name": "placement_date",
+          "type": "string",
+          "description": "Chick placement date as an America/New_York calendar date."
+        },
+        {
+          "name": "target_age_days",
+          "type": "integer",
+          "description": "Marketing target age in days from placement_date."
+        },
+        {
+          "name": "target_live_weight_lb",
+          "type": "number",
+          "description": "Marketing target live weight in decimal lb."
+        },
+        {
+          "name": "current_placement_id",
+          "type": "string",
+          "description": "Placement identifier whose current version defines this flock."
+        },
+        {
+          "name": "current_placement_version",
+          "type": "integer",
+          "description": "Current placement version number."
+        }
+      ]
+    },
+    {
+      "name": "PlacementOrder",
+      "role": "Outbound chick-placement authorization to Willow Bend Farm; defines the flock population, houses and marketing target.",
+      "visibility": "direct",
+      "lifecycle": "export_placement_order creates ISSUED v1; CORRECTED new versions are allowed only before 00:00 America/New_York on placement_date; WITHDRAWN is terminal and carries withdrawal_reason; after placement_date the placement is read-only; read by get_record/list_records.",
+      "fields": [
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Business placement identifier stable across versions."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Version number, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on v1."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Non-empty reason on WITHDRAWN, otherwise null."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock identifier this placement creates or updates."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower receiving the placement, e.g. GROWER-0142."
+        },
+        {
+          "name": "house_ids",
+          "type": "array",
+          "description": "Non-empty list of houses belonging to grower_id."
+        },
+        {
+          "name": "placement_date",
+          "type": "string",
+          "description": "Chick delivery date as an America/New_York calendar date."
+        },
+        {
+          "name": "bird_count",
+          "type": "integer",
+          "description": "Chicks placed, integer head."
+        },
+        {
+          "name": "breed_code",
+          "type": "string",
+          "description": "Breed reference code, e.g. ROSS-708."
+        },
+        {
+          "name": "sex",
+          "type": "string",
+          "description": "MALE, FEMALE or MIXED."
+        },
+        {
+          "name": "hatch_date",
+          "type": "string",
+          "description": "Hatch date as an America/New_York calendar date."
+        },
+        {
+          "name": "target_age_days",
+          "type": "integer",
+          "description": "Marketing target age in days from placement_date."
+        },
+        {
+          "name": "target_live_weight_lb",
+          "type": "number",
+          "description": "Marketing target live weight in decimal lb."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the version was issued, stored in canonical UTC Z."
+        }
+      ]
+    },
+    {
+      "name": "FeedOrder",
+      "role": "Outbound ration order to Broad Creek Feed Mill; sets ration, quantity, delivery window, medication and label withdrawal days for one flock.",
+      "visibility": "direct",
+      "lifecycle": "export_feed_order creates ISSUED v1; CORRECTED or CANCELLED new versions are allowed only before 00:00 America/New_York on the current version's delivery_window_start; CANCELLED is terminal; current is highest non-CANCELLED version; read by get_record/list_records.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Business feed order identifier stable across versions."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Version number, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, CORRECTED or CANCELLED."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on v1."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock receiving the ration."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower derived from the flock's current placement."
+        },
+        {
+          "name": "ration_code",
+          "type": "string",
+          "description": "Ration reference code, e.g. STARTER-2, GROWER-1, GROWER-2-MED or FINISHER-1."
+        },
+        {
+          "name": "quantity_tons",
+          "type": "number",
+          "description": "Ordered quantity in decimal US short tons."
+        },
+        {
+          "name": "delivery_window_start",
+          "type": "string",
+          "description": "Inclusive start date as an America/New_York calendar date."
+        },
+        {
+          "name": "delivery_window_end",
+          "type": "string",
+          "description": "Inclusive end date as an America/New_York calendar date."
+        },
+        {
+          "name": "medication_code",
+          "type": "string",
+          "description": "Medication reference code, or null for non-medicated feed."
+        },
+        {
+          "name": "withdrawal_days",
+          "type": "integer",
+          "description": "Label withdrawal days; 0 when medication_code is null."
+        },
+        {
+          "name": "delivery_instruction",
+          "type": "string",
+          "description": "Free-text mill delivery instruction; empty string when omitted."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the version was issued, stored in canonical UTC Z."
+        }
+      ]
+    },
+    {
+      "name": "FeedDeliveryReport",
+      "role": "Received mill weekly evidence of feed delivered to a flock and the latest medicated delivery's withdrawal clearance.",
+      "visibility": "direct",
+      "lifecycle": "import_feed_delivery_report stores each non-duplicate version; current is the highest non-VOID version of a report_id; a VOID version never supplies evidence; consumed by preview_live_haul, export_live_haul_request and preview/export settlement feed_tons; read by get_record/list_records.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Mill report identifier stable across versions."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Version number, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on v1."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock the weekly delivery evidence covers."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower the mill delivered to."
+        },
+        {
+          "name": "week_ending_date",
+          "type": "string",
+          "description": "Week-ending date as an America/New_York calendar date; preserved by corrections."
+        },
+        {
+          "name": "delivery_count",
+          "type": "integer",
+          "description": "Number of deliveries in the week."
+        },
+        {
+          "name": "week_tons",
+          "type": "number",
+          "description": "Feed delivered in the week, decimal US short tons."
+        },
+        {
+          "name": "cumulative_tons_to_date",
+          "type": "number",
+          "description": "Cumulative feed delivered to the flock to date, decimal US short tons."
+        },
+        {
+          "name": "latest_medication_code",
+          "type": "string",
+          "description": "Most recent medicated delivery's medication code, or null when no medicated feed has been delivered."
+        },
+        {
+          "name": "latest_withdrawal_clear_date",
+          "type": "string",
+          "description": "Latest medicated delivery date plus withdrawal_days as an America/New_York calendar date, or null when no medicated feed has been delivered."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the mill issued the report, stored in canonical UTC Z."
+        }
+      ]
+    },
+    {
+      "name": "FlockStatusReport",
+      "role": "Received grower weekly production evidence used only for readiness in live-haul release gating.",
+      "visibility": "direct",
+      "lifecycle": "import_flock_status_report stores each non-duplicate version; current is the highest non-VOID version of a report_id; readiness is weight-and-health only and never asserts withdrawal clearance; consumed by preview_live_haul and export_live_haul_request; read by get_record/list_records.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Grower report identifier stable across versions."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Version number, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on v1."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock the weekly status covers."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower reporting the status."
+        },
+        {
+          "name": "week_ending_date",
+          "type": "string",
+          "description": "Week-ending date as an America/New_York calendar date; preserved by corrections."
+        },
+        {
+          "name": "age_days",
+          "type": "integer",
+          "description": "Flock age in days, reconciled from placement_date."
+        },
+        {
+          "name": "placed_bird_count",
+          "type": "integer",
+          "description": "Chicks placed for the flock."
+        },
+        {
+          "name": "mortality_to_date",
+          "type": "integer",
+          "description": "Cumulative mortality, integer head."
+        },
+        {
+          "name": "live_bird_count",
+          "type": "integer",
+          "description": "Live birds remaining, integer head."
+        },
+        {
+          "name": "average_sample_weight_lb",
+          "type": "number",
+          "description": "Average sample weight in decimal lb."
+        },
+        {
+          "name": "feed_consumed_tons_to_date",
+          "type": "number",
+          "description": "Feed consumed to date, decimal US short tons."
+        },
+        {
+          "name": "feed_in_bin_tons",
+          "type": "number",
+          "description": "Feed remaining in bins, decimal US short tons."
+        },
+        {
+          "name": "last_medicated_feed_date",
+          "type": "string",
+          "description": "Date of last medicated feed as an America/New_York calendar date, or null before any medicated feed."
+        },
+        {
+          "name": "litter_condition_code",
+          "type": "string",
+          "description": "DRY or WET."
+        },
+        {
+          "name": "readiness",
+          "type": "string",
+          "description": "NOT_READY, ON_TARGET or READY; grower's weight-and-health assessment only."
+        },
+        {
+          "name": "projected_live_weight_lb",
+          "type": "number",
+          "description": "Projected live weight per bird in decimal lb."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the grower reported, stored in canonical UTC Z."
+        }
+      ]
+    },
+    {
+      "name": "LiveHaulRequest",
+      "role": "Outbound release of a bird population to Delmarva Live Haul, pinned to the exact received status and feed-report versions that support it and constrained by the flock bird balance.",
+      "visibility": "direct",
+      "lifecycle": "export_live_haul_request ISSUE creates OPEN; CORRECT creates a new OPEN version before pickup evidence; CANCEL creates terminal CANCELLED and releases its reserved head; once any delivery confirmation names the request, no new version is accepted; read by get_record/list_records.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Business live-haul request identifier stable across versions."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version number, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or CANCELLED."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on v1."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock being released."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower derived from the flock's current placement."
+        },
+        {
+          "name": "house_ids",
+          "type": "array",
+          "description": "Non-empty subset of the current placement's houses."
+        },
+        {
+          "name": "plant_establishment",
+          "type": "string",
+          "description": "Receiving plant establishment, e.g. P-0142."
+        },
+        {
+          "name": "requested_catch_date",
+          "type": "string",
+          "description": "Catch date as an America/New_York calendar date."
+        },
+        {
+          "name": "catch_window_start",
+          "type": "string",
+          "description": "Catch window start as a timezone-aware ISO 8601 instant, stored in canonical UTC Z."
+        },
+        {
+          "name": "catch_window_end",
+          "type": "string",
+          "description": "Catch window end as a timezone-aware ISO 8601 instant, stored in canonical UTC Z."
+        },
+        {
+          "name": "bird_count",
+          "type": "integer",
+          "description": "Birds requested for release, integer head."
+        },
+        {
+          "name": "projected_live_weight_lb",
+          "type": "number",
+          "description": "Projected total live weight in decimal lb."
+        },
+        {
+          "name": "withdrawal_clear_date",
+          "type": "string",
+          "description": "Copied from the pinned feed report's latest_withdrawal_clear_date, or null."
+        },
+        {
+          "name": "basis_status_report_id",
+          "type": "string",
+          "description": "Pinned current flock status report identifier."
+        },
+        {
+          "name": "basis_status_report_version",
+          "type": "integer",
+          "description": "Pinned flock status report version."
+        },
+        {
+          "name": "basis_feed_report_id",
+          "type": "string",
+          "description": "Pinned current feed delivery report identifier."
+        },
+        {
+          "name": "basis_feed_report_version",
+          "type": "integer",
+          "description": "Pinned feed delivery report version."
+        },
+        {
+          "name": "trailer_type",
+          "type": "string",
+          "description": "Requested trailer type; LIVE_HAUL_MODULE in the reference catalog."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the version was issued, stored in canonical UTC Z."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Received hauler/plant-scale pickup and receipt evidence; also the observable pickup event that freezes live-haul request versions.",
+      "visibility": "direct",
+      "lifecycle": "import_delivery_confirmation stores each non-duplicate version; current is the highest non-VOID version of a confirmation_id; any stored confirmation naming request_id freezes that request; read by get_record/list_records.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Business confirmation identifier stable across versions."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Version number, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on v1."
+        },
+        {
+          "name": "replaces_confirmation_id",
+          "type": "string",
+          "description": "Voided confirmation replaced by a new confirmation_id, or null."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Non-empty reason on VOID, otherwise null."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Live-haul request identifier cited at pickup."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Live-haul request version pinned at pickup; the authorizing version."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock delivered."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower of origin."
+        },
+        {
+          "name": "plant_establishment",
+          "type": "string",
+          "description": "Receiving plant establishment."
+        },
+        {
+          "name": "catch_date",
+          "type": "string",
+          "description": "Catch date as an America/New_York calendar date; preserved by corrections."
+        },
+        {
+          "name": "birds_loaded",
+          "type": "integer",
+          "description": "Birds loaded at the farm, integer head."
+        },
+        {
+          "name": "birds_delivered",
+          "type": "integer",
+          "description": "Birds delivered live at the plant, integer head."
+        },
+        {
+          "name": "doa_count",
+          "type": "integer",
+          "description": "Dead-on-arrival count; must equal birds_loaded minus birds_delivered."
+        },
+        {
+          "name": "live_weight_lb",
+          "type": "number",
+          "description": "Plant certified-scale live weight in decimal lb."
+        },
+        {
+          "name": "scale_ticket_number",
+          "type": "string",
+          "description": "Plant scale ticket number."
+        },
+        {
+          "name": "trailer_id",
+          "type": "string",
+          "description": "Hauler trailer identifier."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Trailer seal number."
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "description": "Arrival instant; preserved by corrections and stored in canonical UTC Z."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the hauler issued the record, stored in canonical UTC Z."
+        }
+      ]
+    },
+    {
+      "name": "ProcessingResult",
+      "role": "Received plant kill-lot outcome and the performance basis for grower settlement.",
+      "visibility": "direct",
+      "lifecycle": "import_processing_result stores each non-duplicate version; a result_id whose highest stored version is VOID is retired with no current version and accepts no further versions; the flock's current result is selected by greatest processing_date, then issued_at, then receipt order, then result_id; read by get_record/list_records.",
+      "fields": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Business processing-result identifier stable across versions."
+        },
+        {
+          "name": "result_version",
+          "type": "integer",
+          "description": "Version number, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on v1."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Plant kill-lot identifier."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock processed."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower of origin."
+        },
+        {
+          "name": "processing_date",
+          "type": "string",
+          "description": "Processing date as an America/New_York calendar date; preserved by corrections."
+        },
+        {
+          "name": "kill_started_at",
+          "type": "string",
+          "description": "Kill start instant; preserved by corrections and stored in canonical UTC Z."
+        },
+        {
+          "name": "birds_processed",
+          "type": "integer",
+          "description": "Birds processed, integer head."
+        },
+        {
+          "name": "live_weight_lb",
+          "type": "number",
+          "description": "Live weight in decimal lb."
+        },
+        {
+          "name": "carcass_weight_lb",
+          "type": "number",
+          "description": "Carcass weight in decimal lb."
+        },
+        {
+          "name": "condemnation_count",
+          "type": "integer",
+          "description": "Individual birds condemned."
+        },
+        {
+          "name": "condemnation_reason_code",
+          "type": "string",
+          "description": "Plant/inspection reason code, or null when condemnation_count is 0."
+        },
+        {
+          "name": "yield_pct",
+          "type": "number",
+          "description": "Carcass yield percent, 0-100 to 2 decimals."
+        },
+        {
+          "name": "disposition_id",
+          "type": "string",
+          "description": "Pinned inspection disposition identifier."
+        },
+        {
+          "name": "disposition_version",
+          "type": "integer",
+          "description": "Pinned inspection disposition version."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the plant issued the record, stored in canonical UTC Z."
+        }
+      ]
+    },
+    {
+      "name": "SettlementStatement",
+      "role": "Outbound payment obligation to Willow Bend Farm for one flock, pinned to the exact placement and processing-result versions and to delivered feed tons.",
+      "visibility": "direct",
+      "lifecycle": "export_settlement_statement ISSUE creates FINAL v1; CORRECT creates a new version preserving settlement_date and re-pinning the flock's current result; VOID is terminal and retires settlement_id with no current version and no further versions; a wrong grower or flock requires a new settlement_id; read by get_record/list_records.",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Business settlement identifier stable across versions."
+        },
+        {
+          "name": "settlement_version",
+          "type": "integer",
+          "description": "Version number, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on v1."
+        },
+        {
+          "name": "flock_id",
+          "type": "string",
+          "description": "Flock settled."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower paid."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Pinned placement identifier."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Pinned placement version."
+        },
+        {
+          "name": "birds_placed",
+          "type": "integer",
+          "description": "Bird count from the pinned placement version."
+        },
+        {
+          "name": "birds_processed",
+          "type": "integer",
+          "description": "Birds processed from the pinned processing result."
+        },
+        {
+          "name": "live_weight_lb",
+          "type": "number",
+          "description": "Live weight from the pinned processing result, decimal lb."
+        },
+        {
+          "name": "feed_tons",
+          "type": "number",
+          "description": "Feed delivered through harvest from the current mill report, decimal US short tons."
+        },
+        {
+          "name": "feed_conversion_ratio",
+          "type": "number",
+          "description": "Round(feed_tons * 2000 / live_weight_lb, 3), lb feed per lb live."
+        },
+        {
+          "name": "base_rate_usd_per_live_lb",
+          "type": "number",
+          "description": "Grower base rate from reference data, USD per live lb to 4 decimals."
+        },
+        {
+          "name": "performance_adjustment_usd",
+          "type": "number",
+          "description": "Explicit manager-entered performance adjustment in USD; may be negative."
+        },
+        {
+          "name": "total_amount_usd",
+          "type": "number",
+          "description": "Round(base rate amount, 2) plus performance adjustment, USD to 2 decimals."
+        },
+        {
+          "name": "settlement_date",
+          "type": "string",
+          "description": "Payment date as an America/New_York calendar date; preserved by corrections."
+        },
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Pinned processing-result identifier."
+        },
+        {
+          "name": "result_version",
+          "type": "integer",
+          "description": "Pinned processing-result version."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the version was issued, stored in canonical UTC Z."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceRow",
+      "role": "Static local reference catalog rows for the complex, growers, houses, mill, plant, breed, rations, medications, base rates and trailer types.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment; read only through list_reference_rows; used by placement, feed-order, release and settlement validation and pricing.",
+      "fields": [
+        {
+          "name": "catalog",
+          "type": "string",
+          "description": "complexes, growers, houses, mills, plants, breeds, rations, medications, grower_base_rates or trailer_types."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Business code within the catalog, e.g. GROWER-0142, HOUSE-1, MILL-DE-04, P-0142, ROSS-708, STARTER-2 or OXYTETRACYCLINE-50."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable reference name."
+        },
+        {
+          "name": "attributes",
+          "type": "object",
+          "description": "Catalog-specific values: grower house_count; house grower_id/capacity_head/floor_area_sq_ft; ration medicated_expected; medication withdrawal_days; grower base_rate_usd_per_live_lb; complex county/state/country."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_feed_order",
+      "goal": "Issue, correct or cancel a versioned ration order to Broad Creek Feed Mill; the resulting wire carries ration, quantity, delivery window, medication and withdrawal days.",
+      "behavior": "ISSUE requires a new order_id, an existing flock_id, ration_code, positive finite quantity_tons, delivery_window_start <= delivery_window_end, medication_code, withdrawal_days and an optional delivery_instruction; grower_id is derived from the flock's current placement. It creates order_version 1 with status ISSUED and supersedes_version null. medication_code null requires withdrawal_days 0; a non-null medication must exist in reference data and withdrawal_days must equal its label withdrawal_days. CORRECT requires an existing non-CANCELLED order and current_time before 00:00 America/New_York on the current version's delivery_window_start; it writes the next version with status CORRECTED and supersedes_version equal to the immediate predecessor, and omitted fields copy the current version. CANCEL requires the same cutoff and writes the next version with status CANCELLED and supersedes_version equal to the immediate predecessor; CANCELLED is terminal. Dates are America/New_York calendar dates; issued_at is current_time in canonical UTC Z. Rejects non-finite numeric input. Returns the emitted wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE, CORRECT or CANCEL.",
+          "enum": [
+            "ISSUE",
+            "CORRECT",
+            "CANCEL"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business feed order identifier; new on ISSUE, existing later.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock receiving the ration; required on ISSUE, ignored after.",
+          "nullable": true,
+          "name": "flock_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "STARTER-2, GROWER-1, GROWER-2-MED or FINISHER-1.",
+          "nullable": true,
+          "name": "ration_code",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Ordered quantity in decimal US short tons, greater than zero.",
+          "nullable": true,
+          "name": "quantity_tons",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive start date as YYYY-MM-DD, America/New_York.",
+          "nullable": true,
+          "name": "delivery_window_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive end date as YYYY-MM-DD, not before the start.",
+          "nullable": true,
+          "name": "delivery_window_end",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Medication catalog code, or null for non-medicated feed.",
+          "nullable": true,
+          "name": "medication_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Label withdrawal days; 0 when medication_code is null.",
+          "nullable": true,
+          "name": "withdrawal_days",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Free-text mill instruction; omitted means empty on ISSUE and copies the current instruction on CORRECT.",
+          "nullable": true,
+          "name": "delivery_instruction",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "FDO-2026-0524",
+            "order_version": 2,
+            "status": "CORRECTED",
+            "supersedes_version": 1,
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "ration_code": "GROWER-2-MED",
+            "quantity_tons": 22.0,
+            "delivery_window_start": "2026-09-30",
+            "delivery_window_end": "2026-10-02",
+            "medication_code": "OXYTETRACYCLINE-50",
+            "withdrawal_days": 5,
+            "delivery_instruction": "Blow 11.00 tons into each house bin; ticket must show medication and withdrawal days.",
+            "issued_at": "2026-09-28T15:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "feed_order_cutoff",
+              "message": "Feed order correction or cancellation is closed at 00:00 America/New_York on delivery_window_start.",
+              "field": "action"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_live_haul_request",
+      "goal": "Issue, correct or cancel a versioned live-haul release to Delmarva Live Haul, gated on current received readiness, feed-withdrawal evidence and the flock bird balance.",
+      "behavior": "ISSUE requires a new request_id, an existing flock, a non-empty subset of the current placement's house_ids, a known plant_establishment, a catch window wholly on requested_catch_date in America/New_York, positive finite bird_count and projected weight, and a trailer_type from reference data. At issue time it reads the flock's current status report and current feed report using the same flock-level selection as preview_live_haul, refuses unless readiness is ON_TARGET or READY and latest_withdrawal_clear_date is null or on/before requested_catch_date, copies that clear date into withdrawal_clear_date, and pins both basis IDs and versions. It also computes bird_cap, accounted_head and reserved_head as in preview_live_haul and refuses with bird_balance_exceeded unless accounted_head + reserved_head + proposed bird_count <= bird_cap. ISSUE writes request_version 1, status OPEN and supersedes_version null. CORRECT requires a current OPEN request and no imported delivery confirmation naming request_id; it writes the next OPEN version, re-evaluates the gate and bird balance excluding its own current version from reserved_head, re-pins current basis versions, and omitted fields copy the current version. CANCEL requires the same freeze check and writes the next version with status CANCELLED and supersedes_version equal to the immediate predecessor; CANCELLED is terminal and releases its reserved head. A delivery confirmation naming request_id, regardless of its status, freezes further request versions. Rejects non-finite numeric input; issued_at is current_time in canonical UTC Z. Returns the emitted wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE, CORRECT or CANCEL.",
+          "enum": [
+            "ISSUE",
+            "CORRECT",
+            "CANCEL"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business release identifier, e.g. LH-2026-0142; new on ISSUE.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock to release; required on ISSUE, ignored after.",
+          "nullable": true,
+          "name": "flock_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Non-empty subset of the current placement's houses.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "house_ids",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Receiving plant code from the plants catalog, e.g. P-0142.",
+          "nullable": true,
+          "name": "plant_establishment",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Catch date as YYYY-MM-DD in America/New_York.",
+          "nullable": true,
+          "name": "requested_catch_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Catch window start as a timezone-aware ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "catch_window_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Catch window end instant, after the start and on the same America/New_York date as requested_catch_date.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "catch_window_end",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Birds requested for release, integer head.",
+          "nullable": true,
+          "name": "bird_count",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Projected total live weight in decimal lb.",
+          "nullable": true,
+          "name": "projected_live_weight_lb",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Trailer type from the trailer_types catalog, e.g. LIVE_HAUL_MODULE.",
+          "nullable": true,
+          "name": "trailer_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "LH-2026-0142",
+            "request_version": 1,
+            "status": "OPEN",
+            "supersedes_version": null,
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "house_ids": [
+              "HOUSE-1",
+              "HOUSE-2"
+            ],
+            "plant_establishment": "P-0142",
+            "requested_catch_date": "2026-10-19",
+            "catch_window_start": "2026-10-19T08:00:00Z",
+            "catch_window_end": "2026-10-19T14:00:00Z",
+            "bird_count": 46050,
+            "projected_live_weight_lb": 303930.0,
+            "withdrawal_clear_date": "2026-10-06",
+            "basis_status_report_id": "FSR-2026-0142-06",
+            "basis_status_report_version": 1,
+            "basis_feed_report_id": "FDR-2026-0142-06",
+            "basis_feed_report_version": 1,
+            "trailer_type": "LIVE_HAUL_MODULE",
+            "issued_at": "2026-10-14T16:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "release_gate_failed",
+              "message": "Live-haul release requires a current ON_TARGET or READY status report, feed withdrawal clear on or before the catch date, and sufficient uncommitted live birds.",
+              "field": "requested_catch_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_placement_order",
+      "goal": "Issue, correct or withdraw a versioned chick placement to Willow Bend Farm; the resulting wire defines the flock population, houses and marketing target.",
+      "behavior": "ISSUE requires a new placement_id, flock_id and all placement fields; it creates placement_version 1 with status ISSUED, supersedes_version null and withdrawal_reason null, and creates or updates the FlockProgram. CORRECT requires an existing non-WITHDRAWN placement and current_time before 00:00 America/New_York on its current placement_date; it writes the next version with status CORRECTED and supersedes_version equal to the immediate predecessor, and omitted fields copy the current version. WITHDRAW requires the same pre-placement window and a non-empty withdrawal_reason; it writes the next version with status WITHDRAWN, supersedes_version equal to the immediate predecessor, copies the current values and is terminal. Validates grower, breed, house ownership, non-empty house_ids, positive bird_count and targets, hatch_date on or before placement_date, and finite numeric values. Dates are America/New_York calendar dates; issued_at is current_time in canonical UTC Z. Returns the emitted wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE, CORRECT or WITHDRAW.",
+          "enum": [
+            "ISSUE",
+            "CORRECT",
+            "WITHDRAW"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business placement identifier; new on ISSUE, existing later.",
+          "name": "placement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock identifier, e.g. FLK-2026-0158; required on ISSUE, ignored after.",
+          "nullable": true,
+          "name": "flock_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Grower code from the growers catalog (GROWER-0142); required on ISSUE.",
+          "nullable": true,
+          "name": "grower_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of houses owned by grower_id; required on ISSUE, optional on CORRECT (omitted copies the current houses).",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "house_ids",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Chick delivery date as YYYY-MM-DD in America/New_York.",
+          "nullable": true,
+          "name": "placement_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Chicks placed, integer head.",
+          "nullable": true,
+          "name": "bird_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Breed code from the breeds catalog, e.g. ROSS-708.",
+          "nullable": true,
+          "name": "breed_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "MALE, FEMALE or MIXED.",
+          "enum": [
+            "MALE",
+            "FEMALE",
+            "MIXED"
+          ],
+          "nullable": true,
+          "name": "sex",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Hatch date as YYYY-MM-DD, on or before placement_date.",
+          "nullable": true,
+          "name": "hatch_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Marketing target age in days from placement_date.",
+          "nullable": true,
+          "name": "target_age_days",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Marketing target live weight in decimal lb.",
+          "nullable": true,
+          "name": "target_live_weight_lb",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason, required on WITHDRAW only.",
+          "nullable": true,
+          "name": "withdrawal_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placement_id": "PLC-2026-0158",
+            "placement_version": 1,
+            "status": "ISSUED",
+            "supersedes_version": null,
+            "withdrawal_reason": null,
+            "flock_id": "FLK-2026-0158",
+            "grower_id": "GROWER-0142",
+            "house_ids": [
+              "HOUSE-3",
+              "HOUSE-4"
+            ],
+            "placement_date": "2026-11-16",
+            "bird_count": 47200,
+            "breed_code": "ROSS-708",
+            "sex": "MIXED",
+            "hatch_date": "2026-11-15",
+            "target_age_days": 49,
+            "target_live_weight_lb": 6.8,
+            "issued_at": "2026-11-13T19:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "placement_read_only",
+              "message": "Placement is read-only after its placement date in America/New_York.",
+              "field": "action"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_settlement_statement",
+      "goal": "Issue, correct or void a versioned grower settlement statement pinned to the flock's selected processing-result version and to feed delivered through harvest, with VOID retiring the settlement_id.",
+      "behavior": "ISSUE requires a new settlement_id, an existing flock, a settlement_date on or after processing_date, and optionally a performance_adjustment_usd (omitted means 0.00). It reads the current non-WITHDRAWN placement version, the flock's current processing result selected as the non-retired result_id with greatest processing_date, then greatest issued_at, then latest receipt order, then greatest result_id, using that result's current version, and the current non-VOID feed delivery report with greatest week_ending_date on or before processing_date, ties by issued_at, receipt order, then report_id. It derives birds_placed from the placement, birds_processed and live_weight_lb from the result, feed_tons from that report's cumulative_tons_to_date, feed_conversion_ratio = round(feed_tons * 2000 / live_weight_lb, 3), base_rate_usd_per_live_lb from the grower_base_rates reference row, base amount = round(base_rate * live_weight_lb, 2), and total_amount_usd = round(base amount + performance_adjustment_usd, 2). ISSUE writes settlement_version 1 with status FINAL and supersedes_version null. CORRECT requires a current settlement version, meaning the highest stored version of settlement_id is not VOID, and a newly selected result pair different from the cited pair; it writes the next version with status CORRECTED, preserves the existing settlement_date, re-pins the selected result and recomputes amounts; if performance_adjustment_usd is omitted it copies the current version's adjustment. If the highest stored version of the settlement_id is VOID, the ID is retired: it has no current version, accepts no further CORRECT or VOID versions, and the only continuation is a new settlement_id. VOID requires a current non-VOID settlement and writes the next version with status VOID and supersedes_version equal to the immediate predecessor; VOID is terminal. A correction may never name a VOID predecessor. Rejects NaN, positive or negative infinity, overflow and numeric-text performance_adjustment_usd before any write, and validates that stored amounts are finite and rounded as specified. Returns the emitted wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE, CORRECT or VOID.",
+          "enum": [
+            "ISSUE",
+            "CORRECT",
+            "VOID"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business settlement identifier, e.g. STL-2026-0142; new on ISSUE.",
+          "name": "settlement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock to settle; required on ISSUE, ignored after.",
+          "nullable": true,
+          "name": "flock_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Payment date as YYYY-MM-DD in America/New_York, on or after the processing date; required on ISSUE and preserved on CORRECT.",
+          "nullable": true,
+          "name": "settlement_date",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Performance adjustment in USD, may be negative; omitted means 0.00 on ISSUE and copies the current adjustment on CORRECT.",
+          "nullable": true,
+          "name": "performance_adjustment_usd",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "STL-2026-0142",
+            "settlement_version": 1,
+            "status": "FINAL",
+            "supersedes_version": null,
+            "flock_id": "FLK-2026-0142",
+            "grower_id": "GROWER-0142",
+            "placement_id": "PLC-2026-0142",
+            "placement_version": 1,
+            "birds_placed": 46800,
+            "birds_processed": 45960,
+            "live_weight_lb": 303336.0,
+            "feed_tons": 246.2,
+            "feed_conversion_ratio": 1.623,
+            "base_rate_usd_per_live_lb": 0.0625,
+            "performance_adjustment_usd": 1240.0,
+            "total_amount_usd": 20198.5,
+            "settlement_date": "2026-11-10",
+            "result_id": "PRC-2026-1019-04",
+            "result_version": 1,
+            "issued_at": "2026-11-05T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "settlement_unavailable",
+              "message": "Settlement requires a current non-VOID processing result and a current feed report covering harvest; a VOIDed settlement_id has no current version and accepts no further versions.",
+              "field": "settlement_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_record",
+      "goal": "Read one local or received record by business ID, optionally by version, returning every retained wire field including nulls and predecessor values.",
+      "behavior": "For placement_order, feed_order, live_haul_request, settlement_statement, feed_delivery_report, flock_status_report, delivery_confirmation and processing_result, returns the requested version as {record, is_current} or, when version is omitted, {record_type, record_id, current_version, versions} with all stored versions. Current is highest version for placement_order and live_haul_request, highest non-CANCELLED for feed_order, and highest non-VOID for feed_delivery_report, flock_status_report and delivery_confirmation. For processing_result and settlement_statement, current is the highest stored version when that version is not VOID; if the highest stored version is VOID, current_version is null and the ID is retired. For flock_program, record_id is the flock_id and the response is {record}. Temporal readbacks normalize date-time values to canonical UTC Z; an equivalent offset spelling is the same instant and dates are never altered. Does not write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "placement_order, feed_order, feed_delivery_report, flock_status_report, live_haul_request, delivery_confirmation, processing_result, settlement_statement or flock_program.",
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business identifier of the record; the flock_id for flock_program.",
+          "name": "record_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional version number; omitted returns all stored versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_type": "placement_order",
+            "record_id": "PLC-2026-0142",
+            "current_version": 1,
+            "versions": [
+              {
+                "placement_id": "PLC-2026-0142",
+                "placement_version": 1,
+                "status": "ISSUED",
+                "supersedes_version": null,
+                "withdrawal_reason": null,
+                "flock_id": "FLK-2026-0142",
+                "grower_id": "GROWER-0142",
+                "house_ids": [
+                  "HOUSE-1",
+                  "HOUSE-2"
+                ],
+                "placement_date": "2026-09-01",
+                "bird_count": 46800,
+                "breed_code": "ROSS-708",
+                "sex": "MIXED",
+                "hatch_date": "2026-08-28",
+                "target_age_days": 49,
+                "target_live_weight_lb": 6.8,
+                "issued_at": "2026-08-28T17:30:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "record_not_found",
+              "message": "No record exists for the supplied record_type, record_id and version.",
+              "field": "record_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receive the hauler's delivery confirmation verbatim; it records pickup and plant-scale receipt and freezes the cited live-haul request version.",
+      "behavior": "Accepts the flat delivery_confirmation wire keys. All date-time values are normalized to UTC Z at write; a correction must preserve catch_date and the exact arrived_at instant, accepting an equivalent offset spelling of the same instant and storing the predecessor's canonical UTC spelling. Validates confirmation_version >= 1, status in DELIVERED/CORRECTED/VOID, doa_count equal to birds_loaded minus birds_delivered, non-negative finite counts and weights, and void_reason non-empty on VOID. Version chains must be acyclic and strictly increasing; a correction names the immediate predecessor and preserves catch_date and arrived_at. An exact duplicate is refused with no write; a non-duplicate later version is stored verbatim apart from UTC normalization and currentness is recomputed as the highest non-VOID version of that confirmation_id. Any stored confirmation naming request_id freezes all later versions of that live-haul request, regardless of confirmation status. Returns the stored wire object and its currentness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hauler confirmation identifier, e.g. DC-2026-1019-04.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number, starting at 1.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Voided confirmation replaced by this new identifier, or null.",
+          "nullable": true,
+          "name": "replaces_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason on VOID, otherwise null.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Live-haul request identifier cited at pickup.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Live-haul request version pinned at pickup (the authorizing one).",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock delivered.",
+          "name": "flock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower of origin.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving plant code, e.g. P-0142.",
+          "name": "plant_establishment",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catch date as YYYY-MM-DD in America/New_York.",
+          "name": "catch_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Birds loaded at the farm, integer head.",
+          "name": "birds_loaded",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Birds delivered live at the plant, integer head.",
+          "name": "birds_delivered",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Dead on arrival; must equal birds_loaded minus birds_delivered.",
+          "name": "doa_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Plant certified-scale live weight in decimal lb.",
+          "name": "live_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plant scale ticket number.",
+          "name": "scale_ticket_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hauler trailer identifier.",
+          "name": "trailer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Trailer seal number.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 arrival instant.",
+          "format": "date-time",
+          "name": "arrived_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the hauler issued the record.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "confirmation_id": "DC-2026-1019-04",
+              "confirmation_version": 1,
+              "status": "DELIVERED",
+              "supersedes_version": null,
+              "replaces_confirmation_id": null,
+              "void_reason": null,
+              "request_id": "LH-2026-0142",
+              "request_version": 1,
+              "flock_id": "FLK-2026-0142",
+              "grower_id": "GROWER-0142",
+              "plant_establishment": "P-0142",
+              "catch_date": "2026-10-19",
+              "birds_loaded": 46050,
+              "birds_delivered": 45960,
+              "doa_count": 90,
+              "live_weight_lb": 303336.0,
+              "scale_ticket_number": "P0142-ST-88412",
+              "trailer_id": "TRL-2214",
+              "seal_number": "SEAL-449021",
+              "arrived_at": "2026-10-19T13:42:00Z",
+              "issued_at": "2026-10-19T14:05:00Z"
+            },
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "An identical delivery confirmation version already exists; no write was made.",
+              "field": "confirmation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_feed_delivery_report",
+      "goal": "Receive the mill's weekly feed-delivery report verbatim; the current non-VOID version supplies feed tons and medication-withdrawal evidence.",
+      "behavior": "Accepts the flat feed_delivery_report wire keys. All date-time values are normalized to UTC Z at write. Validates report_version >= 1, status in FINAL/CORRECTED/VOID, week_ending_date, non-negative finite counts and tons, and that latest_medication_code and latest_withdrawal_clear_date are both null or both non-null. Version chains must be acyclic and strictly increasing; a correction names the immediate predecessor and preserves week_ending_date. An exact duplicate of an existing report_id and report_version is refused with no write; a non-duplicate later version is stored verbatim apart from UTC normalization and currentness is recomputed as the highest non-VOID version of that report_id. Returns the stored wire object and its currentness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mill report identifier, e.g. FDR-2026-0142-06.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number, starting at 1.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock the weekly evidence covers.",
+          "name": "flock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower the mill delivered to.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Week-ending date as YYYY-MM-DD in America/New_York.",
+          "name": "week_ending_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of deliveries in the week.",
+          "name": "delivery_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Feed delivered in the week in decimal US short tons.",
+          "name": "week_tons",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Cumulative tons delivered to the flock to date.",
+          "name": "cumulative_tons_to_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Medication code of the most recent medicated delivery, or null when none has been delivered.",
+          "nullable": true,
+          "name": "latest_medication_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery date plus label withdrawal days as YYYY-MM-DD, or null when none has been delivered.",
+          "nullable": true,
+          "name": "latest_withdrawal_clear_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the mill issued the report.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "report_id": "FDR-2026-0142-06",
+              "report_version": 1,
+              "status": "FINAL",
+              "supersedes_version": null,
+              "flock_id": "FLK-2026-0142",
+              "grower_id": "GROWER-0142",
+              "week_ending_date": "2026-10-10",
+              "delivery_count": 2,
+              "week_tons": 37.2,
+              "cumulative_tons_to_date": 211.6,
+              "latest_medication_code": "OXYTETRACYCLINE-50",
+              "latest_withdrawal_clear_date": "2026-10-06",
+              "issued_at": "2026-10-12T12:20:00Z"
+            },
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "An identical feed delivery report version already exists; no write was made.",
+              "field": "report_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_flock_status_report",
+      "goal": "Receive the grower's weekly flock-status report verbatim; its readiness assessment gates live-haul release.",
+      "behavior": "Accepts the flat flock_status_report wire keys. All date-time values are normalized to UTC Z at write. Validates report_version >= 1, status in FINAL/CORRECTED/VOID, readiness in NOT_READY/ON_TARGET/READY, litter_condition_code in DRY/WET, non-negative finite counts and weights, last_medicated_feed_date nullability, and live_bird_count equal to placed_bird_count minus mortality_to_date. Version chains must be acyclic and strictly increasing; a correction names the immediate predecessor and preserves week_ending_date. An exact duplicate is refused with no write; a non-duplicate later version is stored verbatim apart from UTC normalization and currentness is recomputed as the highest non-VOID version of that report_id. Returns the stored wire object and its currentness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Grower report identifier, e.g. FSR-2026-0142-06.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number, starting at 1.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock the weekly status covers.",
+          "name": "flock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower reporting the status, e.g. GROWER-0142.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Week-ending date as YYYY-MM-DD in America/New_York.",
+          "name": "week_ending_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Flock age in days from placement_date.",
+          "name": "age_days",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Chicks placed for the flock, integer head.",
+          "name": "placed_bird_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cumulative mortality, integer head.",
+          "name": "mortality_to_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Live birds remaining, integer head.",
+          "name": "live_bird_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Average sample weight in decimal lb.",
+          "name": "average_sample_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Feed consumed to date in decimal US short tons.",
+          "name": "feed_consumed_tons_to_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Feed remaining in bins in decimal US short tons.",
+          "name": "feed_in_bin_tons",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date of the last medicated feed as YYYY-MM-DD, or null.",
+          "nullable": true,
+          "name": "last_medicated_feed_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DRY or WET.",
+          "enum": [
+            "DRY",
+            "WET"
+          ],
+          "name": "litter_condition_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NOT_READY, ON_TARGET or READY.",
+          "enum": [
+            "NOT_READY",
+            "ON_TARGET",
+            "READY"
+          ],
+          "name": "readiness",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Projected live weight per bird in decimal lb.",
+          "name": "projected_live_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the grower reported.",
+          "format": "date-time",
+          "name": "reported_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "report_id": "FSR-2026-0142-06",
+              "report_version": 1,
+              "status": "FINAL",
+              "supersedes_version": null,
+              "flock_id": "FLK-2026-0142",
+              "grower_id": "GROWER-0142",
+              "week_ending_date": "2026-10-11",
+              "age_days": 40,
+              "placed_bird_count": 46800,
+              "mortality_to_date": 690,
+              "live_bird_count": 46110,
+              "average_sample_weight_lb": 5.95,
+              "feed_consumed_tons_to_date": 205.4,
+              "feed_in_bin_tons": 6.2,
+              "last_medicated_feed_date": "2026-10-01",
+              "litter_condition_code": "DRY",
+              "readiness": "ON_TARGET",
+              "projected_live_weight_lb": 6.6,
+              "reported_at": "2026-10-12T11:20:00Z"
+            },
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "An identical flock status report version already exists; no write was made.",
+              "field": "report_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_processing_result",
+      "goal": "Receive the plant's processing result verbatim; the flock's current non-retired result is the only basis for grower settlement.",
+      "behavior": "Accepts the flat processing_result wire keys. All date-time values are normalized to UTC Z at write; a correction must preserve processing_date and the exact kill_started_at instant, accepting an equivalent offset spelling of the same instant and storing the predecessor's canonical UTC spelling. Validates result_version >= 1, status in FINAL/CORRECTED/VOID, yield_pct between 0 and 100, non-negative finite birds and weights, condemnation_reason_code null when condemnation_count is 0 and non-null when condemnation_count is positive, and yield_pct consistent with round(carcass_weight_lb / live_weight_lb * 100, 2). Version chains must be acyclic and strictly increasing; a correction names the immediate predecessor and preserves processing_date and kill_started_at. If the highest stored version of result_id is VOID, the series is retired: no current version exists and any further version for that result_id is refused. A correction may never name a VOID predecessor. An exact duplicate is refused with no write; a non-duplicate later version is stored verbatim apart from UTC normalization. The pinned disposition_id/disposition_version is preserved as received and is not re-judged locally. Returns the stored wire object and its currentness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Plant processing-result identifier, e.g. PRC-2026-1019-04.",
+          "name": "result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number, starting at 1.",
+          "name": "result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediate predecessor version, or null on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plant kill-lot identifier.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flock processed.",
+          "name": "flock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower of origin.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Processing date as YYYY-MM-DD in America/New_York.",
+          "name": "processing_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 kill start instant.",
+          "format": "date-time",
+          "name": "kill_started_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Birds processed, integer head.",
+          "name": "birds_processed",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Live weight in decimal lb, greater than zero.",
+          "name": "live_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Carcass weight in decimal lb.",
+          "name": "carcass_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Individual birds condemned, integer head.",
+          "name": "condemnation_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plant/inspection reason code, or null when none.",
+          "nullable": true,
+          "name": "condemnation_reason_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Carcass yield percent, 0-100 to 2 decimals.",
+          "name": "yield_pct",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pinned inspection disposition identifier.",
+          "name": "disposition_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned inspection disposition version.",
+          "name": "disposition_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the plant issued the record.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "result_id": "PRC-2026-1019-04",
+              "result_version": 1,
+              "status": "FINAL",
+              "supersedes_version": null,
+              "lot_id": "LOT-2026-1019-04",
+              "flock_id": "FLK-2026-0142",
+              "grower_id": "GROWER-0142",
+              "processing_date": "2026-10-19",
+              "kill_started_at": "2026-10-19T15:10:00Z",
+              "birds_processed": 45960,
+              "live_weight_lb": 303336.0,
+              "carcass_weight_lb": 218401.92,
+              "condemnation_count": 184,
+              "condemnation_reason_code": "SEPTICEMIA",
+              "yield_pct": 72.0,
+              "disposition_id": "DSP-2026-1019-04",
+              "disposition_version": 1,
+              "issued_at": "2026-10-20T14:15:00Z"
+            },
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "An identical processing result version already exists; no write was made.",
+              "field": "result_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_records",
+      "goal": "Discover record IDs for a record type, optionally by flock, so later authored or received versions can be found through normal list navigation.",
+      "behavior": "Returns {records: [{record_id, version, status, is_current, flock_id}], count}. By default only records with a current version are returned; include_superseded true returns every stored version. For placement_order and live_haul_request current is highest version; feed_order highest non-CANCELLED; feed_delivery_report, flock_status_report and delivery_confirmation highest non-VOID. A processing_result or settlement_statement record_id whose highest stored version is VOID has no current version and is omitted from default current rows. For flock_program, record_id is flock_id, version is current_placement_version, status is the current placement status and is_current is true. Filters by flock_id when supplied. Does not write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "placement_order, feed_order, feed_delivery_report, flock_status_report, live_haul_request, delivery_confirmation, processing_result, settlement_statement or flock_program.",
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional flock identifier to keep only records linked to that flock.",
+          "nullable": true,
+          "name": "flock_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns superseded and voided versions too; default false.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "record_id": "FSR-2026-0142-06",
+                "version": 1,
+                "status": "FINAL",
+                "is_current": true,
+                "flock_id": "FLK-2026-0142"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_record_type",
+              "message": "The supplied record_type is not supported by this console.",
+              "field": "record_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_rows",
+      "goal": "Read the local reference catalog used by placements, feed orders, live-haul releases and settlements.",
+      "behavior": "Returns {rows: [{catalog, code, name, attributes}], count}. Ships with complexes, growers, houses, mills, plants, breeds, rations, medications, grower_base_rates and trailer_types. Optional code filters one catalog row. Does not write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "complexes, growers, houses, mills, plants, breeds, rations, medications, grower_base_rates or trailer_types.",
+          "name": "catalog",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional business code to return one row, e.g. GROWER-0142 or HOUSE-1.",
+          "nullable": true,
+          "name": "code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rows": [
+              {
+                "catalog": "growers",
+                "code": "GROWER-0142",
+                "name": "Willow Bend Farm",
+                "attributes": {
+                  "house_count": 4
+                }
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_catalog",
+              "message": "The supplied reference catalog is not supported.",
+              "field": "catalog"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_live_haul",
+      "goal": "Read current received evidence and the flock bird balance for a proposed catch date, reporting whether a live-haul release would pass the readiness, withdrawal and head-count gates without creating a request.",
+      "behavior": "Reads the flock's current flock status report, selected as the non-VOID report_id with greatest week_ending_date, then greatest reported_at, then latest receipt order, then report_id, and current feed delivery report, selected as the non-VOID report_id with greatest week_ending_date, then greatest issued_at, then latest receipt order, then report_id. eligible is true only when the status report exists with readiness ON_TARGET or READY, the feed report exists with latest_withdrawal_clear_date null or on/before requested_catch_date, and the bird balance passes. Bird balance: bird_cap = the selected status report live_bird_count, or if none, the current placement bird_count minus DOA from current non-VOID confirmations; accounted_head = max(sum birds_loaded over current non-VOID delivery confirmations for the flock, sum birds_processed over current non-VOID processing results for the flock); reserved_head = sum bird_count of the current version of each OPEN live-haul request for the flock with no current non-VOID delivery confirmation. When bird_count is supplied, require accounted_head + reserved_head + bird_count <= bird_cap; otherwise require accounted_head + reserved_head <= bird_cap. available_bird_count = max(0, bird_cap - accounted_head - reserved_head). Returns the qualifying basis IDs and versions, withdrawal clear date copied from the feed report (null stays null), head figures, and blocking reasons from NO_CURRENT_STATUS_REPORT, STATUS_NOT_READY, NO_CURRENT_FEED_REPORT, WITHDRAWAL_NOT_CLEARED and BIRD_BALANCE_EXCEEDED. Does not write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Flock to evaluate, e.g. FLK-2026-0142.",
+          "name": "flock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed catch date as YYYY-MM-DD in America/New_York.",
+          "name": "requested_catch_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional proposed release head count; when supplied it is included in the bird-balance check.",
+          "nullable": true,
+          "name": "bird_count",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "flock_id": "FLK-2026-0142",
+            "requested_catch_date": "2026-10-19",
+            "bird_count": 46050,
+            "eligible": true,
+            "basis_status_report_id": "FSR-2026-0142-06",
+            "basis_status_report_version": 1,
+            "basis_feed_report_id": "FDR-2026-0142-06",
+            "basis_feed_report_version": 1,
+            "withdrawal_clear_date": "2026-10-06",
+            "bird_cap": 46110,
+            "accounted_head": 0,
+            "reserved_head": 0,
+            "available_bird_count": 46110,
+            "blocking_reasons": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "flock_not_found",
+              "message": "No flock program exists for the supplied flock_id.",
+              "field": "flock_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_settlement",
+      "goal": "Read current placement, the flock's selected processing result and feed-report evidence, and compute settlement amounts and blocking reasons without creating a statement.",
+      "behavior": "Reads the current non-WITHDRAWN placement version, the flock's current processing result selected as the non-retired result_id with greatest processing_date, then greatest issued_at, then latest receipt order, then greatest result_id, using that result's current version, and the current non-VOID feed delivery report with the greatest week_ending_date on or before processing_date, ties by issued_at, receipt order, then report_id. eligible is true only when all exist and, if settlement_date is supplied, it is on or after processing_date. feed_tons is that report's cumulative_tons_to_date; feed_conversion_ratio is round(feed_tons * 2000 / live_weight_lb, 3); base rate comes from the grower_base_rates reference row; base_amount_usd is round(base_rate * live_weight_lb, 2); total_amount_usd is round(base_amount_usd + performance_adjustment_usd, 2). Rejects non-finite performance_adjustment_usd before computation. Returns basis IDs and versions, computed amounts and blocking reasons from NO_CURRENT_PLACEMENT, NO_CURRENT_RESULT, NO_FEED_REPORT_THROUGH_HARVEST, NO_BASE_RATE and SETTLEMENT_BEFORE_PROCESSING. Does not write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Flock to preview, e.g. FLK-2026-0142.",
+          "name": "flock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional proposed payment date as YYYY-MM-DD in America/New_York; when supplied it must not precede the processing date.",
+          "nullable": true,
+          "name": "settlement_date",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Performance adjustment in USD, may be negative; omitted means 0.00.",
+          "nullable": true,
+          "name": "performance_adjustment_usd",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "flock_id": "FLK-2026-0142",
+            "eligible": true,
+            "placement_id": "PLC-2026-0142",
+            "placement_version": 1,
+            "result_id": "PRC-2026-1019-04",
+            "result_version": 1,
+            "feed_report_id": "FDR-2026-0142-06",
+            "feed_report_version": 1,
+            "feed_tons": 246.2,
+            "feed_conversion_ratio": 1.623,
+            "base_rate_usd_per_live_lb": 0.0625,
+            "performance_adjustment_usd": 1240.0,
+            "base_amount_usd": 18958.5,
+            "total_amount_usd": 20198.5,
+            "blocking_reasons": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "flock_not_found",
+              "message": "No flock program exists for the supplied flock_id.",
+              "field": "flock_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

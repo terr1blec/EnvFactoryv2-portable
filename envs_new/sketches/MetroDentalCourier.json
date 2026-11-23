@@ -1,0 +1,1559 @@
+{
+  "name": "MetroDentalCourier",
+  "description": "Metro Dental Courier's dispatch custody workspace for COURIER-004 in Minneapolis-Saint Paul. It imports StoneArch Dental Lab shipment requests, plans route, driver, and vehicle runs, records pickup and delivery custody or exceptions, and exports versioned delivery confirmations to Riverview Dental.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedShipmentRequest",
+      "role": "Verbatim local copy of each versioned shipment request received from StoneArch Dental Lab; the courier's only authority to collect the sealed package or packages.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by import_shipment_request. Every complete wire version is stored unchanged; the current version for a shipment_request_id is the highest integer version, regardless of arrival order. Exact duplicate imports are refused without writes. A lower later-arriving version is stored but is not current. Read through list_shipment_requests and consumed by assign_dispatch and record_pickup_custody. At opening this table is empty; the courier holds reference data only.",
+      "fields": [
+        {
+          "name": "shipment_request_id",
+          "type": "string",
+          "description": "Lab-owned shipment request identity, preserved exactly from the wire, for example SHPREQ-2026-0084."
+        },
+        {
+          "name": "shipment_request_version",
+          "type": "integer",
+          "description": "Starts at 1 and increases with each lab correction; the highest integer version for the shipment_request_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior shipment_request_version named by this version; null on version 1 and otherwise an earlier integer version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "READY, CORRECTED, or CANCELLED. READY and CORRECTED authorize dispatch and pickup; CANCELLED does not."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Practice case identity copied from the wire; never edited by the courier."
+        },
+        {
+          "name": "case_version",
+          "type": "integer",
+          "description": "Practice case version copied from the wire; never edited by the courier."
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "Lab origin identity copied from the wire; the seeded pickup origin is LAB-003."
+        },
+        {
+          "name": "practice_id",
+          "type": "string",
+          "description": "Practice identity copied from the wire; the seeded destination practice is PRAC-014."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Delivery site identity copied from the wire; resolved to an address and receiving window through DeliverySite."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Lab-declared number of packages, at least 1; stored as received and never edited by the courier."
+        },
+        {
+          "name": "declared_value_usd",
+          "type": "number",
+          "description": "Declared value in USD, stored exactly as received; the courier performs no rounding or arithmetic on it."
+        },
+        {
+          "name": "custody_seal",
+          "type": "string",
+          "description": "Lab seal identity that must match the observed seal at pickup."
+        },
+        {
+          "name": "ready_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the lab releases custody; earliest lawful pickup for this version."
+        },
+        {
+          "name": "delivery_due_date",
+          "type": "string",
+          "description": "America/Chicago calendar date YYYY-MM-DD used for lateness readback; lateness is derived from delivered_at, not stored as a status."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Courier-local ISO 8601 UTC receipt instant set from current_time; local audit only and never retransmitted to the lab."
+        }
+      ]
+    },
+    {
+      "name": "DeliverySite",
+      "role": "Reference destination used to turn a wire site_id into an address, receiving window, and active status for dispatch.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read through list_dispatch_resources. assign_dispatch refuses unknown or inactive sites; the received wire is still preserved. SITE-02 belongs to PRAC-014.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site identity, seeded SITE-02."
+        },
+        {
+          "name": "practice_id",
+          "type": "string",
+          "description": "Practice owning the site, seeded PRAC-014 for SITE-02."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Site name, seeded Riverview Dental - Edina."
+        },
+        {
+          "name": "street_address",
+          "type": "string",
+          "description": "Representative street address used by dispatch; not a shared wire field."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City, seeded Edina."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State, seeded MN."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Representative postal code used by dispatch."
+        },
+        {
+          "name": "receiving_hours",
+          "type": "string",
+          "description": "Local receiving window in America/Chicago, read by dispatch."
+        },
+        {
+          "name": "access_notes",
+          "type": "string",
+          "description": "Local delivery access instruction, read by dispatch."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether new assignments may use this site; inactive sites block assign_dispatch."
+        }
+      ]
+    },
+    {
+      "name": "Driver",
+      "role": "Local courier driver reference used for assignment; only an on-duty driver may be assigned.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read through list_dispatch_resources. set_driver_duty_status changes duty_status. Off-duty status persists across new assignments until explicitly set to ON_DUTY, except that an off-duty change is refused while the driver has a PLANNED assignment.",
+      "fields": [
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Local driver identity, for example DRV-118."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Driver name shown to dispatch."
+        },
+        {
+          "name": "duty_status",
+          "type": "string",
+          "description": "ON_DUTY or OFF_DUTY; assignment requires ON_DUTY."
+        },
+        {
+          "name": "vehicle_class",
+          "type": "string",
+          "description": "Driver qualification or usual vehicle class, read by dispatch."
+        },
+        {
+          "name": "contact",
+          "type": "string",
+          "description": "Dispatch contact detail, read by dispatch."
+        }
+      ]
+    },
+    {
+      "name": "Vehicle",
+      "role": "Local courier vehicle reference used for assignment; only an active vehicle may be assigned.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read through list_dispatch_resources. assign_dispatch refuses inactive vehicles.",
+      "fields": [
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Local vehicle identity, for example VEH-07."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Dispatch label for the vehicle."
+        },
+        {
+          "name": "vehicle_type",
+          "type": "string",
+          "description": "Vehicle class or body type used by dispatch."
+        },
+        {
+          "name": "plate",
+          "type": "string",
+          "description": "Representative plate or fleet identifier."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether new assignments may use this vehicle; inactive vehicles are refused."
+        }
+      ]
+    },
+    {
+      "name": "Route",
+      "role": "Local dispatch route reference used to group planned courier runs.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read through list_dispatch_resources. assign_dispatch requires a known route_id.",
+      "fields": [
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Local route identity, for example RTE-MPLS-EDINA-AM."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human route name shown to dispatch."
+        },
+        {
+          "name": "service_area",
+          "type": "string",
+          "description": "Geographic service area label."
+        }
+      ]
+    },
+    {
+      "name": "DispatchAssignment",
+      "role": "Editable local plan attaching a current shipment request version to a route, on-duty driver, active vehicle, and planned pickup window; a plan, not custody.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by assign_dispatch; an existing PLANNED assignment for the same shipment_request_id is marked REASSIGNED after all new-assignment validations pass. cancel_dispatch_assignment marks a PLANNED assignment CANCELLED unless pickup already consumed it. record_pickup_custody requires a PLANNED assignment matching the current request version and marks it COMPLETED. Read through list_dispatch_resources, which derives is_stale when the request's current version no longer matches the plan.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Local assignment identity, format ASN-2026-NNNN."
+        },
+        {
+          "name": "shipment_request_id",
+          "type": "string",
+          "description": "Shipment request being planned."
+        },
+        {
+          "name": "shipment_request_version",
+          "type": "integer",
+          "description": "Request version this plan was validated against; pickup requires it to still be current."
+        },
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Selected route identity."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Selected driver identity; must be ON_DUTY and non-conflicting."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Selected vehicle identity; must be active and non-conflicting."
+        },
+        {
+          "name": "planned_pickup_start",
+          "type": "string",
+          "description": "ISO 8601 UTC planned window start; start-inclusive for overlap checks."
+        },
+        {
+          "name": "planned_pickup_end",
+          "type": "string",
+          "description": "ISO 8601 UTC planned window end; end-exclusive for overlap checks."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PLANNED, CANCELLED, REASSIGNED, or COMPLETED. Only PLANNED can be used for pickup."
+        }
+      ]
+    },
+    {
+      "name": "Shipment",
+      "role": "Courier-owned custody unit allocated once at pickup; its shipment_id is the stable identity Riverview Dental later cites as delivery_id.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_pickup_custody from the current request version and a matching PLANNED assignment; shipment_id never changes. Post-pickup request corrections never rewrite accepted request/case/site fields or observed pickup facts. correct_pickup_custody repairs local pickup facts. record_delivery_custody and record_delivery_exception transition custody_status. export_delivery_confirmation reads the shipment; list_shipments exposes full readback including exception history, derived lateness, and whether the latest confirmation matches current local evidence.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Courier-assigned custody identity, format MDC-2026-NNNN; immutable and reused as delivery_id by the practice."
+        },
+        {
+          "name": "shipment_request_id",
+          "type": "string",
+          "description": "Accepted request identity, pinned at pickup."
+        },
+        {
+          "name": "shipment_request_version",
+          "type": "integer",
+          "description": "Accepted request version, pinned at pickup."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case identity copied from the accepted request version."
+        },
+        {
+          "name": "case_version",
+          "type": "integer",
+          "description": "Case version copied from the accepted request version."
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "Pickup lab identity copied from the accepted request version."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Delivery site identity copied from the accepted request version."
+        },
+        {
+          "name": "delivery_due_date",
+          "type": "string",
+          "description": "America/Chicago due date copied from the accepted request version; used for derived lateness."
+        },
+        {
+          "name": "pickup_package_count",
+          "type": "integer",
+          "description": "Observed package count at pickup, at least 1."
+        },
+        {
+          "name": "custody_seal",
+          "type": "string",
+          "description": "Observed seal at pickup; must have matched the accepted request's custody_seal."
+        },
+        {
+          "name": "picked_up_at",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant, not before ready_at and not after current_time."
+        },
+        {
+          "name": "handed_over_by",
+          "type": "string",
+          "description": "Lab-side person who handed over custody."
+        },
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Route from the completed assignment."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver from the completed assignment."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Vehicle from the completed assignment."
+        },
+        {
+          "name": "custody_status",
+          "type": "string",
+          "description": "IN_CUSTODY, DELIVERED, or DELIVERY_EXCEPTION. DELIVERY_EXCEPTION can later become DELIVERED through record_delivery_custody."
+        },
+        {
+          "name": "delivery_package_count",
+          "type": "integer",
+          "description": "Observed package count at successful delivery; null until delivered."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant; null unless custody_status is DELIVERED."
+        },
+        {
+          "name": "received_by",
+          "type": "string",
+          "description": "Site-side receiver name; null unless delivered."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Observed delivery condition SEALED_INTACT, SEAL_BROKEN, or DAMAGED; null unless delivered."
+        },
+        {
+          "name": "signature_ref",
+          "type": "string",
+          "description": "Signature reference proving receipt; null unless delivered."
+        },
+        {
+          "name": "last_confirmation_version",
+          "type": "integer",
+          "description": "Highest exported confirmation_version for this shipment, or null before first export."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryException",
+      "role": "Local record of a failed delivery attempt; its reason and notes stay local because the confirmation wire has no exception-reason key.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_delivery_exception and corrected by correct_delivery_exception. list_shipments returns exception history. When custody_status is DELIVERY_EXCEPTION, export_delivery_confirmation uses the latest exception attempt for status, condition, and package_count.",
+      "fields": [
+        {
+          "name": "exception_id",
+          "type": "string",
+          "description": "Local exception identity, format EXC-2026-NNNN."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment whose custody handoff failed."
+        },
+        {
+          "name": "attempted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC attempt instant, not before pickup and not after current_time."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "SITE_CLOSED, RECIPIENT_UNAVAILABLE, REFUSED, WRONG_SITE, SEAL_BROKEN, PACKAGE_DAMAGED, or OTHER; local only."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Observed package condition SEALED_INTACT, SEAL_BROKEN, or DAMAGED; carried on the exception confirmation."
+        },
+        {
+          "name": "observed_package_count",
+          "type": "integer",
+          "description": "Observed package count at the failed attempt, at least 1; carried on the exception confirmation."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Local free-text dispatch note, returned by list_shipments."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Immutable exported wire version consumed by Riverview Dental as custody evidence and as the DELIVERED gate for its claim.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_delivery_confirmation with payload_path flat. First export is confirmation_version 1 with supersedes_version null. Later changed delivery evidence creates the next version naming the prior version and retransmitting every wire key on the same shipment_id. Versions are never mutated; the highest confirmation_version per shipment is current. Read through list_delivery_confirmations.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Courier custody identity; remains fixed under confirmation corrections."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Starts at 1 and increases for each changed confirmation of the same shipment."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior confirmation_version named by this version; null on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED or DELIVERY_EXCEPTION."
+        },
+        {
+          "name": "shipment_request_id",
+          "type": "string",
+          "description": "Accepted shipment request identity copied from the shipment."
+        },
+        {
+          "name": "shipment_request_version",
+          "type": "integer",
+          "description": "Accepted shipment request version copied from the shipment."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case identity copied from the accepted shipment request."
+        },
+        {
+          "name": "case_version",
+          "type": "integer",
+          "description": "Case version copied from the accepted shipment request."
+        },
+        {
+          "name": "courier_id",
+          "type": "string",
+          "description": "Always COURIER-004 for this environment."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant for DELIVERED; null for DELIVERY_EXCEPTION."
+        },
+        {
+          "name": "received_by",
+          "type": "string",
+          "description": "Site receiver for DELIVERED; null for DELIVERY_EXCEPTION."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Observed delivery package count for DELIVERED, or latest exception observed count for DELIVERY_EXCEPTION; immutable after first export."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "SEALED_INTACT, SEAL_BROKEN, or DAMAGED."
+        },
+        {
+          "name": "signature_ref",
+          "type": "string",
+          "description": "Signature reference for DELIVERED; null for DELIVERY_EXCEPTION."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "assign_dispatch",
+      "goal": "Plan a current non-cancelled shipment request version onto a route, on-duty driver, active vehicle, and planned pickup window, creating or replacing the assignment that pickup will require.",
+      "behavior": "Validates all of the following before writing: the exact shipment_request_version exists and is current for shipment_request_id and has status READY or CORRECTED; site_id resolves to an active DeliverySite; route_id, driver_id, and vehicle_id exist; driver is ON_DUTY; vehicle is active; planned_pickup_start is before planned_pickup_end; planned_pickup_start is not before the request ready_at. The selected driver and vehicle must not overlap another PLANNED assignment in the same window, using new.start < existing.end and new.end > existing.start; the same request's existing PLANNED assignment is excluded because it will be replaced. If all validations pass and a PLANNED assignment already exists for the same shipment_request_id, mark it REASSIGNED, then create a new assignment with status PLANNED and assignment_id ASN-2026-NNNN. Return the new assignment. Refuse NOT_CURRENT_REQUEST, REQUEST_CANCELLED, SITE_UNKNOWN, SITE_INACTIVE, DRIVER_OFF_DUTY, VEHICLE_INACTIVE, DRIVER_TIME_CONFLICT, VEHICLE_TIME_CONFLICT, PICKUP_WINDOW_BEFORE_READY, or INVALID_WINDOW without writing. An unknown site leaves the imported wire intact and blocks only dispatch.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request identity from list_shipment_requests.",
+          "name": "shipment_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being planned; must be the current one.",
+          "name": "shipment_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Route identity from list_dispatch_resources.",
+          "name": "route_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Driver identity; must be ON_DUTY and non-conflicting.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle identity; must be active and non-conflicting.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC window start, not before the request ready_at.",
+          "name": "planned_pickup_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC window end, after the start.",
+          "name": "planned_pickup_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment": {
+              "assignment_id": "ASN-2026-0001",
+              "shipment_request_id": "SHPREQ-2026-0084",
+              "shipment_request_version": 2,
+              "route_id": "RTE-MPLS-EDINA-AM",
+              "driver_id": "DRV-118",
+              "vehicle_id": "VEH-07",
+              "planned_pickup_start": "2026-08-05T14:30:00Z",
+              "planned_pickup_end": "2026-08-05T15:30:00Z",
+              "status": "PLANNED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_dispatch_assignment",
+      "goal": "Cancel a planned run before pickup so the route, driver, and vehicle can be reassigned without affecting any custody record.",
+      "behavior": "Requires an existing assignment_id. If status is PLANNED, set it to CANCELLED and return the assignment. If status is already CANCELLED or REASSIGNED, return it unchanged as a successful no-op. If status is COMPLETED, refuse ASSIGNMENT_ALREADY_USED because pickup already consumed the plan and physical custody must not be retracted. No shipment, request, or confirmation is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity discovered through list_dispatch_resources.",
+          "name": "assignment_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment": {
+              "assignment_id": "ASN-2026-0001",
+              "shipment_request_id": "SHPREQ-2026-0084",
+              "shipment_request_version": 2,
+              "route_id": "RTE-MPLS-EDINA-AM",
+              "driver_id": "DRV-118",
+              "vehicle_id": "VEH-07",
+              "planned_pickup_start": "2026-08-05T14:30:00Z",
+              "planned_pickup_end": "2026-08-05T15:30:00Z",
+              "status": "CANCELLED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_custody",
+      "goal": "Correct local delivery evidence for an already delivered shipment so a later export can retransmit an immutable confirmation correction on the same shipment_id.",
+      "behavior": "Requires an existing shipment whose custody_status is DELIVERED. Replaces delivered_at, received_by, condition, signature_ref, and delivery_package_count. delivered_at must be at or after picked_up_at and not after current_time; received_by and signature_ref must be non-empty; condition is SEALED_INTACT, SEAL_BROKEN, or DAMAGED; observed_package_count must be at least 1. If last_confirmation_version is not null and observed_package_count differs from the current delivery_package_count, refuse IMMUTABLE_CONFIRMATION_FIELD because the shared confirmation correction scope excludes package_count. Other fields may be corrected and will be emitted only by a later export as a new confirmation version. Return the full shipment. Refuse DELIVERY_NOT_RECORDED, INVALID_EVENT_TIME, FUTURE_TIMESTAMP, MISSING_RECEIVER, MISSING_SIGNATURE, INVALID_PACKAGE_COUNT, or IMMUTABLE_CONFIRMATION_FIELD without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Courier custody identity from list_shipments.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC delivery instant.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected site-side receiver.",
+          "name": "received_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected signature reference.",
+          "name": "signature_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEALED_INTACT, SEAL_BROKEN, or DAMAGED.",
+          "enum": [
+            "SEALED_INTACT",
+            "SEAL_BROKEN",
+            "DAMAGED"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected delivery package count, at least 1.",
+          "name": "observed_package_count",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment": {
+              "shipment_id": "MDC-2026-5521",
+              "custody_status": "DELIVERED",
+              "delivered_at": "2026-08-06T17:05:00Z",
+              "received_by": "Treatment Coordinator, Riverview Dental",
+              "condition": "SEAL_BROKEN",
+              "signature_ref": "SIG-2026-8841",
+              "delivery_package_count": 1,
+              "last_confirmation_version": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_exception",
+      "goal": "Correct a local exception record's time, reason, condition, observed count, or notes without changing the shipment_id or forging a peer revision.",
+      "behavior": "Requires an existing exception_id. attempted_at must be at or after the shipment picked_up_at and not after current_time; if the shipment already has delivered_at, attempted_at must also be at or before delivered_at. reason_code, condition, observed_package_count, and notes are replaced with the supplied full values. If the shipment is currently DELIVERY_EXCEPTION, this exception is the latest attempt used by the current confirmation, and last_confirmation_version is not null, observed_package_count cannot differ from the previously exported package_count; refuse IMMUTABLE_CONFIRMATION_FIELD. Other fields may change and will produce a new confirmation version only when export_delivery_confirmation is called. Return the corrected exception. Refuse UNKNOWN_EXCEPTION, INVALID_EVENT_TIME, FUTURE_TIMESTAMP, INVALID_PACKAGE_COUNT, or IMMUTABLE_CONFIRMATION_FIELD without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exception identity discovered in list_shipments.",
+          "name": "exception_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC attempt instant.",
+          "name": "attempted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SITE_CLOSED, RECIPIENT_UNAVAILABLE, REFUSED, WRONG_SITE, SEAL_BROKEN, PACKAGE_DAMAGED, or OTHER.",
+          "enum": [
+            "SITE_CLOSED",
+            "RECIPIENT_UNAVAILABLE",
+            "REFUSED",
+            "WRONG_SITE",
+            "SEAL_BROKEN",
+            "PACKAGE_DAMAGED",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEALED_INTACT, SEAL_BROKEN, or DAMAGED.",
+          "enum": [
+            "SEALED_INTACT",
+            "SEAL_BROKEN",
+            "DAMAGED"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected observed package count, at least 1.",
+          "name": "observed_package_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected local dispatch note; may be empty.",
+          "name": "notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exception": {
+              "exception_id": "EXC-2026-0001",
+              "shipment_id": "MDC-2026-5521",
+              "attempted_at": "2026-08-06T16:50:00Z",
+              "reason_code": "RECIPIENT_UNAVAILABLE",
+              "condition": "SEALED_INTACT",
+              "observed_package_count": 1,
+              "notes": "Reception desk closed; staff unavailable."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_pickup_custody",
+      "goal": "Repair a mis-keyed local pickup entry without deleting evidence, changing shipment_id, or changing the accepted request version.",
+      "behavior": "Requires an existing shipment_id. Replaces picked_up_at, handed_over_by, observed_custody_seal, and pickup_package_count with the supplied full values. picked_up_at must be at or after the accepted request ready_at, not after current_time, and not after delivered_at when a delivery already exists. observed_package_count must be at least 1. This is a local correction and never edits the received shipment request or the confirmation wire. It does not alter delivery_package_count, which is the package_count source for a DELIVERED confirmation. Return the full shipment. Refuse PICKUP_TOO_EARLY, FUTURE_TIMESTAMP, INVALID_EVENT_TIME, or INVALID_PACKAGE_COUNT without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Courier custody identity from list_shipments.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC pickup instant.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected lab-side handover person.",
+          "name": "handed_over_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected observed seal at pickup.",
+          "name": "observed_custody_seal",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected observed pickup package count, at least 1.",
+          "name": "observed_package_count",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment": {
+              "shipment_id": "MDC-2026-5521",
+              "custody_status": "IN_CUSTODY",
+              "picked_up_at": "2026-08-05T15:05:00Z",
+              "handed_over_by": "StoneArch lab coordinator",
+              "custody_seal": "SEAL-009500",
+              "pickup_package_count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_confirmation",
+      "goal": "Emit the next immutable delivery confirmation wire version from recorded custody evidence through the declared flat handoff to Riverview Dental.",
+      "behavior": "Requires an existing shipment_id and recorded delivery or exception evidence. Build the wire projection from the shipment: for DELIVERED use status DELIVERED, delivered_at, received_by, condition, signature_ref, and delivery_package_count; for DELIVERY_EXCEPTION use status DELIVERY_EXCEPTION, the latest exception by attempted_at then exception_id, its condition and observed_package_count, and null delivered_at, received_by, and signature_ref. Always copy shipment_id, shipment_request_id, shipment_request_version, case_id, and case_version from the shipment and set courier_id COURIER-004. First export creates confirmation_version 1 with supersedes_version null. If a prior confirmation exists, compare projections: identical wire evidence is refused NO_NEW_CONFIRMATION_EVIDENCE with no write; otherwise create confirmation_version last+1 with supersedes_version last, preserving shipment_id and all immutable references. A prior confirmation's shipment_request_id, shipment_request_version, case_id, case_version, courier_id, and package_count must match the new projection; mismatch is refused IMMUTABLE_CONFIRMATION_FIELD. Status may change from DELIVERY_EXCEPTION to DELIVERED only after a later successful delivery; a DELIVERED confirmation never changes back to exception. Effect: persist the immutable version, update shipment.last_confirmation_version, and return exactly the 14 wire keys with no extra fields. Refuse NO_DELIVERY_EVIDENCE, NO_NEW_CONFIRMATION_EVIDENCE, IMMUTABLE_CONFIRMATION_FIELD, or INVALID_DELIVERY_EVIDENCE without writing. Contrast: after MDC-2026-5521 v1 DELIVERED, correct_delivery_custody changes condition to SEAL_BROKEN and delivered_at; export returns v2 with the same shipment_id, supersedes_version 1, and every wire key retransmitted, while list_delivery_confirmations keeps v1 and marks v2 current. A different case or request reference is not a correction and requires a new physical shipment with a new shipment_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Courier custody identity from list_shipments; it is also the delivery_id Riverview Dental later cites.",
+          "name": "shipment_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "MDC-2026-5521",
+            "confirmation_version": 1,
+            "supersedes_version": null,
+            "status": "DELIVERED",
+            "shipment_request_id": "SHPREQ-2026-0084",
+            "shipment_request_version": 1,
+            "case_id": "CASE-2026-0412",
+            "case_version": 1,
+            "courier_id": "COURIER-004",
+            "delivered_at": "2026-08-06T16:42:00Z",
+            "received_by": "Treatment Coordinator, Riverview Dental",
+            "package_count": 1,
+            "condition": "SEALED_INTACT",
+            "signature_ref": "SIG-2026-8841"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_shipment_request",
+      "goal": "Receive one complete versioned shipment request from StoneArch Dental Lab through the declared flat handoff, preserving every wire key and value so dispatch and custody can use the current version.",
+      "behavior": "Preconditions: all 14 wire keys are supplied as top-level parameters with no extras; status is READY, CORRECTED, or CANCELLED; package_count is at least 1; declared_value_usd is stored exactly as received in USD with no rounding; ready_at is an ISO 8601 UTC instant; delivery_due_date is an America/Chicago YYYY-MM-DD date; supersedes_version is null for version 1 and, when non-null, is an earlier integer version. An exact duplicate of shipment_request_id plus shipment_request_version plus all wire values is refused with DUPLICATE_IMPORT and writes nothing. The same identity and version with different values is refused with VERSION_CONFLICT and writes nothing. A lower later-arriving version is accepted and stored but is not current. A higher version becomes current. The courier never edits, merges, or repairs a peer field. Effect: store the full wire version with received_at set from current_time. Return the stored shipment_request object containing every wire field, plus received_at and is_current. A valid but superseded arrival is a success with is_current false, not a refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lab-owned request identity, for example SHPREQ-2026-0084.",
+          "name": "shipment_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version counter starting at 1.",
+          "name": "shipment_request_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version named by this version; null on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "READY, CORRECTED, or CANCELLED.",
+          "enum": [
+            "READY",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Practice case identity copied verbatim from the wire.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Practice case version copied verbatim from the wire.",
+          "name": "case_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lab origin identity, LAB-003 for this network.",
+          "name": "lab_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Practice identity, PRAC-014 for SITE-02.",
+          "name": "practice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery site identity resolved through delivery site reference data.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Lab-declared package count, at least 1.",
+          "name": "package_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Declared value in USD, stored as received without rounding.",
+          "name": "declared_value_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lab seal identity that must be observed at pickup.",
+          "name": "custody_seal",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the lab releases custody.",
+          "name": "ready_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago calendar due date in YYYY-MM-DD form.",
+          "name": "delivery_due_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_request": {
+              "shipment_request_id": "SHPREQ-2026-0084",
+              "shipment_request_version": 1,
+              "supersedes_version": null,
+              "status": "READY",
+              "case_id": "CASE-2026-0412",
+              "case_version": 1,
+              "lab_id": "LAB-003",
+              "practice_id": "PRAC-014",
+              "site_id": "SITE-02",
+              "package_count": 1,
+              "declared_value_usd": 780.0,
+              "custody_seal": "SEAL-009431",
+              "ready_at": "2026-08-05T14:00:00Z",
+              "delivery_due_date": "2026-08-06"
+            },
+            "received_at": "2026-08-05T14:05:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This shipment request version and values have already been imported.",
+              "field": "shipment_request_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Public readback of exported delivery confirmation versions so the operator can audit every wire value, trace supersession, and identify the current version.",
+      "behavior": "Returns a confirmations array sorted by shipment_id ascending and confirmation_version ascending. Each row contains all 14 wire fields plus is_current, where is_current is true for the highest confirmation_version of that shipment_id. Filters are exact-match when supplied. current_only true returns only the highest version per shipment_id; false or omitted returns all versions. Superseded versions remain readable. No records yields an empty array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact courier custody identity filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact accepted shipment request identity filter.",
+          "nullable": true,
+          "name": "shipment_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact practice case identity filter.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED or DELIVERY_EXCEPTION exact status filter.",
+          "enum": [
+            "DELIVERED",
+            "DELIVERY_EXCEPTION"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the highest version per shipment_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmations": [
+              {
+                "shipment_id": "MDC-2026-5521",
+                "confirmation_version": 1,
+                "supersedes_version": null,
+                "status": "DELIVERED",
+                "shipment_request_id": "SHPREQ-2026-0084",
+                "shipment_request_version": 1,
+                "case_id": "CASE-2026-0412",
+                "case_version": 1,
+                "courier_id": "COURIER-004",
+                "delivered_at": "2026-08-06T16:42:00Z",
+                "received_by": "Treatment Coordinator, Riverview Dental",
+                "package_count": 1,
+                "condition": "SEALED_INTACT",
+                "signature_ref": "SIG-2026-8841",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dispatch_resources",
+      "goal": "Read seeded delivery sites, drivers, vehicles, routes, lab origin, and assignment history so dispatch can discover resource IDs and assignment_id for planning, pickup, and cancellation.",
+      "behavior": "Returns lab_origin, delivery_sites, drivers, vehicles, routes, and assignments arrays. Each assignment includes assignment_id, shipment_request_id, shipment_request_version, route_id, driver_id, vehicle_id, planned_pickup_start, planned_pickup_end, status, and derived is_stale. is_stale is true only for a PLANNED assignment whose request is missing, whose request current version differs from assignment.shipment_request_version, or whose current request status is CANCELLED; otherwise false. All terminal and completed assignment records remain readable.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_origin": {
+              "lab_id": "LAB-003",
+              "display_name": "StoneArch Dental Lab",
+              "city": "Minneapolis",
+              "state": "MN"
+            },
+            "delivery_sites": [
+              {
+                "site_id": "SITE-02",
+                "practice_id": "PRAC-014",
+                "display_name": "Riverview Dental - Edina",
+                "street_address": "7100 York Ave S",
+                "city": "Edina",
+                "state": "MN",
+                "postal_code": "55435",
+                "receiving_hours": "Mon-Fri 08:00-17:00 America/Chicago",
+                "access_notes": "Suite 210; use rear courier entrance.",
+                "active": true
+              }
+            ],
+            "drivers": [
+              {
+                "driver_id": "DRV-118",
+                "display_name": "Avery Chen",
+                "duty_status": "ON_DUTY",
+                "vehicle_class": "Van or sedan",
+                "contact": "dispatch radio 118"
+              }
+            ],
+            "vehicles": [
+              {
+                "vehicle_id": "VEH-07",
+                "label": "Courier Van 07",
+                "vehicle_type": "compact van",
+                "plate": "MN-DMC-07",
+                "active": true
+              }
+            ],
+            "routes": [
+              {
+                "route_id": "RTE-MPLS-EDINA-AM",
+                "label": "Minneapolis to Edina morning loop",
+                "service_area": "Minneapolis-Saint Paul"
+              }
+            ],
+            "assignments": [
+              {
+                "assignment_id": "ASN-2026-0001",
+                "shipment_request_id": "SHPREQ-2026-0084",
+                "shipment_request_version": 2,
+                "route_id": "RTE-MPLS-EDINA-AM",
+                "driver_id": "DRV-118",
+                "vehicle_id": "VEH-07",
+                "planned_pickup_start": "2026-08-05T14:30:00Z",
+                "planned_pickup_end": "2026-08-05T15:30:00Z",
+                "status": "PLANNED",
+                "is_stale": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipment_requests",
+      "goal": "Public readback of imported shipment request versions so the operator can discover shipment_request_id, case_id, site_id, status, and currentness without external help.",
+      "behavior": "Returns a records array sorted by shipment_request_id ascending and shipment_request_version descending. Each record contains every wire field, received_at, and is_current, where is_current is true only for the highest integer version of that shipment_request_id. Filters are exact-match when supplied. current_only true returns only the highest version per shipment_request_id; false or omitted returns all stored versions. No records yields an empty array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact request identity filter.",
+          "nullable": true,
+          "name": "shipment_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact practice case identity filter.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact delivery site identity filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "READY, CORRECTED, or CANCELLED exact status filter.",
+          "enum": [
+            "READY",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the highest version per request identity.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "shipment_request_id": "SHPREQ-2026-0084",
+                "shipment_request_version": 2,
+                "supersedes_version": 1,
+                "status": "CORRECTED",
+                "case_id": "CASE-2026-0412",
+                "case_version": 1,
+                "lab_id": "LAB-003",
+                "practice_id": "PRAC-014",
+                "site_id": "SITE-02",
+                "package_count": 1,
+                "declared_value_usd": 780.0,
+                "custody_seal": "SEAL-009500",
+                "ready_at": "2026-08-05T14:00:00Z",
+                "delivery_due_date": "2026-08-06",
+                "received_at": "2026-08-05T14:20:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Public readback of courier-owned custody units, pickup and delivery facts, exception history, derived lateness, and confirmation freshness so the operator can discover shipment_id and verify every retained value.",
+      "behavior": "Returns a shipments array sorted by shipment_id. Filters are exact-match when supplied. Each shipment contains all Shipment fields plus exceptions array and derived is_late and confirmation_up_to_date. is_late is true only when delivered_at converted to America/Chicago has a local calendar date later than delivery_due_date; otherwise false when delivered_at exists and null when no delivery exists. confirmation_up_to_date is true when the latest confirmation projection equals the current exportable projection, false when delivery or exception evidence exists but the latest confirmation differs, and null when no delivery or exception evidence exists. Exceptions contain exception_id, attempted_at, reason_code, condition, observed_package_count, and notes. No records yields an empty array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact courier custody identity filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact practice case identity filter.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact accepted shipment request identity filter.",
+          "nullable": true,
+          "name": "shipment_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "IN_CUSTODY, DELIVERED, or DELIVERY_EXCEPTION exact filter.",
+          "enum": [
+            "IN_CUSTODY",
+            "DELIVERED",
+            "DELIVERY_EXCEPTION"
+          ],
+          "nullable": true,
+          "name": "custody_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipments": [
+              {
+                "shipment_id": "MDC-2026-5521",
+                "shipment_request_id": "SHPREQ-2026-0084",
+                "shipment_request_version": 1,
+                "case_id": "CASE-2026-0412",
+                "case_version": 1,
+                "lab_id": "LAB-003",
+                "site_id": "SITE-02",
+                "delivery_due_date": "2026-08-06",
+                "pickup_package_count": 1,
+                "custody_seal": "SEAL-009431",
+                "picked_up_at": "2026-08-05T14:55:00Z",
+                "handed_over_by": "StoneArch lab coordinator",
+                "route_id": "RTE-MPLS-EDINA-AM",
+                "driver_id": "DRV-118",
+                "vehicle_id": "VEH-07",
+                "custody_status": "DELIVERED",
+                "delivery_package_count": 1,
+                "delivered_at": "2026-08-06T16:42:00Z",
+                "received_by": "Treatment Coordinator, Riverview Dental",
+                "condition": "SEALED_INTACT",
+                "signature_ref": "SIG-2026-8841",
+                "last_confirmation_version": 1,
+                "is_late": false,
+                "confirmation_up_to_date": true,
+                "exceptions": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_custody",
+      "goal": "Record custody passing to the site with a receiver, signature reference, observed condition, and observed package count, enabling a DELIVERED confirmation.",
+      "behavior": "Requires an existing shipment whose custody_status is IN_CUSTODY or DELIVERY_EXCEPTION; a DELIVERED shipment is refused DELIVERY_ALREADY_RECORDED and must use correct_delivery_custody. delivered_at must be at or after picked_up_at and not after current_time. received_by and signature_ref must be non-empty. condition is SEALED_INTACT, SEAL_BROKEN, or DAMAGED and is recorded independently of status. observed_package_count must be at least 1. Delivery is recorded at the shipment's accepted site_id; there is no caller site override. Effect: set custody_status DELIVERED, store delivery_package_count, delivered_at, received_by, condition, and signature_ref, preserve all exception history, and return the shipment. A DELIVERY_EXCEPTION shipment may later become DELIVERED by this tool, which enables a new confirmation version on the same shipment_id. Refuse CUSTODY_NOT_HELD, DELIVERY_ALREADY_RECORDED, INVALID_EVENT_TIME, FUTURE_TIMESTAMP, MISSING_RECEIVER, MISSING_SIGNATURE, or INVALID_PACKAGE_COUNT without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Courier custody identity from list_shipments.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant at or after pickup.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site-side person who accepted custody.",
+          "name": "received_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signature reference proving receipt.",
+          "name": "signature_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEALED_INTACT, SEAL_BROKEN, or DAMAGED.",
+          "enum": [
+            "SEALED_INTACT",
+            "SEAL_BROKEN",
+            "DAMAGED"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Observed delivery package count, at least 1.",
+          "name": "observed_package_count",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment": {
+              "shipment_id": "MDC-2026-5521",
+              "custody_status": "DELIVERED",
+              "delivery_package_count": 1,
+              "delivered_at": "2026-08-06T16:42:00Z",
+              "received_by": "Treatment Coordinator, Riverview Dental",
+              "condition": "SEALED_INTACT",
+              "signature_ref": "SIG-2026-8841",
+              "last_confirmation_version": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_exception",
+      "goal": "Record a failed custody handoff at the delivery site as a successful business outcome with a local reason and notes, enabling a DELIVERY_EXCEPTION confirmation.",
+      "behavior": "Requires an existing shipment whose custody_status is IN_CUSTODY or DELIVERY_EXCEPTION; a DELIVERED shipment is refused CUSTODY_ALREADY_PASSED. attempted_at must be at or after picked_up_at and not after current_time. reason_code is SITE_CLOSED, RECIPIENT_UNAVAILABLE, REFUSED, WRONG_SITE, SEAL_BROKEN, PACKAGE_DAMAGED, or OTHER. condition is SEALED_INTACT, SEAL_BROKEN, or DAMAGED. observed_package_count must be at least 1. notes is required but may be an empty string. Effect: allocate exception_id EXC-2026-NNNN, append the exception record, set custody_status DELIVERY_EXCEPTION, leave delivered_at, received_by, and signature_ref null, preserve any earlier exceptions, and return the full shipment including exceptions. The failure is a stored outcome, not an error envelope. Refuse CUSTODY_NOT_HELD, CUSTODY_ALREADY_PASSED, INVALID_EVENT_TIME, FUTURE_TIMESTAMP, or INVALID_PACKAGE_COUNT without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Courier custody identity from list_shipments.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC failed attempt instant at or after pickup.",
+          "name": "attempted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SITE_CLOSED, RECIPIENT_UNAVAILABLE, REFUSED, WRONG_SITE, SEAL_BROKEN, PACKAGE_DAMAGED, or OTHER.",
+          "enum": [
+            "SITE_CLOSED",
+            "RECIPIENT_UNAVAILABLE",
+            "REFUSED",
+            "WRONG_SITE",
+            "SEAL_BROKEN",
+            "PACKAGE_DAMAGED",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEALED_INTACT, SEAL_BROKEN, or DAMAGED.",
+          "enum": [
+            "SEALED_INTACT",
+            "SEAL_BROKEN",
+            "DAMAGED"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Observed package count at the attempt, at least 1.",
+          "name": "observed_package_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local dispatch note; may be empty but is always stored.",
+          "name": "notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment": {
+              "shipment_id": "MDC-2026-5521",
+              "custody_status": "DELIVERY_EXCEPTION",
+              "delivery_package_count": null,
+              "delivered_at": null,
+              "received_by": null,
+              "condition": null,
+              "signature_ref": null,
+              "last_confirmation_version": null,
+              "exceptions": [
+                {
+                  "exception_id": "EXC-2026-0001",
+                  "attempted_at": "2026-08-06T16:42:00Z",
+                  "reason_code": "SITE_CLOSED",
+                  "condition": "SEALED_INTACT",
+                  "observed_package_count": 1,
+                  "notes": "Receiving desk closed; no authorized receiver."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup_custody",
+      "goal": "Accept physical custody of the sealed package or packages at the lab under the current shipment request version and a matching planned assignment, allocating the stable shipment_id.",
+      "behavior": "Preconditions: the exact shipment_request_version exists and is current for shipment_request_id with status READY or CORRECTED; assignment_id exists, has status PLANNED, matches the same shipment_request_id and shipment_request_version, and is not stale; no shipment already exists for that shipment_request_id and shipment_request_version; picked_up_at is not before the accepted request ready_at and not after current_time; observed_custody_seal exactly equals the accepted request custody_seal; observed_package_count is at least 1. Effect: allocate shipment_id as MDC-2026-NNNN, pin the accepted request version, copy case_id, case_version, lab_id, site_id, and delivery_due_date, store observed pickup facts and assignment route/driver/vehicle, set custody_status IN_CUSTODY, mark the assignment COMPLETED, and return the shipment. Refuse NOT_CURRENT_REQUEST, REQUEST_CANCELLED, ASSIGNMENT_NOT_PLANNED, ASSIGNMENT_STALE, DUPLICATE_CUSTODY, PICKUP_TOO_EARLY, FUTURE_TIMESTAMP, SEAL_MISMATCH, or INVALID_PACKAGE_COUNT without writing. Contrast: import SHPREQ-2026-0084 v1 READY with seal SEAL-009431, then v2 CORRECTED with seal SEAL-009500; an assignment planned against v1 is stale, record_pickup_custody with v1 is refused NOT_CURRENT_REQUEST and writes nothing, and pickup succeeds only with current v2 and observed seal SEAL-009500.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request identity from list_shipment_requests.",
+          "name": "shipment_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being collected; refused if not current.",
+          "name": "shipment_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PLANNED assignment matching that request and version.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant at or after the request ready_at.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lab-side person who handed over the packages.",
+          "name": "handed_over_by",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Observed package count, at least 1.",
+          "name": "observed_package_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed seal, exactly equal to the declared seal.",
+          "name": "observed_custody_seal",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment": {
+              "shipment_id": "MDC-2026-5521",
+              "shipment_request_id": "SHPREQ-2026-0084",
+              "shipment_request_version": 2,
+              "case_id": "CASE-2026-0412",
+              "case_version": 1,
+              "lab_id": "LAB-003",
+              "site_id": "SITE-02",
+              "delivery_due_date": "2026-08-06",
+              "pickup_package_count": 1,
+              "custody_seal": "SEAL-009500",
+              "picked_up_at": "2026-08-05T14:55:00Z",
+              "handed_over_by": "StoneArch lab coordinator",
+              "route_id": "RTE-MPLS-EDINA-AM",
+              "driver_id": "DRV-118",
+              "vehicle_id": "VEH-07",
+              "custody_status": "IN_CUSTODY",
+              "delivery_package_count": null,
+              "delivered_at": null,
+              "received_by": null,
+              "condition": null,
+              "signature_ref": null,
+              "last_confirmation_version": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_driver_duty_status",
+      "goal": "Change a driver's duty status so dispatch can make the driver available or unavailable for new assignments.",
+      "behavior": "Requires an existing driver_id and duty_status ON_DUTY or OFF_DUTY. Setting the same status returns the driver unchanged as a successful no-op. Setting OFF_DUTY is refused with DRIVER_HAS_ACTIVE_ASSIGNMENT if the driver has any PLANNED assignment; cancel or reassign that plan first. Setting ON_DUTY always succeeds. Effect: update duty_status and return the driver object. Other drivers remain unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Driver identity discovered through list_dispatch_resources.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ON_DUTY or OFF_DUTY.",
+          "enum": [
+            "ON_DUTY",
+            "OFF_DUTY"
+          ],
+          "name": "duty_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "driver": {
+              "driver_id": "DRV-121",
+              "display_name": "Jordan Patel",
+              "duty_status": "ON_DUTY",
+              "vehicle_class": "Sedan",
+              "contact": "dispatch radio 121"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

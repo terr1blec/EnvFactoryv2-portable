@@ -1,0 +1,1320 @@
+{
+  "name": "NorthBranchLogging",
+  "description": "North Branch Logging's harvest-supervisor console for the 2026 pay-as-cut harvest on Cold Brook Tract 7 in Maple Ridge, New Hampshire: receives the land trust's work order, records felling and load releases, issues versioned load tickets to Contoocook Hauling, and exports weekly production reports to Cold Brook Forestry.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "HarvestWorkOrder",
+      "role": "Received authority record from Cold Brook Forestry; supplies the sole authority for new felling and loading and carries the sale, tract, logger, acreage, window, species and product scope.",
+      "visibility": "direct",
+      "lifecycle": "Stored by import_harvest_work_order; the opening WO-2026-014 v1 is already present. Later versions arrive only through the same import tool. The highest version is current. A current ACTIVE version authorizes new work; a current WITHDRAWN version blocks new felling and new load-ticket issuance. Lower and withdrawn versions remain readable through list_harvest_work_orders.",
+      "fields": [
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Work-order business identifier, e.g. WO-2026-014."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Work-order version; highest version for the identifier is current."
+        },
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "Timber-sale identifier, fixed as TS-2026-014 in this scope."
+        },
+        {
+          "name": "tract_id",
+          "type": "string",
+          "description": "Tract identifier, fixed as MR-07 in this scope."
+        },
+        {
+          "name": "landowner_id",
+          "type": "string",
+          "description": "Landowner identifier, fixed as OWN-0042 in this scope."
+        },
+        {
+          "name": "logger_id",
+          "type": "string",
+          "description": "Logger identifier, fixed as LOG-0018 for this environment."
+        },
+        {
+          "name": "intent_id",
+          "type": "string",
+          "description": "Town intent-to-cut identifier cited by the work order."
+        },
+        {
+          "name": "intent_version",
+          "type": "integer",
+          "description": "Version of the cited intent-to-cut record."
+        },
+        {
+          "name": "intent_decision_id",
+          "type": "string",
+          "description": "Town decision identifier cited by the work order."
+        },
+        {
+          "name": "intent_decision_version",
+          "type": "integer",
+          "description": "Version of the cited town decision."
+        },
+        {
+          "name": "work_order_status",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN; only a current ACTIVE version authorizes new felling and new load-ticket issuance."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Inclusive harvest-window start calendar date in America/New_York."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Inclusive harvest-window end calendar date in America/New_York."
+        },
+        {
+          "name": "acres",
+          "type": "decimal acres to one decimal place",
+          "description": "Authorized sale area in decimal acres, one decimal place."
+        },
+        {
+          "name": "species_codes",
+          "type": "array",
+          "description": "Authorized species codes from the shared catalog, e.g. SPF, HEM, HWD."
+        },
+        {
+          "name": "product_codes",
+          "type": "array",
+          "description": "Authorized product codes from the shared catalog, e.g. SAWLOG, PULP."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp when the work-order version was issued."
+        }
+      ]
+    },
+    {
+      "name": "FellingRecord",
+      "role": "Local harvest-supervisor record of felling at a cut block; supports acreage accounting, work-order scope checks and audit of town-condition acknowledgements.",
+      "visibility": "direct",
+      "lifecycle": "record_felling creates version 1 ACTIVE under the current ACTIVE work order. correct_felling_record adds the next ACTIVE version; void_felling_record adds a terminal VOID version only while no current LOADED load ticket cites the felling. The highest felling_version is current. Superseded and void versions remain readable.",
+      "fields": [
+        {
+          "name": "felling_id",
+          "type": "string",
+          "description": "Local felling business identifier, e.g. FEL-2026-0001."
+        },
+        {
+          "name": "felling_version",
+          "type": "integer",
+          "description": "Felling version; highest version is current."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Work-order identifier captured when the felling was recorded or corrected."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Work-order version captured as the felling authority."
+        },
+        {
+          "name": "cut_block_ref",
+          "type": "string",
+          "description": "Operator's landing or block label."
+        },
+        {
+          "name": "acres_covered",
+          "type": "number",
+          "description": "Decimal acres covered by the felling, one decimal place, greater than zero."
+        },
+        {
+          "name": "species_codes",
+          "type": "array",
+          "description": "Species felled in the block; nonempty unique subset of the captured work order's species_codes."
+        },
+        {
+          "name": "felled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC felling timestamp; evaluated against the work-order window in America/New_York."
+        },
+        {
+          "name": "stream_buffer_respected",
+          "type": "boolean",
+          "description": "Operator acknowledgement of the town's 50-foot uncut stream-buffer condition; false is recorded with a warning."
+        },
+        {
+          "name": "soils_saturated_suspension",
+          "type": "boolean",
+          "description": "Operator acknowledgement of the town's saturated-soils suspension condition; false is recorded with a warning."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "ACTIVE or VOID; VOID is terminal for the felling_id."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC void timestamp; null unless record_status is VOID."
+        }
+      ]
+    },
+    {
+      "name": "LoadTicket",
+      "role": "Outbound custody-bearing log load ticket issued by North Branch Logging to Contoocook Hauling; versioned wire record carrying the logger's declared volume and scope.",
+      "visibility": "direct",
+      "lifecycle": "export_load_ticket creates version 1 LOADED for a new load, creates a next LOADED version for a correction, or creates a next VOID version while released_to_carrier_at is null. The highest ticket_version is current. release_load_to_carrier records departure from the landing and closes the VOID window. Once current VOID, the load_ticket_id is terminal. All versions remain readable.",
+      "fields": [
+        {
+          "name": "load_ticket_id",
+          "type": "string",
+          "description": "Load-ticket business identifier, e.g. LT-2026-0001."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Load-ticket version; highest version is current."
+        },
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "Sale identifier copied from the captured work order."
+        },
+        {
+          "name": "tract_id",
+          "type": "string",
+          "description": "Tract identifier copied from the captured work order."
+        },
+        {
+          "name": "logger_id",
+          "type": "string",
+          "description": "Logger identifier copied from the captured work order."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "Hauler receiving the load; HAUL-0009 in this scope."
+        },
+        {
+          "name": "mill_id",
+          "type": "string",
+          "description": "Destination mill; MILL-0003 in this scope."
+        },
+        {
+          "name": "species_code",
+          "type": "string",
+          "description": "One shared species code; at issuance it must be in the work order and felling scope."
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "One shared product code; at issuance it must be in the work order scope."
+        },
+        {
+          "name": "volume_bf",
+          "type": "integer",
+          "description": "Logger-declared volume in integer board feet under the International 1/4-inch rule."
+        },
+        {
+          "name": "loaded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC loading timestamp; retained verbatim in the wire."
+        },
+        {
+          "name": "load_status",
+          "type": "string",
+          "description": "LOADED or VOID."
+        },
+        {
+          "name": "felling_id",
+          "type": "string",
+          "description": "Local felling link; not part of the shared load-ticket wire."
+        },
+        {
+          "name": "felling_version",
+          "type": "integer",
+          "description": "Current felling version captured when this load-ticket version was exported."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Captured work-order identifier used to validate the ticket."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Captured work-order version used for first issuance and later corrections."
+        },
+        {
+          "name": "released_to_carrier_at",
+          "type": "string",
+          "description": "ISO 8601 UTC departure time from the landing; null until release, preserved across correction versions and blocking VOID once non-null."
+        }
+      ]
+    },
+    {
+      "name": "ProductionReport",
+      "role": "Outbound weekly production report to Cold Brook Forestry; versioned summary of dispatched loads and volume, with supervisor-supplied weight.",
+      "visibility": "direct",
+      "lifecycle": "export_production_report creates version 1 SUBMITTED for a new report, creates a next SUBMITTED version for a correction, or creates a terminal VOID version. The highest report_version is current. A later load-ticket void or correction can make a current SUBMITTED report visibly stale until a corrected report version is exported. All versions remain readable.",
+      "fields": [
+        {
+          "name": "production_report_id",
+          "type": "string",
+          "description": "Production-report business identifier, e.g. PR-2026-0001."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Report version; highest version is current."
+        },
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "Sale identifier copied from the stored work order."
+        },
+        {
+          "name": "tract_id",
+          "type": "string",
+          "description": "Tract identifier copied from the stored work order."
+        },
+        {
+          "name": "logger_id",
+          "type": "string",
+          "description": "Logger identifier copied from the stored work order."
+        },
+        {
+          "name": "report_period_start",
+          "type": "string",
+          "description": "Inclusive weekly period start calendar date in America/New_York."
+        },
+        {
+          "name": "report_period_end",
+          "type": "string",
+          "description": "Inclusive weekly period end calendar date in America/New_York."
+        },
+        {
+          "name": "loads_dispatched",
+          "type": "integer",
+          "description": "Derived count of current LOADED load tickets whose local loaded_at date lies in the period."
+        },
+        {
+          "name": "volume_bf",
+          "type": "integer",
+          "description": "Derived sum of those current LOADED tickets' volume_bf."
+        },
+        {
+          "name": "weight_tons",
+          "type": "number",
+          "description": "Supervisor-supplied decimal US short tons to one decimal place; not derived from peer scale data."
+        },
+        {
+          "name": "report_status",
+          "type": "string",
+          "description": "SUBMITTED or VOID; VOID is terminal for the production_report_id."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of this report version's submission."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_felling_record",
+      "goal": "Add the next felling version to correct block, acreage, species, event time or condition acknowledgements while preserving prior versions for audit.",
+      "behavior": "Requires an existing felling_id whose current version is ACTIVE; a current VOID felling is terminal. Creates the next felling_version ACTIVE and uses the work-order version captured on the record for scope and window, so historical corrections remain available after a later withdrawal or expiry. Recomputes cumulative current ACTIVE felling acres excluding the felling being corrected. Refuses if any current LOADED load ticket citing this felling_id would have loaded_at earlier than the new felled_at or a species_code outside the new species_codes. False condition acknowledgements are accepted with condition_warnings. Returns the new local version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing felling identifier whose current version is ACTIVE.",
+          "name": "felling_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement landing or cut-block label.",
+          "name": "cut_block_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Replacement decimal acres, one decimal place, greater than zero.",
+          "name": "acres_covered",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement non-empty unique species codes within the captured work-order scope.",
+          "items": {
+            "type": "string"
+          },
+          "name": "species_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement ISO 8601 UTC felling timestamp, not later than current_time.",
+          "name": "felled_at",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Replacement acknowledgement of the stream-buffer condition.",
+          "name": "stream_buffer_respected",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Replacement acknowledgement of the saturated-soils condition.",
+          "name": "soils_saturated_suspension",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "felling_id": "FEL-2026-0001",
+            "felling_version": 2,
+            "work_order_id": "WO-2026-014",
+            "work_order_version": 1,
+            "cut_block_ref": "Landing A",
+            "acres_covered": 9.5,
+            "species_codes": [
+              "SPF",
+              "HEM"
+            ],
+            "felled_at": "2026-06-18T10:00:00Z",
+            "stream_buffer_respected": true,
+            "soils_saturated_suspension": true,
+            "record_status": "ACTIVE",
+            "voided_at": null,
+            "is_current": true,
+            "condition_warnings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_load_ticket",
+      "goal": "Issue a new load ticket, emit a corrected load-ticket version, or withdraw an unreleased ticket on the North Branch Logging to Contoocook Hauling handoff using the fixed flat load-ticket wire.",
+      "behavior": "For load_status LOADED with load_ticket_id omitted, creates a new LT-2026-000N ticket version 1 under the current ACTIVE work order. Requires a current ACTIVE felling under that work order, loaded_at not later than current_time and not earlier than felled_at, local America/New_York loaded_at date within the work order window and at or after issued_at, species_code in both work order and felling species scopes, product_code in work order product scope, hauler_id HAUL-0009, mill_id MILL-0003 and a positive integer volume_bf. Captures work_order_id, work_order_version and felling_version. For load_status LOADED with an existing load_ticket_id, creates the next ticket_version as a correction using the work-order version captured on the ticket, so correction remains possible after a later withdrawal; current version must be LOADED and the corrected wire values or felling_id must change. If released_to_carrier_at is non-null, corrected loaded_at may not be later than that release. For load_status VOID, load_ticket_id is required, the current version must be LOADED and released_to_carrier_at must be null; creates the next ticket_version with the same wire values except ticket_version and load_status VOID. A release already recorded refuses CUSTODY_PASSED and no write; use a new LOADED version instead. For VOID, omit felling_id, hauler_id, mill_id, species_code, product_code, volume_bf and loaded_at. Returns the flat wire object at payload_path [] with exactly the twelve handoff keys. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Omit to issue a new ticket; supply an existing identifier to correct or void it.",
+          "nullable": true,
+          "name": "load_ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "LOADED to issue or correct, VOID to withdraw an unreleased current ticket.",
+          "enum": [
+            "LOADED",
+            "VOID"
+          ],
+          "name": "load_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Current ACTIVE felling identifier; required and scope-checked when LOADED.",
+          "nullable": true,
+          "name": "felling_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Receiving hauler; must be HAUL-0009 and is ignored on VOID.",
+          "name": "hauler_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Destination mill; must be MILL-0003 and is ignored on VOID.",
+          "name": "mill_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "One of SPF, HEM, HWD, WP; required when LOADED.",
+          "enum": [
+            "SPF",
+            "HEM",
+            "HWD",
+            "WP"
+          ],
+          "nullable": true,
+          "name": "species_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "One of SAWLOG, PULP, VENEER; required when LOADED.",
+          "enum": [
+            "SAWLOG",
+            "PULP",
+            "VENEER"
+          ],
+          "nullable": true,
+          "name": "product_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer board feet under the International 1/4-inch rule; required when LOADED.",
+          "nullable": true,
+          "name": "volume_bf",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC loading timestamp, not later than current_time; required when LOADED.",
+          "nullable": true,
+          "name": "loaded_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "load_ticket_id": "LT-2026-0001",
+            "ticket_version": 1,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "logger_id": "LOG-0018",
+            "hauler_id": "HAUL-0009",
+            "mill_id": "MILL-0003",
+            "species_code": "SPF",
+            "product_code": "SAWLOG",
+            "volume_bf": 4200,
+            "loaded_at": "2026-06-18T12:30:00Z",
+            "load_status": "LOADED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_production_report",
+      "goal": "Submit a new or corrected weekly production report, or terminally withdraw one, on the North Branch Logging to Cold Brook Forestry handoff using the fixed flat production-report wire.",
+      "behavior": "For report_status SUBMITTED, requires a stored work order and copies sale_id, tract_id and logger_id from its highest version. report_period_start and report_period_end must be valid dates with start not later than end. Submission is accepted only when current_time is at or after 00:00 America/New_York on the day after report_period_end. loads_dispatched and volume_bf are derived from current LOADED load tickets whose loaded_at local date lies in the period; caller values are not accepted. weight_tons must be a one-decimal US-short-ton value greater than 0.0 when derived loads exceed zero, or exactly 0.0 when there are zero loads. Current SUBMITTED reports for different production_report_id values may not overlap; the same report being corrected is excluded. With production_report_id omitted, assigns the next PR-2026-000N identifier as version 1 SUBMITTED. With production_report_id supplied, current version must be SUBMITTED and the export adds the next report_version; a fully unchanged period, derived loads, derived volume and weight refuses NO_CHANGE. submitted_at is current_time formatted as ISO 8601 UTC. For report_status VOID, production_report_id is required, current version must be SUBMITTED, and the next report_version copies the current wire period, loads, volume and weight, sets report_status VOID and a new submitted_at; period and weight parameters must be omitted. A VOID version is terminal for that report identifier. Returns the flat wire object at payload_path [] with exactly the twelve handoff keys. weight_tons is the supervisor's external observation and is never derived from peer scale data. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Omit for a new report; supply an existing identifier to correct or void it.",
+          "nullable": true,
+          "name": "production_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED to create or correct, VOID to retire terminally.",
+          "enum": [
+            "SUBMITTED",
+            "VOID"
+          ],
+          "name": "report_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive weekly start calendar date, required when SUBMITTED.",
+          "nullable": true,
+          "name": "report_period_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive weekly end calendar date, required when SUBMITTED.",
+          "nullable": true,
+          "name": "report_period_end",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Supervisor-supplied US short tons to one decimal place, required when SUBMITTED.",
+          "nullable": true,
+          "name": "weight_tons",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "production_report_id": "PR-2026-0001",
+            "report_version": 1,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "logger_id": "LOG-0018",
+            "report_period_start": "2026-06-15",
+            "report_period_end": "2026-06-21",
+            "loads_dispatched": 22,
+            "volume_bf": 88400,
+            "weight_tons": 528.4,
+            "report_status": "SUBMITTED",
+            "submitted_at": "2026-06-22T13:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_harvest_work_order",
+      "goal": "Receive and store the flat Cold Brook Forestry to North Branch Logging work-order wire; its current version supplies harvest authority to the felling and load-ticket workflows.",
+      "behavior": "Accepts the handoff's 18 wire keys as top-level parameters, not a payload object. The opening WO-2026-014 v1 is already stored. Validates catalog codes, work_order_status, dates, positive one-decimal acres, and that issued_at is not later than current_time. sale_id must be TS-2026-014, tract_id MR-07, landowner_id OWN-0042 and logger_id LOG-0018; otherwise refuses OUT_OF_SCOPE with no write. An exact duplicate same work_order_id and version with identical values refuses DUPLICATE_IMPORT with no write. Same identifier and version with different values refuses VERSION_CONFLICT with no write. A new higher version is stored and becomes current; a lower unseen version is stored as history and never becomes current. A higher WITHDRAWN version retires new-work authority without deleting history. Returns the stored wire record plus is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Work-order business identifier, e.g. WO-2026-014.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Work-order version number; the highest stored version is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be TS-2026-014.",
+          "name": "sale_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be MR-07.",
+          "name": "tract_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be OWN-0042.",
+          "name": "landowner_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be LOG-0018.",
+          "name": "logger_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Town intent-to-cut identifier cited by the work order.",
+          "name": "intent_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of the cited intent record.",
+          "name": "intent_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Town decision identifier cited by the work order.",
+          "name": "intent_decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of the cited town decision.",
+          "name": "intent_decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "name": "work_order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive harvest start calendar date, YYYY-MM-DD, America/New_York.",
+          "name": "start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive harvest end calendar date, YYYY-MM-DD, America/New_York.",
+          "name": "end_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Authorized decimal acres to one decimal place, greater than zero.",
+          "name": "acres",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Authorized species codes, items drawn from SPF, HEM, HWD, WP.",
+          "items": {
+            "type": "string"
+          },
+          "name": "species_codes",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Authorized product codes, items drawn from SAWLOG, PULP, VENEER.",
+          "items": {
+            "type": "string"
+          },
+          "name": "product_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC issue timestamp, not later than current_time.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": "WO-2026-014",
+            "version": 2,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "landowner_id": "OWN-0042",
+            "logger_id": "LOG-0018",
+            "intent_id": "ITC-2026-0031",
+            "intent_version": 1,
+            "intent_decision_id": "ITC-2026-0031-D1",
+            "intent_decision_version": 1,
+            "work_order_status": "ACTIVE",
+            "start_date": "2026-06-15",
+            "end_date": "2026-08-31",
+            "acres": 42.5,
+            "species_codes": [
+              "SPF",
+              "HEM",
+              "HWD"
+            ],
+            "product_codes": [
+              "SAWLOG",
+              "PULP"
+            ],
+            "issued_at": "2026-06-16T12:00:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "An identical work-order version is already stored.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_felling_records",
+      "goal": "Publicly read and list local felling versions, their currentness, condition warnings and current load-ticket references.",
+      "behavior": "Returns felling_records filtered by felling_id, felling_version, record_status, current_only and inclusive local felled_from/felled_to dates. Every row contains all felling fields plus is_current, condition_warnings derived from false acknowledgements, and referenced_by_current_load_count for current LOADED load tickets citing the felling_id. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact felling identifier filter.",
+          "nullable": true,
+          "name": "felling_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact felling version filter.",
+          "nullable": true,
+          "name": "felling_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ACTIVE or VOID filter.",
+          "enum": [
+            "ACTIVE",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "record_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each felling_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive local start date YYYY-MM-DD for felled_at.",
+          "nullable": true,
+          "name": "felled_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive local end date YYYY-MM-DD for felled_at.",
+          "nullable": true,
+          "name": "felled_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "felling_records": [
+              {
+                "felling_id": "FEL-2026-0001",
+                "felling_version": 1,
+                "work_order_id": "WO-2026-014",
+                "work_order_version": 1,
+                "cut_block_ref": "Landing A",
+                "acres_covered": 10.0,
+                "species_codes": [
+                  "SPF",
+                  "HEM"
+                ],
+                "felled_at": "2026-06-18T10:00:00Z",
+                "stream_buffer_respected": true,
+                "soils_saturated_suspension": true,
+                "record_status": "ACTIVE",
+                "voided_at": null,
+                "is_current": true,
+                "condition_warnings": [],
+                "referenced_by_current_load_count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_harvest_work_orders",
+      "goal": "Publicly read and list imported work-order versions, their currentness, and the running acreage and dispatched-volume summary used by the harvest supervisor.",
+      "behavior": "Returns work_orders filtered by work_order_id, version, work_order_status and current_only. Every row contains every wire field plus is_current. current_summary is derived from the highest-version work order and reports work_order_id, work_order_version, acres_authorized, acres_felled_to_date, acres_remaining, loaded_ticket_count and volume_dispatched_bf. acres_felled_to_date is the sum of current ACTIVE felling versions for the sale; loaded_ticket_count and volume_dispatched_bf use current LOADED load-ticket versions. If no work order exists, work_orders is empty and current_summary is null. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact work-order identifier filter.",
+          "nullable": true,
+          "name": "work_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ACTIVE or WITHDRAWN filter.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "work_order_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each work_order_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_orders": [
+              {
+                "work_order_id": "WO-2026-014",
+                "version": 1,
+                "sale_id": "TS-2026-014",
+                "tract_id": "MR-07",
+                "landowner_id": "OWN-0042",
+                "logger_id": "LOG-0018",
+                "intent_id": "ITC-2026-0031",
+                "intent_version": 1,
+                "intent_decision_id": "ITC-2026-0031-D1",
+                "intent_decision_version": 1,
+                "work_order_status": "ACTIVE",
+                "start_date": "2026-06-15",
+                "end_date": "2026-08-31",
+                "acres": 42.5,
+                "species_codes": [
+                  "SPF",
+                  "HEM",
+                  "HWD"
+                ],
+                "product_codes": [
+                  "SAWLOG",
+                  "PULP"
+                ],
+                "issued_at": "2026-06-15T11:00:00Z",
+                "is_current": true
+              }
+            ],
+            "current_summary": {
+              "work_order_id": "WO-2026-014",
+              "work_order_version": 1,
+              "acres_authorized": 42.5,
+              "acres_felled_to_date": 0.0,
+              "acres_remaining": 42.5,
+              "loaded_ticket_count": 0,
+              "volume_dispatched_bf": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_load_tickets",
+      "goal": "Publicly read and list load-ticket versions with every wire value plus local felling, work-order, release and currentness detail.",
+      "behavior": "Returns load_tickets filtered by load_ticket_id, ticket_version, load_status, current_only and inclusive local loaded_from/loaded_to dates. Every row contains all twelve wire fields plus felling_id, felling_version, work_order_id, work_order_version, released_to_carrier_at, is_current, and void_window_open true only for a current LOADED ticket with no release. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact load-ticket identifier filter.",
+          "nullable": true,
+          "name": "load_ticket_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact ticket version filter.",
+          "nullable": true,
+          "name": "ticket_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional LOADED or VOID filter.",
+          "enum": [
+            "LOADED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "load_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest ticket_version for each load_ticket_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive local start date YYYY-MM-DD for loaded_at.",
+          "nullable": true,
+          "name": "loaded_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive local end date YYYY-MM-DD for loaded_at.",
+          "nullable": true,
+          "name": "loaded_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "load_tickets": [
+              {
+                "load_ticket_id": "LT-2026-0001",
+                "ticket_version": 1,
+                "sale_id": "TS-2026-014",
+                "tract_id": "MR-07",
+                "logger_id": "LOG-0018",
+                "hauler_id": "HAUL-0009",
+                "mill_id": "MILL-0003",
+                "species_code": "SPF",
+                "product_code": "SAWLOG",
+                "volume_bf": 4200,
+                "loaded_at": "2026-06-18T12:30:00Z",
+                "load_status": "LOADED",
+                "felling_id": "FEL-2026-0001",
+                "felling_version": 1,
+                "work_order_id": "WO-2026-014",
+                "work_order_version": 1,
+                "released_to_carrier_at": "2026-06-18T16:00:00Z",
+                "is_current": true,
+                "void_window_open": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_production_reports",
+      "goal": "Publicly read and list production-report versions with every wire value plus currentness and staleness against the current load-ticket population.",
+      "behavior": "Returns production_reports filtered by production_report_id, report_version, report_status, current_only and exact report_period_start or report_period_end. Every row contains all twelve wire fields plus is_current, is_stale, current_derived_loads_dispatched and current_derived_volume_bf. is_stale is true only for a current SUBMITTED report whose freshly derived counts for its stored period differ from its stored loads_dispatched or volume_bf; current VOID and historical versions report false. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact report identifier filter.",
+          "nullable": true,
+          "name": "production_report_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact report version filter.",
+          "nullable": true,
+          "name": "report_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SUBMITTED or VOID filter.",
+          "enum": [
+            "SUBMITTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "report_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest report_version for each production_report_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact report_period_start date filter, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "report_period_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact report_period_end date filter, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "report_period_end",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "production_reports": [
+              {
+                "production_report_id": "PR-2026-0001",
+                "report_version": 1,
+                "sale_id": "TS-2026-014",
+                "tract_id": "MR-07",
+                "logger_id": "LOG-0018",
+                "report_period_start": "2026-06-15",
+                "report_period_end": "2026-06-21",
+                "loads_dispatched": 22,
+                "volume_bf": 88400,
+                "weight_tons": 528.4,
+                "report_status": "SUBMITTED",
+                "submitted_at": "2026-06-22T13:00:00Z",
+                "is_current": true,
+                "is_stale": false,
+                "current_derived_loads_dispatched": 22,
+                "current_derived_volume_bf": 88400
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_harvest_authority",
+      "goal": "Read-only precheck of a proposed felling or loading event against the current active work order before a record or ticket is created.",
+      "behavior": "Finds the highest-version ACTIVE work order. Returns allowed false with blocking_reasons for NO_CURRENT_ACTIVE_WORK_ORDER, FUTURE_EVENT, BEFORE_WORK_ORDER_ISSUE, OUTSIDE_HARVEST_WINDOW, SPECIES_NOT_AUTHORIZED, PRODUCT_NOT_AUTHORIZED, or ACREAGE_EXCEEDED. Window dates are evaluated in America/New_York. additional_acres is added to the sum of current ACTIVE felling acres; it defaults to 0.0 for a loading check. Unknown species or product codes outside the shared catalogs are refusals. A successful negative preview returns allowed false, not an error. Never mutates.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposed ISO 8601 UTC felling or loading timestamp.",
+          "name": "event_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed species code: SPF, HEM, HWD or WP.",
+          "enum": [
+            "SPF",
+            "HEM",
+            "HWD",
+            "WP"
+          ],
+          "name": "species_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed product code: SAWLOG, PULP or VENEER.",
+          "enum": [
+            "SAWLOG",
+            "PULP",
+            "VENEER"
+          ],
+          "name": "product_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Additional acres proposed for a felling check; default 0.0 for loading.",
+          "nullable": true,
+          "name": "additional_acres",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allowed": false,
+            "blocking_reasons": [
+              "SPECIES_NOT_AUTHORIZED"
+            ],
+            "work_order_id": "WO-2026-014",
+            "work_order_version": 1,
+            "authorized_species_codes": [
+              "SPF",
+              "HEM",
+              "HWD"
+            ],
+            "authorized_product_codes": [
+              "SAWLOG",
+              "PULP"
+            ],
+            "acres_authorized": 42.5,
+            "acres_felled_to_date": 0.0,
+            "acres_remaining": 42.5,
+            "event_local_date": "2026-06-18"
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_production_report",
+      "goal": "Read-only preview of a weekly production-report period, showing derived loads and volume, period-end eligibility and overlapping current reports before export.",
+      "behavior": "Validates report_period_start not later than report_period_end. Derives loads from current LOADED load tickets whose loaded_at local America/New_York date lies within the period. period_ended is true only when current_time is at or after 00:00 America/New_York on the day after report_period_end. When production_report_id is supplied, excludes that identifier from the overlap test and reports next_report_version as current highest plus one; an unknown or current VOID identifier is a successful preview with a blocking reason. Overlap is checked against current SUBMITTED reports for different report identifiers. Returns can_submit, blocking_reasons, period_ended, derived_loads_dispatched, derived_volume_bf, overlapping_report_ids and next_report_version. Never mutates.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inclusive weekly period start calendar date, YYYY-MM-DD.",
+          "name": "report_period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive weekly period end calendar date, YYYY-MM-DD.",
+          "name": "report_period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing report identifier when previewing a correction or void.",
+          "nullable": true,
+          "name": "production_report_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "production_report_id": null,
+            "can_submit": true,
+            "blocking_reasons": [],
+            "period_ended": true,
+            "derived_loads_dispatched": 22,
+            "derived_volume_bf": 88400,
+            "overlapping_report_ids": [],
+            "next_report_version": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_felling",
+      "goal": "Create the first local felling record under the current ACTIVE work order so acreage, species scope and town-condition acknowledgements are captured before loading.",
+      "behavior": "Requires a current ACTIVE work order and validates cut_block_ref, positive one-decimal acres_covered, nonempty unique species_codes that are a subset of the work order's species_codes, felled_at not later than current_time, not before the work order's issued_at, and on a local America/New_York date within start_date and end_date inclusive. The sum of current ACTIVE felling acres plus the proposed acres may not exceed the work order's acres. Captures work_order_id and work_order_version and assigns the next FEL-2026-000N identifier as version 1 ACTIVE. False condition acknowledgements are stored and returned as condition_warnings; they do not block later ticket issuance. Returns the local felling record plus is_current and condition_warnings. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Operator's landing or cut-block label.",
+          "name": "cut_block_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal acres covered, one decimal place, greater than zero.",
+          "name": "acres_covered",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty unique species codes (SPF, HEM, HWD, WP) within the work order scope.",
+          "items": {
+            "type": "string"
+          },
+          "name": "species_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC felling timestamp, not later than current_time.",
+          "name": "felled_at",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when the 50-foot uncut Cold Brook buffer was maintained.",
+          "name": "stream_buffer_respected",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when operations were suspended for saturated soils.",
+          "name": "soils_saturated_suspension",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "felling_id": "FEL-2026-0001",
+            "felling_version": 1,
+            "work_order_id": "WO-2026-014",
+            "work_order_version": 1,
+            "cut_block_ref": "Landing A",
+            "acres_covered": 10.0,
+            "species_codes": [
+              "SPF",
+              "HEM"
+            ],
+            "felled_at": "2026-06-18T10:00:00Z",
+            "stream_buffer_respected": true,
+            "soils_saturated_suspension": true,
+            "record_status": "ACTIVE",
+            "voided_at": null,
+            "is_current": true,
+            "condition_warnings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_load_to_carrier",
+      "goal": "Record the loaded truck's departure from the landing so the load ticket's VOID window closes while correction by new LOADED versions remains available.",
+      "behavior": "Requires an existing current LOADED load-ticket version. released_at must be at or after the current loaded_at and not later than current_time. Sets or corrects the business-level released_to_carrier_at; once non-null, export_load_ticket refuses a VOID version but still accepts a new LOADED correction version, which preserves this release timestamp. Returns load_ticket_id, ticket_version, load_status, loaded_at, released_to_carrier_at and void_window_open false. Refuses unknown tickets, current VOID tickets, or invalid times without changing state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing load-ticket identifier.",
+          "name": "load_ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC departure timestamp at or after loaded_at and not later than current_time.",
+          "name": "released_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "load_ticket_id": "LT-2026-0001",
+            "ticket_version": 1,
+            "load_status": "LOADED",
+            "loaded_at": "2026-06-18T12:30:00Z",
+            "released_to_carrier_at": "2026-06-18T16:00:00Z",
+            "void_window_open": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_felling_record",
+      "goal": "Terminally withdraw a local felling record when it should not support any current load, while keeping all versions readable.",
+      "behavior": "Requires the current felling version to be ACTIVE. Refuses if any current LOADED load ticket cites the felling_id; clearance is to void unreleased tickets or re-point current ticket versions to another felling. Creates the next felling_version with the same fields, record_status VOID and voided_at set to current_time. The felling_id is then terminal; a genuine new felling uses record_felling for a new felling_id. Returns the VOID version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing felling identifier whose current version is ACTIVE.",
+          "name": "felling_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "felling_id": "FEL-2026-0001",
+            "felling_version": 3,
+            "work_order_id": "WO-2026-014",
+            "work_order_version": 1,
+            "cut_block_ref": "Landing A",
+            "acres_covered": 9.5,
+            "species_codes": [
+              "SPF",
+              "HEM"
+            ],
+            "felled_at": "2026-06-18T10:00:00Z",
+            "stream_buffer_respected": true,
+            "soils_saturated_suspension": true,
+            "record_status": "VOID",
+            "voided_at": "2026-06-20T12:00:00Z",
+            "is_current": true,
+            "condition_warnings": []
+          }
+        }
+      ]
+    }
+  ]
+}

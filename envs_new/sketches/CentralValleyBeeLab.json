@@ -1,0 +1,1153 @@
+{
+  "name": "CentralValleyBeeLab",
+  "description": "Central Valley Bee Lab's pollinator-health laboratory manager console imports the county apiary office's versioned sample orders, accessions and tests adult-bee, brood, honey or pollen samples, and exports versioned FINAL, CORRECTED or VOID laboratory reports for the 2026 Stanislaus almond bloom.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "ReceivedSampleOrder",
+      "role": "Peer-authored sample order from StanislausApiaryOffice; defines the sample identity and requested test set that the laboratory may accession and report.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_sample_order as an immutable version and read by list_sample_orders. The highest version per sample_order_id is current; lower versions remain readable audit. A current SUBMITTED version is required by record_sample_accession and by FINAL/CORRECTED export. Duplicate sample_order_id plus version imports are refused without writes. A current VOIDED version blocks accession and new reporting until a higher SUBMITTED version arrives. No local edit is permitted.",
+      "fields": [
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Peer business ID from StanislausApiaryOffice; stable across versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer starting at 1; the highest version per sample_order_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior version, or null for version 1."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Opaque beekeeper placement ID cited by the county office; the laboratory does not validate placement state."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Positive integer citing the placement version consumed by the sample order."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "County apiary registration ID; copied unchanged into accessions and reports."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Beekeeper apiary lot ID; copied unchanged into accessions and reports."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "ADULT_BEES, BROOD, HONEY or POLLEN."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "ISO 8601 UTC sample collection instant; an accession received_at cannot precede it."
+        },
+        {
+          "name": "tests_requested",
+          "type": "array",
+          "description": "Non-empty unique subset of VARROA, NOSEMA, PESTICIDE_RESIDUE."
+        },
+        {
+          "name": "sample_status",
+          "type": "string",
+          "description": "SUBMITTED or VOIDED; only a current SUBMITTED version authorizes accession and FINAL/CORRECTED export."
+        }
+      ]
+    },
+    {
+      "name": "SampleAccession",
+      "role": "Laboratory-owned local evidence that the physical sample arrived and authorizes testing against the cited sample-order version.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_sample_accession only for a current SUBMITTED sample-order version, with received_at no earlier than collected_at, no earlier than the shared opening instant and no later than current_time. Listed by list_accessions with nested test results. Consumed by create_report_draft and refresh_report_draft. One accession per sample_order_id plus sample_order_version. Voided by void_sample_accession before any exported report; a VOIDED accession cannot feed new tests or drafts.",
+      "fields": [
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Laboratory-allocated local accession identifier."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Received sample_order_id consumed by this accession."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact received sample-order version consumed by this accession."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "Copied unchanged from the cited sample-order version."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Copied unchanged from the cited sample-order version."
+        },
+        {
+          "name": "sample_type_ordered",
+          "type": "string",
+          "description": "ADULT_BEES, BROOD, HONEY or POLLEN, copied from the cited order version."
+        },
+        {
+          "name": "sample_type_received",
+          "type": "string",
+          "description": "ADULT_BEES, BROOD, HONEY or POLLEN; must match sample_type_ordered at accession."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "ISO 8601 UTC collection instant copied from the cited order version."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC laboratory receipt instant."
+        },
+        {
+          "name": "container_condition",
+          "type": "string",
+          "description": "ACCEPTABLE, SEAL_BROKEN, LEAKING, DRY, DECAYED or MOLDY."
+        },
+        {
+          "name": "quantity_adequate",
+          "type": "boolean",
+          "description": "Whether the received quantity is adequate for testing; false blocks record_test_result."
+        },
+        {
+          "name": "accession_status",
+          "type": "string",
+          "description": "ACTIVE or VOIDED."
+        }
+      ]
+    },
+    {
+      "name": "TestResult",
+      "role": "Local measured value for one requested analyte on an accessioned sample; the source for report-draft values.",
+      "visibility": "indirect",
+      "lifecycle": "Created, replaced or reactivated by record_test_result for an ACTIVE accession whose quantity_adequate is true and whose cited order version requested the test_code. Reads through list_accessions nested under the accession. Voided by void_test_result. A result changed after a report export does not alter that report; it supports a new CORRECTED draft after refresh.",
+      "fields": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Laboratory-allocated local result identifier."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Accession this result belongs to."
+        },
+        {
+          "name": "test_code",
+          "type": "string",
+          "description": "VARROA, NOSEMA or PESTICIDE_RESIDUE."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Decimal >= 0, stored unrounded; unit depends on test_code."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "mites per 100 adult bees for VARROA, million spores per bee for NOSEMA, ppm for PESTICIDE_RESIDUE; 0.0 ppm is a performed non-detect."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Derived method label: ALCOHOL_WASH for VARROA, MICROSCOPY for NOSEMA, QuEChERS_LC_MS_MS for PESTICIDE_RESIDUE."
+        },
+        {
+          "name": "result_status",
+          "type": "string",
+          "description": "ACTIVE or VOIDED; only ACTIVE results feed report drafts."
+        },
+        {
+          "name": "entered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC entry instant, set to current_time on create, replace or reactivation."
+        }
+      ]
+    },
+    {
+      "name": "ReportDraft",
+      "role": "Editable local working copy that assembles a report from an accession and its current test results; invisible to the county office until export.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_report_draft as FINAL, CORRECTED or VOID. FINAL and CORRECTED drafts can be refreshed from current test results and re-pointed to a current SUBMITTED order version only when sample identity is unchanged. Discarded by discard_report_draft with no peer effect. Exported by export_lab_report, which marks the draft EXPORTED and creates the report version. Cannot be edited after export. CORRECTED and VOID drafts require a current base report and fail export if that base is no longer current.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Laboratory-allocated local draft identifier."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Accession supplying the sample identity and test results."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Sample order business ID cited by the future report."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact sample-order version the draft will cite."
+        },
+        {
+          "name": "base_lab_report_id",
+          "type": "string",
+          "description": "Existing lab_report_id for a CORRECTED or VOID draft; null for a first FINAL draft."
+        },
+        {
+          "name": "base_report_version",
+          "type": "integer",
+          "description": "Current version of base_lab_report_id captured when the correction or void draft was created; null for FINAL."
+        },
+        {
+          "name": "intended_report_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "varroa_mites_per_100_bees",
+          "type": "number",
+          "description": "Decimal >= 0 or null when not requested or not performed."
+        },
+        {
+          "name": "nosema_spores_million",
+          "type": "number",
+          "description": "Decimal >= 0 or null when not requested or not performed."
+        },
+        {
+          "name": "pesticide_residue_ppm",
+          "type": "number",
+          "description": "Decimal >= 0 or null when not requested or not performed; 0.0 is a performed non-detect."
+        },
+        {
+          "name": "draft_status",
+          "type": "string",
+          "description": "OPEN, DISCARDED or EXPORTED."
+        },
+        {
+          "name": "exported_lab_report_id",
+          "type": "string",
+          "description": "Lab report business ID created or versioned by export; null before export."
+        },
+        {
+          "name": "exported_version",
+          "type": "integer",
+          "description": "Report version created by export; null before export."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC draft creation instant."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC last refresh or status-change instant."
+        }
+      ]
+    },
+    {
+      "name": "LaboratoryReport",
+      "role": "Exported, versioned laboratory report that the county office cites on an inspection certificate; the laboratory's authoritative wire record.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_lab_report. The first FINAL export allocates a new lab_report_id at version 1 with supersedes_version null. Later FINAL-lineage exports reuse the same lab_report_id and create the next version with supersedes_version equal to the immediately prior version and status CORRECTED or VOID. Lower versions remain readable audit. A current VOID version is terminal for that lab_report_id; a corrected sample identity requires a new accession and a new lab_report_id. Exported versions are immutable. list_lab_reports reads by business ID and version and retains every wire field.",
+      "fields": [
+        {
+          "name": "lab_report_id",
+          "type": "string",
+          "description": "Laboratory business ID allocated on first FINAL export and reused for corrections and voids."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer starting at 1; the highest version per lab_report_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior version, or null for version 1."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Sample order business ID consumed by the report."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact sample-order version consumed by the report."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "Copied from the cited sample-order version."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Copied from the cited sample-order version."
+        },
+        {
+          "name": "varroa_mites_per_100_bees",
+          "type": "number",
+          "description": "Decimal >= 0, or null when VARROA was not requested or not performed."
+        },
+        {
+          "name": "nosema_spores_million",
+          "type": "number",
+          "description": "Decimal >= 0, or null when NOSEMA was not requested or not performed."
+        },
+        {
+          "name": "pesticide_residue_ppm",
+          "type": "number",
+          "description": "Decimal >= 0, or null when PESTICIDE_RESIDUE was not requested or not performed; 0.0 is a performed non-detect."
+        },
+        {
+          "name": "report_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "ISO 8601 UTC export instant, set to current_time and never earlier than the accession received_at."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_report_draft",
+      "goal": "Assemble an editable report draft from an accession, either as a first FINAL report or as a CORRECTED or VOID version of an existing lab_report_id.",
+      "behavior": "Preconditions: accession exists. For FINAL, base_lab_report_id must be omitted, intended_report_status defaults to FINAL, no report has already been exported for the accession, and the cited sample_order_version must be current SUBMITTED and match the accession's apiary_registration_id, apiary_lot_id, sample_type_ordered and collected_at; it defaults to the accession's version if current, otherwise to the current version when identity matches. Analyte values are taken from ACTIVE test results filtered to the cited version's tests_requested; missing results are null. For CORRECTED or VOID, base_lab_report_id is required, its current version is stored as base_report_version, and that base must not already be VOID; CORRECTED copies base values then refreshes from current results and may cite a current SUBMITTED order version with unchanged identity; VOID copies base values and cites the base sample_order_version. Creates an OPEN draft with no peer effect. Refuses stale or non-current base, sample identity change, or a second FINAL lineage for the same accession.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accession supplying sample identity and test results.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version to cite; must be current SUBMITTED and identity-match the accession. Omit to use the current version.",
+          "nullable": true,
+          "name": "sample_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing lab_report_id for CORRECTED or VOID; omit for FINAL.",
+          "nullable": true,
+          "name": "base_lab_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FINAL (default), CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "intended_report_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0033",
+            "accession_id": "ACN-2026-0007",
+            "sample_order_id": "SMP-2026-0042",
+            "sample_order_version": 1,
+            "base_lab_report_id": null,
+            "base_report_version": null,
+            "intended_report_status": "FINAL",
+            "varroa_mites_per_100_bees": 4.8,
+            "nosema_spores_million": 0.6,
+            "pesticide_residue_ppm": 0.0,
+            "draft_status": "OPEN",
+            "exported_lab_report_id": null,
+            "exported_version": null,
+            "created_at": "2026-02-27T21:00:00Z",
+            "updated_at": "2026-02-27T21:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_report_draft",
+      "goal": "Discard an unexported draft so it has no peer effect and cannot later be exported.",
+      "behavior": "Preconditions: draft exists and is OPEN. Sets draft_status DISCARDED and updated_at to current_time. No wire record is created or changed. Refuses an already EXPORTED or DISCARDED draft. Returns the discarded draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN draft to discard.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0033",
+            "accession_id": "ACN-2026-0007",
+            "sample_order_id": "SMP-2026-0042",
+            "sample_order_version": 1,
+            "base_lab_report_id": null,
+            "base_report_version": null,
+            "intended_report_status": "FINAL",
+            "varroa_mites_per_100_bees": 4.8,
+            "nosema_spores_million": 0.6,
+            "pesticide_residue_ppm": 0.0,
+            "draft_status": "DISCARDED",
+            "exported_lab_report_id": null,
+            "exported_version": null,
+            "created_at": "2026-02-27T21:00:00Z",
+            "updated_at": "2026-02-27T21:45:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_lab_report",
+      "goal": "Export the draft as the next versioned laboratory report to StanislausApiaryOffice, producing FINAL, CORRECTED or VOID exactly per the shared handoff.",
+      "behavior": "Preconditions: draft is OPEN; accession exists and received_at is not later than current_time. For FINAL and CORRECTED, the cited sample_order_version must be current SUBMITTED and the draft's stored analyte values must equal values recomputed from ACTIVE results for that version's tests_requested, otherwise refuse and require refresh_report_draft. For CORRECTED or VOID, base_lab_report_id must still be the current version of that lab_report_id, equal to base_report_version, and not already VOID. FINAL allocates a new lab_report_id with version 1, supersedes_version null and report_status FINAL. CORRECTED or VOID reuses base_lab_report_id, sets version to current version plus 1, supersedes_version to the current version and report_status to the intended status. VOID is a withdrawal and may cite the base report's historical sample_order_version even if a higher version exists. reported_at is current_time and never earlier than the accession received_at. Marks the draft EXPORTED with exported_lab_report_id and exported_version. Returns exactly the 12-key wire object with no local fields. Refuses stale draft, stale base, non-current or VOIDED order for FINAL/CORRECTED, invalid analyte set, or a draft not OPEN.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN draft to export as the next report version.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_report_id": "LBR-2026-0217",
+            "version": 1,
+            "supersedes_version": null,
+            "sample_order_id": "SMP-2026-0042",
+            "sample_order_version": 1,
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "varroa_mites_per_100_bees": 4.8,
+            "nosema_spores_million": 0.6,
+            "pesticide_residue_ppm": 0.0,
+            "report_status": "FINAL",
+            "reported_at": "2026-02-27T22:15:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_sample_order",
+      "goal": "Receive a versioned sample order from StanislausApiaryOffice so the laboratory can accession the physical sample and test the requested analytes.",
+      "behavior": "Accepts the exact flat wire keys. Validates closed enums, positive version, supersedes_version null only for version 1 and otherwise equal to version minus 1, non-empty unique tests_requested subset, ISO 8601 UTC collected_at, non-empty string IDs and positive placement_version. Stores one immutable version and creates no accession, result or report. The highest version per sample_order_id becomes current; lower versions remain audit-only. collected_at may be in the future because the order schedules collection. Any re-import of an existing sample_order_id plus version is refused without writes, whether identical or conflicting. Returns the stored wire record plus is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer sample-order business ID from the county office.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version; null only for version 1, otherwise version - 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque beekeeper placement ID cited by the county office.",
+          "name": "placement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive placement version the sample order consumes.",
+          "name": "placement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "County apiary registration ID, e.g. API-SC-2026-0148.",
+          "name": "apiary_registration_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Beekeeper apiary lot ID, e.g. LOT-GV-07.",
+          "name": "apiary_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ADULT_BEES, BROOD, HONEY or POLLEN.",
+          "enum": [
+            "ADULT_BEES",
+            "BROOD",
+            "HONEY",
+            "POLLEN"
+          ],
+          "name": "sample_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC collection instant; future-scheduled collection is allowed.",
+          "name": "collected_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty unique subset of VARROA, NOSEMA, PESTICIDE_RESIDUE.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "VARROA",
+              "NOSEMA",
+              "PESTICIDE_RESIDUE"
+            ]
+          },
+          "name": "tests_requested",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or VOIDED.",
+          "enum": [
+            "SUBMITTED",
+            "VOIDED"
+          ],
+          "name": "sample_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_order": {
+              "sample_order_id": "SMP-2026-0042",
+              "version": 1,
+              "supersedes_version": null,
+              "placement_id": "PLC-2026-0031",
+              "placement_version": 1,
+              "apiary_registration_id": "API-SC-2026-0148",
+              "apiary_lot_id": "LOT-GV-07",
+              "sample_type": "ADULT_BEES",
+              "collected_at": "2026-02-24T19:10:00Z",
+              "tests_requested": [
+                "VARROA",
+                "NOSEMA",
+                "PESTICIDE_RESIDUE"
+              ],
+              "sample_status": "SUBMITTED"
+            },
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SAMPLE_ORDER_VERSION_EXISTS",
+              "message": "Sample order version already imported",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_accessions",
+      "goal": "Read accessions and their recorded test results so the manager can confirm receipt, adequacy and performed analytes before drafting a report.",
+      "behavior": "Pure read. Filters by accession_id, sample_order_id, sample_order_version and apiary_lot_id. Returns paginated accessions, each with nested test_results containing result_id, test_code, value, unit, method, result_status and entered_at. Invalid page or page_size uses the shared refusal envelope. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact accession identifier filter.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional sample-order business ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact sample-order version filter.",
+          "nullable": true,
+          "name": "sample_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional apiary lot ID filter.",
+          "nullable": true,
+          "name": "apiary_lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "accession_id": "ACN-2026-0007",
+                "sample_order_id": "SMP-2026-0042",
+                "sample_order_version": 1,
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_lot_id": "LOT-GV-07",
+                "sample_type_ordered": "ADULT_BEES",
+                "sample_type_received": "ADULT_BEES",
+                "collected_at": "2026-02-24T19:10:00Z",
+                "received_at": "2026-02-24T20:05:00Z",
+                "container_condition": "ACCEPTABLE",
+                "quantity_adequate": true,
+                "accession_status": "ACTIVE",
+                "test_results": [
+                  {
+                    "result_id": "RES-2026-0101",
+                    "test_code": "VARROA",
+                    "value": 4.8,
+                    "unit": "mites per 100 adult bees",
+                    "method": "ALCOHOL_WASH",
+                    "result_status": "ACTIVE",
+                    "entered_at": "2026-02-24T21:00:00Z"
+                  }
+                ]
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_reports",
+      "goal": "Read exported laboratory reports by business ID and version or by sample order or apiary lot, retaining every wire field for county citations and audit.",
+      "behavior": "Pure read. Filters by lab_report_id, version, sample_order_id, apiary_lot_id and current_only. Returns paginated items; each item is the full 12-key wire report plus is_current. current_only true returns only the highest version per lab_report_id. Invalid page or page_size uses the shared refusal envelope. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact report business ID filter.",
+          "nullable": true,
+          "name": "lab_report_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact report version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional sample-order business ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional apiary lot ID filter.",
+          "nullable": true,
+          "name": "apiary_lot_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per lab_report_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "lab_report_id": "LBR-2026-0217",
+                "version": 1,
+                "supersedes_version": null,
+                "sample_order_id": "SMP-2026-0042",
+                "sample_order_version": 1,
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_lot_id": "LOT-GV-07",
+                "varroa_mites_per_100_bees": 4.8,
+                "nosema_spores_million": 0.6,
+                "pesticide_residue_ppm": 0.0,
+                "report_status": "FINAL",
+                "reported_at": "2026-02-27T22:15:00Z",
+                "is_current": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_report_drafts",
+      "goal": "Read local report drafts so the manager can find open, discarded or exported working copies before refresh, discard or export.",
+      "behavior": "Pure read. Filters by draft_id, accession_id, sample_order_id and draft_status. Returns paginated draft objects with all local fields. Invalid page or page_size uses the shared refusal envelope. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact draft identifier filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional accession identifier filter.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional sample-order business ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional OPEN, DISCARDED or EXPORTED filter.",
+          "enum": [
+            "OPEN",
+            "DISCARDED",
+            "EXPORTED"
+          ],
+          "nullable": true,
+          "name": "draft_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "DRF-2026-0033",
+                "accession_id": "ACN-2026-0007",
+                "sample_order_id": "SMP-2026-0042",
+                "sample_order_version": 1,
+                "base_lab_report_id": null,
+                "base_report_version": null,
+                "intended_report_status": "FINAL",
+                "varroa_mites_per_100_bees": 4.8,
+                "nosema_spores_million": 0.6,
+                "pesticide_residue_ppm": 0.0,
+                "draft_status": "OPEN",
+                "exported_lab_report_id": null,
+                "exported_version": null,
+                "created_at": "2026-02-27T21:00:00Z",
+                "updated_at": "2026-02-27T21:00:00Z"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_orders",
+      "goal": "Read received sample-order versions, including every wire value, so accessioning and reporting can cite the exact current SUBMITTED version.",
+      "behavior": "Pure read. Filters by sample_order_id, version, apiary_lot_id and current_only. Returns paginated items; each item is the stored wire record plus is_current. current_only true returns only the highest version per sample_order_id. Invalid page or page_size uses the shared refusal envelope. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact sample-order business ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional apiary lot ID filter.",
+          "nullable": true,
+          "name": "apiary_lot_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per sample_order_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "sample_order_id": "SMP-2026-0042",
+                "version": 1,
+                "supersedes_version": null,
+                "placement_id": "PLC-2026-0031",
+                "placement_version": 1,
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_lot_id": "LOT-GV-07",
+                "sample_type": "ADULT_BEES",
+                "collected_at": "2026-02-24T19:10:00Z",
+                "tests_requested": [
+                  "VARROA",
+                  "NOSEMA",
+                  "PESTICIDE_RESIDUE"
+                ],
+                "sample_status": "SUBMITTED",
+                "is_current": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sample_accession",
+      "goal": "Record the laboratory's physical receipt of a sample against the exact current sample-order version, authorizing testing.",
+      "behavior": "Preconditions: sample_order_id plus sample_order_version exists, is the current version and has sample_status SUBMITTED; no accession already exists for that version; received_sample_type equals the order's sample_type; received_at is ISO 8601 UTC, no earlier than collected_at, no earlier than 2026-02-18T16:00:00Z and no later than current_time. Creates one ACTIVE accession copying apiary_registration_id, apiary_lot_id, sample_type_ordered and collected_at from the cited order version; stores container_condition and quantity_adequate. quantity_adequate false still records receipt but blocks record_test_result. Creates no test results or reports. Refuses unknown, non-current or VOIDED order versions, duplicate accessions, type mismatch or invalid time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received sample-order business ID.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received sample-order version to consume.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ADULT_BEES, BROOD, HONEY or POLLEN; must equal the ordered type.",
+          "enum": [
+            "ADULT_BEES",
+            "BROOD",
+            "HONEY",
+            "POLLEN"
+          ],
+          "name": "received_sample_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC physical-receipt instant.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTABLE, SEAL_BROKEN, LEAKING, DRY, DECAYED or MOLDY.",
+          "enum": [
+            "ACCEPTABLE",
+            "SEAL_BROKEN",
+            "LEAKING",
+            "DRY",
+            "DECAYED",
+            "MOLDY"
+          ],
+          "name": "container_condition",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "False records receipt but blocks record_test_result.",
+          "name": "quantity_adequate",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "ACN-2026-0007",
+            "sample_order_id": "SMP-2026-0042",
+            "sample_order_version": 1,
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "sample_type_ordered": "ADULT_BEES",
+            "sample_type_received": "ADULT_BEES",
+            "collected_at": "2026-02-24T19:10:00Z",
+            "received_at": "2026-02-24T20:05:00Z",
+            "container_condition": "ACCEPTABLE",
+            "quantity_adequate": true,
+            "accession_status": "ACTIVE",
+            "test_results": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_test_result",
+      "goal": "Record or replace one measured analyte result on an accessioned sample so it can feed a report draft.",
+      "behavior": "Preconditions: accession exists, is ACTIVE and has quantity_adequate true; test_code is VARROA, NOSEMA or PESTICIDE_RESIDUE and appears in the tests_requested of the sample-order version cited by the accession; value is a number >= 0. Creates an ACTIVE result with unit and method derived from test_code and entered_at set to current_time. If an ACTIVE or VOIDED result already exists for the same accession_id and test_code, replaces its value, reactivates it if VOIDED and updates entered_at, preserving one result row per accession and test. Does not alter exported reports; later corrections use a new CORRECTED draft. Refuses unknown or VOIDED accession, inadequate quantity, unrequested test or negative/non-numeric value.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE accession receiving the result.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VARROA (mites per 100 adult bees), NOSEMA (million spores per bee) or PESTICIDE_RESIDUE (ppm, 0.0 means tested non-detect).",
+          "enum": [
+            "VARROA",
+            "NOSEMA",
+            "PESTICIDE_RESIDUE"
+          ],
+          "name": "test_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Finite decimal >= 0 in the test's unit, stored unrounded.",
+          "name": "value",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "RES-2026-0101",
+            "accession_id": "ACN-2026-0007",
+            "test_code": "VARROA",
+            "value": 4.8,
+            "unit": "mites per 100 adult bees",
+            "method": "ALCOHOL_WASH",
+            "result_status": "ACTIVE",
+            "entered_at": "2026-02-24T21:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "refresh_report_draft",
+      "goal": "Recompute an open draft from current test results and optionally re-point it to a current SUBMITTED sample-order version with unchanged sample identity.",
+      "behavior": "Preconditions: draft exists and is OPEN; intended status is FINAL or CORRECTED. If sample_order_version is provided, it must exist, be current SUBMITTED and match the accession's apiary_registration_id, apiary_lot_id, sample_type_ordered and collected_at; otherwise refuse and require the VOID-plus-new-lab_report_id path. Recomputes each analyte from ACTIVE results for the cited version's tests_requested; missing or VOIDED results become null. Updates updated_at. Does not change base_lab_report_id, base_report_version or intended status. Refuses VOID drafts, EXPORTED or DISCARDED drafts, stale sample identity, or a non-current order version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN draft to refresh.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional current SUBMITTED version to cite; omit to keep the current version of the draft's sample order when its identity still matches.",
+          "nullable": true,
+          "name": "sample_order_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0033",
+            "accession_id": "ACN-2026-0007",
+            "sample_order_id": "SMP-2026-0042",
+            "sample_order_version": 1,
+            "base_lab_report_id": null,
+            "base_report_version": null,
+            "intended_report_status": "FINAL",
+            "varroa_mites_per_100_bees": 4.8,
+            "nosema_spores_million": 0.8,
+            "pesticide_residue_ppm": 0.0,
+            "draft_status": "OPEN",
+            "exported_lab_report_id": null,
+            "exported_version": null,
+            "created_at": "2026-02-27T21:00:00Z",
+            "updated_at": "2026-02-27T21:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_sample_accession",
+      "goal": "Retire a mistaken accession before any report is exported so the laboratory can create the corrected accession without forging source evidence.",
+      "behavior": "Preconditions: accession exists and is ACTIVE; no OPEN or EXPORTED report draft references it. Sets accession_status VOIDED and updated_at to current_time. Existing test results remain readable audit but cannot feed new drafts. Refuses if an exported report already cites the accession, directing the operator to void the report instead, or if an OPEN draft still references it, requiring discard first.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accession to retire.",
+          "name": "accession_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "ACN-2026-0007",
+            "sample_order_id": "SMP-2026-0042",
+            "sample_order_version": 1,
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "sample_type_ordered": "ADULT_BEES",
+            "sample_type_received": "ADULT_BEES",
+            "collected_at": "2026-02-24T19:10:00Z",
+            "received_at": "2026-02-24T20:05:00Z",
+            "container_condition": "ACCEPTABLE",
+            "quantity_adequate": true,
+            "accession_status": "VOIDED",
+            "test_results": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_test_result",
+      "goal": "Retire a mistaken or unwanted analyte result so it no longer feeds report drafts while preserving it for audit.",
+      "behavior": "Preconditions: result exists and is ACTIVE. Sets result_status VOIDED and entered_at unchanged. An exported report that already used the result remains unchanged; refresh an OPEN draft or create a CORRECTED draft to report without it. Refuses an already VOIDED result. Returns the VOIDED result.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Test result to retire.",
+          "name": "result_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "RES-2026-0101",
+            "accession_id": "ACN-2026-0007",
+            "test_code": "VARROA",
+            "value": 4.8,
+            "unit": "mites per 100 adult bees",
+            "method": "ALCOHOL_WASH",
+            "result_status": "VOIDED",
+            "entered_at": "2026-02-24T21:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

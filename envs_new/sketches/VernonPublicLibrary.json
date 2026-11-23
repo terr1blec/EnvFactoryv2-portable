@@ -1,0 +1,1232 @@
+{
+  "name": "VernonPublicLibrary",
+  "description": "Vernon Public Library's interlibrary-loan desk for the 2026-27 Driftless Consortium resource-sharing year. The librarian creates and exports versioned patron ILL requests, imports Badger Courier delivery confirmations, records local loan due dates, and exports or cancels versioned return dispatches without routing requests or operating courier custody.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "RequestDraft",
+      "role": "Local unsent working copy of a patron ILL request; editable and discardable without any consortium wire or version.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_request_draft, changed by update_request_draft, removed by discard_request_draft, and consumed by export_ill_request, which assigns a new request_id and writes IllRequestVersion v1 PENDING. It has no business version and is invisible to DLC-01. The opening world has no request draft for ILL-2026-0042 because that request is already exported.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier returned by create_request_draft; used to update, discard, list, or export."
+        },
+        {
+          "name": "patron_token",
+          "type": "string",
+          "description": "Opaque local patron token; must exist and be active at creation, update, and new-draft export. Never a patron name."
+        },
+        {
+          "name": "title_id",
+          "type": "string",
+          "description": "Bibliographic identifier supplied by the operator; fixed on the eventual request wire after export."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title display text for the request wire."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Author display text for the request wire."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "One of BOOK, DVD, SCORE, MAP, KIT."
+        },
+        {
+          "name": "needed_by",
+          "type": "string",
+          "description": "Patron desired receipt date, YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "pickup_location",
+          "type": "string",
+          "description": "Requesting-library pickup display label; not a shared site code."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT while the draft exists; removed on discard or export."
+        }
+      ]
+    },
+    {
+      "name": "IllRequestVersion",
+      "role": "Each exported version of a VPL-owned ILL request wire sent to Driftless Consortium; the highest request_version is current and older versions are historical.",
+      "visibility": "direct",
+      "lifecycle": "Opening ILL-2026-0042 v1 PENDING is seeded. export_ill_request creates v1 from a draft or the next version from the current request for mutation or withdrawal. list_requests reads all versions. request_id is fixed under correction; title_id and patron_token are fixed, so mistakes require withdrawing and issuing a new request_id. WITHDRAWN is terminal for the ID. VPL never produces ROUTED, READY_FOR_PICKUP, DELIVERED, or RETURNED on this wire.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Business ID; one ID identifies one request across versions."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Positive version; highest is current; v1 starts at 1."
+        },
+        {
+          "name": "requesting_library_id",
+          "type": "string",
+          "description": "Fixed VPL-01."
+        },
+        {
+          "name": "requesting_library_name",
+          "type": "string",
+          "description": "Fixed Vernon Public Library."
+        },
+        {
+          "name": "pickup_location",
+          "type": "string",
+          "description": "Display label; mutable by a new version."
+        },
+        {
+          "name": "patron_token",
+          "type": "string",
+          "description": "Opaque local patron token; fixed under correction and never on courier wires."
+        },
+        {
+          "name": "title_id",
+          "type": "string",
+          "description": "Bibliographic identifier; fixed under correction."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title display text transmitted on every version."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Author display text transmitted on every version."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "BOOK, DVD, SCORE, MAP, KIT."
+        },
+        {
+          "name": "needed_by",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago; mutable by a new version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING on export; WITHDRAWN only by a later version; WITHDRAWN is terminal for the request_id."
+        },
+        {
+          "name": "prior_request_version",
+          "type": "integer",
+          "description": "Immediately preceding request_version, or null on v1; nullable."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Badger Courier's imported delivery wire versions; the authoritative record of physical receipt by VPL.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_delivery_confirmation. The highest delivery_version is current; every received version is retained and lower versions never become current. list_delivery_confirmations reads all versions. create_return_draft and set_loan_due_date consume the current DELIVERED delivery. VPL never edits or creates this peer record and never creates a return automatically.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Badger Courier delivery business ID."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Positive version; highest is current."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Ridgeway dispatch business ID copied from the courier wire."
+        },
+        {
+          "name": "dispatch_version",
+          "type": "integer",
+          "description": "Dispatch version copied from the courier wire."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Known VPL request business ID."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Request version referenced by the courier; may be older than the current VPL request version."
+        },
+        {
+          "name": "delivered_to_library_id",
+          "type": "string",
+          "description": "Must be VPL-01."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of delivery."
+        },
+        {
+          "name": "received_by",
+          "type": "string",
+          "description": "Display label for the receiving desk; not a shared site code."
+        },
+        {
+          "name": "item_barcode",
+          "type": "string",
+          "description": "Opaque item barcode; fixed under correction."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "GOOD, DAMAGED, or MISSING."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED."
+        },
+        {
+          "name": "prior_delivery_version",
+          "type": "integer",
+          "description": "Immediately preceding delivery_version, or null on v1; nullable."
+        }
+      ]
+    },
+    {
+      "name": "ReturnDraft",
+      "role": "Local unsent working copy of a return dispatch; created only from a current DELIVERED delivery.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_return_draft, changed by update_return_draft, removed by discard_return_draft, and consumed by export_return_dispatch, which assigns a new return_id and writes ReturnDispatchVersion v1 READY_FOR_PICKUP. No wire exists until export.",
+      "fields": [
+        {
+          "name": "return_draft_id",
+          "type": "string",
+          "description": "Local return draft identifier."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Current delivery confirmation selected; source of copied dispatch, request, and item fields."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Copied from the selected delivery."
+        },
+        {
+          "name": "dispatch_version",
+          "type": "integer",
+          "description": "Copied from the selected delivery."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Copied from the selected delivery."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Copied from the selected delivery, not necessarily the latest request version."
+        },
+        {
+          "name": "item_barcode",
+          "type": "string",
+          "description": "Copied from the selected delivery; fixed on the eventual return wire."
+        },
+        {
+          "name": "returned_by_library_id",
+          "type": "string",
+          "description": "Fixed VPL-01."
+        },
+        {
+          "name": "return_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Positive number of packages."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT."
+        }
+      ]
+    },
+    {
+      "name": "ReturnDispatchVersion",
+      "role": "Each exported version of a VPL-owned return dispatch wire sent to Badger Courier; the highest return_version is current.",
+      "visibility": "direct",
+      "lifecycle": "export_return_dispatch creates v1 READY_FOR_PICKUP from a return draft, or the next version for a return_date or package_count correction or a CANCELLED cancellation. list_return_dispatches reads all versions. CANCELLED is terminal for that return_id; a new return_id is required for a new handoff. Export is notification, not proof of pickup, and VPL cannot confirm lender receipt.",
+      "fields": [
+        {
+          "name": "return_id",
+          "type": "string",
+          "description": "Business ID; one ID identifies one return dispatch across versions."
+        },
+        {
+          "name": "return_version",
+          "type": "integer",
+          "description": "Positive version; highest is current."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Fixed under correction; copied from the delivery."
+        },
+        {
+          "name": "dispatch_version",
+          "type": "integer",
+          "description": "Fixed under correction; copied from the delivery."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Fixed under correction; copied from the delivery."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Fixed under correction; the version referenced by the delivery, not necessarily the latest request version."
+        },
+        {
+          "name": "item_barcode",
+          "type": "string",
+          "description": "Fixed under correction; copied from the delivery. A changed barcode requires a new return_id."
+        },
+        {
+          "name": "returned_by_library_id",
+          "type": "string",
+          "description": "Fixed VPL-01."
+        },
+        {
+          "name": "return_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago; mutable by a new version."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Positive package count; mutable by a new version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "READY_FOR_PICKUP on export; CANCELLED only by a later version; CANCELLED is terminal for the return_id."
+        },
+        {
+          "name": "prior_return_version",
+          "type": "integer",
+          "description": "Immediately preceding return_version, or null on v1; nullable."
+        }
+      ]
+    },
+    {
+      "name": "PatronToken",
+      "role": "Local opaque token registry mapping a token to an internal patron reference for request validation; never exposed on courier wires.",
+      "visibility": "direct",
+      "lifecycle": "PT-7F3A is seeded active for the opening request. create_patron_token adds a new active token; deactivate_patron_token makes it inactive; list_patron_tokens reads token, opaque local reference, and active flag. A token value is never reused for another patron, active or inactive. create_request_draft and update_request_draft require an active known token.",
+      "fields": [
+        {
+          "name": "token",
+          "type": "string",
+          "description": "Opaque token such as PT-7F3A; unique for all time in this registry."
+        },
+        {
+          "name": "local_patron_ref",
+          "type": "string",
+          "description": "Opaque internal patron account reference; not a patron name and not placed on any wire."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "True when usable for new request drafts; false after deactivation."
+        }
+      ]
+    },
+    {
+      "name": "LocalLoanTerm",
+      "role": "Local due-date attribute captured from the lender's item slip for a delivered item; not a wire field and not derived from needed_by.",
+      "visibility": "direct",
+      "lifecycle": "set_loan_due_date creates or updates the due_date for a current DELIVERED delivery. list_delivery_confirmations exposes the value as local_due_date. It does not alter any request, delivery, or return wire.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Delivery confirmation whose current version is DELIVERED."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Request associated with that delivery."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago; the lender's due date for the loan."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_patron_token",
+      "goal": "Add a new active local patron token for identifying request drafts without exposing patron identity on wires.",
+      "behavior": "Require a nonempty token and opaque local_patron_ref. Refuse if token already exists in the registry in any state, so a token is never reused for another patron. Create an active PatronToken. Return token, local_patron_ref, and active. No wire is produced.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New opaque token value, such as PT-8A2C; it must never have been used in this registry.",
+          "name": "token",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque internal patron account reference; never a patron name and never placed on a wire.",
+          "name": "local_patron_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "token": "PT-8A2C",
+            "local_patron_ref": "PAT-1042",
+            "active": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_request_draft",
+      "goal": "Create an unsent local patron ILL request draft for later editing, discard, or export to Driftless Consortium.",
+      "behavior": "Validate that patron_token exists and is active, format is one of BOOK, DVD, SCORE, MAP, KIT, needed_by is a valid YYYY-MM-DD date in America/Chicago, and title_id, title, author, and pickup_location are nonempty. Create a RequestDraft with a generated draft_id and status DRAFT. No request_id, version, or wire is created. Return the complete draft. Refuse an unknown or inactive token, invalid format, invalid date, or empty required text.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Known active token from the local patron token registry, such as PT-7F3A.",
+          "name": "patron_token",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bibliographic identifier supplied by the operator; no external catalog lookup is performed.",
+          "name": "title_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Title display text.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Author display text.",
+          "name": "author",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of BOOK, DVD, SCORE, MAP, KIT.",
+          "enum": [
+            "BOOK",
+            "DVD",
+            "SCORE",
+            "MAP",
+            "KIT"
+          ],
+          "name": "format",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Patron desired receipt date, YYYY-MM-DD in America/Chicago.",
+          "name": "needed_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pickup display label such as Main Circulation; not a shared site code.",
+          "name": "pickup_location",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "RQD-0001",
+            "patron_token": "PT-7F3A",
+            "title_id": "OCLC-8842117",
+            "title": "The Driftless Reader",
+            "author": "Maya Kessler",
+            "format": "BOOK",
+            "needed_by": "2026-10-15",
+            "pickup_location": "Main Circulation",
+            "status": "DRAFT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_return_draft",
+      "goal": "Create an unsent local return dispatch draft from a current DELIVERED courier delivery so it can be exported to Badger Courier.",
+      "behavior": "Require a current DeliveryConfirmation for delivery_id with status DELIVERED and delivered_to_library_id VPL-01. Refuse if a current return dispatch for that delivery already has status READY_FOR_PICKUP or if an active return draft already exists for it. Copy dispatch_id, dispatch_version, request_id, request_version, and item_barcode from that delivery; set returned_by_library_id VPL-01, return_date, package_count, and status DRAFT. Generate return_draft_id. No wire is produced. Refuse an unknown or noncurrent delivery, wrong receiving library, return_date before the delivery's local calendar date, nonpositive package_count, or an existing active return for the delivery.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current Badger Courier delivery confirmation whose dispatch, request and item fields are copied.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Return date, YYYY-MM-DD in America/Chicago; it must not precede the delivery's local calendar date.",
+          "name": "return_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer number of packages in the return handoff.",
+          "name": "package_count",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_draft_id": "RTD-0001",
+            "delivery_id": "DLV-2026-0201",
+            "dispatch_id": "DSP-2026-0088",
+            "dispatch_version": 1,
+            "request_id": "ILL-2026-0042",
+            "request_version": 1,
+            "item_barcode": "39084012345678",
+            "returned_by_library_id": "VPL-01",
+            "return_date": "2026-10-23",
+            "package_count": 1,
+            "status": "DRAFT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "deactivate_patron_token",
+      "goal": "Deactivate a local patron token so it cannot be used for new request drafts.",
+      "behavior": "Require the token to exist and be active. Set active false. Existing exported requests keep their recorded token; new request drafts and token changes cannot use it. Return token and active false. Refuse an unknown or already inactive token.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing active local patron token, such as PT-7F3A.",
+          "name": "token",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "token": "PT-8A2C",
+            "active": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_request_draft",
+      "goal": "Remove an unsent request draft without creating a request wire, withdrawal, or business version.",
+      "behavior": "Require an existing RequestDraft. Remove it permanently. No wire, version, withdrawal, or business request_id is created. Return draft_id and status DISCARDED. Refuse an unknown or already exported draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request draft ID from create_request_draft or list_request_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "RQD-0001",
+            "status": "DISCARDED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_return_draft",
+      "goal": "Remove an unsent return draft without creating a return wire or consuming a return_id.",
+      "behavior": "Require an existing ReturnDraft. Remove it permanently. No return_id, version, or wire is created. Return return_draft_id and status DISCARDED. Refuse an unknown or already exported draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return draft ID from create_return_draft.",
+          "name": "return_draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_draft_id": "RTD-0001",
+            "status": "DISCARDED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_ill_request",
+      "goal": "Export a complete ILL request wire to Driftless Consortium, either as the first PENDING version of an unsent draft or as the next version correcting mutable terms or withdrawing an existing request.",
+      "behavior": "Use exactly one of draft_id or request_id. With draft_id, the draft must exist and its patron_token must still be active; pickup_location, needed_by, and status must be omitted. Assign the next unused request_id, write request_version 1 with status PENDING and prior_request_version null, copy every draft field, remove the draft, and return the complete wire. With request_id, the current version is the highest request_version; if it is WITHDRAWN the call is refused. If status is WITHDRAWN, refuse when any current DELIVERED delivery exists for the request, otherwise write the next version with status WITHDRAWN and prior_request_version equal to the current version; withdrawal is terminal. Otherwise require at least one changed pickup_location or needed_by, write the next version with all fields, status PENDING, the changed mutable fields, and the prior link; fixed fields are copied unchanged. Every write returns the complete new wire. Refuse both or neither identifier, unknown draft or request, inactive token for a new draft, no change, invalid format or date, or any attempt to change a fixed field. Contrast: with ILL-2026-0042 current v1 PENDING and no delivery, export_ill_request(request_id=ILL-2026-0042, needed_by=2026-10-22) returns v2 PENDING with prior_request_version 1, and list_requests shows current_version 2 with both wires. A later export_ill_request(request_id=ILL-2026-0042, status=WITHDRAWN) returns v3 WITHDRAWN; a subsequent export_ill_request(request_id=ILL-2026-0042, needed_by=2026-10-29) is refused and list_requests still shows current v3. Reissue uses a new draft and new request_id, never ILL-2026-0042 v4 PENDING.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft ID from create_request_draft; its patron token must still be active. Use exactly one of draft_id or request_id, and pass no other argument.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exported request business ID to revise; the highest stored request_version is current. Use exactly one of draft_id or request_id.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement pickup display label, only with request_id, only when it differs from the current value.",
+          "nullable": true,
+          "name": "pickup_location",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement patron desired receipt date, YYYY-MM-DD in America/Chicago, only with request_id.",
+          "nullable": true,
+          "name": "needed_by",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Send WITHDRAWN to withdraw an existing request; only with request_id and no mutable override. A withdrawal is refused while a current delivery exists for the request.",
+          "enum": [
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "ILL-2026-0042",
+            "request_version": 2,
+            "requesting_library_id": "VPL-01",
+            "requesting_library_name": "Vernon Public Library",
+            "pickup_location": "Main Circulation",
+            "patron_token": "PT-7F3A",
+            "title_id": "OCLC-8842117",
+            "title": "The Driftless Reader",
+            "author": "Maya Kessler",
+            "format": "BOOK",
+            "needed_by": "2026-10-22",
+            "status": "PENDING",
+            "prior_request_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_withdrawn",
+              "message": "Request ILL-2026-0042 is already withdrawn and cannot be revised.",
+              "field": "request_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_return_dispatch",
+      "goal": "Export a complete return dispatch wire to Badger Courier, either as the first READY_FOR_PICKUP version of an unsent draft or as the next version correcting mutable terms or cancelling an existing return.",
+      "behavior": "Use exactly one of return_draft_id or return_id. With return_draft_id, the draft must exist; its selected delivery must still be current DELIVERED and delivered_to_library_id VPL-01; no other current return dispatch for that delivery may have status READY_FOR_PICKUP. Assign the next unused return_id, write return_version 1 with status READY_FOR_PICKUP and prior_return_version null, copy dispatch_id, dispatch_version, request_id, request_version, item_barcode, and returned_by_library_id VPL-01 from the delivery, set return_date and package_count from the draft, remove the draft, and return the complete wire. With return_id, the current version is the highest return_version; if it is CANCELLED the call is refused. If status is CANCELLED, write the next version with all fields, status CANCELLED, and prior_return_version equal to the current version; cancellation is terminal for that return_id and is only record-level, not proof the courier did not pick up. Otherwise require at least one changed return_date or package_count, write the next version with all fields, status READY_FOR_PICKUP, the changed mutable fields, and the prior link; item_barcode and other fixed fields are copied unchanged. Refuse both or neither identifier, unknown draft or return, noncurrent or non-DELIVERED delivery, return_date before the delivery's local calendar date, nonpositive package_count, no change, or any attempt to change a fixed field. A changed item_barcode requires cancelling and creating a new return draft and return_id. Return the complete new wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent return draft ID from create_return_draft; its delivery must still be the current DELIVERED confirmation. Use exactly one of return_draft_id or return_id, and pass no other argument.",
+          "nullable": true,
+          "name": "return_draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exported return business ID to revise or cancel; the highest stored return_version is current.",
+          "nullable": true,
+          "name": "return_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement return date, YYYY-MM-DD in America/Chicago, not earlier than the delivery's local calendar date; only with return_id.",
+          "nullable": true,
+          "name": "return_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Replacement positive package count; only with return_id.",
+          "nullable": true,
+          "name": "package_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Send CANCELLED to cancel; only with return_id and no mutable overrides. Cancellation is record-level only: VPL receives no courier pickup acknowledgment.",
+          "enum": [
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_id": "RTN-2026-0063",
+            "return_version": 1,
+            "dispatch_id": "DSP-2026-0088",
+            "dispatch_version": 1,
+            "request_id": "ILL-2026-0042",
+            "request_version": 1,
+            "item_barcode": "39084012345678",
+            "returned_by_library_id": "VPL-01",
+            "return_date": "2026-10-23",
+            "package_count": 1,
+            "status": "READY_FOR_PICKUP",
+            "prior_return_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Import a complete Badger Courier delivery confirmation wire into VPL, preserving every version and making the highest delivery_version current.",
+      "behavior": "Accept exactly the Badger Courier delivery wire as top-level fields; no payload wrapper or extra fields. Validate status DELIVERED, condition GOOD/DAMAGED/MISSING, delivered_to_library_id VPL-01, request_id known locally, request_version matching a stored IllRequestVersion for that request (it may be older than current), nonempty IDs/barcode/received_by, and delivered_at as an ISO 8601 UTC timestamp not later than the environment current_time. delivery_version is positive and prior_delivery_version is null for v1 or delivery_version-1 otherwise. If the same delivery_id and delivery_version already exists with identical values, refuse as a duplicate with no write; if it exists with different values, refuse as a version conflict with no write. Otherwise store the complete wire. The highest delivery_version for the ID is current; a newly arriving lower version is retained but does not replace current. A higher version never rewrites prior versions, never reopens a withdrawn request, and never creates a return automatically. A delivery for a withdrawn request is stored and the return workflow remains available. Return the stored wire. Contrast: import DLV-2026-0201 v2 with prior_delivery_version 1 before v1; v2 is stored current. Then import v1 with prior_delivery_version null; v1 is stored historical and current remains v2. Re-importing exact v1 is refused without writes, and list_delivery_confirmations shows both versions with current_version 2.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Badger Courier delivery business ID.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest stored version for the ID is current.",
+          "name": "delivery_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ridgeway dispatch business ID carried on the courier wire.",
+          "name": "dispatch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive dispatch version carried on the courier wire.",
+          "name": "dispatch_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VPL request business ID already exported to Driftless Consortium.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Stored exported request version the courier referenced; it may be older than current.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving library; must be VPL-01.",
+          "name": "delivered_to_library_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp, for example 2026-10-05T15:20:00Z; it must not be later than the environment current time.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving desk display label; not a shared site code.",
+          "name": "received_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque item barcode; fixed for the delivery_id across versions.",
+          "name": "item_barcode",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GOOD, DAMAGED or MISSING.",
+          "enum": [
+            "GOOD",
+            "DAMAGED",
+            "MISSING"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be DELIVERED.",
+          "enum": [
+            "DELIVERED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1, otherwise the immediately preceding delivery_version.",
+          "nullable": true,
+          "name": "prior_delivery_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DLV-2026-0201",
+            "delivery_version": 1,
+            "dispatch_id": "DSP-2026-0088",
+            "dispatch_version": 1,
+            "request_id": "ILL-2026-0042",
+            "request_version": 1,
+            "delivered_to_library_id": "VPL-01",
+            "delivered_at": "2026-10-05T15:20:00Z",
+            "received_by": "Circulation Desk",
+            "item_barcode": "39084012345678",
+            "condition": "GOOD",
+            "status": "DELIVERED",
+            "prior_delivery_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "List or look up imported Badger Courier delivery confirmations with every stored wire version, current version, and local due date.",
+      "behavior": "Return imported delivery records, optionally filtered by delivery_id or request_id. For each, return delivery_id, current_version as the highest stored delivery_version, versions containing every stored wire object in ascending version order, and local_due_date from LocalLoanTerm or null. All wire fields are retained exactly. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional delivery business ID filter, such as DLV-2026-0201. Omit to return all imported deliveries.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional request business ID filter. Combine with delivery_id to narrow further.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deliveries": [
+              {
+                "delivery_id": "DLV-2026-0201",
+                "current_version": 1,
+                "versions": [
+                  {
+                    "delivery_id": "DLV-2026-0201",
+                    "delivery_version": 1,
+                    "dispatch_id": "DSP-2026-0088",
+                    "dispatch_version": 1,
+                    "request_id": "ILL-2026-0042",
+                    "request_version": 1,
+                    "delivered_to_library_id": "VPL-01",
+                    "delivered_at": "2026-10-05T15:20:00Z",
+                    "received_by": "Circulation Desk",
+                    "item_barcode": "39084012345678",
+                    "condition": "GOOD",
+                    "status": "DELIVERED",
+                    "prior_delivery_version": null
+                  }
+                ],
+                "local_due_date": "2026-10-30"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_patron_tokens",
+      "goal": "List or look up local patron token registry rows for token discovery and deactivation.",
+      "behavior": "Return local patron token registry rows, optionally filtered by token. Each row contains token, local_patron_ref, and active. Used to find tokens for deactivation and to verify availability. No patron name or contact detail is returned. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional token value filter, such as PT-7F3A. Omit to return every local patron token.",
+          "nullable": true,
+          "name": "token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tokens": [
+              {
+                "token": "PT-7F3A",
+                "local_patron_ref": "PAT-0042",
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_request_drafts",
+      "goal": "List or look up unsent request drafts so the operator can find a draft_id for update, discard, or export.",
+      "behavior": "Return unsent request drafts, optionally filtered by draft_id. Each row includes draft_id, patron_token, title_id, title, author, format, needed_by, pickup_location, and status DRAFT. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional draft ID filter. Omit to return every unsent request draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "RQD-0001",
+                "patron_token": "PT-7F3A",
+                "title_id": "OCLC-8842117",
+                "title": "The Driftless Reader",
+                "author": "Maya Kessler",
+                "format": "BOOK",
+                "needed_by": "2026-10-15",
+                "pickup_location": "Main Circulation",
+                "status": "DRAFT"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_requests",
+      "goal": "Read exported ILL request business records with every stored wire version and the current version identified.",
+      "behavior": "Return request business records, optionally filtered by request_id. For each, return request_id, current_version as the highest stored request_version, and versions containing every stored wire object in ascending version order. All wire fields are retained exactly. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional request business ID filter, such as ILL-2026-0042. Omit to return all exported requests.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "request_id": "ILL-2026-0042",
+                "current_version": 1,
+                "versions": [
+                  {
+                    "request_id": "ILL-2026-0042",
+                    "request_version": 1,
+                    "requesting_library_id": "VPL-01",
+                    "requesting_library_name": "Vernon Public Library",
+                    "pickup_location": "Main Circulation",
+                    "patron_token": "PT-7F3A",
+                    "title_id": "OCLC-8842117",
+                    "title": "The Driftless Reader",
+                    "author": "Maya Kessler",
+                    "format": "BOOK",
+                    "needed_by": "2026-10-15",
+                    "status": "PENDING",
+                    "prior_request_version": null
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_return_dispatches",
+      "goal": "Read exported return dispatch business records with every stored wire version and the current version identified.",
+      "behavior": "Return return dispatch records, optionally filtered by return_id or request_id. For each, return return_id, current_version as the highest stored return_version, and versions containing every stored wire object in ascending version order. All wire fields are retained exactly. No mutation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional return business ID filter, such as RTN-2026-0001. Omit to return all exported return dispatches.",
+          "nullable": true,
+          "name": "return_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional request business ID filter. Combine with return_id to narrow further.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "returns": [
+              {
+                "return_id": "RTN-2026-0063",
+                "current_version": 1,
+                "versions": [
+                  {
+                    "return_id": "RTN-2026-0063",
+                    "return_version": 1,
+                    "dispatch_id": "DSP-2026-0088",
+                    "dispatch_version": 1,
+                    "request_id": "ILL-2026-0042",
+                    "request_version": 1,
+                    "item_barcode": "39084012345678",
+                    "returned_by_library_id": "VPL-01",
+                    "return_date": "2026-10-23",
+                    "package_count": 1,
+                    "status": "READY_FOR_PICKUP",
+                    "prior_return_version": null
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_loan_due_date",
+      "goal": "Record or correct the local lender due date for a delivered item from the lender's item slip.",
+      "behavior": "Require the current DeliveryConfirmation for delivery_id to exist with status DELIVERED and delivered_to_library_id VPL-01. Set or update the local due_date for that delivery; due_date is the lender's slip date, not derived from needed_by or delivered_at. Validate due_date is a valid YYYY-MM-DD date in America/Chicago. Return delivery_id, request_id, and due_date. Refuse an unknown or noncurrent delivery or invalid date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current delivery confirmation for the received item; it must be DELIVERED to VPL-01.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lender's due date, YYYY-MM-DD in America/Chicago; it is a local loan term, not inferred from needed_by or delivered_at.",
+          "name": "due_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DLV-2026-0201",
+            "request_id": "ILL-2026-0042",
+            "due_date": "2026-10-30"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_request_draft",
+      "goal": "Change an unsent request draft before export, including correcting a mistyped title_id or patron_token without any wire effect.",
+      "behavior": "Require the draft to exist and at least one optional field to be supplied. If patron_token is supplied, it must exist and be active. Validate format and needed_by. Update only supplied fields; title_id and patron_token may be corrected while the draft is unsent. No wire is produced. Return the complete draft. Refuse an unknown draft, no changes, inactive or unknown token, invalid format, or invalid date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request draft ID from create_request_draft or list_request_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement token; must be a known active local patron token. Omit to retain.",
+          "nullable": true,
+          "name": "patron_token",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement bibliographic identifier. Omit to retain.",
+          "nullable": true,
+          "name": "title_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement title display text. Omit to retain.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement author display text. Omit to retain.",
+          "nullable": true,
+          "name": "author",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement format, one of BOOK, DVD, SCORE, MAP, KIT. Omit to retain.",
+          "enum": [
+            "BOOK",
+            "DVD",
+            "SCORE",
+            "MAP",
+            "KIT"
+          ],
+          "nullable": true,
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement desired receipt date, YYYY-MM-DD in America/Chicago. Omit to retain.",
+          "nullable": true,
+          "name": "needed_by",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement pickup display label. Omit to retain.",
+          "nullable": true,
+          "name": "pickup_location",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "RQD-0001",
+            "patron_token": "PT-7F3A",
+            "title_id": "OCLC-8842117",
+            "title": "The Driftless Reader",
+            "author": "Maya Kessler",
+            "format": "BOOK",
+            "needed_by": "2026-10-22",
+            "pickup_location": "Main Circulation",
+            "status": "DRAFT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_return_draft",
+      "goal": "Change the mutable return date or package count on an unsent return draft before export.",
+      "behavior": "Require the draft to exist and at least one of return_date or package_count to be supplied. Validate return_date is on or after the copied delivery's local calendar date and package_count is positive. Update only those fields; item_barcode and other fixed fields cannot be changed. Return the complete draft. Refuse an unknown draft, no changes, invalid date, or nonpositive count.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return draft ID from create_return_draft.",
+          "name": "return_draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement return date, YYYY-MM-DD in America/Chicago, not earlier than the copied delivery's local calendar date. Omit to retain.",
+          "nullable": true,
+          "name": "return_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Replacement positive package count. Omit to retain.",
+          "nullable": true,
+          "name": "package_count",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_draft_id": "RTD-0001",
+            "delivery_id": "DLV-2026-0201",
+            "dispatch_id": "DSP-2026-0088",
+            "dispatch_version": 1,
+            "request_id": "ILL-2026-0042",
+            "request_version": 1,
+            "item_barcode": "39084012345678",
+            "returned_by_library_id": "VPL-01",
+            "return_date": "2026-10-23",
+            "package_count": 2,
+            "status": "DRAFT"
+          }
+        }
+      ]
+    }
+  ]
+}

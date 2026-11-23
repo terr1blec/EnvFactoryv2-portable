@@ -1,0 +1,1273 @@
+{
+  "name": "LakesideHotel",
+  "description": "Lakeside Hotel Duluth's housekeeping desk for the 2026 Northshore linen exchange. The manager stages and exports versioned hotel exchange requests to Northshore Textile Services and imports Twin Ports Linen Courier clean-linen delivery confirmations to record local receipt acceptance and discrepancies.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SiteReference",
+      "role": "Fixed hotel reference data used to validate drafts, exports and receipt reads against the shared SITE-LAKE-04 identity and 2026 summer programme.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and never mutated; read by get_site_reference and consulted by create_exchange_request_draft, update_exchange_request_draft, export_exchange_request and receipt workflows.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Fixed SITE-LAKE-04 business identifier for Lakeside Hotel Duluth; never changes."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Fixed printed site name Lakeside Hotel Duluth; never changes."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Fixed IANA zone America/Chicago used for service_date and local pickup-window validation."
+        },
+        {
+          "name": "program_start",
+          "type": "string",
+          "description": "First date of the 2026 summer programme, 2026-06-01; fixed."
+        },
+        {
+          "name": "program_end",
+          "type": "string",
+          "description": "Last date of the 2026 summer programme, 2026-09-30; fixed."
+        },
+        {
+          "name": "linen_categories",
+          "type": "array",
+          "description": "Hotel-usable closed subset BED_LINEN, TERRY, TABLE_LINEN; the shared wire enum also contains PATIENT_GOWNS and SCRUBS but this member does not use them."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed USD; no payment workflow is in scope."
+        },
+        {
+          "name": "program_reference",
+          "type": "string",
+          "description": "Fixed NSL-2026 programme label; not a wire key."
+        }
+      ]
+    },
+    {
+      "name": "ExchangeRequestDraft",
+      "role": "Local unsent staging row for a new or next version of a hotel exchange request, allowing wrong values to be corrected or discarded before anything crosses the wire.",
+      "visibility": "direct",
+      "lifecycle": "The opening world contains exactly one unsent draft, EXC-LAKE-2026-0017, with service_date 2026-06-17, pickup_window_start 2026-06-17T14:00:00Z, pickup_window_end 2026-06-17T16:00:00Z, soiled_cart_count 8, soiled_estimated_weight_lb 512.0, linen_categories BED_LINEN/TERRY/TABLE_LINEN, clean_cart_count_requested 8 and status REQUESTED; it has no requested_at and is not visible to NorthshoreLinen. Drafts are created by create_exchange_request_draft, edited by update_exchange_request_draft, removed by discard_exchange_request_draft and consumed by export_exchange_request. One draft exists per exchange_id.",
+      "fields": [
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Business id for the request; generated for a new request or copied from an exported request being corrected or cancelled."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Fixed SITE-LAKE-04 copied into the eventual wire."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Fixed Lakeside Hotel Duluth copied into the eventual wire."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Requested local service date YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "Start of the local pickup window as ISO 8601 UTC; must fall on service_date in America/Chicago."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "End of the local pickup window as ISO 8601 UTC; must fall on service_date and be after start."
+        },
+        {
+          "name": "soiled_cart_count",
+          "type": "integer",
+          "description": "Integer count of soiled carts the hotel will release; positive."
+        },
+        {
+          "name": "soiled_estimated_weight_lb",
+          "type": "number",
+          "description": "Hotel estimate in decimal pounds; positive and not a scale weight."
+        },
+        {
+          "name": "linen_categories",
+          "type": "array",
+          "description": "Non-empty array from BED_LINEN, TERRY, TABLE_LINEN naming the categories in the exchange."
+        },
+        {
+          "name": "clean_cart_count_requested",
+          "type": "integer",
+          "description": "Integer clean carts requested; positive."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; CANCELLED is allowed only for a draft targeting an already exported exchange_id."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the draft was staged; fixed for the draft and never later than its export requested_at."
+        }
+      ]
+    },
+    {
+      "name": "ExchangeRequestVersion",
+      "role": "Append-only hotel-owned exchange-request business record exported to NorthshoreLinen, carrying the authoritative requested values and version chain.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_exchange_request from a draft. The highest version for an exchange_id is current; prior versions remain readable as retired evidence. A CANCELLED version is terminal and no later version may be exported for that exchange_id. Read by list_exchange_requests and used to validate imported delivery confirmations and receipt references.",
+      "fields": [
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Business id of the request; one append-only version chain per id."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >=1; the highest version for the exchange_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately previous version integer."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Fixed SITE-LAKE-04 emitted on every version."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Fixed Lakeside Hotel Duluth emitted on every version."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Caller-selected YYYY-MM-DD in America/Chicago; preserved through export."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "ISO 8601 UTC start of the local pickup window; used as the correction cutoff."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "ISO 8601 UTC end of the local pickup window; after start."
+        },
+        {
+          "name": "soiled_cart_count",
+          "type": "integer",
+          "description": "Positive integer soiled-cart count emitted to NorthshoreLinen."
+        },
+        {
+          "name": "soiled_estimated_weight_lb",
+          "type": "number",
+          "description": "Decimal-pound hotel estimate emitted to NorthshoreLinen; stored and compared without rounding."
+        },
+        {
+          "name": "linen_categories",
+          "type": "array",
+          "description": "Non-empty array from BED_LINEN, TERRY, TABLE_LINEN emitted to NorthshoreLinen."
+        },
+        {
+          "name": "clean_cart_count_requested",
+          "type": "integer",
+          "description": "Positive integer clean carts requested."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; CANCELLED is terminal for the exchange_id."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC export instant set to current_time; never before draft creation."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmationVersion",
+      "role": "Immutable verbatim imported courier custody evidence for the CLEAN_TO_SITE leg addressed to Lakeside Hotel Duluth.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_delivery_confirmation. The highest version per confirmation_id is current; prior versions remain readable as retired evidence. Records are never edited locally; the courier corrects by importing a later version. Read by list_delivery_confirmations and consumed by record_clean_linen_receipt and amend_clean_linen_receipt. No confirmation exists at opening.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Courier business id; the version chain is per confirmation_id."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >=1; the highest version is current; prior versions remain retired evidence."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately previous version integer."
+        },
+        {
+          "name": "movement_id",
+          "type": "string",
+          "description": "Peer-generated transport movement id; preserved even though it need not exist locally."
+        },
+        {
+          "name": "movement_version",
+          "type": "integer",
+          "description": "Peer transport version integer; preserved verbatim."
+        },
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Exchange id cited by the courier; must match an exported hotel request."
+        },
+        {
+          "name": "exchange_version",
+          "type": "integer",
+          "description": "Exchange version cited by the courier; must match an exported hotel request version."
+        },
+        {
+          "name": "leg",
+          "type": "string",
+          "description": "CLEAN_TO_SITE for this member; SOILED_TO_PLANT confirmations are addressed to the plant and refused."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Courier service date YYYY-MM-DD in America/Chicago; preserved verbatim."
+        },
+        {
+          "name": "pickup_site_id",
+          "type": "string",
+          "description": "Courier pickup site id; PLANT-NSL-01 for accepted clean-leg records."
+        },
+        {
+          "name": "pickup_site_name",
+          "type": "string",
+          "description": "Courier printed pickup site name; preserved verbatim."
+        },
+        {
+          "name": "delivery_site_id",
+          "type": "string",
+          "description": "Courier delivery site id; SITE-LAKE-04 for accepted records."
+        },
+        {
+          "name": "delivery_site_name",
+          "type": "string",
+          "description": "Courier printed delivery site name; preserved verbatim."
+        },
+        {
+          "name": "cart_count",
+          "type": "integer",
+          "description": "Integer cart count in the courier confirmation."
+        },
+        {
+          "name": "pickup_event_time",
+          "type": "string",
+          "description": "ISO 8601 UTC custody pickup instant; must not be after delivery_event_time."
+        },
+        {
+          "name": "pickup_weight_lb",
+          "type": "number",
+          "description": "Decimal-pound custody pickup weight; preserved verbatim."
+        },
+        {
+          "name": "delivery_event_time",
+          "type": "string",
+          "description": "ISO 8601 UTC custody delivery instant; must not be after recorded_at."
+        },
+        {
+          "name": "delivery_weight_lb",
+          "type": "number",
+          "description": "Decimal-pound custody delivery weight; preserved verbatim."
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "Printed name of the site representative who released or received custody."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "OK, DAMAGED, SHORT, OVER or EXCEPTION as reported by the courier."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED or EXCEPTION; either is stored as the courier's outcome."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC courier recording instant; must be between delivery_event_time and current_time."
+        }
+      ]
+    },
+    {
+      "name": "CleanLinenReceiptVersion",
+      "role": "Hotel-local clean-linen receipt acceptance or dispute evidence tied to a current courier confirmation and exported exchange version.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_clean_linen_receipt, corrected by amend_clean_linen_receipt with a new version, and terminated by void_clean_linen_receipt with a VOIDED version. The highest version per receipt_id is current; prior versions remain readable. At most one non-void current receipt exists per confirmation_id plus confirmation_version; after voiding, a new receipt_id may be recorded for the same confirmation. Read by list_clean_linen_receipts.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Hotel-generated receipt business id RCPT-LAKE-2026-####; one version chain per id."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >=1; the highest version is current; prior versions remain retired evidence."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately previous version integer."
+        },
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Courier confirmation id cited by this acceptance."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Courier confirmation version cited; must be current when recorded or non-void amended."
+        },
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Hotel exchange id served by the trip; must match the cited confirmation."
+        },
+        {
+          "name": "exchange_version",
+          "type": "integer",
+          "description": "Exported exchange version served by the trip; must match the cited confirmation."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC hotel receipt instant; at or after confirmation delivery_event_time and not after current_time."
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "Printed name of the hotel receiving representative."
+        },
+        {
+          "name": "observed_cart_count",
+          "type": "integer",
+          "description": "Integer cart count observed by the hotel; non-negative."
+        },
+        {
+          "name": "observed_weight_lb",
+          "type": "number",
+          "description": "Decimal-pound clean weight observed by the hotel; non-negative and compared without rounding."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "OK, DAMAGED, SHORT, OVER or EXCEPTION as observed by the hotel."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "ACCEPTED or DISPUTED on active versions; VOIDED on the terminal void version."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_clean_linen_receipt",
+      "goal": "Corrects a hotel receipt with a new local version, including mistaken confirmation or exchange references, counts, weight, condition or disposition, while retaining the prior version.",
+      "behavior": "Requires an existing current receipt for receipt_id that is not VOIDED. Validates the new complete evidence as in record_clean_linen_receipt: the new confirmation must be current for its id, the new exchange version must be exported and match the confirmation's cited exchange, received_at must be between the confirmation delivery_event_time and current_time, and disposition must be consistent with observed evidence. Refuses if another non-void current receipt already uses the new confirmation_id plus confirmation_version. Creates version current.version+1 with supersedes_version current.version, retires the prior version, and returns the new receipt with derived variances, is_current true and is_stale false. Refusal leaves all versions unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt id from record_clean_linen_receipt or list_clean_linen_receipts.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current courier confirmation id to cite after the correction.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current courier confirmation version to cite after the correction.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hotel exchange id cited by the corrected confirmation.",
+          "name": "exchange_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exported exchange version cited by the corrected confirmation.",
+          "name": "exchange_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC hotel receipt instant, at or after the confirmation delivery event and not after the current time.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected printed name of the hotel receiving representative.",
+          "name": "signed_by",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected non-negative integer cart count.",
+          "name": "observed_cart_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected non-negative decimal-pound clean weight.",
+          "name": "observed_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected observation: OK, DAMAGED, SHORT, OVER or EXCEPTION.",
+          "enum": [
+            "OK",
+            "DAMAGED",
+            "SHORT",
+            "OVER",
+            "EXCEPTION"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED only when condition is OK and the cart count matches the confirmation; DISPUTED requires at least one observed difference.",
+          "enum": [
+            "ACCEPTED",
+            "DISPUTED"
+          ],
+          "name": "disposition",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCPT-LAKE-2026-0001",
+            "version": 2,
+            "supersedes_version": 1,
+            "confirmation_id": "DC-TPLC-2026-0914",
+            "confirmation_version": 1,
+            "exchange_id": "EXC-LAKE-2026-0017",
+            "exchange_version": 1,
+            "received_at": "2026-06-17T16:15:00Z",
+            "signed_by": "A. Lind",
+            "observed_cart_count": 8,
+            "observed_weight_lb": 508.5,
+            "condition": "SHORT",
+            "disposition": "DISPUTED",
+            "cart_variance": 0,
+            "weight_variance_lb": 0.0,
+            "is_current": true,
+            "is_stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_exchange_request_draft",
+      "goal": "Stages an unsent hotel exchange-request version so the manager can correct values before export; omit exchange_id to allocate a new EXC-LAKE id, or supply an exported id to stage a corrective or CANCELLED version.",
+      "behavior": "Validates the complete draft. For a new id, status must be REQUESTED and a new EXC-LAKE-2026-#### id is generated. For an existing exported id, refuses unknown ids, terminal CANCELLED ids, an existing draft, a CLEAN_TO_SITE confirmation already imported for that exchange, or current_time at/after the current version's pickup_window_start; status may be REQUESTED or CANCELLED. Requires service_date in 2026-06-01 through 2026-09-30, pickup windows on that local service_date in America/Chicago with start before end and start at/after current_time, positive cart counts and estimated weight, and linen_categories a non-empty subset of BED_LINEN, TERRY, TABLE_LINEN. Stores created_at as current_time and returns the draft; refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Requested local service date YYYY-MM-DD in America/Chicago, inside 2026-06-01 through 2026-09-30.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC start of the local pickup window; it must fall on service_date in America/Chicago and not precede the current time.",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC end of the local pickup window; later than the start and on the same local service date.",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer soiled-cart count.",
+          "name": "soiled_cart_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive estimated soiled weight in decimal pounds.",
+          "name": "soiled_estimated_weight_lb",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list drawn from BED_LINEN, TERRY, TABLE_LINEN, without repeats.",
+          "items": {
+            "type": "string"
+          },
+          "name": "linen_categories",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer clean-cart count requested.",
+          "name": "clean_cart_count_requested",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED, or CANCELLED when staging a withdrawal of an exported request that is still before pickup.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exported exchange id to stage a corrective or CANCELLED version for; omit to allocate a new EXC-LAKE-2026-#### id.",
+          "nullable": true,
+          "name": "exchange_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": true,
+            "exchange_id": "EXC-LAKE-2026-0018",
+            "site_id": "SITE-LAKE-04",
+            "site_name": "Lakeside Hotel Duluth",
+            "service_date": "2026-06-18",
+            "pickup_window_start": "2026-06-18T14:00:00Z",
+            "pickup_window_end": "2026-06-18T16:00:00Z",
+            "soiled_cart_count": 6,
+            "soiled_estimated_weight_lb": 384.0,
+            "linen_categories": [
+              "BED_LINEN",
+              "TERRY"
+            ],
+            "clean_cart_count_requested": 6,
+            "status": "REQUESTED",
+            "created_at": "2026-06-15T13:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_exchange_request_draft",
+      "goal": "Drops an unsent draft without exporting it so a known-wrong request never crosses the wire.",
+      "behavior": "Requires a draft for exchange_id and deletes it. Exported versions are unaffected. Returns exchange_id and discarded true. Refuses if no draft exists; refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft exchange id from create_exchange_request_draft or list_exchange_requests.",
+          "name": "exchange_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exchange_id": "EXC-LAKE-2026-0017",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_exchange_request",
+      "goal": "Emits the draft as the flat exchange-request wire to NorthshoreLinen, allocating the next version and setting requested_at to the export instant; this is the declared producer edge.",
+      "behavior": "Requires a draft. For a first version, requires status REQUESTED and pickup_window_start at/after current_time. For a later version, refuses if the current version is CANCELLED, current_time is at/after the current version's pickup_window_start, or any CLEAN_TO_SITE confirmation for the exchange_id has been imported; status may be REQUESTED or CANCELLED. Revalidates the complete wire values: fixed site_id/site_name, service_date in the programme, local window inside service_date with start before end and start at/after current_time, positive counts and estimated weight, and hotel category subset. Allocates version 1 or current.version+1; supersedes_version is null for version 1 and otherwise the immediately previous version. Sets requested_at to current_time, deletes the consumed draft, appends the version, and returns exactly the flat wire object with payload_path []. Weights are decimal pounds stored and compared without rounding. Refusal leaves the draft and all versions unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft exchange id from create_exchange_request_draft or list_exchange_requests.",
+          "name": "exchange_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exchange_id": "EXC-LAKE-2026-0017",
+            "version": 1,
+            "supersedes_version": null,
+            "site_id": "SITE-LAKE-04",
+            "site_name": "Lakeside Hotel Duluth",
+            "service_date": "2026-06-17",
+            "pickup_window_start": "2026-06-17T14:00:00Z",
+            "pickup_window_end": "2026-06-17T16:00:00Z",
+            "soiled_cart_count": 8,
+            "soiled_estimated_weight_lb": 512.0,
+            "linen_categories": [
+              "BED_LINEN",
+              "TERRY",
+              "TABLE_LINEN"
+            ],
+            "clean_cart_count_requested": 8,
+            "status": "REQUESTED",
+            "requested_at": "2026-06-15T15:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_site_reference",
+      "goal": "Provides the hotel's fixed site identity, time zone, programme window and usable linen-category catalog so drafts, exports and reads use the shared SITE-LAKE-04 values.",
+      "behavior": "Pure read of the seeded SiteReference. Returns site_id, site_name, time_zone, program_start, program_end, linen_categories, currency and program_reference. No write occurs.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "SITE-LAKE-04",
+            "site_name": "Lakeside Hotel Duluth",
+            "time_zone": "America/Chicago",
+            "program_start": "2026-06-01",
+            "program_end": "2026-09-30",
+            "linen_categories": [
+              "BED_LINEN",
+              "TERRY",
+              "TABLE_LINEN"
+            ],
+            "currency": "USD",
+            "program_reference": "NSL-2026"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receives a courier CLEAN_TO_SITE delivery confirmation verbatim from TwinPortsLinenCourier for SITE-LAKE-04, preserving every wire value for receipt acceptance and later readback.",
+      "behavior": "Accepts the flat wire as top-level parameters. Requires leg CLEAN_TO_SITE, pickup_site_id PLANT-NSL-01 and delivery_site_id SITE-LAKE-04. Requires exchange_id plus exchange_version to match an exchange version this hotel exported; movement_id need not pre-exist locally. Requires pickup_event_time <= delivery_event_time <= recorded_at <= current_time. For a new confirmation_id, requires version 1 and supersedes_version null; for an existing id, requires version current.version+1 and supersedes_version current.version, so missing predecessors and out-of-order versions are refused. An exact duplicate confirmation_id plus version is refused with no write. Accepts status DELIVERED or EXCEPTION and condition OK, DAMAGED, SHORT, OVER or EXCEPTION as stored outcomes. Stores the wire verbatim, makes it current, retires the prior version, and returns a compact acknowledgement. Refusal leaves all confirmations and receipts unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Courier business id from the received wire; the version chain is per confirmation_id.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Courier version integer; 1 for a first version, otherwise one more than the version already held.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version integer from the wire; must be null on a first version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer-generated transport movement id; it need not exist locally.",
+          "name": "movement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer transport version integer from the wire.",
+          "name": "movement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hotel exchange id cited by the courier; must be a request this hotel exported.",
+          "name": "exchange_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exchange version cited by the courier; must be a version this hotel exported.",
+          "name": "exchange_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLEAN_TO_SITE or SOILED_TO_PLANT; only CLEAN_TO_SITE is accepted here.",
+          "enum": [
+            "SOILED_TO_PLANT",
+            "CLEAN_TO_SITE"
+          ],
+          "name": "leg",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Courier service date YYYY-MM-DD in America/Chicago, preserved verbatim.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Courier pickup site id; must be PLANT-NSL-01 for the clean leg.",
+          "name": "pickup_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Courier printed pickup site name, preserved verbatim.",
+          "name": "pickup_site_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Courier delivery site id; must be SITE-LAKE-04.",
+          "name": "delivery_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Courier printed delivery site name, preserved verbatim.",
+          "name": "delivery_site_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer cart count in the confirmation.",
+          "name": "cart_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC custody pickup instant, not after delivery_event_time.",
+          "name": "pickup_event_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal-pound custody pickup weight.",
+          "name": "pickup_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC custody delivery instant, not after recorded_at.",
+          "name": "delivery_event_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal-pound custody delivery weight.",
+          "name": "delivery_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed name of the representative who released or received custody.",
+          "name": "signed_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OK, DAMAGED, SHORT, OVER or EXCEPTION as reported by the courier.",
+          "enum": [
+            "OK",
+            "DAMAGED",
+            "SHORT",
+            "OVER",
+            "EXCEPTION"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED or EXCEPTION; either is stored as the courier's outcome.",
+          "enum": [
+            "DELIVERED",
+            "EXCEPTION"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC courier recording instant, between delivery_event_time and the current time.",
+          "name": "recorded_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "DC-TPLC-2026-0914",
+            "version": 1,
+            "stored": true,
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_CONFIRMATION",
+              "message": "confirmation_id and version already imported",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_clean_linen_receipts",
+      "goal": "Reads hotel receipt versions by receipt, confirmation or exchange id, with derived variances and stale/current flags for audit and correction.",
+      "behavior": "Returns items of stored receipt versions. Filters by any supplied receipt_id, confirmation_id or exchange_id. include_retired false returns only the highest version per receipt_id; true returns every version with is_current boolean. Each row retains all receipt fields and adds cart_variance equal to observed_cart_count minus confirmation.cart_count, weight_variance_lb equal to observed_weight_lb minus confirmation.delivery_weight_lb, and is_stale true when the cited confirmation version or exchange version is no longer the current version for its business id. Unknown filters return an empty items list. No write occurs.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional hotel receipt id filter.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional courier confirmation id filter.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional hotel exchange id filter.",
+          "nullable": true,
+          "name": "exchange_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether to include superseded receipt versions; defaults to false.",
+          "name": "include_retired",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "receipt_id": "RCPT-LAKE-2026-0001",
+                "version": 1,
+                "supersedes_version": null,
+                "confirmation_id": "DC-TPLC-2026-0914",
+                "confirmation_version": 1,
+                "exchange_id": "EXC-LAKE-2026-0017",
+                "exchange_version": 1,
+                "received_at": "2026-06-17T16:15:00Z",
+                "signed_by": "A. Lind",
+                "observed_cart_count": 8,
+                "observed_weight_lb": 508.5,
+                "condition": "OK",
+                "disposition": "ACCEPTED",
+                "cart_variance": 0,
+                "weight_variance_lb": 0.0,
+                "is_current": true,
+                "is_stale": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Reads imported courier confirmations by confirmation, movement or exchange id, retaining every wire field and exposing current versus retired versions for acceptance.",
+      "behavior": "Returns items of stored confirmations. Filters by any supplied confirmation_id, movement_id or exchange_id. include_retired false returns only the highest version per confirmation_id; true returns every stored version with is_current boolean. Every row preserves all wire fields. Unknown filters return an empty items list. No write occurs.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional courier confirmation id filter.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional peer movement id filter from an imported confirmation.",
+          "nullable": true,
+          "name": "movement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional hotel exchange id filter from an imported confirmation.",
+          "nullable": true,
+          "name": "exchange_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether to include superseded confirmation versions; defaults to false.",
+          "name": "include_retired",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "confirmation_id": "DC-TPLC-2026-0914",
+                "version": 1,
+                "supersedes_version": null,
+                "movement_id": "MOV-NSL-2026-0319",
+                "movement_version": 1,
+                "exchange_id": "EXC-LAKE-2026-0017",
+                "exchange_version": 1,
+                "leg": "CLEAN_TO_SITE",
+                "service_date": "2026-06-17",
+                "pickup_site_id": "PLANT-NSL-01",
+                "pickup_site_name": "Northshore Textile Services Plant",
+                "delivery_site_id": "SITE-LAKE-04",
+                "delivery_site_name": "Lakeside Hotel Duluth",
+                "cart_count": 8,
+                "pickup_event_time": "2026-06-17T15:10:00Z",
+                "pickup_weight_lb": 510.0,
+                "delivery_event_time": "2026-06-17T16:02:00Z",
+                "delivery_weight_lb": 508.5,
+                "signed_by": "R. Okafor",
+                "condition": "OK",
+                "status": "DELIVERED",
+                "recorded_at": "2026-06-17T16:10:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exchange_requests",
+      "goal": "Reads drafts and exported exchange-request versions, retaining every wire field and showing current versus retired versions for correction and audit.",
+      "behavior": "Returns items as matching draft rows and exported versions. Filters by exchange_id when supplied. include_drafts controls draft rows; include_retired controls non-current exported versions. Draft rows carry record_type DRAFT, all draft fields and created_at. Exported rows carry record_type VERSION, every wire field, and is_current true only for the highest version per exchange_id. Unknown exchange_id returns an empty items list. No write occurs.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional business id filter from create_exchange_request_draft, export_exchange_request or a received wire.",
+          "nullable": true,
+          "name": "exchange_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether to include unsent draft rows; defaults to true.",
+          "name": "include_drafts",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether to include non-current exported versions as well as the current one; defaults to false.",
+          "name": "include_retired",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "record_type": "VERSION",
+                "exchange_id": "EXC-LAKE-2026-0017",
+                "version": 1,
+                "supersedes_version": null,
+                "site_id": "SITE-LAKE-04",
+                "site_name": "Lakeside Hotel Duluth",
+                "service_date": "2026-06-17",
+                "pickup_window_start": "2026-06-17T14:00:00Z",
+                "pickup_window_end": "2026-06-17T16:00:00Z",
+                "soiled_cart_count": 8,
+                "soiled_estimated_weight_lb": 512.0,
+                "linen_categories": [
+                  "BED_LINEN",
+                  "TERRY",
+                  "TABLE_LINEN"
+                ],
+                "clean_cart_count_requested": 8,
+                "status": "REQUESTED",
+                "requested_at": "2026-06-15T15:20:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_clean_linen_receipt",
+      "goal": "Records the hotel's clean-linen receipt acceptance or dispute against the current courier confirmation and the exported exchange version it served.",
+      "behavior": "Requires the cited confirmation version to be the current highest for confirmation_id, leg CLEAN_TO_SITE, delivery_site_id SITE-LAKE-04, and to cite the same exchange_id plus exchange_version supplied. The exchange version must be one this hotel exported. Requires delivery_event_time <= received_at <= current_time. Observed cart count and weight must be non-negative. ACCEPTED is allowed only when condition is OK and observed_cart_count equals the confirmation cart_count; DISPUTED requires at least one of condition not OK, observed_cart_count different from confirmation cart_count, or observed_weight_lb different from confirmation delivery_weight_lb. Refuses a second non-void current receipt for the same confirmation_id plus confirmation_version. Generates receipt_id RCPT-LAKE-2026-####, stores version 1 with supersedes_version null, and returns the receipt with derived cart_variance, weight_variance_lb, is_current true and is_stale false. Weights are decimal pounds compared without rounding; refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current courier confirmation id from list_delivery_confirmations.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current courier confirmation version for that id.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hotel exchange id cited by the confirmation.",
+          "name": "exchange_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exported exchange version cited by the confirmation.",
+          "name": "exchange_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual ISO 8601 UTC hotel receipt instant; at or after the confirmation delivery event and not after the current time.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed name of the hotel receiving representative.",
+          "name": "signed_by",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative integer cart count observed by the hotel.",
+          "name": "observed_cart_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Non-negative decimal-pound clean weight observed by the hotel.",
+          "name": "observed_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OK, DAMAGED, SHORT, OVER or EXCEPTION as observed by the hotel.",
+          "enum": [
+            "OK",
+            "DAMAGED",
+            "SHORT",
+            "OVER",
+            "EXCEPTION"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED only when condition is OK and the observed cart count matches the confirmation; DISPUTED requires at least one observed difference.",
+          "enum": [
+            "ACCEPTED",
+            "DISPUTED"
+          ],
+          "name": "disposition",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCPT-LAKE-2026-0001",
+            "version": 1,
+            "supersedes_version": null,
+            "confirmation_id": "DC-TPLC-2026-0914",
+            "confirmation_version": 1,
+            "exchange_id": "EXC-LAKE-2026-0017",
+            "exchange_version": 1,
+            "received_at": "2026-06-17T16:15:00Z",
+            "signed_by": "A. Lind",
+            "observed_cart_count": 8,
+            "observed_weight_lb": 508.5,
+            "condition": "OK",
+            "disposition": "ACCEPTED",
+            "cart_variance": 0,
+            "weight_variance_lb": 0.0,
+            "is_current": true,
+            "is_stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_exchange_request_draft",
+      "goal": "Edits an existing unsent draft with full replacement values so wrong dates, windows, counts, categories or status never need to be exported first.",
+      "behavior": "Requires an existing draft for exchange_id. Applies the same complete validation as create_exchange_request_draft, except the exchange_id and created_at remain fixed and no new id is allocated. CANCELLED is permitted only when the exchange_id already has an exported version. Replaces all business fields and returns the updated draft; refusal leaves the prior draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft exchange id from create_exchange_request_draft or list_exchange_requests.",
+          "name": "exchange_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested local service date YYYY-MM-DD in America/Chicago, inside 2026-06-01 through 2026-09-30.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC start of the local pickup window; on service_date in America/Chicago and not before the current time.",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC end of the local pickup window; after the start and on the same local service date.",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer soiled-cart count.",
+          "name": "soiled_cart_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive estimated soiled weight in decimal pounds.",
+          "name": "soiled_estimated_weight_lb",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list drawn from BED_LINEN, TERRY, TABLE_LINEN, without repeats.",
+          "items": {
+            "type": "string"
+          },
+          "name": "linen_categories",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer clean-cart count requested.",
+          "name": "clean_cart_count_requested",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED, or CANCELLED when the exchange_id already has an exported version and is still before pickup.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": true,
+            "exchange_id": "EXC-LAKE-2026-0017",
+            "site_id": "SITE-LAKE-04",
+            "site_name": "Lakeside Hotel Duluth",
+            "service_date": "2026-06-17",
+            "pickup_window_start": "2026-06-17T14:00:00Z",
+            "pickup_window_end": "2026-06-17T16:00:00Z",
+            "soiled_cart_count": 9,
+            "soiled_estimated_weight_lb": 576.0,
+            "linen_categories": [
+              "BED_LINEN",
+              "TERRY",
+              "TABLE_LINEN"
+            ],
+            "clean_cart_count_requested": 9,
+            "status": "REQUESTED",
+            "created_at": "2026-06-15T13:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_clean_linen_receipt",
+      "goal": "Voids a hotel receipt with a terminal local version so the acceptance no longer counts while all prior evidence remains readable.",
+      "behavior": "Requires an existing current receipt for receipt_id that is not VOIDED. Creates version current.version+1 with supersedes_version current.version, copies the current evidence fields unchanged, sets disposition VOIDED, retires the prior version, and returns the void receipt with is_current true. A VOIDED receipt cannot be amended or voided again; a new receipt_id may be recorded for the same confirmation version if acceptance is still needed. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt id from record_clean_linen_receipt or list_clean_linen_receipts.",
+          "name": "receipt_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCPT-LAKE-2026-0001",
+            "version": 2,
+            "supersedes_version": 1,
+            "disposition": "VOIDED",
+            "is_current": true
+          }
+        }
+      ]
+    }
+  ]
+}

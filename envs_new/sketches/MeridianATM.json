@@ -1,0 +1,1646 @@
+{
+  "name": "MeridianATM",
+  "description": "Meridian ATM Services operations console for the Saginaw Valley fall cycle: the coordinator versions ATM replenishment requests to Saginaw Commerce Bank, receives bank allocations and armored-carrier delivery confirmations, records cassette counts with discrepancies, and reviews exceptions.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "AtmSiteReference",
+      "role": "Read-only shared reference for the ATM destinations that MeridianATM may request, receive, and count cash for.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with ATM-0142 and ATM-0207; list_atm_sites exposes it, and save_replenishment_request_draft, import_atm_allocation, import_delivery_confirmation and record_cassette_receipt validate against it.",
+      "fields": [
+        {
+          "name": "atm_site_id",
+          "type": "string",
+          "description": "Exact ATM site identifier; ATM-0142 for Saginaw Main ATM and ATM-0207 for Bay City Plaza ATM."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable ATM site name."
+        }
+      ]
+    },
+    {
+      "name": "DenominationReference",
+      "role": "Read-only shared reference used to value cassette-count lines in exact integer cents.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the three shared denomination codes; list_denominations exposes it, and record_cassette_receipt and correct_cassette_receipt use value_cents to compute counted_amount_cents.",
+      "fields": [
+        {
+          "name": "denomination_code",
+          "type": "string",
+          "description": "Exact denomination code: USD_20_NOTE, USD_10_NOTE or USD_QUARTER_ROLL."
+        },
+        {
+          "name": "value_cents",
+          "type": "integer",
+          "description": "Integer value in USD cents: 2000, 1000 or 1000 respectively."
+        },
+        {
+          "name": "unit_type",
+          "type": "string",
+          "description": "Simulator-local unit label: NOTE for USD_20_NOTE and USD_10_NOTE, ROLL for USD_QUARTER_ROLL."
+        }
+      ]
+    },
+    {
+      "name": "ReplenishmentRequestDraft",
+      "role": "Unsent, editable staging record for a new request, a correction, or a withdrawal before it is exported to SaginawCommerce.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by save_replenishment_request_draft, read by list_replenishment_requests, consumed by export_replenishment_request, and removed by discard_replenishment_request_draft or successful export; it has no wire version and no peer effect.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Exact business ID chosen by the operator; keys the one draft and must match the exported request for corrections and withdrawals."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "NEW, CORRECTION or WITHDRAWAL; determines what the next export will do."
+        },
+        {
+          "name": "atm_site_id",
+          "type": "string",
+          "description": "Target ATM site; must match the current request version exactly for a withdrawal."
+        },
+        {
+          "name": "requested_amount_cents",
+          "type": "integer",
+          "description": "Positive integer USD cents for a new or corrected request; must match the current request version for a withdrawal."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Must be USD."
+        },
+        {
+          "name": "requested_delivery_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Detroit; must match the current request version for a withdrawal."
+        }
+      ]
+    },
+    {
+      "name": "ReplenishmentRequest",
+      "role": "Versioned request that MeridianATM exports to SaginawCommerce for ATM cash replenishment.",
+      "visibility": "direct",
+      "lifecycle": "Each export appends a version with status SUBMITTED or WITHDRAWN; list_replenishment_requests reads all versions and currentness; import_atm_allocation validates request_id and request_version; a WITHDRAWN current version is terminal.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Exact immutable business ID shared by every version."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; currentness is the highest version per request_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the replaced request version."
+        },
+        {
+          "name": "atm_site_id",
+          "type": "string",
+          "description": "ATM site being replenished."
+        },
+        {
+          "name": "requested_amount_cents",
+          "type": "integer",
+          "description": "Positive integer USD cents requested."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "requested_delivery_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Detroit."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; WITHDRAWN is terminal for the request_id."
+        }
+      ]
+    },
+    {
+      "name": "AtmAllocation",
+      "role": "Versioned SaginawCommerce allocation received by MeridianATM as the bank answer to a pinned request version.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_atm_allocation and read by list_atm_allocations; currentness is highest version per allocation_id; record_cassette_receipt and correct_cassette_receipt consume it for approval and allocation-variance flags; no local edit.",
+      "fields": [
+        {
+          "name": "allocation_id",
+          "type": "string",
+          "description": "Exact allocation business ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; currentness is the highest version per allocation_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the replaced allocation version."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Exact ReplenishmentRequest business ID being answered."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Pinned request version answered; never inferred from a later request version."
+        },
+        {
+          "name": "atm_site_id",
+          "type": "string",
+          "description": "ATM site of the pinned request version."
+        },
+        {
+          "name": "approved_amount_cents",
+          "type": "integer",
+          "description": "Integer USD cents approved; non-negative."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "expected_delivery_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Detroit."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Versioned SentinelArmored confirmation of physical custody at an ATM, received by MeridianATM for local cassette receipt.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_delivery_confirmation and read by list_delivery_confirmations; currentness is highest version per confirmation_id; record_cassette_receipt and correct_cassette_receipt require a current non-VOID version; a VOID current version is terminal.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Exact confirmation business ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; currentness is the highest version per confirmation_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the replaced confirmation version."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Exact carrier dispatch ID."
+        },
+        {
+          "name": "dispatch_version",
+          "type": "integer",
+          "description": "Pinned dispatch version recorded from the carrier wire."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Exact cash order ID recorded from the carrier wire."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Pinned cash order version recorded from the carrier wire."
+        },
+        {
+          "name": "destination_type",
+          "type": "string",
+          "description": "Must be ATM for this member."
+        },
+        {
+          "name": "destination_id",
+          "type": "string",
+          "description": "ATM site ID receiving the delivery."
+        },
+        {
+          "name": "delivered_amount_cents",
+          "type": "integer",
+          "description": "Integer USD cents delivered; non-negative."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Exact carrier seal string."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant in UTC; cannot be later than current_time on import."
+        },
+        {
+          "name": "discrepancy_amount_cents",
+          "type": "integer",
+          "description": "Signed integer carrier count variance."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID; VOID is terminal."
+        }
+      ]
+    },
+    {
+      "name": "CassetteReceipt",
+      "role": "MeridianATM local acceptance and cassette count for a carrier delivery, versioned for correction and void audit.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_cassette_receipt as version 1 RECORDED; each correct_cassette_receipt appends CORRECTED, and void_cassette_receipt appends terminal VOID; list_cassette_receipts reads all versions and currentness; non-zero variance or exception flags open CassetteDiscrepancy reviews.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Simulator-local business ID generated at first recording, for example RCPT-0001; all versions share it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; currentness is the highest version per receipt_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the replaced receipt version."
+        },
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "DeliveryConfirmation ID cited by this receipt version."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Exact confirmation version cited."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Snapshot of the cited confirmation dispatch ID."
+        },
+        {
+          "name": "dispatch_version",
+          "type": "integer",
+          "description": "Snapshot of the cited confirmation dispatch version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Snapshot of the cited confirmation order ID."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Snapshot of the cited confirmation order version."
+        },
+        {
+          "name": "allocation_id",
+          "type": "string",
+          "description": "Optional cited AtmAllocation ID; null when no allocation was cited."
+        },
+        {
+          "name": "allocation_version",
+          "type": "integer",
+          "description": "Optional cited AtmAllocation version; null when no allocation was cited."
+        },
+        {
+          "name": "atm_site_id",
+          "type": "string",
+          "description": "ATM site from the cited confirmation destination."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "seal_number_observed",
+          "type": "string",
+          "description": "Exact seal string observed during the local count."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Ordered array of objects with denomination_code string and integer quantity at least 0."
+        },
+        {
+          "name": "counted_amount_cents",
+          "type": "integer",
+          "description": "Exact sum of line quantity times DenominationReference.value_cents; no rounding."
+        },
+        {
+          "name": "expected_delivered_amount_cents",
+          "type": "integer",
+          "description": "Snapshot of the cited confirmation delivered_amount_cents."
+        },
+        {
+          "name": "discrepancy_amount_cents",
+          "type": "integer",
+          "description": "Signed integer counted_amount_cents minus expected_delivered_amount_cents."
+        },
+        {
+          "name": "allocation_variance_cents",
+          "type": "integer",
+          "description": "Signed integer expected_delivered_amount_cents minus cited allocation approved_amount_cents; null without an allocation."
+        },
+        {
+          "name": "counted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the local count; at or after confirmation delivered_at and not after current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED, CORRECTED or VOID; VOID is terminal for the receipt_id."
+        },
+        {
+          "name": "exception_flags",
+          "type": "array",
+          "description": "Simulator-local strings drawn from NO_ALLOCATION, ALLOCATION_DENIED, STALE_ALLOCATION, ALLOCATION_SITE_MISMATCH, ALLOCATION_VARIANCE, CARRIER_DISCREPANCY, SEAL_MISMATCH, STALE_CONFIRMATION."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Correction or void reason; null for the initial recorded version."
+        }
+      ]
+    },
+    {
+      "name": "CassetteDiscrepancy",
+      "role": "Local review record for receipt exceptions and variances; never exported and never changes a peer record.",
+      "visibility": "direct",
+      "lifecycle": "Opened automatically by record_cassette_receipt or correct_cassette_receipt for each trigger, and by import_atm_allocation or import_delivery_confirmation when a current receipt becomes stale; list_cassette_discrepancies reads it; resolve_cassette_discrepancy closes it.",
+      "fields": [
+        {
+          "name": "discrepancy_id",
+          "type": "string",
+          "description": "Simulator-local review ID."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "CassetteReceipt business ID under review."
+        },
+        {
+          "name": "receipt_version",
+          "type": "integer",
+          "description": "Exact receipt version under review."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "COUNT_VARIANCE, CARRIER_VARIANCE, SEAL_MISMATCH, ALLOCATION_EXCEPTION or STALE_CONFIRMATION."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Signed integer amount when the review kind carries an amount; null otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or RESOLVED."
+        },
+        {
+          "name": "resolution_note",
+          "type": "string",
+          "description": "Exact note supplied to resolve_cassette_discrepancy; null while OPEN."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant set to current_time on resolution; null while OPEN."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_cassette_receipt",
+      "goal": "Append a corrected local receipt version against the current carrier confirmation, recomputing counts and exceptions.",
+      "behavior": "Requires receipt_id to identify a current CassetteReceipt version that is not VOID. confirmation_id must equal the current receipt confirmation_id; a receipt recorded against a different confirmation must be voided and re-recorded under a new receipt_id. confirmation_version must be the current highest version for that confirmation_id with status DELIVERED or CORRECTED, not VOID. Refuses if another non-VOID CassetteReceipt with a different receipt_id cites that confirmation version. allocation_id and allocation_version must be supplied together or omitted together. Recomputed fields, exception flags and review creation follow record_cassette_receipt exactly. Creates the next version with predecessor_version equal to the current receipt version, status CORRECTED and the required reason, preserving all prior versions and their reviews. Returns the new corrected version and its new discrepancy_ids. Refusals use the shared envelope and write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact receipt business ID from record_cassette_receipt or list_cassette_receipts.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the current receipt confirmation_id; a different confirmation requires voiding and recording a new receipt.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current, non-VOID confirmation version to cite.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty ordered array of objects with denomination_code and integer quantity of at least 0.",
+          "items": {
+            "type": "object"
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact seal string observed during the corrected count.",
+          "name": "seal_number_observed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant at or after the cited confirmation delivered_at and not later than the console current_time.",
+          "format": "date-time",
+          "name": "counted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty explanation for the corrected version.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional allocation ID; supply together with allocation_version or omit both.",
+          "nullable": true,
+          "name": "allocation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional allocation version; supply together with allocation_id.",
+          "nullable": true,
+          "name": "allocation_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "string",
+            "version": 2,
+            "predecessor_version": 1,
+            "confirmation_id": "string",
+            "confirmation_version": 2,
+            "dispatch_id": "string",
+            "dispatch_version": 1,
+            "order_id": "string",
+            "order_version": 1,
+            "allocation_id": "string",
+            "allocation_version": 1,
+            "atm_site_id": "string",
+            "currency": "USD",
+            "seal_number_observed": "string",
+            "lines": [
+              {
+                "denomination_code": "USD_20_NOTE",
+                "quantity": 0
+              }
+            ],
+            "counted_amount_cents": 0,
+            "expected_delivered_amount_cents": 0,
+            "discrepancy_amount_cents": 0,
+            "allocation_variance_cents": 0,
+            "counted_at": "2026-09-16T16:00:00Z",
+            "status": "CORRECTED",
+            "exception_flags": [],
+            "reason": "Corrected cassette count after recount.",
+            "discrepancy_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_replenishment_request_draft",
+      "goal": "Remove an unsent draft without creating any wire record or changing an exported request.",
+      "behavior": "Requires an existing draft for request_id and deletes it. Does not change exported request versions, allocations, confirmations, receipts, or reviews. Returns request_id and discarded true. A missing draft is refused with the shared error envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact request business ID whose unsent draft should be removed.",
+          "name": "request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "ATMREQ-2026-09-14-0207",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_replenishment_request",
+      "goal": "Produce the next ReplenishmentRequest wire version from the saved draft for SaginawCommerce, including corrections and withdrawals through the same handoff.",
+      "behavior": "Requires the saved draft for request_id and revalidates it against current_time. NEW creates version 1 with predecessor_version null and status SUBMITTED. CORRECTION requires the current request version not WITHDRAWN and creates the next version with predecessor_version equal to the current version and status SUBMITTED. WITHDRAWAL requires the current request version not WITHDRAWN and creates the next version with predecessor_version equal to the current version and status WITHDRAWN, repeating the current identifying values. On success the draft is removed. After a correction or withdrawal makes a new request version current, each current non-VOID CassetteReceipt whose cited allocation belongs to this request_id and whose allocation.request_version is not the new current request version gains STALE_ALLOCATION and an ALLOCATION_EXCEPTION review if none exists. Allocations and confirmations are not modified. Returns only the eight ReplenishmentRequest wire keys at the top level; no local fields. Refuses unknown draft, terminal request, stale draft values or invalid action with the shared envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact request business ID whose saved draft becomes the next wire version.",
+          "name": "request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "ATMREQ-2026-09-14-0207",
+            "version": 1,
+            "predecessor_version": null,
+            "atm_site_id": "ATM-0207",
+            "requested_amount_cents": 3500000,
+            "currency": "USD",
+            "requested_delivery_date": "2026-09-17",
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "draft_not_found",
+              "message": "No unsent draft exists for the supplied request_id.",
+              "field": "request_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_atm_allocation",
+      "goal": "Receive a SaginawCommerce ATM allocation version for a known request version and store it read-only for receipt review.",
+      "behavior": "Flat receiving contract: the ten parameters are the complete AtmAllocation wire and no payload wrapper or extra field is accepted. allocation_id exact; version at least 1; version 1 has predecessor_version null, later versions have a predecessor_version strictly less than version. request_id and request_version must identify an exported ReplenishmentRequest version in this console, and atm_site_id must equal that request version's site. approved_amount_cents is an integer of at least 0, currency must be USD, expected_delivery_date a calendar date, and status APPROVED, PARTIAL or DENIED. An exact duplicate of the same allocation_id and version with identical wire values is refused without a write; the same ID and version with any different value is also refused without a write. A new version is stored verbatim even if it arrives out of order or answers a superseded or withdrawn request version. Currentness is highest version per allocation_id. On accepting a new current version, each current non-VOID CassetteReceipt citing an older version of the same allocation_id gains STALE_ALLOCATION and an ALLOCATION_EXCEPTION review if none exists. Returns the stored allocation with all ten wire fields plus is_current, request_is_current and pinned_request_status. No request or confirmation is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact allocation business ID.",
+          "name": "allocation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise the replaced lower version.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request business ID already exported by this console.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact exported request version answered; pinned, never inferred.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the pinned request version's site.",
+          "name": "atm_site_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer USD cents approved, at least 0.",
+          "name": "approved_amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Detroit.",
+          "format": "date",
+          "name": "expected_delivery_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allocation_id": "string",
+            "version": 1,
+            "predecessor_version": null,
+            "request_id": "string",
+            "request_version": 1,
+            "atm_site_id": "string",
+            "approved_amount_cents": 0,
+            "currency": "USD",
+            "expected_delivery_date": "YYYY-MM-DD",
+            "status": "APPROVED",
+            "is_current": true,
+            "request_is_current": true,
+            "pinned_request_status": "SUBMITTED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receive a SentinelArmored delivery confirmation version for an ATM site and store it read-only for local cassette receipt.",
+      "behavior": "Flat receiving contract: the fifteen parameters are the complete DeliveryConfirmation wire and no payload wrapper or extra field is accepted. confirmation_id, dispatch_id, order_id and seal_number are exact strings; version at least 1; version 1 has predecessor_version null and status DELIVERED; later versions have a predecessor_version strictly less than version and status CORRECTED or VOID. destination_type must be ATM and destination_id a known ATM site. delivered_amount_cents is an integer of at least 0, currency USD, discrepancy_amount_cents a signed integer, and delivered_at a timezone-aware instant not later than current_time. An exact duplicate of the same confirmation_id and version with identical wire values is refused without a write; the same ID and version with any different value is also refused without a write. A version higher than the current highest is refused if the current highest is VOID because VOID is terminal; lower missing versions may still be stored as history. Currentness is highest version per confirmation_id. On accepting a new current version, each current non-VOID CassetteReceipt citing an older confirmation_version of that confirmation_id gains STALE_CONFIRMATION and a STALE_CONFIRMATION review if none exists. Returns the stored confirmation with all fifteen wire fields plus is_current. No request or allocation is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact confirmation business ID.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise the replaced lower version.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact carrier dispatch ID.",
+          "name": "dispatch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned dispatch version recorded from the wire.",
+          "name": "dispatch_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact cash order ID.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned cash order version recorded from the wire.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be ATM; a BRANCH confirmation is out of scope and refused.",
+          "name": "destination_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known ATM site ID from list_atm_sites.",
+          "name": "destination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer USD cents delivered, at least 0.",
+          "name": "delivered_amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact carrier seal string.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant not later than the console current_time.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Signed integer carrier count variance.",
+          "name": "discrepancy_amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID; version 1 must be DELIVERED, later versions CORRECTED or VOID, and a VOID current version is terminal.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "string",
+            "version": 1,
+            "predecessor_version": null,
+            "dispatch_id": "string",
+            "dispatch_version": 1,
+            "order_id": "string",
+            "order_version": 1,
+            "destination_type": "ATM",
+            "destination_id": "string",
+            "delivered_amount_cents": 0,
+            "currency": "USD",
+            "seal_number": "string",
+            "delivered_at": "2026-09-16T14:40:00Z",
+            "discrepancy_amount_cents": 0,
+            "status": "DELIVERED",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_atm_allocations",
+      "goal": "Read every imported bank allocation version with all wire fields and currentness against its request.",
+      "behavior": "Read-only. Returns every stored allocation version with all ten wire fields unchanged plus computed is_current, request_is_current and pinned_request_status. Filters allocation_id, version, request_id, atm_site_id, status APPROVED, PARTIAL or DENIED, and current_only the highest version per allocation_id. Returns items, total, limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact allocation business ID filter.",
+          "nullable": true,
+          "name": "allocation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact allocation version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact request business ID filter.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact ATM site ID filter.",
+          "nullable": true,
+          "name": "atm_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, APPROVED, PARTIAL or DENIED.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true keep only the highest version per allocation_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 through 100 (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "allocation_id": "string",
+                "version": 1,
+                "predecessor_version": null,
+                "request_id": "string",
+                "request_version": 1,
+                "atm_site_id": "string",
+                "approved_amount_cents": 0,
+                "currency": "USD",
+                "expected_delivery_date": "YYYY-MM-DD",
+                "status": "APPROVED",
+                "is_current": true,
+                "request_is_current": true,
+                "pinned_request_status": "SUBMITTED"
+              }
+            ],
+            "total": 0,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_atm_sites",
+      "goal": "Discover the valid ATM destinations used by drafts, allocations, confirmations, and receipts.",
+      "behavior": "Pure read of shared AtmSiteReference records. Returns items sorted by atm_site_id; no filters and no writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "atm_site_id": "ATM-0142",
+                "name": "Saginaw Main ATM"
+              },
+              {
+                "atm_site_id": "ATM-0207",
+                "name": "Bay City Plaza ATM"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cassette_discrepancies",
+      "goal": "Read local discrepancy reviews for receipt versions, including open and resolved status and resolution notes.",
+      "behavior": "Read-only. Returns local review records with discrepancy_id, receipt_id, receipt_version, kind, amount_cents, status, resolution_note and resolved_at. Filters receipt_id, receipt_version, status OPEN or RESOLVED, and kind COUNT_VARIANCE, CARRIER_VARIANCE, SEAL_MISMATCH, ALLOCATION_EXCEPTION or STALE_CONFIRMATION. Returns items, total, limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact receipt business ID filter.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact receipt version filter.",
+          "nullable": true,
+          "name": "receipt_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, OPEN or RESOLVED.",
+          "enum": [
+            "OPEN",
+            "RESOLVED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional kind filter from COUNT_VARIANCE, CARRIER_VARIANCE, SEAL_MISMATCH, ALLOCATION_EXCEPTION or STALE_CONFIRMATION.",
+          "enum": [
+            "COUNT_VARIANCE",
+            "CARRIER_VARIANCE",
+            "SEAL_MISMATCH",
+            "ALLOCATION_EXCEPTION",
+            "STALE_CONFIRMATION"
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 through 100 (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "discrepancy_id": "string",
+                "receipt_id": "string",
+                "receipt_version": 1,
+                "kind": "COUNT_VARIANCE",
+                "amount_cents": 0,
+                "status": "OPEN",
+                "resolution_note": null,
+                "resolved_at": null
+              }
+            ],
+            "total": 0,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cassette_receipts",
+      "goal": "Read every local cassette receipt version with exact snapshots, computed amounts, exception flags, and currentness.",
+      "behavior": "Read-only. Returns every receipt version with all receipt fields, including snapshots, lines, computed amounts, exception_flags, reason and delivered and counted instants; timestamps may normalize offset spelling but preserve the instant. Adds computed is_current. Filters receipt_id, version, confirmation_id, confirmation_version, atm_site_id, status RECORDED, CORRECTED or VOID, exception_flag from the declared flag set, and current_only the highest version per receipt_id. Returns items, total, limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact receipt business ID filter.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact receipt version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact cited confirmation ID filter.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact cited confirmation version filter.",
+          "nullable": true,
+          "name": "confirmation_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact ATM site ID filter.",
+          "nullable": true,
+          "name": "atm_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, RECORDED, CORRECTED or VOID.",
+          "enum": [
+            "RECORDED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional flag filter from the declared exception flag set.",
+          "enum": [
+            "NO_ALLOCATION",
+            "ALLOCATION_DENIED",
+            "STALE_ALLOCATION",
+            "ALLOCATION_SITE_MISMATCH",
+            "ALLOCATION_VARIANCE",
+            "CARRIER_DISCREPANCY",
+            "SEAL_MISMATCH",
+            "STALE_CONFIRMATION"
+          ],
+          "nullable": true,
+          "name": "exception_flag",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true keep only the highest version per receipt_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 through 100 (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "receipt_id": "string",
+                "version": 1,
+                "predecessor_version": null,
+                "confirmation_id": "string",
+                "confirmation_version": 1,
+                "dispatch_id": "string",
+                "dispatch_version": 1,
+                "order_id": "string",
+                "order_version": 1,
+                "allocation_id": null,
+                "allocation_version": null,
+                "atm_site_id": "string",
+                "currency": "USD",
+                "seal_number_observed": "string",
+                "lines": [
+                  {
+                    "denomination_code": "USD_20_NOTE",
+                    "quantity": 0
+                  }
+                ],
+                "counted_amount_cents": 0,
+                "expected_delivered_amount_cents": 0,
+                "discrepancy_amount_cents": 0,
+                "allocation_variance_cents": null,
+                "counted_at": "2026-09-16T15:30:00Z",
+                "status": "RECORDED",
+                "exception_flags": [
+                  "NO_ALLOCATION"
+                ],
+                "reason": null,
+                "is_current": true
+              }
+            ],
+            "total": 0,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Read every imported carrier delivery confirmation version with all wire fields and currentness.",
+      "behavior": "Read-only. Returns every stored confirmation version with all fifteen wire fields unchanged; delivered_at may be returned as a UTC ISO 8601 instant with equivalent offset spelling but the same instant. Adds computed is_current. Filters confirmation_id, version, dispatch_id, order_id, destination_id, status DELIVERED, CORRECTED or VOID, and current_only the highest version per confirmation_id. Returns items, total, limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact confirmation business ID filter.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact confirmation version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact carrier dispatch ID filter.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact cash order ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact ATM destination ID filter.",
+          "nullable": true,
+          "name": "destination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, DELIVERED, CORRECTED or VOID.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true keep only the highest version per confirmation_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 through 100 (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "confirmation_id": "string",
+                "version": 1,
+                "predecessor_version": null,
+                "dispatch_id": "string",
+                "dispatch_version": 1,
+                "order_id": "string",
+                "order_version": 1,
+                "destination_type": "ATM",
+                "destination_id": "string",
+                "delivered_amount_cents": 0,
+                "currency": "USD",
+                "seal_number": "string",
+                "delivered_at": "2026-09-16T14:40:00Z",
+                "discrepancy_amount_cents": 0,
+                "status": "DELIVERED",
+                "is_current": true
+              }
+            ],
+            "total": 0,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_denominations",
+      "goal": "Discover the shared denomination codes and cent values used to value cassette counts.",
+      "behavior": "Pure read of shared DenominationReference records. Returns items sorted by denomination_code; no filters and no writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "denomination_code": "USD_20_NOTE",
+                "value_cents": 2000,
+                "unit_type": "NOTE"
+              },
+              {
+                "denomination_code": "USD_10_NOTE",
+                "value_cents": 1000,
+                "unit_type": "NOTE"
+              },
+              {
+                "denomination_code": "USD_QUARTER_ROLL",
+                "value_cents": 1000,
+                "unit_type": "ROLL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_replenishment_requests",
+      "goal": "Read unsent drafts and every exported request version with exact wire values, status, and currentness.",
+      "behavior": "Read-only. Returns drafts when include_drafts is true and exported request versions otherwise. request_id and atm_site_id filter exactly; status filters exported versions to SUBMITTED or WITHDRAWN and omits drafts when set; current_only keeps the highest version per request_id and the one current draft per request_id. Each request item carries record_type REQUEST plus all eight wire fields and computed is_current; each draft item carries record_type DRAFT, request_id, action, atm_site_id, requested_amount_cents, currency and requested_delivery_date. Returns items, total, limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact request business ID filter.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact ATM site ID filter.",
+          "nullable": true,
+          "name": "atm_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exported status filter, SUBMITTED or WITHDRAWN; supplied values omit drafts.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true keep only the highest version per request_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true include unsent drafts (default true).",
+          "name": "include_drafts",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 through 100 (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "record_type": "REQUEST",
+                "request_id": "string",
+                "version": 1,
+                "predecessor_version": null,
+                "atm_site_id": "string",
+                "requested_amount_cents": 0,
+                "currency": "USD",
+                "requested_delivery_date": "YYYY-MM-DD",
+                "status": "SUBMITTED",
+                "is_current": true
+              },
+              {
+                "record_type": "DRAFT",
+                "request_id": "string",
+                "action": "NEW",
+                "atm_site_id": "string",
+                "requested_amount_cents": 0,
+                "currency": "USD",
+                "requested_delivery_date": "YYYY-MM-DD"
+              }
+            ],
+            "total": 0,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_cassette_receipt",
+      "goal": "Record a local ATM cassette count against a current carrier confirmation, with exact denomination valuation and exception review.",
+      "behavior": "Requires confirmation_id and confirmation_version to identify the current highest DeliveryConfirmation for that ID, with current status DELIVERED or CORRECTED, not VOID. Refuses if another non-VOID CassetteReceipt currently cites that confirmation version; use correct_cassette_receipt for the active receipt, or void it first and record a new receipt under a new receipt_id. allocation_id and allocation_version must be supplied together or omitted together; if supplied they must identify a stored AtmAllocation. lines is a non-empty ordered array of known denomination_code and integer quantity at least 0. counted_amount_cents is the exact integer sum of quantity times DenominationReference.value_cents, with no rounding; expected_delivered_amount_cents is the cited confirmation delivered_amount_cents; discrepancy_amount_cents is counted minus expected; allocation_variance_cents is expected minus the cited allocation approved_amount_cents, or null when no allocation is cited. seal_number_observed is stored even when it differs from the confirmation seal. counted_at must be an instant at or after the confirmation delivered_at and not after current_time. The tool derives NO_ALLOCATION when no allocation is cited, ALLOCATION_DENIED when the cited allocation status is DENIED, STALE_ALLOCATION when the cited allocation is not current for its allocation_id or its request_version is not the current version of its request_id or the pinned request version is WITHDRAWN, ALLOCATION_SITE_MISMATCH when allocation atm_site_id differs from confirmation destination_id, ALLOCATION_VARIANCE when allocation_variance_cents is non-zero, CARRIER_DISCREPANCY when confirmation discrepancy_amount_cents is non-zero, and SEAL_MISMATCH when the observed seal differs. It opens one OPEN review for each of COUNT_VARIANCE, CARRIER_VARIANCE, SEAL_MISMATCH and ALLOCATION_EXCEPTION that applies. Returns the new RECORDED version with a simulator-local receipt_id and a discrepancy_ids array. Refusals use the shared envelope and write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery confirmation ID from list_delivery_confirmations.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current, non-VOID confirmation version to cite.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty ordered array of objects with denomination_code from list_denominations and integer quantity of at least 0; order and values are preserved.",
+          "items": {
+            "type": "object"
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact seal string observed during the count; a mismatch is flagged, never dropped.",
+          "name": "seal_number_observed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant at or after the confirmation delivered_at and not later than the console current_time.",
+          "format": "date-time",
+          "name": "counted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional allocation ID; supply together with allocation_version or omit both.",
+          "nullable": true,
+          "name": "allocation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional allocation version; supply together with allocation_id.",
+          "nullable": true,
+          "name": "allocation_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "string",
+            "version": 1,
+            "predecessor_version": null,
+            "confirmation_id": "string",
+            "confirmation_version": 1,
+            "dispatch_id": "string",
+            "dispatch_version": 1,
+            "order_id": "string",
+            "order_version": 1,
+            "allocation_id": null,
+            "allocation_version": null,
+            "atm_site_id": "string",
+            "currency": "USD",
+            "seal_number_observed": "string",
+            "lines": [
+              {
+                "denomination_code": "USD_20_NOTE",
+                "quantity": 0
+              }
+            ],
+            "counted_amount_cents": 0,
+            "expected_delivered_amount_cents": 0,
+            "discrepancy_amount_cents": 0,
+            "allocation_variance_cents": null,
+            "counted_at": "2026-09-16T15:30:00Z",
+            "status": "RECORDED",
+            "exception_flags": [
+              "NO_ALLOCATION"
+            ],
+            "reason": null,
+            "discrepancy_ids": [
+              "string"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_cassette_discrepancy",
+      "goal": "Close an open local discrepancy review with a recorded resolution note.",
+      "behavior": "Requires an existing OPEN CassetteDiscrepancy. Sets status RESOLVED, stores the exact resolution_note and sets resolved_at to current_time; it does not change the receipt, allocation, confirmation or any peer. Returns the resolved review. An already RESOLVED review or unknown discrepancy_id is refused with the shared envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact review ID from a receipt response or list_cassette_discrepancies.",
+          "name": "discrepancy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty note explaining how the discrepancy was resolved.",
+          "name": "resolution_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discrepancy_id": "string",
+            "receipt_id": "string",
+            "receipt_version": 1,
+            "kind": "COUNT_VARIANCE",
+            "amount_cents": -2000,
+            "status": "RESOLVED",
+            "resolution_note": "Recount confirmed the shortage.",
+            "resolved_at": "2026-09-16T16:15:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_replenishment_request_draft",
+      "goal": "Create or replace an unsent request draft for a new request, correction, or withdrawal before export.",
+      "behavior": "Pure local draft write; no peer record changes. request_id is exact. NEW requires no exported request with that ID and may replace an existing draft; CORRECTION or WITHDRAWAL requires an exported request with that ID whose current version is not WITHDRAWN. For NEW and CORRECTION, atm_site_id must be a known ATM site, requested_amount_cents a positive integer, currency USD, and requested_delivery_date a date within 2026-09-08 through 2026-11-25 and not before the current America/Detroit date. For WITHDRAWAL, atm_site_id, requested_amount_cents, requested_delivery_date and currency must exactly equal the current request version and no current-date check applies, so a withdrawal remains possible after the delivery date. Creates or replaces one draft keyed by request_id and returns its fields. Refusals use the shared error envelope and leave the draft and all other state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact request business ID; must be fresh for NEW and already exported for CORRECTION or WITHDRAWAL.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW, CORRECTION or WITHDRAWAL; decides what the next export appends.",
+          "enum": [
+            "NEW",
+            "CORRECTION",
+            "WITHDRAWAL"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known ATM site ID from list_atm_sites; a WITHDRAWAL must repeat the current request version value.",
+          "name": "atm_site_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer USD cents; a WITHDRAWAL must repeat the current value.",
+          "name": "requested_amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Detroit within 2026-09-08 through 2026-11-25 and not before the current local date; a WITHDRAWAL must repeat the current value and skips the date check.",
+          "format": "date",
+          "name": "requested_delivery_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "ATMREQ-2026-09-14-0207",
+            "action": "NEW",
+            "atm_site_id": "ATM-0207",
+            "requested_amount_cents": 3500000,
+            "currency": "USD",
+            "requested_delivery_date": "2026-09-17"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_cassette_receipt",
+      "goal": "Terminally void a local receipt version while preserving its audit and the readability of prior versions.",
+      "behavior": "Requires receipt_id to identify a current CassetteReceipt version that is not VOID. Creates the next version with predecessor_version equal to the current receipt version, status VOID and the required reason, copying every other field from the current version including confirmation and allocation snapshots, lines, computed amounts, counted_at and exception_flags. Does not create new discrepancy reviews; existing reviews remain readable and resolvable. The VOID version is terminal for that receipt_id and no later correction is accepted. Returns the new VOID version. Refusals use the shared envelope and write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact receipt business ID whose current version should be voided.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty terminal void reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "string",
+            "version": 2,
+            "predecessor_version": 1,
+            "confirmation_id": "string",
+            "confirmation_version": 1,
+            "dispatch_id": "string",
+            "dispatch_version": 1,
+            "order_id": "string",
+            "order_version": 1,
+            "allocation_id": null,
+            "allocation_version": null,
+            "atm_site_id": "string",
+            "currency": "USD",
+            "seal_number_observed": "string",
+            "lines": [
+              {
+                "denomination_code": "USD_20_NOTE",
+                "quantity": 0
+              }
+            ],
+            "counted_amount_cents": 0,
+            "expected_delivered_amount_cents": 0,
+            "discrepancy_amount_cents": 0,
+            "allocation_variance_cents": null,
+            "counted_at": "2026-09-16T15:30:00Z",
+            "status": "VOID",
+            "exception_flags": [
+              "NO_ALLOCATION"
+            ],
+            "reason": "Receipt cited the wrong confirmation."
+          }
+        }
+      ]
+    }
+  ]
+}

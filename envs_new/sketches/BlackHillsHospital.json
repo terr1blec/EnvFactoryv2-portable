@@ -1,0 +1,1474 @@
+{
+  "name": "BlackHillsHospital",
+  "description": "Black Hills Regional Hospital discharge-planning console for the BHDME-2026 network. The case manager maintains inpatient discharge cases, drafts and exports versioned DME orders to Prairie DME Supply, and reconciles received delivery confirmations and home-setup reports against order versions.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "DischargeCase",
+      "role": "Hospital-owned record of one inpatient discharge that supplies patient, payer, destination, caregiver, supplier-choice and discharge-date facts for DME order drafts and later corrections.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_discharge_case and changed by update_discharge_case; read by list_discharge_cases. Its facts seed create_order_draft and are rechecked at export. It is not versioned; changing patient_reference, payer_id, discharge_date, destination, chosen supplier or disclosure does not mutate an exported order and makes open drafts stale until recreated.",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Server-generated CASE-BH-2026-#### business key; opening record is CASE-BH-2026-1187."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "Always BH-HOSP-01."
+        },
+        {
+          "name": "patient_reference",
+          "type": "string",
+          "description": "Pseudonymous patient key such as PT-BH-7741, not a name."
+        },
+        {
+          "name": "payer_id",
+          "type": "string",
+          "description": "Network payer identifier; GPA-2026 in this scope."
+        },
+        {
+          "name": "discharge_destination_type",
+          "type": "string",
+          "description": "HOME, SKILLED_NURSING_FACILITY, ASSISTED_LIVING_FACILITY or OTHER_INPATIENT_FACILITY; only HOME is a qualified home for SENT order export."
+        },
+        {
+          "name": "caregiver_present",
+          "type": "boolean",
+          "description": "Whether a caregiver is present for home setup."
+        },
+        {
+          "name": "discharge_date",
+          "type": "string",
+          "description": "Current planned or actual discharge date in America/Denver as YYYY-MM-DD; order drafts copy it."
+        },
+        {
+          "name": "chosen_supplier_id",
+          "type": "string",
+          "description": "Local supplier-choice routing metadata; PRA-DME-01 is the only supplier intake recipient wired to export_dme_order, while other network supplier members may be recorded but block SENT export."
+        },
+        {
+          "name": "supplier_choice_disclosure_documented",
+          "type": "boolean",
+          "description": "Whether the patient or representative was informed of supplier freedom of choice; SENT export requires true."
+        }
+      ]
+    },
+    {
+      "name": "DmeOrder",
+      "role": "Hospital-authored, versioned DME order wire record exported to Prairie DME Supply and retained for readback with every superseded version.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_dme_order as version 1 SENT, a later SENT correction, or a terminal WITHDRAWN version; read by list_dme_orders. The highest order_version for an order_id is current; all versions remain readable. WITHDRAWN ends that order_id; a new order requires a new order_id.",
+      "fields": [
+        {
+          "name": "network_id",
+          "type": "string",
+          "description": "Always BHDME-2026."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "DME-2026-#### business key; allocated at first export."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Integer version starting at 1; each correction or withdrawal increments by one."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "SENT or WITHDRAWN are the only values this console writes; DRAFT exists only on an OrderDraft, and ACCEPTED or COMPLETED is never authored here."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "DischargeCase business key cited by the order."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "Always BH-HOSP-01."
+        },
+        {
+          "name": "patient_reference",
+          "type": "string",
+          "description": "Pseudonymous patient key copied from the case at draft creation."
+        },
+        {
+          "name": "payer_id",
+          "type": "string",
+          "description": "Payer identifier copied from the case at draft creation."
+        },
+        {
+          "name": "ordering_physician_npi",
+          "type": "string",
+          "description": "Ten-digit ordering physician NPI; defaulted to 1234567890 but editable on a draft as a deliberate correction."
+        },
+        {
+          "name": "equipment_code",
+          "type": "string",
+          "description": "HCPCS code from the season catalog E0470, E1390, E0601 or E0302."
+        },
+        {
+          "name": "equipment_description",
+          "type": "string",
+          "description": "Canonical description derived from equipment_code in EquipmentItem."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Integer each; positive."
+        },
+        {
+          "name": "delivery_street",
+          "type": "string",
+          "description": "Patient delivery street address."
+        },
+        {
+          "name": "delivery_city",
+          "type": "string",
+          "description": "Patient delivery city."
+        },
+        {
+          "name": "delivery_state",
+          "type": "string",
+          "description": "Two-letter state; SD for this service area."
+        },
+        {
+          "name": "delivery_postal_code",
+          "type": "string",
+          "description": "Patient delivery postal code."
+        },
+        {
+          "name": "requested_delivery_date",
+          "type": "string",
+          "description": "ISO YYYY-MM-DD calendar date in America/Denver."
+        },
+        {
+          "name": "discharge_date",
+          "type": "string",
+          "description": "ISO YYYY-MM-DD discharge date copied from the case at draft creation."
+        },
+        {
+          "name": "order_notes",
+          "type": "string",
+          "description": "Order notes supporting review, such as CPAP failure and caregiver setup needs."
+        },
+        {
+          "name": "ordered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the order; corrections copy it unless deliberately corrected."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately prior order_version for this order_id."
+        }
+      ]
+    },
+    {
+      "name": "OrderDraft",
+      "role": "Local unsent working copy for the next DME order version, holding candidate wire values and planned identity before export.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_order_draft, changed by update_order_draft, inspected by preflight_order_draft or list_order_drafts, then deleted by export_dme_order when it produces a DmeOrder version or by discard_order_draft with no wire effect. Withdrawal drafts are immutable copies of the current SENT order.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Server-generated opaque local draft identifier."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "DischargeCase business key for the draft."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "NEW, CORRECTION or WITHDRAWAL."
+        },
+        {
+          "name": "base_order_id",
+          "type": "string",
+          "description": "Null for NEW; the existing order_id for CORRECTION or WITHDRAWAL."
+        },
+        {
+          "name": "base_order_version",
+          "type": "integer",
+          "description": "Null for NEW; the current order_version copied when a CORRECTION or WITHDRAWAL draft is created."
+        },
+        {
+          "name": "planned_order_version",
+          "type": "integer",
+          "description": "1 for NEW; base_order_version plus one for CORRECTION or WITHDRAWAL."
+        },
+        {
+          "name": "planned_supersedes_version",
+          "type": "integer",
+          "description": "Null for NEW; otherwise equal to base_order_version."
+        },
+        {
+          "name": "intended_order_status",
+          "type": "string",
+          "description": "SENT for NEW or CORRECTION; WITHDRAWN for WITHDRAWAL."
+        },
+        {
+          "name": "candidate_values",
+          "type": "object",
+          "description": "Working copy of future order wire values excluding network_id, order_id, order_version, order_status, hospital_id, case_id and supersedes_version. Keys when supplied are patient_reference, payer_id, ordering_physician_npi, equipment_code, equipment_description, quantity, delivery_street, delivery_city, delivery_state, delivery_postal_code, requested_delivery_date, discharge_date, order_notes and ordered_at. Missing keys are absent rather than null; equipment_description is canonical only when equipment_code is in the catalog."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedDeliveryConfirmation",
+      "role": "Hospital-held copy of Prairie DME Supply delivery evidence proving physical custody transfer to the patient or caregiver, not payer approval.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_delivery_confirmation and stored verbatim; never locally edited. The highest delivery_version for a delivery_id is current; older versions remain readable. Read by list_delivery_confirmations with computed reconciliation flags. A later peer version is accepted through the same import; VOID and EXCEPTION statuses are stored as received.",
+      "fields": [
+        {
+          "name": "network_id",
+          "type": "string",
+          "description": "Always BHDME-2026."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Supplier business identifier."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Integer version starting at 1."
+        },
+        {
+          "name": "delivery_status",
+          "type": "string",
+          "description": "DELIVERED, EXCEPTION or VOID as received."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cited hospital order business identifier; may be unknown locally."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Cited order version."
+        },
+        {
+          "name": "supplier_id",
+          "type": "string",
+          "description": "PRA-DME-01."
+        },
+        {
+          "name": "patient_reference",
+          "type": "string",
+          "description": "Patient key as received."
+        },
+        {
+          "name": "equipment_code",
+          "type": "string",
+          "description": "Equipment code as received."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "One serialized unit identifier."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery timestamp."
+        },
+        {
+          "name": "delivery_address_verified",
+          "type": "boolean",
+          "description": "Whether the delivery address was verified."
+        },
+        {
+          "name": "caregiver_present",
+          "type": "boolean",
+          "description": "Whether a caregiver was present."
+        },
+        {
+          "name": "delivery_notes",
+          "type": "string",
+          "description": "Supplier delivery notes as received."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately prior delivery_version."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedSetupReport",
+      "role": "Hospital-held copy of Frontier Home Respiratory clinical setup evidence for the home visit, patient education and tolerance; it does not change equipment ownership or payer status.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_setup_report and stored verbatim; never locally edited. The highest setup_report_version for a setup_report_id is current; older versions remain readable. Read by list_setup_reports with computed reconciliation flags. DRAFT, FINAL, CORRECTED and VOID statuses are stored as received.",
+      "fields": [
+        {
+          "name": "network_id",
+          "type": "string",
+          "description": "Always BHDME-2026."
+        },
+        {
+          "name": "setup_report_id",
+          "type": "string",
+          "description": "Home health business identifier."
+        },
+        {
+          "name": "setup_report_version",
+          "type": "integer",
+          "description": "Integer version starting at 1."
+        },
+        {
+          "name": "setup_report_status",
+          "type": "string",
+          "description": "DRAFT, FINAL, CORRECTED or VOID as received."
+        },
+        {
+          "name": "setup_request_id",
+          "type": "string",
+          "description": "Cited supplier setup request identifier."
+        },
+        {
+          "name": "setup_request_version",
+          "type": "integer",
+          "description": "Cited setup request version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cited hospital order business identifier; may be unknown locally."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Cited order version."
+        },
+        {
+          "name": "agency_id",
+          "type": "string",
+          "description": "FHR-07."
+        },
+        {
+          "name": "patient_reference",
+          "type": "string",
+          "description": "Patient key as received."
+        },
+        {
+          "name": "visit_date",
+          "type": "string",
+          "description": "ISO YYYY-MM-DD visit date in America/Denver."
+        },
+        {
+          "name": "therapist_name",
+          "type": "string",
+          "description": "Therapist name as received."
+        },
+        {
+          "name": "therapy_modality",
+          "type": "string",
+          "description": "Therapy modality text as received."
+        },
+        {
+          "name": "device_serial_number",
+          "type": "string",
+          "description": "Serialized device identifier from the visit."
+        },
+        {
+          "name": "patient_tolerance",
+          "type": "string",
+          "description": "TOLERATED, PARTIAL or NOT_TOLERATED as received."
+        },
+        {
+          "name": "education_completed",
+          "type": "boolean",
+          "description": "Whether patient education was completed."
+        },
+        {
+          "name": "follow_up_date",
+          "type": "string",
+          "description": "ISO YYYY-MM-DD follow-up date in America/Denver."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "ISO 8601 UTC report timestamp."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately prior setup_report_version."
+        }
+      ]
+    },
+    {
+      "name": "EquipmentItem",
+      "role": "Fixed season reference catalog used to validate DME equipment codes and derive the canonical equipment description on order export.",
+      "visibility": "internal",
+      "lifecycle": "Fixed reference rows; read by create_order_draft, update_order_draft and export_dme_order. No mutation tool exists.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "HCPCS code: E0470, E1390, E0601 or E0302."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Canonical description: Bi-level PAP device, Oxygen concentrator, CPAP device or Bariatric hospital bed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_discharge_case",
+      "goal": "Open an inpatient discharge case from which DME order drafts are built and returns the generated case_id used by later order and read tools.",
+      "behavior": "Generates the next CASE-BH-2026-#### key after the opening case. Validates payer_id GPA-2026, chosen_supplier_id as a network supplier member PRA-DME-01, SUM-DME-04 or FHR-07, and an ISO YYYY-MM-DD discharge_date. Non-HOME destinations and undocumented supplier choice may be stored but later block SENT order export. Creates no order. Returns an object with case containing all DischargeCase fields and current_sent_order_ids as an array, initially empty. Invalid input is refused with the shared envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pseudonymous patient key such as PT-BH-7742; never a patient name.",
+          "name": "patient_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Network payer identifier; the only accepted value is GPA-2026.",
+          "name": "payer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HOME, SKILLED_NURSING_FACILITY, ASSISTED_LIVING_FACILITY or OTHER_INPATIENT_FACILITY. Only HOME can release a SENT order.",
+          "enum": [
+            "HOME",
+            "SKILLED_NURSING_FACILITY",
+            "ASSISTED_LIVING_FACILITY",
+            "OTHER_INPATIENT_FACILITY"
+          ],
+          "name": "discharge_destination_type",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a caregiver will be present for home setup.",
+          "name": "caregiver_present",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planned or actual discharge date in America/Denver, YYYY-MM-DD.",
+          "name": "discharge_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Patient-chosen supplier: PRA-DME-01, SUM-DME-04 or FHR-07. Only PRA-DME-01 has an export handoff.",
+          "enum": [
+            "PRA-DME-01",
+            "SUM-DME-04",
+            "FHR-07"
+          ],
+          "name": "chosen_supplier_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the patient or representative was informed of freedom of supplier choice.",
+          "name": "supplier_choice_disclosure_documented",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_id": "CASE-BH-2026-1188",
+              "hospital_id": "BH-HOSP-01",
+              "patient_reference": "PT-BH-7742",
+              "payer_id": "GPA-2026",
+              "discharge_destination_type": "HOME",
+              "caregiver_present": true,
+              "discharge_date": "2026-09-15",
+              "chosen_supplier_id": "PRA-DME-01",
+              "supplier_choice_disclosure_documented": true
+            },
+            "current_sent_order_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order_draft",
+      "goal": "Create a local unsent draft for a first order version, a correction, or a withdrawal; export_dme_order later finalizes the wire version.",
+      "behavior": "Requires case_id and purpose. NEW omits base_order_id, prefills case-derived fields plus ordering_physician_npi 1234567890, delivery_state SD and ordered_at current_time, and plans order_version 1 with supersedes_version null and intended status SENT. CORRECTION requires base_order_id whose current version is SENT and whose case_id matches; it copies order-specific values but refreshes patient_reference, payer_id and discharge_date from the current case, planning the next SENT version. WITHDRAWAL requires the same base checks, copies the current order wire values exactly, plans the next version as WITHDRAWN, and cannot be edited. Only one open draft may exist per base order; NEW drafts may coexist. Returns the OrderDraft object. Invalid purpose, missing or stale base, terminal base, or duplicate open base draft is refused with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DischargeCase business key from create_discharge_case or list_discharge_cases.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW for a first version, CORRECTION for changed values, WITHDRAWAL to retire a sent order.",
+          "enum": [
+            "NEW",
+            "CORRECTION",
+            "WITHDRAWAL"
+          ],
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing order_id for CORRECTION or WITHDRAWAL whose current version is SENT and belongs to the case; omit or pass null for NEW.",
+          "nullable": true,
+          "name": "base_order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "case_id": "CASE-BH-2026-1188",
+            "purpose": "NEW",
+            "base_order_id": null,
+            "base_order_version": null,
+            "planned_order_version": 1,
+            "planned_supersedes_version": null,
+            "intended_order_status": "SENT",
+            "candidate_values": {
+              "patient_reference": "PT-BH-7742",
+              "payer_id": "GPA-2026",
+              "ordering_physician_npi": "1234567890",
+              "delivery_state": "SD",
+              "discharge_date": "2026-09-15",
+              "ordered_at": "2026-09-14T14:05:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_order_draft",
+      "goal": "Delete an unsent local draft without creating an order version or withdrawal.",
+      "behavior": "Requires draft_id. Deletes only the draft; no wire export or order version is created, and no new-order identifier is consumed because order_id allocation happens only at export. Returns draft_id and discarded true. Unknown draft is refused with no write. Discarding a withdrawal draft leaves the sent order unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to delete from create_order_draft or list_order_drafts; no order identifier is consumed.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_dme_order",
+      "goal": "Produce the hospital's only DME order handoff, covering first versions, SENT corrections and terminal WITHDRAWN versions for Prairie DME Supply, and retain the exact wire for readback.",
+      "behavior": "Requires draft_id. Re-evaluates preflight; a not-ready SENT draft is refused and state is unchanged. NEW allocates the next DME-2026-#### order_id, writes version 1 SENT with supersedes_version null, and derives equipment_description from the catalog. CORRECTION keeps the base order_id, writes the next version SENT with supersedes_version equal to the base current version, requires the base still current and SENT, and refuses an unchanged payload. WITHDRAWAL keeps the base order_id, writes the next version WITHDRAWN with supersedes_version equal to the base current version, copies the current wire fields exactly, and does not apply case HOME or disclosure checks. Persists the DmeOrder version, deletes the draft, and returns exactly the order wire object with all eleven identity/order fields, address, dates, notes, ordered_at and supersedes_version; no local routing or audit field is added. WITHDRAWN is terminal for that order_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft from create_order_draft, filled through update_order_draft. It must pass preflight currency, HOME-destination, disclosure, supplier, date and equipment checks for SENT versions.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "order_id": "DME-2026-0043",
+            "order_version": 1,
+            "order_status": "SENT",
+            "case_id": "CASE-BH-2026-1188",
+            "hospital_id": "BH-HOSP-01",
+            "patient_reference": "PT-BH-7742",
+            "payer_id": "GPA-2026",
+            "ordering_physician_npi": "1234567890",
+            "equipment_code": "E0470",
+            "equipment_description": "Bi-level PAP device",
+            "quantity": 1,
+            "delivery_street": "1204 Canyon Lake Drive",
+            "delivery_city": "Rapid City",
+            "delivery_state": "SD",
+            "delivery_postal_code": "57702",
+            "requested_delivery_date": "2026-09-18",
+            "discharge_date": "2026-09-15",
+            "order_notes": "Patient requires bi-level PAP; caregiver present for setup.",
+            "ordered_at": "2026-09-14T14:05:00Z",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ORDER_NOT_READY",
+              "message": "The draft cannot be exported.",
+              "fields": [
+                "delivery_street",
+                "requested_delivery_date"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receive a Prairie DME Supply delivery-confirmation wire as source evidence, store it verbatim, and make the highest version current for readback.",
+      "behavior": "Accepts the fixed delivery wire as top-level parameters with no payload object and no extra fields. Validates network_id BHDME-2026, supplier_id PRA-DME-01, delivery_version at least 1, delivery_status DELIVERED, EXCEPTION or VOID, JSON types and dates, and supersedes_version null for version 1 or exactly delivery_version minus one for later versions. Refuses future delivered_at, and refuses delivered_at earlier than ordered_at when the cited order version is locally held; unknown order_id or order_version is accepted. An exact duplicate of an existing delivery_id and delivery_version returns a native duplicate-import error with no write; the same version with different content is also refused with no write. Otherwise stores the record; a higher version becomes current and lower or missing-predecessor versions remain historical. Returns exactly the received wire object. No order, case, auth or billing state changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wire network id; must be BHDME-2026.",
+          "name": "network_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplier delivery business identifier.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "delivery_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, EXCEPTION or VOID as sent.",
+          "enum": [
+            "DELIVERED",
+            "EXCEPTION",
+            "VOID"
+          ],
+          "name": "delivery_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited hospital order business id; an unknown id is accepted and flagged on readback.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited order version in integer each.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire supplier id; must be PRA-DME-01.",
+          "name": "supplier_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Patient key as supplied by the supplier.",
+          "name": "patient_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Equipment code as supplied by the supplier.",
+          "name": "equipment_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One serialized unit identifier.",
+          "name": "serial_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery timestamp, not after the current time.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the delivery address was verified.",
+          "name": "delivery_address_verified",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a caregiver was present.",
+          "name": "caregiver_present",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplier delivery notes as supplied.",
+          "name": "delivery_notes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise exactly delivery_version minus one.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "delivery_id": "DEL-2026-0158",
+            "delivery_version": 1,
+            "delivery_status": "DELIVERED",
+            "order_id": "DME-2026-0043",
+            "order_version": 1,
+            "supplier_id": "PRA-DME-01",
+            "patient_reference": "PT-BH-7742",
+            "equipment_code": "E0470",
+            "serial_number": "BPAP-26-004872",
+            "delivered_at": "2026-09-18T17:45:00Z",
+            "delivery_address_verified": true,
+            "caregiver_present": true,
+            "delivery_notes": "Device placed in bedroom; caregiver instructed not to adjust settings.",
+            "supersedes_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_setup_report",
+      "goal": "Receive a Frontier Home Respiratory setup-report wire as clinical evidence, store it verbatim, and make the highest version current for readback.",
+      "behavior": "Accepts the fixed setup-report wire as top-level parameters with no payload object and no extra fields. Validates network_id BHDME-2026, agency_id FHR-07, setup_report_version at least 1, setup_report_status DRAFT, FINAL, CORRECTED or VOID, patient_tolerance TOLERATED, PARTIAL or NOT_TOLERATED, JSON types and dates, and supersedes_version null for version 1 or exactly setup_report_version minus one for later versions. Refuses future reported_at, visit_date later than the America/Denver date of reported_at, reported_at earlier than ordered_at of a locally held cited order version, and visit_date earlier than the local date of a locally held non-VOID cited delivery. Unknown order_id, order_version or delivery is accepted. An exact duplicate of an existing setup_report_id and setup_report_version returns a native duplicate-import error with no write; the same version with different content is also refused with no write. Otherwise stores the record; a higher version becomes current and lower or missing-predecessor versions remain historical. Returns exactly the received wire object. No order ownership or payer status changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wire network id; must be BHDME-2026.",
+          "name": "network_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Home health report business identifier.",
+          "name": "setup_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "setup_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DRAFT, FINAL, CORRECTED or VOID as sent.",
+          "enum": [
+            "DRAFT",
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "setup_report_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited supplier setup request identifier; may be unknown locally.",
+          "name": "setup_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited setup request version.",
+          "name": "setup_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited hospital order business id; an unknown id is accepted and flagged on readback.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited order version.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wire agency id; must be FHR-07.",
+          "name": "agency_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Patient key as supplied by the agency.",
+          "name": "patient_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Home visit date in America/Denver, YYYY-MM-DD; it cannot follow the report timestamp or precede a received delivery.",
+          "name": "visit_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Therapist name as supplied.",
+          "name": "therapist_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Therapy modality text as supplied.",
+          "name": "therapy_modality",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Serialized device identifier from the visit.",
+          "name": "device_serial_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TOLERATED, PARTIAL or NOT_TOLERATED.",
+          "enum": [
+            "TOLERATED",
+            "PARTIAL",
+            "NOT_TOLERATED"
+          ],
+          "name": "patient_tolerance",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether patient education was completed.",
+          "name": "education_completed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Follow-up date in America/Denver, YYYY-MM-DD.",
+          "name": "follow_up_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC report timestamp, not after the current time.",
+          "name": "reported_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise exactly setup_report_version minus one.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "setup_report_id": "RPT-2026-0075",
+            "setup_report_version": 1,
+            "setup_report_status": "FINAL",
+            "setup_request_id": "SET-2026-0034",
+            "setup_request_version": 1,
+            "order_id": "DME-2026-0043",
+            "order_version": 1,
+            "agency_id": "FHR-07",
+            "patient_reference": "PT-BH-7742",
+            "visit_date": "2026-09-19",
+            "therapist_name": "Jordan Lee, RRT",
+            "therapy_modality": "Bi-level PAP",
+            "device_serial_number": "BPAP-26-004872",
+            "patient_tolerance": "TOLERATED",
+            "education_completed": true,
+            "follow_up_date": "2026-09-26",
+            "reported_at": "2026-09-19T21:10:00Z",
+            "supersedes_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Read imported delivery evidence verbatim and see computed reconciliation flags against current order versions.",
+      "behavior": "Filters by order_id, delivery_id and patient_reference with AND semantics. Returns deliveries as an array of exact ReceivedDeliveryConfirmation wire objects, total as an integer, and reconciliation as an array of objects with delivery_id, delivery_version and flags as string codes. No pagination; no match returns an empty array and empty reconciliation. Current version is the highest delivery_version for a delivery_id. Flags are computed from current stored order and evidence and are not stored or exported; they include SUPERSEDED_EVIDENCE, ORDER_NOT_FOUND, CITED_ORDER_VERSION_NOT_FOUND, CITED_ORDER_VERSION_NOT_CURRENT, PATIENT_REFERENCE_MISMATCH, EQUIPMENT_CODE_MISMATCH, DELIVERED_BEFORE_DISCHARGE, DELIVERED_AFTER_REQUESTED_DATE, DELIVERY_EXCEPTION and VOID_EVIDENCE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact cited order business key filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact delivery business key filter; every version is returned.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact patient key filter.",
+          "nullable": true,
+          "name": "patient_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deliveries": [
+              {
+                "network_id": "BHDME-2026",
+                "delivery_id": "DEL-2026-0158",
+                "delivery_version": 1,
+                "delivery_status": "DELIVERED",
+                "order_id": "DME-2026-0043",
+                "order_version": 1,
+                "supplier_id": "PRA-DME-01",
+                "patient_reference": "PT-BH-7742",
+                "equipment_code": "E0470",
+                "serial_number": "BPAP-26-004872",
+                "delivered_at": "2026-09-18T17:45:00Z",
+                "delivery_address_verified": true,
+                "caregiver_present": true,
+                "delivery_notes": "Device placed in bedroom; caregiver instructed not to adjust settings.",
+                "supersedes_version": null
+              }
+            ],
+            "total": 1,
+            "reconciliation": [
+              {
+                "delivery_id": "DEL-2026-0158",
+                "delivery_version": 1,
+                "flags": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_discharge_cases",
+      "goal": "Find case ids and current discharge facts for order drafting or readback.",
+      "behavior": "Filters by case_id and patient_reference with AND semantics. Returns an object with cases as an array of all matching DischargeCase objects and total as an integer. No pagination; empty filters return all cases and no match returns an empty array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case business key filter, such as CASE-BH-2026-1187.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact pseudonymous patient key filter, such as PT-BH-7741.",
+          "nullable": true,
+          "name": "patient_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "case_id": "CASE-BH-2026-1187",
+                "hospital_id": "BH-HOSP-01",
+                "patient_reference": "PT-BH-7741",
+                "payer_id": "GPA-2026",
+                "discharge_destination_type": "HOME",
+                "caregiver_present": true,
+                "discharge_date": "2026-09-15",
+                "chosen_supplier_id": "PRA-DME-01",
+                "supplier_choice_disclosure_documented": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dme_orders",
+      "goal": "Read the hospital's exported order versions verbatim, including the opening order and every superseded or withdrawn version.",
+      "behavior": "Filters by order_id, order_version, case_id and patient_reference with AND semantics. Returns orders as an array of exact DmeOrder wire objects and total as an integer, sorted by order_id ascending then order_version descending. No pagination; no match returns an empty array. Current version is the highest order_version for an order_id. Drafts and peer auth, shipment, delivery or setup state are not included.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact order business key filter, such as DME-2026-0042.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact integer version filter; combine with order_id to read one version.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact case business key filter.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact pseudonymous patient key filter.",
+          "nullable": true,
+          "name": "patient_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "network_id": "BHDME-2026",
+                "order_id": "DME-2026-0042",
+                "order_version": 1,
+                "order_status": "SENT",
+                "case_id": "CASE-BH-2026-1187",
+                "hospital_id": "BH-HOSP-01",
+                "patient_reference": "PT-BH-7741",
+                "payer_id": "GPA-2026",
+                "ordering_physician_npi": "1234567890",
+                "equipment_code": "E0470",
+                "equipment_description": "Bi-level PAP device",
+                "quantity": 1,
+                "delivery_street": "918 Sitka Avenue",
+                "delivery_city": "Rapid City",
+                "delivery_state": "SD",
+                "delivery_postal_code": "57701",
+                "requested_delivery_date": "2026-09-18",
+                "discharge_date": "2026-09-15",
+                "order_notes": "Patient requires bi-level PAP; caregiver present for setup.",
+                "ordered_at": "2026-09-14T13:40:00Z",
+                "supersedes_version": null
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_order_drafts",
+      "goal": "Find unsent draft ids for a case or base order so the operator can preflight, export or discard them.",
+      "behavior": "Filters by case_id and base_order_id with AND semantics. Returns drafts as an array of objects with draft_id, case_id, purpose, base_order_id, base_order_version, planned_order_version and intended_order_status, plus total as an integer. No pagination; no match returns an empty array. Candidate values are read through preflight_order_draft.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case business key filter.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact base order business key filter; NEW drafts have no base order.",
+          "nullable": true,
+          "name": "base_order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DRF-2026-0001",
+                "case_id": "CASE-BH-2026-1188",
+                "purpose": "NEW",
+                "base_order_id": null,
+                "base_order_version": null,
+                "planned_order_version": 1,
+                "intended_order_status": "SENT"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_setup_reports",
+      "goal": "Read imported home-setup evidence verbatim and see computed reconciliation against current order and delivery evidence.",
+      "behavior": "Filters by order_id, setup_report_id and patient_reference with AND semantics. Returns reports as an array of exact ReceivedSetupReport wire objects, total as an integer, and reconciliation as an array of objects with setup_report_id, setup_report_version and flags as string codes. No pagination; no match returns an empty array and empty reconciliation. Current version is the highest setup_report_version for a setup_report_id. Flags are computed from current stored order and delivery evidence and are not stored or exported; they include SUPERSEDED_EVIDENCE, ORDER_NOT_FOUND, CITED_ORDER_VERSION_NOT_FOUND, CITED_ORDER_VERSION_NOT_CURRENT, PATIENT_REFERENCE_MISMATCH, VISIT_BEFORE_DISCHARGE, VISIT_BEFORE_DELIVERY, DEVICE_SERIAL_MISMATCH_WITH_DELIVERY, PATIENT_TOLERANCE_PARTIAL, PATIENT_TOLERANCE_NOT_TOLERATED, DRAFT_EVIDENCE and VOID_EVIDENCE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact cited order business key filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact report business key filter; every version is returned.",
+          "nullable": true,
+          "name": "setup_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact patient key filter.",
+          "nullable": true,
+          "name": "patient_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "network_id": "BHDME-2026",
+                "setup_report_id": "RPT-2026-0075",
+                "setup_report_version": 1,
+                "setup_report_status": "FINAL",
+                "setup_request_id": "SET-2026-0034",
+                "setup_request_version": 1,
+                "order_id": "DME-2026-0043",
+                "order_version": 1,
+                "agency_id": "FHR-07",
+                "patient_reference": "PT-BH-7742",
+                "visit_date": "2026-09-19",
+                "therapist_name": "Jordan Lee, RRT",
+                "therapy_modality": "Bi-level PAP",
+                "device_serial_number": "BPAP-26-004872",
+                "patient_tolerance": "TOLERATED",
+                "education_completed": true,
+                "follow_up_date": "2026-09-26",
+                "reported_at": "2026-09-19T21:10:00Z",
+                "supersedes_version": null
+              }
+            ],
+            "total": 1,
+            "reconciliation": [
+              {
+                "setup_report_id": "RPT-2026-0075",
+                "setup_report_version": 1,
+                "flags": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "preflight_order_draft",
+      "goal": "Show whether a draft can be exported and why not, without predicting any payer or supplier decision.",
+      "behavior": "Pure read. Returns draft containing the full OrderDraft object, ready_to_export as a boolean, missing_fields as wire field-name strings for SENT drafts, blockers as string codes, and warnings as string codes. Blockers include CASE_DESTINATION_NOT_QUALIFIED_HOME, SUPPLIER_CHOICE_DISCLOSURE_MISSING, CHOSEN_SUPPLIER_NOT_SUPPORTED, DELIVERY_DATE_BEFORE_DISCHARGE_MINUS_2, EQUIPMENT_CODE_NOT_IN_REFERENCE, ORDERED_AT_IN_FUTURE, BASE_ORDER_VERSION_NOT_CURRENT, BASE_ORDER_NOT_SENT, CASE_FIELDS_CHANGED_SINCE_DRAFT and ORDER_UNCHANGED. Warnings include OUTSIDE_SEASON_WINDOW for dates outside 2026-09-01 through 2027-03-31 America/Denver and SERIAL_EVIDENCE_FOR_OTHER_ORDER_VERSION. Withdrawal drafts check only base currentness and status. Unknown draft is refused with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to inspect from create_order_draft or list_order_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DRF-2026-0001",
+              "case_id": "CASE-BH-2026-1188",
+              "purpose": "NEW",
+              "base_order_id": null,
+              "base_order_version": null,
+              "planned_order_version": 1,
+              "planned_supersedes_version": null,
+              "intended_order_status": "SENT",
+              "candidate_values": {
+                "patient_reference": "PT-BH-7742",
+                "payer_id": "GPA-2026",
+                "ordering_physician_npi": "1234567890",
+                "delivery_state": "SD",
+                "discharge_date": "2026-09-15",
+                "ordered_at": "2026-09-14T14:05:00Z"
+              }
+            },
+            "ready_to_export": false,
+            "missing_fields": [
+              "delivery_street",
+              "delivery_city",
+              "delivery_postal_code",
+              "equipment_code",
+              "quantity",
+              "requested_delivery_date",
+              "order_notes"
+            ],
+            "blockers": [],
+            "warnings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_discharge_case",
+      "goal": "Correct or update local discharge facts whose current values feed new and correction drafts and are checked again at export.",
+      "behavior": "Requires case_id and at least one supplied optional field. Applies only supplied fields. Changing patient_reference, payer_id, discharge_date, destination, chosen_supplier_id or disclosure does not modify exported orders; the response returns current SENT order ids for the case in current_sent_order_ids so the operator can create a correction or withdrawal draft. Non-HOME destination or false disclosure may be stored and block SENT export but not WITHDRAWN withdrawal. Returns case containing all DischargeCase fields and current_sent_order_ids. Unknown case or malformed values are refused with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to update, from create_discharge_case or list_discharge_cases.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected pseudonymous patient key.",
+          "nullable": true,
+          "name": "patient_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected payer; only GPA-2026 is accepted.",
+          "nullable": true,
+          "name": "payer_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected destination; only HOME can release a SENT order.",
+          "enum": [
+            "HOME",
+            "SKILLED_NURSING_FACILITY",
+            "ASSISTED_LIVING_FACILITY",
+            "OTHER_INPATIENT_FACILITY"
+          ],
+          "nullable": true,
+          "name": "discharge_destination_type",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected caregiver-presence fact.",
+          "nullable": true,
+          "name": "caregiver_present",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected discharge date in America/Denver, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "discharge_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected supplier: PRA-DME-01, SUM-DME-04 or FHR-07.",
+          "enum": [
+            "PRA-DME-01",
+            "SUM-DME-04",
+            "FHR-07"
+          ],
+          "nullable": true,
+          "name": "chosen_supplier_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected freedom-of-choice disclosure fact.",
+          "nullable": true,
+          "name": "supplier_choice_disclosure_documented",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_id": "CASE-BH-2026-1188",
+              "hospital_id": "BH-HOSP-01",
+              "patient_reference": "PT-BH-7742",
+              "payer_id": "GPA-2026",
+              "discharge_destination_type": "HOME",
+              "caregiver_present": true,
+              "discharge_date": "2026-09-16",
+              "chosen_supplier_id": "PRA-DME-01",
+              "supplier_choice_disclosure_documented": true
+            },
+            "current_sent_order_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_order_draft",
+      "goal": "Fill or correct order-specific draft values before preflight or export; case-owned identity and date fields are changed through update_discharge_case instead.",
+      "behavior": "Requires draft_id and at least one optional field. Withdrawal drafts are immutable. Stores equipment_code from the known catalog E0470, E1390, E0601 or E0302, or retains another non-empty code and clears equipment_description so preflight blocks it; derives canonical equipment_description for catalog codes. Stores positive integer quantity, non-empty address fields, delivery_state SD, ISO requested_delivery_date, non-empty order_notes, ten-digit ordering_physician_npi and ISO 8601 UTC ordered_at. Date-rule violations are stored for preflight to block. Returns the full OrderDraft object. Invalid types, quantity below one, malformed NPI, non-SD state or empty required text are refused with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to update from create_order_draft or list_order_drafts; withdrawal drafts are immutable.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HCPCS code. Catalog codes E0470, E1390, E0601, E0302 set the canonical description; another non-empty code is stored and blocked at export.",
+          "nullable": true,
+          "name": "equipment_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Units in integer each, at least 1.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Patient delivery street address.",
+          "nullable": true,
+          "name": "delivery_street",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Patient delivery city.",
+          "nullable": true,
+          "name": "delivery_city",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Two-letter state; only SD is accepted.",
+          "nullable": true,
+          "name": "delivery_state",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Patient delivery postal code.",
+          "nullable": true,
+          "name": "delivery_postal_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Requested delivery date in America/Denver, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "requested_delivery_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty notes supporting order review.",
+          "nullable": true,
+          "name": "order_notes",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Ten-digit NPI; default 1234567890, change only as a deliberate correction.",
+          "nullable": true,
+          "name": "ordering_physician_npi",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC order timestamp such as 2026-09-14T14:05:00Z; stored canonically in ...Z form.",
+          "nullable": true,
+          "name": "ordered_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "case_id": "CASE-BH-2026-1188",
+            "purpose": "NEW",
+            "base_order_id": null,
+            "base_order_version": null,
+            "planned_order_version": 1,
+            "planned_supersedes_version": null,
+            "intended_order_status": "SENT",
+            "candidate_values": {
+              "patient_reference": "PT-BH-7742",
+              "payer_id": "GPA-2026",
+              "ordering_physician_npi": "1234567890",
+              "equipment_code": "E0470",
+              "equipment_description": "Bi-level PAP device",
+              "quantity": 1,
+              "delivery_street": "1204 Canyon Lake Drive",
+              "delivery_city": "Rapid City",
+              "delivery_state": "SD",
+              "delivery_postal_code": "57702",
+              "requested_delivery_date": "2026-09-18",
+              "discharge_date": "2026-09-15",
+              "order_notes": "Patient requires bi-level PAP; caregiver present for setup.",
+              "ordered_at": "2026-09-14T14:05:00Z"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2032 @@
+{
+  "name": "SaginawCashCenter",
+  "description": "Cash operations supervisor's console at Saginaw Vault for the Saginaw Valley 2026 fall cycle. Imports bank cash orders and carrier deposit deliveries, assembles and seals dispatch orders, records vault custody and deposit counts, and exports versioned dispatch orders and deposit advices.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Location",
+      "role": "Shared reference row for a branch, ATM site, or the vault; supplies exact destination and vault identifiers.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only shared reference; read by list_reference_data and used by import validation, dispatch assembly/export, and custody records.",
+      "fields": [
+        {
+          "name": "location_id",
+          "type": "string",
+          "description": "Exact shared reference ID: BR-0142, BR-0187, BR-0210, ATM-0142, ATM-0207, or VLT-SAG-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Exact shared display name, such as Saginaw Main or Saginaw Vault."
+        },
+        {
+          "name": "location_type",
+          "type": "string",
+          "description": "One of BRANCH, ATM, VAULT; determines whether an ID is valid as a branch destination, ATM destination, or the vault."
+        }
+      ]
+    },
+    {
+      "name": "DenominationCode",
+      "role": "Shared reference for currency line arithmetic, packing capacity, and deposit-count credit.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only shared reference; read by list_reference_data and consumed by import_cash_order, save_dispatch_assembly, record_deposit_count, and export_dispatch_order.",
+      "fields": [
+        {
+          "name": "denomination_code",
+          "type": "string",
+          "description": "Exact code USD_20_NOTE, USD_10_NOTE, or USD_QUARTER_ROLL."
+        },
+        {
+          "name": "value_cents",
+          "type": "integer",
+          "description": "Integer USD cents per note or roll: 2000 for USD_20_NOTE and 1000 for USD_10_NOTE or USD_QUARTER_ROLL."
+        },
+        {
+          "name": "unit_type",
+          "type": "string",
+          "description": "NOTE or ROLL; coin rolls are excluded from bundle-based bag-capacity arithmetic."
+        },
+        {
+          "name": "bundle_notes",
+          "type": "integer",
+          "description": "1000 for note denominations; null for coin rolls. Used to compute the minimum dispatch bag count."
+        }
+      ]
+    },
+    {
+      "name": "CashOrder",
+      "role": "Bank-owned authorization received from SaginawCommerce; authorizes preparation and dispatch of a named order version and amount, without transferring custody.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_cash_order; current version is the highest version for order_id; read by list_cash_orders; consumed by save_dispatch_assembly and export_dispatch_order; never edited locally.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Exact bank cash-order business ID, such as CASH-2026-09-14-001."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the replaced version, equal to version-1."
+        },
+        {
+          "name": "source_allocation_id",
+          "type": "string",
+          "description": "Null for a branch order; for an ATM order, the opaque ATM allocation ID."
+        },
+        {
+          "name": "destination_type",
+          "type": "string",
+          "description": "BRANCH or ATM."
+        },
+        {
+          "name": "destination_id",
+          "type": "string",
+          "description": "Exact branch location_id for BRANCH, or ATM site location_id for ATM."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Must be USD."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Ordered array of {denomination_code: string, quantity: integer}; quantity is note or roll piece count."
+        },
+        {
+          "name": "total_amount_cents",
+          "type": "integer",
+          "description": "Integer USD cents; equals the sum of each quantity times its denomination value."
+        },
+        {
+          "name": "requested_delivery_date",
+          "type": "string",
+          "description": "Calendar date in America/Detroit, format YYYY-MM-DD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CONFIRMED, CORRECTED, or CANCELLED."
+        }
+      ]
+    },
+    {
+      "name": "DepositDelivery",
+      "role": "Carrier-owned evidence that sealed branch deposit bags reached the vault; the only deposit-side input this console receives.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_deposit_delivery; current version is highest; a current VOID version makes the delivery uncountable without erasing prior counts or advices; read by list_deposit_deliveries and consumed by record_deposit_count and export_deposit_advice.",
+      "fields": [
+        {
+          "name": "deposit_delivery_id",
+          "type": "string",
+          "description": "Exact deposit-delivery business ID, such as DEPDEL-2026-09-16-0187."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the replaced version, equal to version-1."
+        },
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Exact bank deposit pickup ID carried forward unchanged."
+        },
+        {
+          "name": "pickup_version",
+          "type": "integer",
+          "description": "Exact bank deposit pickup version carried forward unchanged."
+        },
+        {
+          "name": "branch_id",
+          "type": "string",
+          "description": "Exact branch location_id of the shipping branch."
+        },
+        {
+          "name": "bag_count",
+          "type": "integer",
+          "description": "Integer bag count; at least 1."
+        },
+        {
+          "name": "declared_amount_cents",
+          "type": "integer",
+          "description": "Bank-declared integer USD cents in the sealed bags."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Must be USD."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Exact branch-applied seal string; preserved as received and not validated against vault seals."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant in UTC when the carrier delivered the bags."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, CORRECTED, or VOID."
+        }
+      ]
+    },
+    {
+      "name": "DispatchAssembly",
+      "role": "Local unsent assembly/draft for a new or corrected dispatch; lets the operator edit or discard before the dispatch wire is exported.",
+      "visibility": "direct",
+      "lifecycle": "Created or edited by save_dispatch_assembly; discarded by discard_dispatch_assembly; exported by export_dispatch_order, which changes state to EXPORTED; read by list_dispatch_assemblies.",
+      "fields": [
+        {
+          "name": "assembly_id",
+          "type": "string",
+          "description": "Local assembly identifier generated by save_dispatch_assembly."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "DRAFT, EXPORTED, or DISCARDED."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Null for a new dispatch; existing dispatch business ID when preparing a correction."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for a new dispatch; exact current dispatch version being replaced for a correction."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Exact cash order business ID named by the assembly."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact cash order version named by the assembly."
+        },
+        {
+          "name": "vault_id",
+          "type": "string",
+          "description": "Derived vault ID; always VLT-SAG-01."
+        },
+        {
+          "name": "destination_type",
+          "type": "string",
+          "description": "Derived from the named cash order version: BRANCH or ATM."
+        },
+        {
+          "name": "destination_id",
+          "type": "string",
+          "description": "Derived from the named cash order version: branch or ATM site location_id."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Derived from the named cash order version; must be USD."
+        },
+        {
+          "name": "total_amount_cents",
+          "type": "integer",
+          "description": "Derived from the named cash order version; integer USD cents."
+        },
+        {
+          "name": "bag_count",
+          "type": "integer",
+          "description": "Operator-entered integer bag count, at least the computed capacity minimum."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Operator-entered exact tamper-evident seal string reserved for this assembly."
+        },
+        {
+          "name": "scheduled_pickup_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant in UTC for carrier pickup."
+        },
+        {
+          "name": "scheduled_delivery_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant in UTC for destination delivery."
+        },
+        {
+          "name": "intended_status",
+          "type": "string",
+          "description": "READY for a new dispatch; CORRECTED for a correction draft."
+        }
+      ]
+    },
+    {
+      "name": "DispatchOrder",
+      "role": "Vault-sealed dispatch instruction exported to SentinelArmored; authorizes collection of the exact dispatch version and seal.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_dispatch_order as version 1 READY or as a later CORRECTED or CANCELLED version; read by list_dispatch_orders; current version is highest; CANCELLED is terminal; consumed by record_dock_handover only as local custody context.",
+      "fields": [
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Exact dispatch business ID, such as DSP-2026-09-15-0042."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the replaced dispatch version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Exact cash order business ID pinned by this dispatch."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact cash order version authorized; never inferred from a later order version."
+        },
+        {
+          "name": "vault_id",
+          "type": "string",
+          "description": "Exact vault ID; always VLT-SAG-01."
+        },
+        {
+          "name": "destination_type",
+          "type": "string",
+          "description": "BRANCH or ATM, matching the named cash order version."
+        },
+        {
+          "name": "destination_id",
+          "type": "string",
+          "description": "Branch or ATM site location_id, matching the named cash order version."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "total_amount_cents",
+          "type": "integer",
+          "description": "Integer USD cents; equals the named cash order version total."
+        },
+        {
+          "name": "bag_count",
+          "type": "integer",
+          "description": "Integer sealed bag count for this dispatch version."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Exact tamper-evident seal string for this dispatch version."
+        },
+        {
+          "name": "scheduled_pickup_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant in UTC for carrier pickup."
+        },
+        {
+          "name": "scheduled_delivery_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant in UTC for destination delivery."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "READY, CORRECTED, or CANCELLED."
+        }
+      ]
+    },
+    {
+      "name": "DepositCount",
+      "role": "Local per-denomination counting evidence underpinning an advice and booking counted cash into vault custody.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_deposit_count; a later count for the same deposit delivery supersedes the prior count's custody contribution; read by list_deposit_counts and consumed by export_deposit_advice.",
+      "fields": [
+        {
+          "name": "count_id",
+          "type": "string",
+          "description": "Local count identifier generated by record_deposit_count."
+        },
+        {
+          "name": "deposit_delivery_id",
+          "type": "string",
+          "description": "Exact deposit-delivery business ID counted."
+        },
+        {
+          "name": "deposit_delivery_version",
+          "type": "integer",
+          "description": "Exact deposit-delivery version counted."
+        },
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Copied from the counted deposit delivery."
+        },
+        {
+          "name": "pickup_version",
+          "type": "integer",
+          "description": "Copied from the counted deposit delivery."
+        },
+        {
+          "name": "branch_id",
+          "type": "string",
+          "description": "Copied from the counted deposit delivery."
+        },
+        {
+          "name": "declared_amount_cents",
+          "type": "integer",
+          "description": "Copied declared amount from the counted deposit delivery."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Ordered array of {denomination_code: string, quantity: integer, counterfeit_quantity: integer}; quantity is credited pieces and counterfeit_quantity is excluded from credit."
+        },
+        {
+          "name": "counted_amount_cents",
+          "type": "integer",
+          "description": "Sum of credited quantity times denomination value; counterfeit pieces excluded."
+        },
+        {
+          "name": "discrepancy_amount_cents",
+          "type": "integer",
+          "description": "Counted minus declared; may be negative, zero, or positive."
+        },
+        {
+          "name": "counted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant in UTC when the count was taken."
+        }
+      ]
+    },
+    {
+      "name": "DepositAdvice",
+      "role": "Vault counting result exported to SaginawCommerce; reports the count and signed difference, not a transfer of ownership.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_deposit_advice as version 1 FINAL or as a later CORRECTED or VOID version; current version is highest; VOID is terminal; read by list_deposit_advices.",
+      "fields": [
+        {
+          "name": "advice_id",
+          "type": "string",
+          "description": "Exact advice business ID, such as ADV-2026-09-16-0187."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the replaced advice version."
+        },
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Copied from the counted deposit delivery."
+        },
+        {
+          "name": "pickup_version",
+          "type": "integer",
+          "description": "Copied from the counted deposit delivery."
+        },
+        {
+          "name": "branch_id",
+          "type": "string",
+          "description": "Copied from the counted deposit delivery."
+        },
+        {
+          "name": "counted_amount_cents",
+          "type": "integer",
+          "description": "Credited counted amount in integer USD cents."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "discrepancy_amount_cents",
+          "type": "integer",
+          "description": "Counted minus declared; may be negative, zero, or positive."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED, or VOID."
+        },
+        {
+          "name": "count_id",
+          "type": "string",
+          "description": "Local link to the DepositCount used; for VOID, copied from the prior advice. Used to prevent double export and detect stale counts."
+        }
+      ]
+    },
+    {
+      "name": "VaultCustodyRecord",
+      "role": "Local custody ledger for VLT-SAG-01: inbound counted deposits, outbound sealed dispatches, and dock handover notes.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by record_deposit_count, export_dispatch_order, and record_dock_handover; read by list_vault_custody; balance uses effective ACTIVE and HANDED_OVER outbound entries and ACTIVE inbound entries.",
+      "fields": [
+        {
+          "name": "custody_entry_id",
+          "type": "string",
+          "description": "Local custody-entry identifier."
+        },
+        {
+          "name": "entry_type",
+          "type": "string",
+          "description": "INBOUND_DEPOSIT, OUTBOUND_DISPATCH, or DOCK_HANDOVER."
+        },
+        {
+          "name": "vault_id",
+          "type": "string",
+          "description": "Exact vault ID; always VLT-SAG-01."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Deposit-delivery ID for inbound entries; dispatch ID for outbound and handover entries."
+        },
+        {
+          "name": "reference_version",
+          "type": "integer",
+          "description": "Exact deposit-delivery version or dispatch version referenced."
+        },
+        {
+          "name": "count_id",
+          "type": "string",
+          "description": "Local DepositCount ID for inbound entries; null for outbound and handover entries."
+        },
+        {
+          "name": "predecessor_entry_id",
+          "type": "string",
+          "description": "Prior custody entry superseded by this entry, or null if none."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Ordered array of {denomination_code: string, quantity: integer} for inbound or outbound entries; empty for dock handover."
+        },
+        {
+          "name": "bag_count",
+          "type": "integer",
+          "description": "Bag count for outbound and handover entries; null for inbound entries unless copied locally."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Seal string for outbound and handover entries; null for inbound entries unless copied locally."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant in UTC of the custody event."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED, RELEASED, or HANDED_OVER."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_dispatch_assembly",
+      "goal": "Discard an unsent dispatch draft and release its reserved seal without affecting exported dispatches or custody.",
+      "behavior": "Requires assembly_id to exist and its state to be DRAFT. Marks the assembly DISCARDED and releases its seal reservation; no DispatchOrder or VaultCustodyRecord is changed. Returns the discarded assembly object. Refuses a missing, EXPORTED, or already DISCARDED assembly.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact local DRAFT assembly to discard.",
+          "name": "assembly_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assembly_id": "ASM-0001",
+            "state": "DISCARDED",
+            "dispatch_id": null,
+            "predecessor_version": null,
+            "order_id": "CASH-2026-09-14-001",
+            "order_version": 1,
+            "vault_id": "VLT-SAG-01",
+            "destination_type": "BRANCH",
+            "destination_id": "BR-0142",
+            "currency": "USD",
+            "total_amount_cents": 18000000,
+            "bag_count": 6,
+            "seal_number": "SEAL-447190",
+            "scheduled_pickup_at": "2026-09-15T13:30:00Z",
+            "scheduled_delivery_at": "2026-09-15T15:00:00Z",
+            "intended_status": "READY"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_state",
+              "message": "Only a DRAFT assembly may be discarded.",
+              "field": "assembly_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_deposit_advice",
+      "goal": "Declared producer of the deposit-advice wire: export a local count as version 1 FINAL, a corrected count as a later CORRECTED version, or an existing advice as VOID.",
+      "behavior": "status is required. For FINAL, count_id is required and advice_id must be omitted; the count must be the current count for its deposit delivery, the delivery must be current and non-VOID, and no advice may already use that count. Generates a unique advice_id, sets version 1 and predecessor_version null, and copies pickup_id, pickup_version, branch_id, counted_amount_cents, and discrepancy_amount_cents from the count. For CORRECTED, count_id and advice_id are required; the existing advice must be current and not VOID, the new count must be current and unused by an advice, and the new count pickup_id, pickup_version, and branch_id must match the prior advice. Sets version current+1, predecessor_version current, and status CORRECTED. For VOID, advice_id is required and count_id must be omitted; the existing advice must be current and not VOID. Sets version current+1, predecessor_version current, and status VOID, copying the prior advice pickup, branch, counted amount, discrepancy, and count_id. Returns exactly the deposit-advice wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED, or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local count to export for FINAL or CORRECTED; omit for VOID.",
+          "nullable": true,
+          "name": "count_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing advice business ID to correct or void; omit for FINAL.",
+          "nullable": true,
+          "name": "advice_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "advice_id": "ADV-2026-09-16-0187",
+            "version": 1,
+            "predecessor_version": null,
+            "pickup_id": "PICK-2026-09-16-0187",
+            "pickup_version": 1,
+            "branch_id": "BR-0187",
+            "counted_amount_cents": 7448000,
+            "currency": "USD",
+            "discrepancy_amount_cents": -2000,
+            "status": "FINAL"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "The status and count_id/advice_id combination is not valid.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_dispatch_order",
+      "goal": "Declared producer of the dispatch-order wire: export a prepared assembly as version 1 READY or as a later CORRECTED version, or export a CANCELLED version of an existing dispatch.",
+      "behavior": "Exactly one of assembly_id or cancel_dispatch_id must be supplied. With assembly_id, the assembly must be DRAFT and is revalidated against the current CONFIRMED cash order, derived amount and destination, bag-count minimum, seal uniqueness, and schedule. For a new assembly, generates a unique dispatch_id, sets version 1, predecessor_version null, and status READY. For a correction assembly, the dispatch's current version must equal the assembly predecessor_version; sets version current+1, predecessor_version current, and status CORRECTED. Marks the assembly EXPORTED. Creates or supersedes the outbound VaultCustodyRecord entry for the dispatch ID using the named order lines; if the dispatch has a dock handover, order_id, order_version, total, and destination may not change. With cancel_dispatch_id, the dispatch must exist and its current status must not be CANCELLED; creates version current+1, predecessor_version current, and status CANCELLED, copying the prior wire fields. If no dock handover exists, marks the current outbound custody entry RELEASED; if a handover exists, leaves it HANDED_OVER and records no currency return. Returns exactly the dispatch-order wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Prepared DRAFT assembly to export as READY or CORRECTED.",
+          "nullable": true,
+          "name": "assembly_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing dispatch business ID to cancel as a new CANCELLED version.",
+          "nullable": true,
+          "name": "cancel_dispatch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispatch_id": "DSP-2026-09-15-0042",
+            "version": 1,
+            "predecessor_version": null,
+            "order_id": "CASH-2026-09-14-001",
+            "order_version": 1,
+            "vault_id": "VLT-SAG-01",
+            "destination_type": "BRANCH",
+            "destination_id": "BR-0142",
+            "currency": "USD",
+            "total_amount_cents": 18000000,
+            "bag_count": 6,
+            "seal_number": "SEAL-447190",
+            "scheduled_pickup_at": "2026-09-15T13:30:00Z",
+            "scheduled_delivery_at": "2026-09-15T15:00:00Z",
+            "status": "READY"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Supply exactly one of assembly_id or cancel_dispatch_id.",
+              "field": "assembly_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_cash_order",
+      "goal": "Receive a SaginawCommerce cash-order wire and preserve it as a read-only bank authorization for later dispatch assembly and readback.",
+      "behavior": "Accepts the fixed cash-order wire as flat top-level parameters. Validates currency USD; destination_type BRANCH with a branch location_id or ATM with an ATM site location_id; every line denomination_code exists and quantity is positive; total_amount_cents equals sum(quantity * value_cents); version is at least 1; predecessor_version is null at version 1 and equals version-1 for later versions; status is CONFIRMED, CORRECTED, or CANCELLED. An exact duplicate order_id plus version with identical values is refused without a write; the same order_id plus version with different values is a version conflict and is refused without a write. Otherwise stores the record verbatim; currentness is the highest version for order_id, and an older version arriving later remains historical. Returns the stored wire fields plus is_current boolean. Prior received versions are never edited.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact bank cash-order business ID, such as CASH-2026-09-14-001.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer order version starting at 1; the highest version for an order_id is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1; otherwise the exact replaced version, which must equal version-1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for a branch order; the opaque ATM allocation ID for an ATM order.",
+          "nullable": true,
+          "name": "source_allocation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BRANCH or ATM; selects which kind of location_id destination_id must be.",
+          "enum": [
+            "BRANCH",
+            "ATM"
+          ],
+          "name": "destination_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact branch location_id (BRANCH) or ATM site location_id (ATM).",
+          "name": "destination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered array of objects with denomination_code and a positive integer quantity.",
+          "items": {
+            "type": "object"
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer USD cents; must equal the sum of quantity times denomination value.",
+          "name": "total_amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD calendar date in America/Detroit.",
+          "name": "requested_delivery_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED, CORRECTED, or CANCELLED.",
+          "enum": [
+            "CONFIRMED",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "CASH-2026-09-14-001",
+            "version": 1,
+            "predecessor_version": null,
+            "source_allocation_id": null,
+            "destination_type": "BRANCH",
+            "destination_id": "BR-0142",
+            "currency": "USD",
+            "lines": [
+              {
+                "denomination_code": "USD_20_NOTE",
+                "quantity": 8000
+              },
+              {
+                "denomination_code": "USD_10_NOTE",
+                "quantity": 2000
+              }
+            ],
+            "total_amount_cents": 18000000,
+            "requested_delivery_date": "2026-09-16",
+            "status": "CONFIRMED",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_import",
+              "message": "Exact duplicate cash order version already exists.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_deposit_delivery",
+      "goal": "Receive a SentinelArmored deposit-delivery wire, preserve it, and make a current non-VOID delivery available for counting and advice export.",
+      "behavior": "Accepts the fixed deposit-delivery wire as flat top-level parameters. Validates currency USD; branch_id is a BRANCH location; bag_count is at least 1; declared_amount_cents is non-negative; seal_number is a non-empty exact string; delivered_at is a timezone-aware instant; version is at least 1; predecessor_version is null at version 1 and equals version-1 for later versions; status is DELIVERED, CORRECTED, or VOID. An exact duplicate deposit_delivery_id plus version with identical values is refused without a write; the same ID plus version with different values is a version conflict and is refused without a write. Otherwise preserves every value; currentness is the highest version for deposit_delivery_id. A current VOID version makes the delivery uncountable going forward but does not erase prior counts or advices already recorded. Returns the stored wire fields plus is_current boolean.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact deposit-delivery business ID, such as DEPDEL-2026-09-16-0187.",
+          "name": "deposit_delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1; the highest version for the ID is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1; otherwise the exact replaced version, which must equal version-1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact bank deposit pickup ID carried forward unchanged.",
+          "name": "pickup_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact bank deposit pickup version carried forward unchanged.",
+          "name": "pickup_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact BRANCH location_id of the shipping branch.",
+          "name": "branch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer sealed bag count; must be at least 1.",
+          "name": "bag_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Bank-declared integer USD cents in the sealed bags; non-negative.",
+          "name": "declared_amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact branch-applied seal string; preserved as received.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the carrier delivered the bags to the vault.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, CORRECTED, or VOID.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_delivery_id": "DEPDEL-2026-09-16-0187",
+            "version": 1,
+            "predecessor_version": null,
+            "pickup_id": "PICK-2026-09-16-0187",
+            "pickup_version": 1,
+            "branch_id": "BR-0187",
+            "bag_count": 3,
+            "declared_amount_cents": 7450000,
+            "currency": "USD",
+            "seal_number": "SEAL-447211",
+            "delivered_at": "2026-09-16T15:10:00Z",
+            "status": "DELIVERED",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_import",
+              "message": "Exact duplicate deposit delivery version already exists.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cash_orders",
+      "goal": "Read imported cash orders by business ID and exact version, and discover current or historical versions.",
+      "behavior": "Pure read. Filters by order_id, version, destination_type, destination_id, and status; current_only true returns only the highest version for each order_id. Returns items containing every cash-order wire field plus is_current boolean, with total, limit, and offset. No state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact cash-order business ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "BRANCH or ATM filter.",
+          "enum": [
+            "BRANCH",
+            "ATM"
+          ],
+          "nullable": true,
+          "name": "destination_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact branch or ATM site location_id filter.",
+          "nullable": true,
+          "name": "destination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED, CORRECTED, or CANCELLED filter.",
+          "enum": [
+            "CONFIRMED",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version for each order_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; must be a non-negative integer.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; must be a non-negative integer.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "order_id": "CASH-2026-09-14-001",
+                "version": 1,
+                "predecessor_version": null,
+                "source_allocation_id": null,
+                "destination_type": "BRANCH",
+                "destination_id": "BR-0142",
+                "currency": "USD",
+                "lines": [
+                  {
+                    "denomination_code": "USD_20_NOTE",
+                    "quantity": 8000
+                  },
+                  {
+                    "denomination_code": "USD_10_NOTE",
+                    "quantity": 2000
+                  }
+                ],
+                "total_amount_cents": 18000000,
+                "requested_delivery_date": "2026-09-16",
+                "status": "CONFIRMED",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Invalid list filter.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deposit_advices",
+      "goal": "Read exported deposit advices by business ID and exact version, and discover current or historical versions with a stale-count flag.",
+      "behavior": "Pure read. Filters by advice_id, version, pickup_id, branch_id, and status; current_only true returns only the highest version for each advice_id. Returns items containing every deposit-advice wire field plus is_current and is_stale booleans. is_stale is true when a later DepositCount exists for the same deposit_delivery_id than the advice linked count_id; it does not change the wire status. No state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact advice business ID filter.",
+          "nullable": true,
+          "name": "advice_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact bank deposit pickup ID filter.",
+          "nullable": true,
+          "name": "pickup_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact branch location_id filter.",
+          "nullable": true,
+          "name": "branch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED, or VOID filter.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version for each advice_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; must be a non-negative integer.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; must be a non-negative integer.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "advice_id": "ADV-2026-09-16-0187",
+                "version": 1,
+                "predecessor_version": null,
+                "pickup_id": "PICK-2026-09-16-0187",
+                "pickup_version": 1,
+                "branch_id": "BR-0187",
+                "counted_amount_cents": 7448000,
+                "currency": "USD",
+                "discrepancy_amount_cents": -2000,
+                "status": "FINAL",
+                "is_current": true,
+                "is_stale": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Invalid list filter.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deposit_counts",
+      "goal": "Read local deposit counts and identify the current count for a deposit delivery.",
+      "behavior": "Pure read. Filters by count_id, deposit_delivery_id, pickup_id, and branch_id; current_only true returns only the latest count for each deposit_delivery_id. Returns items containing every DepositCount field plus is_current boolean, with total, limit, and offset. No state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact local count ID filter.",
+          "nullable": true,
+          "name": "count_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact deposit-delivery business ID filter.",
+          "nullable": true,
+          "name": "deposit_delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact bank deposit pickup ID filter.",
+          "nullable": true,
+          "name": "pickup_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact branch location_id filter.",
+          "nullable": true,
+          "name": "branch_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the latest count for each deposit_delivery_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; must be a non-negative integer.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; must be a non-negative integer.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "count_id": "CNT-0001",
+                "deposit_delivery_id": "DEPDEL-2026-09-16-0187",
+                "deposit_delivery_version": 1,
+                "pickup_id": "PICK-2026-09-16-0187",
+                "pickup_version": 1,
+                "branch_id": "BR-0187",
+                "declared_amount_cents": 7450000,
+                "lines": [
+                  {
+                    "denomination_code": "USD_20_NOTE",
+                    "quantity": 3724,
+                    "counterfeit_quantity": 0
+                  }
+                ],
+                "counted_amount_cents": 7448000,
+                "discrepancy_amount_cents": -2000,
+                "counted_at": "2026-09-16T15:30:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Invalid list filter.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deposit_deliveries",
+      "goal": "Read imported deposit deliveries by business ID and exact version, and discover current or historical versions.",
+      "behavior": "Pure read. Filters by deposit_delivery_id, version, pickup_id, branch_id, and status; current_only true returns only the highest version for each deposit_delivery_id. Returns items containing every deposit-delivery wire field plus is_current boolean, with total, limit, and offset. No state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact deposit-delivery business ID filter.",
+          "nullable": true,
+          "name": "deposit_delivery_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact bank deposit pickup ID filter.",
+          "nullable": true,
+          "name": "pickup_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact branch location_id filter.",
+          "nullable": true,
+          "name": "branch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, CORRECTED, or VOID filter.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version for each deposit_delivery_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; must be a non-negative integer.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; must be a non-negative integer.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "deposit_delivery_id": "DEPDEL-2026-09-16-0187",
+                "version": 1,
+                "predecessor_version": null,
+                "pickup_id": "PICK-2026-09-16-0187",
+                "pickup_version": 1,
+                "branch_id": "BR-0187",
+                "bag_count": 3,
+                "declared_amount_cents": 7450000,
+                "currency": "USD",
+                "seal_number": "SEAL-447211",
+                "delivered_at": "2026-09-16T15:10:00Z",
+                "status": "DELIVERED",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Invalid list filter.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dispatch_assemblies",
+      "goal": "Discover and read local dispatch assemblies before or after export or discard.",
+      "behavior": "Pure read. Filters by assembly_id, state DRAFT/EXPORTED/DISCARDED, dispatch_id, and order_id. Returns items containing every DispatchAssembly field, with total, limit, and offset. No state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact local assembly ID filter.",
+          "nullable": true,
+          "name": "assembly_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DRAFT, EXPORTED, or DISCARDED filter.",
+          "enum": [
+            "DRAFT",
+            "EXPORTED",
+            "DISCARDED"
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact dispatch business ID filter for correction drafts.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact cash-order business ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; must be a non-negative integer.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; must be a non-negative integer.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "assembly_id": "ASM-0001",
+                "state": "DRAFT",
+                "dispatch_id": null,
+                "predecessor_version": null,
+                "order_id": "CASH-2026-09-14-001",
+                "order_version": 1,
+                "vault_id": "VLT-SAG-01",
+                "destination_type": "BRANCH",
+                "destination_id": "BR-0142",
+                "currency": "USD",
+                "total_amount_cents": 18000000,
+                "bag_count": 6,
+                "seal_number": "SEAL-447190",
+                "scheduled_pickup_at": "2026-09-15T13:30:00Z",
+                "scheduled_delivery_at": "2026-09-15T15:00:00Z",
+                "intended_status": "READY"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Invalid list filter.",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dispatch_orders",
+      "goal": "Read exported dispatch orders by business ID and exact version, and discover current or historical versions with a stale-authority flag.",
+      "behavior": "Pure read. Filters by dispatch_id, version, order_id, order_version, destination_type, destination_id, and status; current_only true returns only the highest version for each dispatch_id. Returns items containing every dispatch-order wire field plus is_current and is_stale booleans. is_stale is true for a current dispatch whose order_version is not the current CONFIRMED version for its order_id; it does not change the wire status. No state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact dispatch business ID filter.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact cash-order business ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact pinned cash-order version filter.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "BRANCH or ATM filter.",
+          "enum": [
+            "BRANCH",
+            "ATM"
+          ],
+          "nullable": true,
+          "name": "destination_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact branch or ATM site location_id filter.",
+          "nullable": true,
+          "name": "destination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "READY, CORRECTED, or CANCELLED filter.",
+          "enum": [
+            "READY",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version for each dispatch_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; must be a non-negative integer.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; must be a non-negative integer.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "dispatch_id": "DSP-2026-09-15-0042",
+                "version": 1,
+                "predecessor_version": null,
+                "order_id": "CASH-2026-09-14-001",
+                "order_version": 1,
+                "vault_id": "VLT-SAG-01",
+                "destination_type": "BRANCH",
+                "destination_id": "BR-0142",
+                "currency": "USD",
+                "total_amount_cents": 18000000,
+                "bag_count": 6,
+                "seal_number": "SEAL-447190",
+                "scheduled_pickup_at": "2026-09-15T13:30:00Z",
+                "scheduled_delivery_at": "2026-09-15T15:00:00Z",
+                "status": "READY",
+                "is_current": true,
+                "is_stale": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Invalid list filter.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover shared locations and denomination codes used by cash orders, dispatch assemblies, and deposit counts.",
+      "behavior": "Pure read. Returns locations and denominations matching optional filters. Each location has location_id, name, and location_type. Each denomination has denomination_code, value_cents, unit_type, and bundle_notes. No state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BRANCH, ATM, or VAULT filter for locations.",
+          "enum": [
+            "BRANCH",
+            "ATM",
+            "VAULT"
+          ],
+          "nullable": true,
+          "name": "location_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact denomination_code filter for denominations.",
+          "nullable": true,
+          "name": "denomination_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locations": [
+              {
+                "location_id": "BR-0142",
+                "name": "Saginaw Main",
+                "location_type": "BRANCH"
+              },
+              {
+                "location_id": "VLT-SAG-01",
+                "name": "Saginaw Vault",
+                "location_type": "VAULT"
+              }
+            ],
+            "denominations": [
+              {
+                "denomination_code": "USD_20_NOTE",
+                "value_cents": 2000,
+                "unit_type": "NOTE",
+                "bundle_notes": 1000
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Invalid reference filter.",
+              "field": "location_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_vault_custody",
+      "goal": "Read the local vault custody ledger and its effective balance by denomination.",
+      "behavior": "Pure read. Filters by entry_type INBOUND_DEPOSIT/OUTBOUND_DISPATCH/DOCK_HANDOVER, reference_id, reference_version, and status ACTIVE/SUPERSEDED/RELEASED/HANDED_OVER. Returns items containing every VaultCustodyRecord field plus balance_by_denomination, total, limit, and offset. The balance adds ACTIVE inbound lines and subtracts ACTIVE or HANDED_OVER outbound lines; SUPERSEDED, RELEASED, and DOCK_HANDOVER entries do not affect the balance. No state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "INBOUND_DEPOSIT, OUTBOUND_DISPATCH, or DOCK_HANDOVER filter.",
+          "enum": [
+            "INBOUND_DEPOSIT",
+            "OUTBOUND_DISPATCH",
+            "DOCK_HANDOVER"
+          ],
+          "nullable": true,
+          "name": "entry_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact deposit-delivery or dispatch business ID filter.",
+          "nullable": true,
+          "name": "reference_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact referenced version filter.",
+          "nullable": true,
+          "name": "reference_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED, RELEASED, or HANDED_OVER filter.",
+          "enum": [
+            "ACTIVE",
+            "SUPERSEDED",
+            "RELEASED",
+            "HANDED_OVER"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; must be a non-negative integer.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; must be a non-negative integer.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "custody_entry_id": "CUST-0001",
+                "entry_type": "INBOUND_DEPOSIT",
+                "vault_id": "VLT-SAG-01",
+                "reference_id": "DEPDEL-2026-09-16-0187",
+                "reference_version": 1,
+                "count_id": "CNT-0001",
+                "predecessor_entry_id": null,
+                "currency": "USD",
+                "lines": [
+                  {
+                    "denomination_code": "USD_20_NOTE",
+                    "quantity": 3724
+                  }
+                ],
+                "bag_count": null,
+                "seal_number": null,
+                "occurred_at": "2026-09-16T15:30:00Z",
+                "status": "ACTIVE"
+              }
+            ],
+            "balance_by_denomination": [
+              {
+                "denomination_code": "USD_20_NOTE",
+                "quantity": 3724
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_parameter",
+              "message": "Invalid list filter.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_deposit_count",
+      "goal": "Record a local per-denomination count for a current non-VOID deposit delivery and book the credited cash into vault custody.",
+      "behavior": "Requires deposit_delivery_id and deposit_delivery_version to identify the current deposit delivery with status DELIVERED or CORRECTED; a VOID current version is refused. counted_at must be at or after delivered_at and no later than current_time. For a later count of the same delivery, counted_at must also be at or after the prior count. lines is a non-empty ordered array of {denomination_code, quantity, counterfeit_quantity}; denomination codes must exist, quantities must be non-negative integers, and at least one credited or counterfeit piece must be present. counted_amount_cents is the sum of credited quantity times value_cents, excluding counterfeit_quantity. discrepancy_amount_cents is counted_amount_cents minus the delivery declared_amount_cents. Copies pickup_id, pickup_version, branch_id, and declared_amount_cents from the delivery. Creates a DepositCount and an ACTIVE inbound VaultCustodyRecord entry with the credited lines; marks any prior inbound entry for the same deposit_delivery_id SUPERSEDED. Does not export an advice. Returns the local count object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact deposit-delivery business ID to count.",
+          "name": "deposit_delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current deposit-delivery version to count.",
+          "name": "deposit_delivery_version",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered array of objects with denomination_code, non-negative integer quantity, and optional counterfeit_quantity (default 0); at least one piece must be present.",
+          "items": {
+            "type": "object"
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the count was taken.",
+          "format": "date-time",
+          "name": "counted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count_id": "CNT-0001",
+            "deposit_delivery_id": "DEPDEL-2026-09-16-0187",
+            "deposit_delivery_version": 1,
+            "pickup_id": "PICK-2026-09-16-0187",
+            "pickup_version": 1,
+            "branch_id": "BR-0187",
+            "declared_amount_cents": 7450000,
+            "lines": [
+              {
+                "denomination_code": "USD_20_NOTE",
+                "quantity": 3724,
+                "counterfeit_quantity": 0
+              }
+            ],
+            "counted_amount_cents": 7448000,
+            "discrepancy_amount_cents": -2000,
+            "counted_at": "2026-09-16T15:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "delivery_not_countable",
+              "message": "The deposit delivery is not current or is VOID.",
+              "field": "deposit_delivery_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dock_handover",
+      "goal": "Record a local dock handover note for a dispatch version, marking local custody as handed over without asserting carrier pickup or destination receipt.",
+      "behavior": "For a new note, handover_id is omitted; the dispatch version must be the current version and its status must be READY or CORRECTED. For a correction, handover_id must name an existing DOCK_HANDOVER entry for the same dispatch_id and dispatch_version; the prior entry is marked SUPERSEDED and the new entry names it as predecessor_entry_id. bag_count and seal_number must match the referenced dispatch version. handed_at must be a timezone-aware instant no later than current_time. Creates a DOCK_HANDOVER VaultCustodyRecord entry with no denomination lines and status HANDED_OVER; if the dispatch is current and its outbound custody entry is ACTIVE, marks that outbound entry HANDED_OVER. Does not change the dispatch wire and never claims carrier pickup, carrier acceptance, or destination receipt. Returns the new custody entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact dispatch business ID whose bags are handed over at the vault dock.",
+          "name": "dispatch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact dispatch version being handed over; must be current.",
+          "name": "dispatch_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the local dock handover; not after current_time.",
+          "format": "date-time",
+          "name": "handed_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Bag count observed at handover; must match the dispatch version.",
+          "name": "bag_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seal observed at handover; must match the dispatch version.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing DOCK_HANDOVER entry to correct; omit to create a new handover note.",
+          "nullable": true,
+          "name": "handover_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_entry_id": "CUST-0007",
+            "entry_type": "DOCK_HANDOVER",
+            "vault_id": "VLT-SAG-01",
+            "reference_id": "DSP-2026-09-15-0042",
+            "reference_version": 1,
+            "count_id": null,
+            "predecessor_entry_id": null,
+            "currency": "USD",
+            "lines": [],
+            "bag_count": 6,
+            "seal_number": "SEAL-447190",
+            "occurred_at": "2026-09-15T13:31:00Z",
+            "status": "HANDED_OVER"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_state",
+              "message": "The dispatch version is not current or is cancelled.",
+              "field": "dispatch_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_dispatch_assembly",
+      "goal": "Create or edit an unsent dispatch assembly for a new or corrected dispatch, deriving destination, currency, and amount from a current CONFIRMED cash order.",
+      "behavior": "Creates an assembly when assembly_id is omitted; updates a DRAFT assembly when assembly_id is supplied. Requires order_id and order_version to be the current version for that order and its status to be exactly CONFIRMED; otherwise refuses. Derives vault_id VLT-SAG-01, destination_type, destination_id, currency, and total_amount_cents from that cash order version. For a new dispatch, dispatch_id and predecessor_version must both be omitted or null; intended_status is READY. For a correction, dispatch_id and predecessor_version must be supplied together, the dispatch must exist, and predecessor_version must equal its current version; intended_status is CORRECTED. bag_count must be an integer at least max(1, ceil(sum over note lines of ceil(quantity / bundle_notes) divided by 16)); coin rolls count toward value and bags but not bundle arithmetic. seal_number must be non-empty and unused by any other dispatch ID or active assembly; a correction of the same dispatch ID may reuse its predecessor seal unless that predecessor is CANCELLED. scheduled_pickup_at must be before scheduled_delivery_at; scheduled_delivery_at must fall on or before the cash order requested_delivery_date in America/Detroit. If the dispatch already has a dock handover, a correction may not change order_id, order_version, total_amount_cents, or destination. On edit, revalidates every field and releases the old seal reservation if the seal changed. Returns the local assembly object with state DRAFT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact cash order business ID to pin.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact cash order version to pin; must be the current CONFIRMED version.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer sealed bag count; at least the computed bundle capacity minimum.",
+          "name": "bag_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact tamper-evident seal string reserved for this assembly.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant for carrier pickup.",
+          "format": "date-time",
+          "name": "scheduled_pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant for destination delivery.",
+          "format": "date-time",
+          "name": "scheduled_delivery_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing DRAFT assembly to edit; omit to create a new assembly.",
+          "nullable": true,
+          "name": "assembly_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing dispatch business ID when preparing a correction; omit for a new dispatch.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Current dispatch version to replace; must accompany dispatch_id.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assembly_id": "ASM-0001",
+            "state": "DRAFT",
+            "dispatch_id": null,
+            "predecessor_version": null,
+            "order_id": "CASH-2026-09-14-001",
+            "order_version": 1,
+            "vault_id": "VLT-SAG-01",
+            "destination_type": "BRANCH",
+            "destination_id": "BR-0142",
+            "currency": "USD",
+            "total_amount_cents": 18000000,
+            "bag_count": 6,
+            "seal_number": "SEAL-447190",
+            "scheduled_pickup_at": "2026-09-15T13:30:00Z",
+            "scheduled_delivery_at": "2026-09-15T15:00:00Z",
+            "intended_status": "READY"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "order_not_dispatchable",
+              "message": "The named cash order version is not the current CONFIRMED version.",
+              "field": "order_version"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

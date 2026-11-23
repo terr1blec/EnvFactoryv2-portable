@@ -1,0 +1,806 @@
+{
+  "name": "CherokeeTHPO",
+  "description": "Cherokee THPO consultation desk for the Cumberland Plateau 138-kV project. The review officer imports versioned CRM consultation packages, records tribal review, and issues versioned CONCUR, OBJECT, or NO_COMMENT concurrences with conditions; it does not survey, analyze samples, or issue SHPO determinations.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "ConsultationPackage",
+      "role": "Immutable local copy of each Cumberland CRM consultation-package wire version; the THPO's source record for review and concurrence.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_consultation_package. Each (consultation_id, version) is stored verbatim with received_at; the highest version for a consultation_id is current and prior versions remain readable. A current WITHDRAWN version blocks new reviews, new concurrences, and corrections but still permits withdrawal of an existing concurrence. Read by list_consultation_packages; consumed by record_tribal_review and export_tribal_concurrence.",
+      "fields": [
+        {
+          "name": "consultation_id",
+          "type": "string",
+          "description": "Exact CRM consultation business ID; versions group by this ID."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project ID; must match a PROJECT row returned by list_reference_data and is copied into a concurrence."
+        },
+        {
+          "name": "survey_report_id",
+          "type": "string",
+          "description": "External CRM survey-report identity retained verbatim; not required to exist locally."
+        },
+        {
+          "name": "survey_report_version",
+          "type": "integer",
+          "description": "External survey-report version, integer >= 1; retained verbatim."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site ID for a site-specific consultation, or null for a project-wide package; non-null values are not required to match a local SITE row."
+        },
+        {
+          "name": "consultation_type",
+          "type": "string",
+          "description": "One of SURVEY_NOTIFICATION, ELIGIBILITY, DATA_RECOVERY, MONITORING; selects the ReviewScope used for a tribal review."
+        },
+        {
+          "name": "requested_response_by",
+          "type": "string",
+          "description": "America/New_York calendar date set by CRM; used only for the overdue indicator."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Package version, integer >= 1; the highest version for a consultation_id is current and the predecessor is the immediately lower stored version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ISSUED, WITHDRAWN; a current WITHDRAWN version blocks new reviews, new concurrences, and corrections."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local timezone-aware ISO 8601 instant when the version was imported; used to prevent predated reviews."
+        }
+      ]
+    },
+    {
+      "name": "TribalReview",
+      "role": "Local authorizing evidence that the tribe reviewed one exact consultation-package version.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_tribal_review only for the current ISSUED package version; review_scope is copied from ReviewScope. ACTIVE until void_tribal_review voids an unused review. The latest ACTIVE review for a consultation version is consumed by export_tribal_concurrence; a review linked to any concurrence version cannot be voided. Read by list_tribal_reviews.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Simulator-local unique review ID allocated by record_tribal_review."
+        },
+        {
+          "name": "consultation_id",
+          "type": "string",
+          "description": "Exact received package business ID."
+        },
+        {
+          "name": "consultation_version",
+          "type": "integer",
+          "description": "Exact package version reviewed; must be current and ISSUED at creation."
+        },
+        {
+          "name": "reviewed_on",
+          "type": "string",
+          "description": "America/New_York calendar date of review; not future and not before the package received_at local date."
+        },
+        {
+          "name": "review_scope",
+          "type": "string",
+          "description": "Derived from ReviewScope for the package consultation_type."
+        },
+        {
+          "name": "tribal_knowledge_note",
+          "type": "string",
+          "description": "Non-empty note of tribal knowledge considered; stored exactly."
+        },
+        {
+          "name": "concerns",
+          "type": "string",
+          "description": "Non-empty concerns if present; null if none; stored exactly."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ACTIVE, VOID; VOID is only reachable for an unused review."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local timezone-aware ISO 8601 instant of review creation; used to select the latest ACTIVE review."
+        }
+      ]
+    },
+    {
+      "name": "TribalConcurrence",
+      "role": "Versioned THPO response wire exported to Cumberland CRM; records the tribe's CONCUR, OBJECT, or NO_COMMENT and any conditions for an exact consultation version.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_tribal_concurrence. A new concurrence_id starts at version 1 FINAL. Corrections reuse concurrence_id with status CORRECTED and a higher version, binding the then-current package version. Withdrawals reuse concurrence_id with status WITHDRAWN and a higher version, preserving the current response and conditions and ending the concurrence. Highest version is current; all versions remain readable; WITHDRAWN is terminal. Read by list_tribal_concurrences; staleness is derived when the package current version differs or is WITHDRAWN.",
+      "fields": [
+        {
+          "name": "concurrence_id",
+          "type": "string",
+          "description": "Caller-supplied business ID; versions group by this ID."
+        },
+        {
+          "name": "consultation_id",
+          "type": "string",
+          "description": "Exact package ID answered."
+        },
+        {
+          "name": "consultation_version",
+          "type": "integer",
+          "description": "Exact package version answered; must be current at issuance or correction."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Derived from the package for FINAL/CORRECTED and from the existing concurrence for WITHDRAWN; never caller-supplied."
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "One of CONCUR, OBJECT, NO_COMMENT."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Null means no conditions; otherwise a non-empty string stored exactly. NO_COMMENT requires null."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Concurrence version, integer >= 1; allocated by export; highest version for a concurrence_id is current."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of FINAL, CORRECTED, WITHDRAWN; WITHDRAWN is terminal."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local timezone-aware ISO 8601 instant of export; not part of the wire."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Local authorizing TribalReview for FINAL/CORRECTED; null for WITHDRAWN."
+        }
+      ]
+    },
+    {
+      "name": "ReviewScope",
+      "role": "Local policy lookup mapping each consultation_type to the THPO review discipline.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded stable reference rows; read by list_reference_data; consumed by record_tribal_review to set TribalReview.review_scope. Not a Section 106 category and not a closed eligibility catalog.",
+      "fields": [
+        {
+          "name": "consultation_type",
+          "type": "string",
+          "description": "One of SURVEY_NOTIFICATION, ELIGIBILITY, DATA_RECOVERY, MONITORING."
+        },
+        {
+          "name": "review_scope",
+          "type": "string",
+          "description": "Internal review discipline label applied to a tribal review."
+        }
+      ]
+    },
+    {
+      "name": "SharedReference",
+      "role": "Stable shared project, site, and facility rows used to validate project IDs and give local context.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded stable rows; read by list_reference_data; PROJECT rows validate import_consultation_package.project_id. Site and facility rows provide context but do not form a closed catalog for incoming site_id values. No writes.",
+      "fields": [
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "One of PROJECT, SITE, FACILITY."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Exact shared ID, such as PROJECT-TNP-138KV-2026-03, SITE-SC-142, or FAC-THPO-04."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Exact shared display name."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_tribal_concurrence",
+      "goal": "Issue, correct, or withdraw a versioned TribalConcurrence wire for Cumberland CRM, naming the exact current consultation version and using recorded tribal review evidence.",
+      "behavior": "Creates the next version of a TribalConcurrence and returns only the exact eight wire keys. status selects the operation. FINAL creates a new concurrence_id at version 1: concurrence_id must not already exist; consultation_id and consultation_version must be the current ISSUED package version; no other concurrence may already answer that exact consultation version; an ACTIVE TribalReview must exist for that exact version. CORRECTED creates a higher version of an existing concurrence_id: the current version must not be WITHDRAWN; its consultation_id and project_id must match the package; consultation_version must be the current ISSUED package version; no other concurrence_id may answer that target version; an ACTIVE TribalReview must exist for the target version. WITHDRAWN creates a higher version of an existing concurrence_id: the current version must not be WITHDRAWN; consultation_id and consultation_version must equal the current concurrence version's values; response and conditions must exactly equal the current concurrence version's values; no package currentness or review is required. conditions is required and nullable: null means no conditions; otherwise it must be non-empty after trimming and is stored exactly. NO_COMMENT requires null conditions; CONCUR and OBJECT accept null or a non-empty string. project_id is derived from the package for FINAL/CORRECTED and from the existing concurrence for WITHDRAWN; it is never caller-supplied. Allocate version = 1 for a new concurrence_id or current maximum + 1; store exported_at=current_time and review_id=the latest ACTIVE review for FINAL/CORRECTED, null for WITHDRAWN. A late requested_response_by does not block export. Writes true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID for the concurrence; a new ID starts at version 1, an existing ID is corrected or withdrawn.",
+          "name": "concurrence_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact consultation ID answered; must match the existing concurrence on correction or withdrawal.",
+          "name": "consultation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact consultation version answered; current and ISSUED for FINAL/CORRECTED, the current concurrence value for WITHDRAWN.",
+          "name": "consultation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONCUR, OBJECT or NO_COMMENT.",
+          "enum": [
+            "CONCUR",
+            "OBJECT",
+            "NO_COMMENT"
+          ],
+          "name": "response",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for no conditions, otherwise a non-empty string stored exactly; NO_COMMENT and WITHDRAWN require the current values.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "concurrence_id": "THPO-RSP-2026-0019",
+            "consultation_id": "THPO-CON-2026-0019",
+            "consultation_version": 1,
+            "project_id": "TNP-138KV-2026-03",
+            "response": "CONCUR",
+            "conditions": "Avoid ground disturbance within 10 m of SITE-SC-142; archaeological monitor during construction.",
+            "version": 1,
+            "status": "FINAL"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REVIEW_REQUIRED",
+              "message": "No ACTIVE tribal review exists for consultation version 1.",
+              "field": "consultation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_consultation_package",
+      "goal": "Receive a Cumberland CRM ConsultationPackage wire as a new immutable package version, preserving every wire value and local receipt time for later review and concurrence.",
+      "behavior": "Flat parameters are exactly the ten ConsultationPackage wire keys; all are required and no extra fields are accepted. Validate consultation_type in SURVEY_NOTIFICATION, ELIGIBILITY, DATA_RECOVERY, MONITORING; status in ISSUED, WITHDRAWN; version and survey_report_version as integers >= 1; requested_response_by as an America/New_York calendar date; project_id must match a PROJECT row from list_reference_data; site_id must be null or a non-empty string and is not required to match a local SITE row; survey_report_id and survey_report_version are retained as external references and need not exist locally. Compare against stored versions for the same consultation_id: an exact duplicate of (consultation_id, version) returns DUPLICATE_IMPORT and writes nothing; the same version with any different payload returns VERSION_CONFLICT; a version lower than or equal to the stored current version returns STALE_VERSION or VERSION_CONFLICT and writes nothing; a higher version is accepted even if not contiguous. On success create the record with received_at=current_time, preserve every wire value, keep prior versions readable, and return the stored record with all wire fields plus received_at, is_current, processing_state (UNPROCESSED or WITHDRAWN), and overdue. A successful import does not notify CRM and does not create a review or concurrence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact CRM consultation business ID; versions group by it.",
+          "name": "consultation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project ID; must match a PROJECT row from list_reference_data.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "External CRM survey-report identity, stored verbatim.",
+          "name": "survey_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "External survey-report version, integer >= 1.",
+          "name": "survey_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site ID for a site-specific package, or null for a project-wide package; non-null values need not match a local SITE row.",
+          "nullable": true,
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SURVEY_NOTIFICATION, ELIGIBILITY, DATA_RECOVERY or MONITORING.",
+          "enum": [
+            "SURVEY_NOTIFICATION",
+            "ELIGIBILITY",
+            "DATA_RECOVERY",
+            "MONITORING"
+          ],
+          "name": "consultation_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD) set by CRM; used only for the overdue indicator.",
+          "format": "date",
+          "name": "requested_response_by",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Package version, integer >= 1; must exceed the stored current version.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN.",
+          "enum": [
+            "ISSUED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consultation_id": "THPO-CON-2026-0019",
+            "project_id": "TNP-138KV-2026-03",
+            "survey_report_id": "CRM-SR-2026-0007",
+            "survey_report_version": 1,
+            "site_id": "SITE-SC-142",
+            "consultation_type": "ELIGIBILITY",
+            "requested_response_by": "2026-06-15",
+            "version": 1,
+            "status": "ISSUED",
+            "received_at": "2026-04-06T13:00:00Z",
+            "is_current": true,
+            "processing_state": "UNPROCESSED",
+            "overdue": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Consultation package THPO-CON-2026-0019 version 1 has already been imported.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_consultation_packages",
+      "goal": "Discover and read received package versions, including currentness, processing state, and overdue status, so the operator can select one for review or export.",
+      "behavior": "Filters consultation_id, project_id, site_id, version, and current_only (default false). current_only=true returns only the highest version per consultation_id. site_id matches a non-null stored site_id exactly; omit it to see all. Pagination uses limit (default 50, 1-200) and offset (default 0). Returns {items,total,limit,offset}. Every item contains all ten wire fields plus received_at, is_current (version is highest for its consultation_id), processing_state, and overdue. processing_state is WITHDRAWN when the package status is WITHDRAWN; RESPONDED when any TribalConcurrence version cites this exact consultation_id and consultation_version; IN_REVIEW when at least one ACTIVE TribalReview exists for the exact version and not RESPONDED; UNPROCESSED otherwise. overdue is true only for a current ISSUED version when the America/New_York calendar date of current_time is strictly after requested_response_by and no current non-WITHDRAWN concurrence cites that exact version; there is no rounding, time-of-day rule, or grace period. Overdue is informational and never blocks review or export. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact consultation ID filter; omit for all.",
+          "nullable": true,
+          "name": "consultation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact project ID filter; omit for all.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact non-null site ID filter; omit for all packages.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact package version filter; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, return only the highest version per consultation_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "consultation_id": "THPO-CON-2026-0019",
+                "project_id": "TNP-138KV-2026-03",
+                "survey_report_id": "CRM-SR-2026-0007",
+                "survey_report_version": 1,
+                "site_id": "SITE-SC-142",
+                "consultation_type": "ELIGIBILITY",
+                "requested_response_by": "2026-06-15",
+                "version": 1,
+                "status": "ISSUED",
+                "received_at": "2026-04-06T13:00:00Z",
+                "is_current": true,
+                "processing_state": "UNPROCESSED",
+                "overdue": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FIELD",
+              "message": "limit must be between 1 and 200.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover the shared project, site, and facility rows plus the local review-scope catalog used by import and review.",
+      "behavior": "Returns an object with projects, sites, facilities, and review_scopes arrays. Each project, site, or facility row has reference_id and display_name. Each review-scope row has consultation_type and review_scope. Used to select valid project_id values and understand the review scope applied to each consultation type. No writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "projects": [
+              {
+                "reference_id": "PROJECT-TNP-138KV-2026-03",
+                "display_name": "Cumberland Plateau 138-kV Transmission Project"
+              }
+            ],
+            "sites": [
+              {
+                "reference_id": "SITE-SC-142",
+                "display_name": "Rock Shelter 142"
+              }
+            ],
+            "facilities": [
+              {
+                "reference_id": "FAC-THPO-04",
+                "display_name": "Cherokee THPO"
+              }
+            ],
+            "review_scopes": [
+              {
+                "consultation_type": "ELIGIBILITY",
+                "review_scope": "site-eligibility and cultural-significance review (tribal knowledge input, no NRHP conclusion)"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tribal_concurrences",
+      "goal": "Read every exported concurrence version, currentness, staleness, and authorizing review, so the operator can correct, withdraw, or audit.",
+      "behavior": "Filters concurrence_id, consultation_id, version, and current_only (default false). current_only=true returns the highest version per concurrence_id. Pagination uses limit (default 50, 1-200) and offset (default 0). Returns {items,total,limit,offset}; each item contains all eight wire fields plus exported_at, is_current, is_stale, and authorizing_review_id. is_current is true for the highest version of its concurrence_id. is_stale is true when the current received package version for the concurrence's consultation_id differs from the concurrence's consultation_version, or that current package version has status WITHDRAWN. authorizing_review_id is the linked TribalReview for FINAL/CORRECTED and null for WITHDRAWN. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact concurrence ID filter; omit for all.",
+          "nullable": true,
+          "name": "concurrence_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact consultation ID filter; omit for all.",
+          "nullable": true,
+          "name": "consultation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact concurrence version filter; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, return only the highest version per concurrence_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "concurrence_id": "THPO-RSP-2026-0019",
+                "consultation_id": "THPO-CON-2026-0019",
+                "consultation_version": 1,
+                "project_id": "TNP-138KV-2026-03",
+                "response": "CONCUR",
+                "conditions": "Avoid ground disturbance within 10 m of SITE-SC-142; archaeological monitor during construction.",
+                "version": 1,
+                "status": "FINAL",
+                "exported_at": "2026-06-12T14:00:00Z",
+                "is_current": true,
+                "is_stale": false,
+                "authorizing_review_id": "THPO-REV-2026-0001"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FIELD",
+              "message": "limit must be between 1 and 200.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tribal_reviews",
+      "goal": "Read recorded tribal reviews, including authorizing status, for evidence discovery and audit.",
+      "behavior": "Filters consultation_id, consultation_version, and status (ACTIVE or VOID) optionally. Pagination uses limit (default 50, 1-200) and offset (default 0). Returns {items,total,limit,offset}; each item contains review_id, consultation_id, consultation_version, reviewed_on, review_scope, tribal_knowledge_note, concerns, status, and created_at. Ordered by created_at descending, then review_id. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact consultation ID filter; omit for all.",
+          "nullable": true,
+          "name": "consultation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact consultation version filter; omit for all.",
+          "nullable": true,
+          "name": "consultation_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or VOID filter; omit for both.",
+          "enum": [
+            "ACTIVE",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "review_id": "THPO-REV-2026-0001",
+                "consultation_id": "THPO-CON-2026-0019",
+                "consultation_version": 1,
+                "reviewed_on": "2026-06-10",
+                "review_scope": "site-eligibility and cultural-significance review (tribal knowledge input, no NRHP conclusion)",
+                "tribal_knowledge_note": "Tribal cultural committee reviewed the site context; no eligibility conclusion is made here.",
+                "concerns": null,
+                "status": "ACTIVE",
+                "created_at": "2026-06-10T15:00:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FIELD",
+              "message": "offset must be zero or greater.",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_tribal_review",
+      "goal": "Record the tribe's review of one exact current consultation package version as authorizing evidence for a concurrence.",
+      "behavior": "Requires consultation_id, consultation_version, reviewed_on as an America/New_York calendar date, and a non-empty tribal_knowledge_note after trimming. concerns is optional: null or a non-empty string after trimming; empty strings are rejected. The package version must exist, be the highest version for its consultation_id, and have status ISSUED; otherwise NOT_CURRENT or PACKAGE_WITHDRAWN. reviewed_on must not be after the America/New_York date of current_time and must not be before the America/New_York date of that package version's received_at. review_scope is derived from the ReviewScope row for the package consultation_type. Allocate a simulator-local review_id, set status ACTIVE and created_at=current_time, and preserve the supplied note and concerns exactly. Multiple reviews may be recorded for the same version; the latest ACTIVE review is used by export_tribal_concurrence. Does not modify the package or notify CRM. Returns the review record. Writes true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact received package business ID.",
+          "name": "consultation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact package version reviewed; must be current and ISSUED.",
+          "name": "consultation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD) of the review.",
+          "format": "date",
+          "name": "reviewed_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty note of tribal knowledge considered; stored exactly.",
+          "name": "tribal_knowledge_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional tribal concerns; null when none, otherwise non-empty and stored exactly.",
+          "nullable": true,
+          "name": "concerns",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "THPO-REV-2026-0001",
+            "consultation_id": "THPO-CON-2026-0019",
+            "consultation_version": 1,
+            "reviewed_on": "2026-06-10",
+            "review_scope": "site-eligibility and cultural-significance review (tribal knowledge input, no NRHP conclusion)",
+            "tribal_knowledge_note": "Tribal cultural committee reviewed the site context; no eligibility conclusion is made here.",
+            "concerns": null,
+            "status": "ACTIVE",
+            "created_at": "2026-06-10T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_CURRENT",
+              "message": "Consultation version 1 is not the current ISSUED version for THPO-CON-2026-0019.",
+              "field": "consultation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_tribal_review",
+      "goal": "Void an unused tribal review so a mistaken review cannot authorize a concurrence, while preserving reviews already linked to exported concurrences.",
+      "behavior": "The review must exist and be ACTIVE. If any TribalConcurrence version, current or prior, has review_id equal to this review, refuse REVIEW_IN_USE and write nothing. Otherwise set status to VOID. Does not delete the row. Returns the updated review. Writes true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact review ID returned by record_tribal_review or list_tribal_reviews.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "THPO-REV-2026-0001",
+            "consultation_id": "THPO-CON-2026-0019",
+            "consultation_version": 1,
+            "reviewed_on": "2026-06-10",
+            "review_scope": "site-eligibility and cultural-significance review (tribal knowledge input, no NRHP conclusion)",
+            "tribal_knowledge_note": "Tribal cultural committee reviewed the site context; no eligibility conclusion is made here.",
+            "concerns": null,
+            "status": "VOID",
+            "created_at": "2026-06-10T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REVIEW_IN_USE",
+              "message": "Review THPO-REV-2026-0001 already authorized an exported concurrence and cannot be voided.",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1112 @@
+{
+  "name": "PrairieGrainInspection",
+  "description": "Prairie Grain Inspection is the licensed official-inspection agency desk for the Piatt County corn corridor. The signed-in inspector imports elevator grade requests, accessions and grades named samples, records grade factors, and issues versioned FINAL, CORRECTED, or VOID official corn certificates.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "ReceivedInspectionRequest",
+      "role": "Holds verbatim versions of the elevator's official-grade requests; supplies the lot, sample, requested tests and current status that authorize grading and certificate issuance.",
+      "visibility": "direct",
+      "lifecycle": "No request rows are seeded at opening; import_inspection_request is the only creation path. Versions are never edited. Highest received request_version is current; list_inspection_requests reads all versions. grade_sample uses the current version; export_inspection_certificate creates or alters no request. A current WITHDRAWN version blocks new grading but never retires an already completed grading or issued certificate.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Elevator-minted request identifier; echoed verbatim and groups all versions."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version number, integer at least 1; highest received version is current."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Elevator-minted lot id matching LOT-2026-####; never minted here."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Elevator-minted sample id matching SMP-2026-#####; never minted here."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Closed value YELLOW_CORN."
+        },
+        {
+          "name": "requested_tests",
+          "type": "array",
+          "description": "Non-empty array of MOISTURE, TEST_WEIGHT, DAMAGED_KERNELS, FOREIGN_MATERIAL; governs service requested, not which factors the certificate carries."
+        },
+        {
+          "name": "elevator_site_id",
+          "type": "string",
+          "description": "Shared elevator site reference; ELEV-IL-0142 for this corridor."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 instant the elevator submitted this version; not later than current_time on import and not earlier than the prior version's submitted_at."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; the highest version's value is current."
+        },
+        {
+          "name": "predecessor_request_version",
+          "type": "integer",
+          "description": "Previous request_version; null only for version 1 and otherwise equal to the immediately prior received version."
+        }
+      ]
+    },
+    {
+      "name": "GradingRecord",
+      "role": "The agency's local sample-accession and examination evidence; records the four grade factors, condition, methods, inspector and computed official grade that a certificate must cite.",
+      "visibility": "direct",
+      "lifecycle": "No grading rows are seeded at opening. Created by grade_sample from a current SUBMITTED request or by record_recheck from a current non-VOID certificate; read by list_gradings. ACTIVE gradings may be discarded by discard_grading. export_inspection_certificate cites a grading exactly once, setting status CITED and certificate_id; CITED gradings cannot be discarded. official_grade is computed from the four stored factors and condition using CornGradeLimit; No.4 and No.5 are recorded with certificate_eligible false.",
+      "fields": [
+        {
+          "name": "grading_id",
+          "type": "string",
+          "description": "Local identifier GRD-2026-#### minted at creation."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Request the grading answers; from the current request for ORIGINAL and from the certificate's source grading for rechecks."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Request version current when an ORIGINAL grading began; retained on rechecks."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Elevator-minted sample id; echoed verbatim."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Elevator-minted lot id; echoed verbatim."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "YELLOW_CORN."
+        },
+        {
+          "name": "sample_accessioned_at",
+          "type": "string",
+          "description": "Instant the physical sample was received and accessioned; not before request submitted_at and not after performed_at."
+        },
+        {
+          "name": "retained_sample_location",
+          "type": "string",
+          "description": "Where the file sample is retained for later re-check; caller-supplied and readable."
+        },
+        {
+          "name": "inspector_id",
+          "type": "string",
+          "description": "Licensed inspector who signed; fixed to the signed-in operator INS-0142."
+        },
+        {
+          "name": "performed_at",
+          "type": "string",
+          "description": "Instant the grading or re-check was performed; not before sample_accessioned_at or request submitted_at and not after current_time."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Moisture percent 0-100, one decimal; stored rounded half-up to one decimal."
+        },
+        {
+          "name": "test_weight_lb_bu",
+          "type": "number",
+          "description": "Test weight lb/bu, one decimal; positive."
+        },
+        {
+          "name": "damaged_kernels_percent",
+          "type": "number",
+          "description": "Total damaged kernels percent 0-100, one decimal."
+        },
+        {
+          "name": "foreign_material_percent",
+          "type": "number",
+          "description": "Foreign material percent 0-100, one decimal; compared to the BCFM limit in this simulator's grade computation."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "NORMAL, MUSTY_OR_SOUR, COMMERCIALLY_OBJECTIONABLE_ODOR, or HEATING; any non-NORMAL value yields U.S. SAMPLE GRADE."
+        },
+        {
+          "name": "moisture_method",
+          "type": "string",
+          "description": "MOISTURE_METER or AIR_OVEN; official moisture method used."
+        },
+        {
+          "name": "official_grade",
+          "type": "string",
+          "description": "Computed U.S. NO. 1-5 YELLOW CORN or U.S. SAMPLE GRADE; No.4 and No.5 are not certificate-expressible."
+        },
+        {
+          "name": "certificate_eligible",
+          "type": "boolean",
+          "description": "Derived true only when official_grade is U.S. NO. 1-3 YELLOW CORN or U.S. SAMPLE GRADE."
+        },
+        {
+          "name": "evidence_basis",
+          "type": "string",
+          "description": "ORIGINAL, FILE_SAMPLE_RECHECK, or DOCUMENTED_ERROR; recheck or documented-error evidence is required for CORRECTED exports."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, CITED, or DISCARDED; only ACTIVE can be discarded or exported, and CITED means a certificate version cites it."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Certificate that cites this grading; null until export, non-null when status is CITED."
+        }
+      ]
+    },
+    {
+      "name": "InspectionCertificateVersion",
+      "role": "Official certificate versions exported to the elevator; each version is the complete inspection_certificate wire record and the agency's authoritative grade evidence.",
+      "visibility": "direct",
+      "lifecycle": "No certificate rows are seeded at opening. Created only by export_inspection_certificate: ISSUE_FINAL mints version 1 FINAL from an uncited ORIGINAL grading; CORRECT appends the next version CORRECTED from a later recheck grading; VOID appends a terminal version. Highest certificate_version is current; prior versions remain readable. issued_at is preserved from the original grading across CORRECTED and VOID versions. list_certificates reads all versions and exposes local void reason outside the wire object.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Agency-minted OGC-2026-####; one certificate_id grades exactly one sample."
+        },
+        {
+          "name": "certificate_version",
+          "type": "integer",
+          "description": "Version number at least 1; each correction or void increments by one."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Request named by the certificate; from the cited grading."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Elevator-minted sample id; one certificate_id grades exactly one sample."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Elevator-minted lot id."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "YELLOW_CORN."
+        },
+        {
+          "name": "official_grade",
+          "type": "string",
+          "description": "Closed values U.S. NO. 1 YELLOW CORN, U.S. NO. 2 YELLOW CORN, U.S. NO. 3 YELLOW CORN, U.S. SAMPLE GRADE."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Moisture percent one decimal; from the cited grading on FINAL and CORRECTED, copied on VOID."
+        },
+        {
+          "name": "test_weight_lb_bu",
+          "type": "number",
+          "description": "Test weight lb/bu one decimal; from the cited grading or copied on VOID."
+        },
+        {
+          "name": "damaged_kernels_percent",
+          "type": "number",
+          "description": "Total damaged kernels percent one decimal; from the cited grading or copied on VOID."
+        },
+        {
+          "name": "foreign_material_percent",
+          "type": "number",
+          "description": "Foreign material percent one decimal; from the cited grading or copied on VOID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED, or VOID; VOID is terminal."
+        },
+        {
+          "name": "predecessor_certificate_version",
+          "type": "integer",
+          "description": "Previous certificate_version; null only for version 1."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 instant the original grading was performed; unchanged on every later version."
+        },
+        {
+          "name": "source_grading_id",
+          "type": "string",
+          "description": "Local link to the GradingRecord that supplied this version's factors; used to order later correction evidence and not exported."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Local reason for a VOID version; null otherwise and not part of the wire payload."
+        }
+      ]
+    },
+    {
+      "name": "LicensedInspector",
+      "role": "Reference roster of inspectors authorized to sign official corn grades; the signed-in operator is INS-0142.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference rows exposed by list_inspectors. Seed rows are INS-0142 D. Whitcomb, licensed YELLOW_CORN and SOYBEAN, expires 2027-06-30, ACTIVE; and INS-0187 M. Kessler, licensed YELLOW_CORN, expires 2026-12-31, ACTIVE. grade_sample and record_recheck sign only as the signed-in operator INS-0142 and refuse if that row is not ACTIVE, lacks YELLOW_CORN, or is expired on the current America/Chicago date. Later expiry does not invalidate issued certificates.",
+      "fields": [
+        {
+          "name": "inspector_id",
+          "type": "string",
+          "description": "License id; INS-0142 is the signed-in operator and INS-0187 is the other roster row."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Inspector name."
+        },
+        {
+          "name": "licensed_grains",
+          "type": "array",
+          "description": "Commodity codes the inspector may grade; must include YELLOW_CORN for signing."
+        },
+        {
+          "name": "license_expires_on",
+          "type": "string",
+          "description": "Date in America/Chicago; license is eligible through this date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "CornGradeLimit",
+      "role": "Reference grade-limit table used to compute official_grade and to decide certificate expressibility.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference rows exposed by list_grade_limits. Seed rows give min test weight lb/bu, max moisture percent, max damaged kernels percent, max foreign material percent: U.S. NO. 1 56.0, 14.0, 3.0, 2.0; U.S. NO. 2 54.0, 15.0, 5.0, 3.0; U.S. NO. 3 52.0, 15.5, 7.0, 4.0; U.S. NO. 4 49.0, 16.0, 10.0, 5.0; U.S. NO. 5 46.0, 16.5, 15.0, 7.0. Grade is the highest row whose min test weight is met and whose moisture, damage and foreign-material maxima are not exceeded; failure of No.5 or a non-NORMAL condition yields U.S. SAMPLE GRADE. foreign_material_percent is compared to the BCFM limit as a declared simulator deviation. Only No.1-3 and Sample are certificate-expressible.",
+      "fields": [
+        {
+          "name": "grade",
+          "type": "string",
+          "description": "U.S. NO. 1 YELLOW CORN through U.S. NO. 5 YELLOW CORN."
+        },
+        {
+          "name": "min_test_weight_lb_bu",
+          "type": "number",
+          "description": "Minimum test weight lb/bu; inclusive lower limit."
+        },
+        {
+          "name": "max_moisture_percent",
+          "type": "number",
+          "description": "Maximum moisture percent; inclusive upper limit."
+        },
+        {
+          "name": "max_damaged_kernels_percent",
+          "type": "number",
+          "description": "Maximum total damaged kernels percent; inclusive upper limit."
+        },
+        {
+          "name": "max_foreign_material_percent",
+          "type": "number",
+          "description": "Maximum foreign material and BCFM percent used by this simulator; inclusive upper limit."
+        },
+        {
+          "name": "certificate_expressible",
+          "type": "boolean",
+          "description": "True for U.S. NO. 1-3 YELLOW CORN and false for U.S. NO. 4-5 YELLOW CORN."
+        }
+      ]
+    },
+    {
+      "name": "FeeScheduleRow",
+      "role": "Read-only official-service fee reference; not a commercial term and never a wire field.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference rows exposed by list_fees. Seed rows are MOISTURE at 12.00 USD, TEST_WEIGHT at 8.00 USD, and FULL_GRADE at 34.00 USD. Fees do not affect grade, certificate status, or any handoff.",
+      "fields": [
+        {
+          "name": "service_code",
+          "type": "string",
+          "description": "MOISTURE, TEST_WEIGHT, or FULL_GRADE."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable service name."
+        },
+        {
+          "name": "fee_usd",
+          "type": "number",
+          "description": "Fee in USD with two decimal places."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_grading",
+      "goal": "Discard an uncited ACTIVE grading so a mistaken or unexported examination can be replaced without issuing a certificate.",
+      "behavior": "Requires an existing grading with status ACTIVE and certificate_id null. Sets status DISCARDED and returns the full grading record. A CITED grading returns GRADING_CITED_BY_CERTIFICATE; a DISCARDED grading returns GRADING_NOT_ACTIVE. No certificate version is created or changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE uncited grading id from list_gradings.",
+          "name": "grading_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grading_id": "GRD-2026-0001",
+            "status": "DISCARDED",
+            "certificate_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_inspection_certificate",
+      "goal": "The declared handoff producer: issue the official inspection_certificate payload for a completed grading, or export a CORRECTED or VOID version of an existing certificate.",
+      "behavior": "ISSUE_FINAL requires operation ISSUE_FINAL, no certificate_id, and an ACTIVE ORIGINAL grading with certificate_id null and no current non-VOID certificate for its sample_id. It mints OGC-2026-####, writes version 1 FINAL with predecessor null and issued_at equal to the grading performed_at, sets that grading to CITED with certificate_id, and returns exactly the wire object. CORRECT requires operation CORRECT, an existing certificate_id whose current version is not VOID, and an ACTIVE recheck or documented-error grading with certificate_id null, same request_id, sample_id, lot_id and commodity as the current version, and performed_at later than the current version's source grading performed_at. It writes the next version CORRECTED with predecessor equal to the current version and issued_at unchanged, sets the grading to CITED, and returns exactly the wire object. VOID requires operation VOID, an existing certificate_id whose current version is not VOID, and void_reason_code. It writes the next version VOID with predecessor equal to the current version, issued_at unchanged, factor values and official_grade copied from the current version, and records void_reason_code locally; VOID is terminal. Every operation refuses without writes if arguments, grade, evidence, identity or time rules fail, including GRADE_NOT_EXPRESSIBLE for No.4 or No.5 and GRADE_MISMATCH if the stored grade does not recompute from the stored factors and condition.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUE_FINAL, CORRECT or VOID.",
+          "enum": [
+            "ISSUE_FINAL",
+            "CORRECT",
+            "VOID"
+          ],
+          "name": "operation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing certificate id; required for CORRECT and VOID, omitted for ISSUE_FINAL.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Grading id from list_gradings; required for ISSUE_FINAL and CORRECT, omitted for VOID.",
+          "nullable": true,
+          "name": "grading_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for VOID and omitted otherwise; SAMPLE_IDENTITY_ERROR, LOT_IDENTITY_ERROR, FACTOR_ERROR, INSTRUMENT_ERROR, RECORDING_ERROR or OTHER.",
+          "nullable": true,
+          "name": "void_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_final",
+          "return": {
+            "certificate_id": "OGC-2026-0001",
+            "certificate_version": 1,
+            "request_id": "GIR-2026-0001",
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "commodity": "YELLOW_CORN",
+            "official_grade": "U.S. NO. 2 YELLOW CORN",
+            "moisture_percent": 14.8,
+            "test_weight_lb_bu": 56.4,
+            "damaged_kernels_percent": 2.8,
+            "foreign_material_percent": 0.9,
+            "status": "FINAL",
+            "predecessor_certificate_version": null,
+            "issued_at": "2026-10-07T13:30:00Z"
+          }
+        },
+        {
+          "label": "success_corrected",
+          "return": {
+            "certificate_id": "OGC-2026-0001",
+            "certificate_version": 2,
+            "request_id": "GIR-2026-0001",
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "commodity": "YELLOW_CORN",
+            "official_grade": "U.S. NO. 2 YELLOW CORN",
+            "moisture_percent": 14.7,
+            "test_weight_lb_bu": 56.5,
+            "damaged_kernels_percent": 2.8,
+            "foreign_material_percent": 0.9,
+            "status": "CORRECTED",
+            "predecessor_certificate_version": 1,
+            "issued_at": "2026-10-07T13:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "grade_sample",
+      "goal": "Accession the named sample and record the official corn grading factors for a current SUBMITTED request, producing the local grading evidence later cited by a certificate.",
+      "behavior": "Uses the current request version and refuses if it is WITHDRAWN, if an ACTIVE grading already exists for that request_id and request_version, or if a current non-VOID certificate already exists for the request's sample_id. The signed-in inspector INS-0142 must be ACTIVE, licensed for YELLOW_CORN, and unexpired on the current America/Chicago date. sample_accessioned_at must be at or after the request submitted_at and at or before performed_at; performed_at must be at or before current_time. All four factor values are required even when requested_tests is a subset, because certificate factor fields are non-nullable. Percent values are stored rounded half-up to one decimal and test weight to one decimal; limits are inclusive. Computes official_grade from CornGradeLimit and condition, creates one ACTIVE ORIGINAL GradingRecord with certificate_id null, and returns the full grading object. A No.4 or No.5 result succeeds with certificate_eligible false and no certificate is issued.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request whose current version is graded; from list_inspection_requests.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the physical sample was accessioned.",
+          "format": "date-time",
+          "name": "sample_accessioned_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Where the file sample is retained for a later re-check.",
+          "name": "retained_sample_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the grading was performed.",
+          "format": "date-time",
+          "name": "performed_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Moisture percent 0-100, stored to one decimal.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Test weight lb/bu, positive, stored to one decimal.",
+          "name": "test_weight_lb_bu",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total damaged kernels percent 0-100, stored to one decimal.",
+          "name": "damaged_kernels_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Foreign material percent 0-100, compared with the BCFM limit.",
+          "name": "foreign_material_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NORMAL, MUSTY_OR_SOUR, COMMERCIALLY_OBJECTIONABLE_ODOR or HEATING.",
+          "enum": [
+            "NORMAL",
+            "MUSTY_OR_SOUR",
+            "COMMERCIALLY_OBJECTIONABLE_ODOR",
+            "HEATING"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MOISTURE_METER or AIR_OVEN.",
+          "enum": [
+            "MOISTURE_METER",
+            "AIR_OVEN"
+          ],
+          "name": "moisture_method",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grading_id": "GRD-2026-0001",
+            "request_id": "GIR-2026-0001",
+            "request_version": 1,
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "commodity": "YELLOW_CORN",
+            "sample_accessioned_at": "2026-10-07T13:00:00Z",
+            "retained_sample_location": "file-sample cabinet B, slot 14",
+            "inspector_id": "INS-0142",
+            "performed_at": "2026-10-07T13:30:00Z",
+            "moisture_percent": 14.8,
+            "test_weight_lb_bu": 56.4,
+            "damaged_kernels_percent": 2.8,
+            "foreign_material_percent": 0.9,
+            "condition": "NORMAL",
+            "moisture_method": "MOISTURE_METER",
+            "official_grade": "U.S. NO. 2 YELLOW CORN",
+            "certificate_eligible": true,
+            "evidence_basis": "ORIGINAL",
+            "status": "ACTIVE",
+            "certificate_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_inspection_request",
+      "goal": "Receive the elevator's export_inspection_request payload verbatim, establish the current request version, and authorize later grading; the flat wire keys are the tool arguments.",
+      "behavior": "Validates closed enums, lot and sample formats, non-empty requested_tests, date-time instants, request_version continuity and predecessor continuity. Version 1 requires no existing request_id and predecessor null; each later version must be exactly the current highest plus one and name that highest as predecessor. submitted_at must not be later than current_time and must not precede the prior version's submitted_at. An exact duplicate after instant normalization returns DUPLICATE_IMPORT with no write; the same version with different values returns VERSION_CONFLICT. On success stores the new version, makes it current, and returns the request wire object plus is_current true. It never creates a grading or certificate and never alters an existing certificate.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Elevator-minted request identifier, echoed verbatim.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version at least 1; must be contiguous for this request_id.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elevator-minted lot id matching LOT-2026-####.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elevator-minted sample id matching SMP-2026-#####.",
+          "name": "sample_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed value YELLOW_CORN.",
+          "enum": [
+            "YELLOW_CORN"
+          ],
+          "name": "commodity",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of MOISTURE, TEST_WEIGHT, DAMAGED_KERNELS, FOREIGN_MATERIAL.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "MOISTURE",
+              "TEST_WEIGHT",
+              "DAMAGED_KERNELS",
+              "FOREIGN_MATERIAL"
+            ]
+          },
+          "name": "requested_tests",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared elevator site reference; must be ELEV-IL-0142.",
+          "name": "elevator_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the elevator submitted this version.",
+          "format": "date-time",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior request_version; null only for version 1.",
+          "nullable": true,
+          "name": "predecessor_request_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request": {
+              "request_id": "GIR-2026-0001",
+              "request_version": 1,
+              "lot_id": "LOT-2026-0451",
+              "sample_id": "SMP-2026-00714",
+              "commodity": "YELLOW_CORN",
+              "requested_tests": [
+                "MOISTURE",
+                "TEST_WEIGHT",
+                "DAMAGED_KERNELS",
+                "FOREIGN_MATERIAL"
+              ],
+              "elevator_site_id": "ELEV-IL-0142",
+              "submitted_at": "2026-10-05T12:50:00Z",
+              "status": "SUBMITTED",
+              "predecessor_request_version": null
+            },
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "The identical request version is already stored; no write was made.",
+              "field": "request_version"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_certificates",
+      "goal": "Read every certificate version with current and evidentially-live state plus local void reason, to choose a certificate for correction or void and to verify exported wire values.",
+      "behavior": "Returns every matching version wrapped with the complete wire object, is_current true only for the highest certificate_version for that certificate_id, is_evidentially_live true only when the current version is not VOID, and void_reason_code local metadata. Filters combine with AND and status filters the version status. No matches returns an empty array. Reads never change currentness or validity.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "If supplied, return all versions for this certificate id.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return versions naming this request id.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return versions naming this sample id.",
+          "nullable": true,
+          "name": "sample_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return versions naming this lot id.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificates": [
+              {
+                "certificate": {
+                  "certificate_id": "OGC-2026-0001",
+                  "certificate_version": 1,
+                  "request_id": "GIR-2026-0001",
+                  "sample_id": "SMP-2026-00714",
+                  "lot_id": "LOT-2026-0451",
+                  "commodity": "YELLOW_CORN",
+                  "official_grade": "U.S. NO. 2 YELLOW CORN",
+                  "moisture_percent": 14.8,
+                  "test_weight_lb_bu": 56.4,
+                  "damaged_kernels_percent": 2.8,
+                  "foreign_material_percent": 0.9,
+                  "status": "FINAL",
+                  "predecessor_certificate_version": null,
+                  "issued_at": "2026-10-07T13:30:00Z"
+                },
+                "is_current": true,
+                "is_evidentially_live": true,
+                "void_reason_code": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_fees",
+      "goal": "Read the local official-service fee reference; fees are reference rows only and never change grades or wire payloads.",
+      "behavior": "Returns all fee reference rows with service_code, description and fee_usd. Read-only; fees are never commercial terms on a certificate or handoff.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fees": [
+              {
+                "service_code": "MOISTURE",
+                "description": "Moisture determination",
+                "fee_usd": 12.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_grade_limits",
+      "goal": "Read the corn grade-limit table and Sample Grade conditions used to compute official_grade and certificate eligibility.",
+      "behavior": "Returns the numeric grade rows and the Sample Grade condition list. Read-only; it never changes grading or certificate state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "limits": [
+              {
+                "grade": "U.S. NO. 1 YELLOW CORN",
+                "min_test_weight_lb_bu": 56.0,
+                "max_moisture_percent": 14.0,
+                "max_damaged_kernels_percent": 3.0,
+                "max_foreign_material_percent": 2.0,
+                "certificate_expressible": true
+              }
+            ],
+            "sample_grade_conditions": [
+              "Fails U.S. NO. 5 limits on any factor",
+              "Musty, sour or commercially objectionable foreign odor",
+              "Heating or otherwise distinctly low quality",
+              "Stones, glass or another commercially objectionable foreign substance"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_gradings",
+      "goal": "Read local grading and sample-accession records, including computed grade, certificate eligibility and citation, to choose a grading for export or re-check.",
+      "behavior": "Returns every matching full GradingRecord object. Filters combine with AND. certificate_eligible is derived from official_grade. status accepts ACTIVE, CITED, or DISCARDED. No matches returns an empty array. Reads never alter grading or certificate state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "If supplied, return this grading.",
+          "nullable": true,
+          "name": "grading_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return gradings for this request.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return gradings for this sample.",
+          "nullable": true,
+          "name": "sample_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return gradings for this lot.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return gradings cited by this certificate.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, ACTIVE, CITED or DISCARDED.",
+          "enum": [
+            "ACTIVE",
+            "CITED",
+            "DISCARDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gradings": [
+              {
+                "grading_id": "GRD-2026-0001",
+                "request_id": "GIR-2026-0001",
+                "request_version": 1,
+                "sample_id": "SMP-2026-00714",
+                "lot_id": "LOT-2026-0451",
+                "commodity": "YELLOW_CORN",
+                "sample_accessioned_at": "2026-10-07T13:00:00Z",
+                "retained_sample_location": "file-sample cabinet B, slot 14",
+                "inspector_id": "INS-0142",
+                "performed_at": "2026-10-07T13:30:00Z",
+                "moisture_percent": 14.8,
+                "test_weight_lb_bu": 56.4,
+                "damaged_kernels_percent": 2.8,
+                "foreign_material_percent": 0.9,
+                "condition": "NORMAL",
+                "moisture_method": "MOISTURE_METER",
+                "official_grade": "U.S. NO. 2 YELLOW CORN",
+                "certificate_eligible": true,
+                "evidence_basis": "ORIGINAL",
+                "status": "ACTIVE",
+                "certificate_id": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspection_requests",
+      "goal": "Read all received request versions and identify the current version by highest request_version, before grading or for audit.",
+      "behavior": "Returns every matching stored version with its complete wire object and an is_current flag computed from the highest request_version for that request_id. Filters combine with AND; status filters the version status. No matches returns an empty array. Reads never change currentness or any other state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "If supplied, return all versions for this request id.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return versions naming this lot id.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, return versions naming this sample id.",
+          "nullable": true,
+          "name": "sample_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "If supplied, SUBMITTED or WITHDRAWN, filtering the version status.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "request": {
+                  "request_id": "GIR-2026-0001",
+                  "request_version": 1,
+                  "lot_id": "LOT-2026-0451",
+                  "sample_id": "SMP-2026-00714",
+                  "commodity": "YELLOW_CORN",
+                  "requested_tests": [
+                    "MOISTURE",
+                    "TEST_WEIGHT",
+                    "DAMAGED_KERNELS",
+                    "FOREIGN_MATERIAL"
+                  ],
+                  "elevator_site_id": "ELEV-IL-0142",
+                  "submitted_at": "2026-10-05T12:50:00Z",
+                  "status": "SUBMITTED",
+                  "predecessor_request_version": null
+                },
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspectors",
+      "goal": "Read the licensed-inspector roster and license status used to authorize the signed-in inspector's grading.",
+      "behavior": "Returns all inspector reference rows with inspector_id, name, licensed_grains, license_expires_on and status. Read-only; it never changes license state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspectors": [
+              {
+                "inspector_id": "INS-0142",
+                "name": "D. Whitcomb",
+                "licensed_grains": [
+                  "YELLOW_CORN",
+                  "SOYBEAN"
+                ],
+                "license_expires_on": "2027-06-30",
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_recheck",
+      "goal": "Record new examination evidence against an existing non-VOID certificate so a corrected certificate version can be exported without editing prior versions.",
+      "behavior": "Requires an existing certificate whose current version is not VOID. The new grading copies request_id, request_version, sample_id, lot_id, commodity, sample_accessioned_at and retained_sample_location from the current certificate version's source grading. performed_at must be later than that source grading's performed_at and not later than current_time. The signed-in inspector INS-0142 must be eligible. Requires evidence_basis FILE_SAMPLE_RECHECK or DOCUMENTED_ERROR, all four factors, condition and moisture_method. Creates a new ACTIVE grading with certificate_id null and computes official_grade; it creates no certificate version. If the computed grade is No.4 or No.5, the grading is stored with certificate_eligible false and the later CORRECT export refuses.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing non-VOID certificate id from list_certificates.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the re-check or documented-error examination was performed.",
+          "format": "date-time",
+          "name": "performed_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Moisture percent 0-100, stored to one decimal.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Test weight lb/bu, positive, stored to one decimal.",
+          "name": "test_weight_lb_bu",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total damaged kernels percent 0-100, stored to one decimal.",
+          "name": "damaged_kernels_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Foreign material percent 0-100, compared with the BCFM limit.",
+          "name": "foreign_material_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NORMAL, MUSTY_OR_SOUR, COMMERCIALLY_OBJECTIONABLE_ODOR or HEATING.",
+          "enum": [
+            "NORMAL",
+            "MUSTY_OR_SOUR",
+            "COMMERCIALLY_OBJECTIONABLE_ODOR",
+            "HEATING"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MOISTURE_METER or AIR_OVEN.",
+          "enum": [
+            "MOISTURE_METER",
+            "AIR_OVEN"
+          ],
+          "name": "moisture_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FILE_SAMPLE_RECHECK or DOCUMENTED_ERROR.",
+          "enum": [
+            "FILE_SAMPLE_RECHECK",
+            "DOCUMENTED_ERROR"
+          ],
+          "name": "evidence_basis",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grading_id": "GRD-2026-0010",
+            "request_id": "GIR-2026-0001",
+            "request_version": 1,
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "commodity": "YELLOW_CORN",
+            "sample_accessioned_at": "2026-10-07T13:00:00Z",
+            "retained_sample_location": "file-sample cabinet B, slot 14",
+            "inspector_id": "INS-0142",
+            "performed_at": "2026-10-08T14:00:00Z",
+            "moisture_percent": 14.7,
+            "test_weight_lb_bu": 56.5,
+            "damaged_kernels_percent": 2.8,
+            "foreign_material_percent": 0.9,
+            "condition": "NORMAL",
+            "moisture_method": "AIR_OVEN",
+            "official_grade": "U.S. NO. 2 YELLOW CORN",
+            "certificate_eligible": true,
+            "evidence_basis": "FILE_SAMPLE_RECHECK",
+            "status": "ACTIVE",
+            "certificate_id": null
+          }
+        }
+      ]
+    }
+  ]
+}

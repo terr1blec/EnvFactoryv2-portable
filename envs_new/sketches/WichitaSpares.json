@@ -1,0 +1,1491 @@
+{
+  "name": "WichitaSpares",
+  "description": "Wichita Spares is the parts-counter console for supplier SUP-0412 in the AirCapitalMRO cluster, where the parts-counter supervisor imports Stearman Aero part orders, records and reserves tagged stock lots, and exports versioned shipment confirmations with lot, airworthiness-tag, carrier and tracking data. It records dispatch only, makes no airworthiness determination, uses exact integer EA quantities, America/Chicago calendar dates and timezone-aware ISO 8601 instants.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SharedReference",
+      "role": "Static shared identifiers used to validate the Wichita Spares and Stearman Aero codes shown to the operator; not a business document.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only rows SUP-0412 and CRS-145-2214; listed by list_reference_data. No tool creates or edits reference rows.",
+      "fields": [
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Exact shared code: SUP-0412 Wichita Spares or CRS-145-2214 Stearman Aero."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Exact shared display name paired with the code."
+        }
+      ]
+    },
+    {
+      "name": "CarrierReference",
+      "role": "Local lookup of carrier labels used to fill the shipment carrier and to decide whether a tracking number is allowed or required.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only rows FedEx, UPS and WICHITA_SPARES_OWN_DRIVER; listed by list_reference_data. The own-driver flag forces tracking_number null.",
+      "fields": [
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Exact carrier label written to the wire: FedEx, UPS or WICHITA_SPARES_OWN_DRIVER."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable carrier name."
+        },
+        {
+          "name": "own_driver",
+          "type": "boolean",
+          "description": "True only for WICHITA_SPARES_OWN_DRIVER; when true, tracking_number must be null."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedPartOrder",
+      "role": "Verbatim local copy of one Stearman Aero part-order version; it is the demand and certification basis for reservations and first shipments.",
+      "visibility": "direct",
+      "lifecycle": "No part order exists at opening; import_part_order is the only inbound path. Versions accumulate without update or deletion; the highest version held for a part_order_id is current. list_part_orders reads all versions and current markers. A current CANCELLED version blocks first shipments; exported shipments remain readable. A new current version makes first-shipment reservations and drafts against earlier versions ineligible for export until released or discarded. Invalid or duplicate imports are refused with no write; the fixed wire carries no supplier/repair-station code, so no supplier reference is cross-checked.",
+      "fields": [
+        {
+          "name": "part_order_id",
+          "type": "string",
+          "description": "Stearman Aero business ID from the wire."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version at least 1; highest held is current."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "OPEN or CANCELLED; a current CANCELLED version withdraws demand for a first shipment."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Cited work-order business ID preserved verbatim; Wichita Spares does not hold the work order itself."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Cited work-order version preserved verbatim."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Exact part number demanded."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Exact part description from the wire."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Whole units ordered in EA; at least 1."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit-of-measure code; EA in this setting."
+        },
+        {
+          "name": "certification_required",
+          "type": "string",
+          "description": "8130_3 or NONE; determines whether the shipment tag must be the lot tag or null."
+        },
+        {
+          "name": "required_by",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago; a late dispatch is allowed and visible through shipped_at."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Stearman Aero issued the part order."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when Wichita Spares imported the version; audit metadata, off the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local marker true only for the highest version held for this part_order_id."
+        }
+      ]
+    },
+    {
+      "name": "StockLot",
+      "role": "Local tagged or untagged inventory lot; the only source of lot_number and airworthiness_tag_number values that a shipment may cite, and the conserved stock balance for reservations and committed shipments.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_stock_receipt, corrected by adjust_stock and read by list_stock. Opening stock provides a tagged 161A1130-14 lot LOT-26-0814 with tag 8130-3-8814-26 and 4 EA available, an untagged 161A1130-14 lot LOT-26-0901 with 10 EA available, and an expired tagged LOT-26-0701 with shelf_life_expiry 2026-09-01. lot_number is stable and cannot be changed after any reservation or shipment; other receipt facts may be corrected within the guards. Quantities are consumed by StockReservation and current SHIPPED ShipmentConfirmation records.",
+      "fields": [
+        {
+          "name": "lot_number",
+          "type": "string",
+          "description": "Exact local lot identifier, unique across all stock; cited on shipment confirmations."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Exact part number of the lot; must match the part order and the shipment."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Exact stock description."
+        },
+        {
+          "name": "airworthiness_tag_number",
+          "type": "string",
+          "description": "Exact 8130-3 tag number copied from incoming documentation; null for untagged stock. Wichita Spares never mints or alters a tag."
+        },
+        {
+          "name": "certificate_number",
+          "type": "string",
+          "description": "Upstream certificate number recorded at receipt; required when a tag is present, may be null for untagged stock."
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Upstream supplier code recorded at receipt; exact string."
+        },
+        {
+          "name": "quantity_on_hand",
+          "type": "integer",
+          "description": "Total whole units physically held in the lot; at least 0."
+        },
+        {
+          "name": "quantity_reserved",
+          "type": "integer",
+          "description": "Derived sum of HELD and DRAFT reservation quantities for this lot."
+        },
+        {
+          "name": "quantity_committed",
+          "type": "integer",
+          "description": "Derived sum of quantity_shipped on current SHIPPED shipment confirmations for this lot."
+        },
+        {
+          "name": "quantity_available",
+          "type": "integer",
+          "description": "Derived quantity_on_hand minus quantity_reserved minus quantity_committed; never negative."
+        },
+        {
+          "name": "shelf_life_expiry",
+          "type": "string",
+          "description": "Last issueable calendar date YYYY-MM-DD in America/Chicago; a lot is expired when this date is before the current Chicago date. Null means no shelf-life limit."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "AVAILABLE or QUARANTINE; QUARANTINE blocks new reservations and first shipments."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when the lot was recorded."
+        }
+      ]
+    },
+    {
+      "name": "StockReservation",
+      "role": "Local allocation of exact stock units to one part-order version, preventing two orders or drafts from spending the same units.",
+      "visibility": "indirect",
+      "lifecycle": "Created HELD by reserve_stock; moved to DRAFT by create_shipment_draft; moved to CONSUMED by export_shipment_confirmation for a FIRST shipment; moved to RELEASED by release_order_reservation or discard_shipment_draft. HELD and DRAFT rows reduce quantity_available and are visible in list_stock; consumed and released rows remain internal audit.",
+      "fields": [
+        {
+          "name": "reservation_id",
+          "type": "string",
+          "description": "Local identifier returned by reserve_stock and accepted by create_shipment_draft."
+        },
+        {
+          "name": "part_order_id",
+          "type": "string",
+          "description": "Part-order business ID the reservation serves."
+        },
+        {
+          "name": "part_order_version",
+          "type": "integer",
+          "description": "Exact part-order version the reservation serves."
+        },
+        {
+          "name": "lot_number",
+          "type": "string",
+          "description": "Stock lot allocated."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Whole EA units held; at least 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "HELD, DRAFT, CONSUMED or RELEASED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when the reservation was created."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentDraft",
+      "role": "Unsent working copy of a first, correction or cancellation shipment; it has no wire effect until export and can be edited or discarded.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_shipment_draft, create_shipment_correction_draft or create_shipment_cancellation_draft; edited by update_shipment_draft; discarded by discard_shipment_draft; committed by export_shipment_confirmation. Status DRAFT becomes EXPORTED or DISCARDED. A discarded first draft releases its reservation and frees its candidate shipment_confirmation_id for reuse because no wire record exists.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local identifier used by update, discard and export tools."
+        },
+        {
+          "name": "intent",
+          "type": "string",
+          "description": "FIRST, CORRECTION or CANCELLATION."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, EXPORTED or DISCARDED."
+        },
+        {
+          "name": "shipment_confirmation_id",
+          "type": "string",
+          "description": "Candidate business ID for FIRST; base and continuing business ID for CORRECTION or CANCELLATION."
+        },
+        {
+          "name": "base_version",
+          "type": "integer",
+          "description": "Current shipment version cloned by a CORRECTION or CANCELLATION draft; null for FIRST."
+        },
+        {
+          "name": "part_order_id",
+          "type": "string",
+          "description": "Part-order business ID cited by the draft."
+        },
+        {
+          "name": "part_order_version",
+          "type": "integer",
+          "description": "Exact part-order version cited by the draft."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Exact part number to ship; cannot differ from the cited order and lot."
+        },
+        {
+          "name": "quantity_shipped",
+          "type": "integer",
+          "description": "Whole EA units to ship; at least 1."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "EA."
+        },
+        {
+          "name": "lot_number",
+          "type": "string",
+          "description": "Stock lot to cite."
+        },
+        {
+          "name": "airworthiness_tag_number",
+          "type": "string",
+          "description": "Exact lot tag for 8130_3 orders; null for NONE orders."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier label from list_reference_data."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier tracking number; null exactly for WICHITA_SPARES_OWN_DRIVER."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 dispatch instant; preserved by corrections and cancellations."
+        },
+        {
+          "name": "reservation_id",
+          "type": "string",
+          "description": "DRAFT reservation consumed by a FIRST export; null for corrections and cancellations."
+        },
+        {
+          "name": "exported_version",
+          "type": "integer",
+          "description": "Version created when this draft was exported; null while unsent or after discard."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when the draft was created."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentConfirmation",
+      "role": "Immutable exported version record and the only outbound wire to Stearman Aero; dispatch evidence, not an airworthiness approval or installation record.",
+      "visibility": "direct",
+      "lifecycle": "No shipment exists at opening; export_shipment_confirmation creates the first version from a draft. Each business ID has increasing versions; the highest version held is current. A CORRECTION exports a new SHIPPED version with the same ID and shipped_at; a CANCELLATION exports a terminal CANCELLED version. All versions remain readable in list_shipments; current SHIPPED versions commit stock, non-current and CANCELLED versions do not. The wire and CANCELLED status are simulator-local adaptations fixed by the supplied handoff, not a vendor API or FAA rule.",
+      "fields": [
+        {
+          "name": "shipment_confirmation_id",
+          "type": "string",
+          "description": "Business ID written to the wire; new IDs come from create_shipment_draft, corrections and cancellations keep it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version at least 1; highest held is current."
+        },
+        {
+          "name": "part_order_id",
+          "type": "string",
+          "description": "Cited part-order business ID."
+        },
+        {
+          "name": "part_order_version",
+          "type": "integer",
+          "description": "Cited part-order version."
+        },
+        {
+          "name": "shipment_status",
+          "type": "string",
+          "description": "SHIPPED or CANCELLED; CANCELLED is terminal for the business ID and carries no dispatch claim."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Exact part number shipped; must match the cited order and lot."
+        },
+        {
+          "name": "quantity_shipped",
+          "type": "integer",
+          "description": "Whole EA units shipped; at least 1."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "EA."
+        },
+        {
+          "name": "lot_number",
+          "type": "string",
+          "description": "Exact stock lot cited; the lot must have been on hand for the part at export."
+        },
+        {
+          "name": "airworthiness_tag_number",
+          "type": "string",
+          "description": "Exact lot tag when certification_required is 8130_3; null when it is NONE."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier label from list_reference_data."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier tracking number; null exactly for WICHITA_SPARES_OWN_DRIVER."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 dispatch instant; preserved by corrections and cancellations."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when Wichita Spares exported the version; off the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local marker true only for the highest version held for this shipment_confirmation_id."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "adjust_stock",
+      "goal": "Correct a mis-keyed stock receipt, including lot identifier, part/description, tag/certificate, supplier, quantity, expiry or condition, while protecting active reservations and shipped evidence.",
+      "behavior": "Identify the lot by lot_number; return lot_not_found if absent. Omitted optional fields are unchanged; explicit null clears nullable tag, certificate or expiry. new_lot_number may change the lot identifier only when no reservation and no shipment of any version cites the old lot; it must be non-empty and unique. part_number may change only when no reservation and no shipment of any version cites the lot. airworthiness_tag_number and certificate_number may be corrected; after applying, a non-null tag requires a non-null non-empty certificate. quantity_on_hand may not be set below quantity_reserved plus quantity_committed. condition may be set to AVAILABLE or QUARANTINE; changing it to QUARANTINE does not rewrite exported shipments but blocks new reservations and first exports until cleared. shelf_life_expiry may be set to any date or null, including a past date. No optional field present is a no_changes refusal. Return the updated stock lot with derived quantities. Stock tag corrections never rewrite exported shipment versions; a correction draft must be exported to publish the corrected tag.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact lot identifier of the stock row to correct.",
+          "name": "lot_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement lot identifier; must be unique and uncited.",
+          "nullable": true,
+          "name": "new_lot_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected part number; allowed only while the lot is uncited.",
+          "nullable": true,
+          "name": "part_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected stock description.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected tag; null clears it; omit to keep it.",
+          "nullable": true,
+          "name": "airworthiness_tag_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected upstream certificate; null clears it.",
+          "nullable": true,
+          "name": "certificate_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected upstream supplier code.",
+          "nullable": true,
+          "name": "supplier_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional corrected total; may not fall below reserved plus committed.",
+          "nullable": true,
+          "name": "quantity_on_hand",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected last issueable date YYYY-MM-DD in America/Chicago; null clears the limit; omit to keep it.",
+          "nullable": true,
+          "name": "shelf_life_expiry",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected condition, AVAILABLE or QUARANTINE.",
+          "nullable": true,
+          "name": "condition",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lot_number": "string",
+            "part_number": "string",
+            "description": "string",
+            "airworthiness_tag_number": "string|null",
+            "certificate_number": "string|null",
+            "supplier_code": "string",
+            "quantity_on_hand": "integer",
+            "quantity_reserved": "integer",
+            "quantity_committed": "integer",
+            "quantity_available": "integer",
+            "shelf_life_expiry": "YYYY-MM-DD|null",
+            "condition": "AVAILABLE|QUARANTINE",
+            "received_at": "ISO 8601 instant",
+            "reservations": "array of active reservation objects"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shipment_cancellation_draft",
+      "goal": "Clone the current SHIPPED version into an unsent terminal CANCELLED version that will retire that shipment business ID without deleting history.",
+      "behavior": "Load the current version for shipment_confirmation_id; it must be SHIPPED or return shipment_terminal for a current CANCELLED. Clone every wire value (part_order_id and part_order_version, part_number, quantity_shipped, unit, lot_number, airworthiness_tag_number, carrier, tracking_number, shipped_at) into a DRAFT draft with intent CANCELLATION, base_version=base.version, reservation_id null, created_at=current_time. Do not require the cited part order to be current or OPEN and do not release stock until export. Return the draft. Refusal writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the current SHIPPED version to cancel.",
+          "name": "shipment_confirmation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "intent": "CANCELLATION",
+            "status": "DRAFT",
+            "shipment_confirmation_id": "string",
+            "base_version": "integer",
+            "part_order_id": "string",
+            "part_order_version": "integer",
+            "part_number": "string",
+            "quantity_shipped": "integer",
+            "unit": "EA",
+            "lot_number": "string",
+            "airworthiness_tag_number": "string|null",
+            "carrier": "string",
+            "tracking_number": "string|null",
+            "shipped_at": "ISO 8601 instant",
+            "reservation_id": null,
+            "exported_version": null,
+            "created_at": "ISO 8601 instant"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shipment_correction_draft",
+      "goal": "Clone the current SHIPPED version into an unsent correction that preserves the business ID, cited part order and version, part number and shipped_at while allowing carrier, tracking, lot, quantity and derived tag repair.",
+      "behavior": "Load the current version for shipment_confirmation_id; it must be SHIPPED or return shipment_terminal for a current CANCELLED. The target lot_number must match the base part_number; if the target lot differs from the base lot, it must be AVAILABLE, not expired at the current America/Chicago date, match the order certification basis, have received_at not after base.shipped_at, and have enough quantity_available after releasing the base commitment when the base lot is the same. If the target lot is the same as the base lot, an expired or quarantined lot is allowed only when the new quantity is not greater than the base quantity; increasing quantity on the same lot requires it to be issueable. quantity_shipped is an integer at least 1. If the cited part-order version is still current OPEN, total current SHIPPED for that order version excluding the base plus the new quantity must not exceed order.quantity; if the order version is no longer current OPEN, the new quantity may not exceed the base quantity and no new demand is created. Carrier and tracking coherence rules are the same as first drafts. The draft keeps the base shipment_confirmation_id, part_order_id and part_order_version and part_number, preserves base.shipped_at, and sets base_version, intent CORRECTION, reservation_id null, created_at=current_time. It does not reserve stock or alter the base. Return the draft. Refusal writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the current SHIPPED version to correct.",
+          "name": "shipment_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stock lot to cite; must match the shipped part number and the order's certification basis.",
+          "name": "lot_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected whole EA quantity, an integer of at least 1.",
+          "name": "quantity_shipped",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier label from list_reference_data.",
+          "name": "carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier tracking number; required non-empty for FedEx and UPS, and must be null for WICHITA_SPARES_OWN_DRIVER.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "intent": "CORRECTION",
+            "status": "DRAFT",
+            "shipment_confirmation_id": "string",
+            "base_version": "integer",
+            "part_order_id": "string",
+            "part_order_version": "integer",
+            "part_number": "string",
+            "quantity_shipped": "integer",
+            "unit": "EA",
+            "lot_number": "string",
+            "airworthiness_tag_number": "string|null",
+            "carrier": "string",
+            "tracking_number": "string|null",
+            "shipped_at": "ISO 8601 instant",
+            "reservation_id": null,
+            "exported_version": null,
+            "created_at": "ISO 8601 instant"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_shipment_draft",
+      "goal": "Assemble an unsent FIRST shipment from a HELD reservation, validating the order, lot, carrier, tracking and dispatch time before export.",
+      "behavior": "Require shipment_confirmation_id not already used by any ShipmentConfirmation or active DRAFT; a discarded draft's ID may be reused. Load the reservation; it must be HELD. Load its exact part-order version; it must be current and OPEN. Load the lot; it must match the order part_number, be AVAILABLE, not expired at the current America/Chicago date, and match the order's certification basis (8130_3 tag present, NONE tag null). Carrier must be from list_reference_data; if own_driver is true, tracking_number must be null, otherwise it must be non-null and non-empty. shipped_at must be a timezone-aware instant not after current_time, not before order.issued_at, and not before lot.received_at. Create a DRAFT ShipmentDraft with intent FIRST, base_version null, all values copied from reservation, order and lot, reservation_id, created_at=current_time; set the reservation status DRAFT. Return the draft. Refusal leaves the reservation HELD and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New business ID for the FIRST shipment; must not exist in any shipment version or active FIRST draft.",
+          "name": "shipment_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reservation identifier returned by reserve_stock; must be HELD.",
+          "name": "reservation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier label from list_reference_data: FedEx, UPS or WICHITA_SPARES_OWN_DRIVER.",
+          "name": "carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier tracking number; required non-empty for FedEx and UPS, and must be null for WICHITA_SPARES_OWN_DRIVER.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 dispatch instant.",
+          "format": "date-time",
+          "name": "shipped_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "intent": "FIRST",
+            "status": "DRAFT",
+            "shipment_confirmation_id": "string",
+            "base_version": null,
+            "part_order_id": "string",
+            "part_order_version": "integer",
+            "part_number": "string",
+            "quantity_shipped": "integer",
+            "unit": "EA",
+            "lot_number": "string",
+            "airworthiness_tag_number": "string|null",
+            "carrier": "string",
+            "tracking_number": "string|null",
+            "shipped_at": "ISO 8601 instant",
+            "reservation_id": "string",
+            "exported_version": null,
+            "created_at": "ISO 8601 instant"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_shipment_draft",
+      "goal": "Abandon an unsent draft, releasing its DRAFT reservation if it is a FIRST draft, so stock and the candidate shipment ID can be reused.",
+      "behavior": "Load the draft; it must be DRAFT. Set status DISCARDED. If reservation_id is non-null and the reservation status is DRAFT, set it RELEASED. Do not delete the draft or any shipment. A discarded FIRST draft frees its shipment_confirmation_id for a new first draft because no ShipmentConfirmation exists. Return the discarded draft with exported_version unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier to discard; the draft must be DRAFT.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "intent": "FIRST|CORRECTION|CANCELLATION",
+            "status": "DISCARDED",
+            "shipment_confirmation_id": "string",
+            "base_version": "integer|null",
+            "part_order_id": "string",
+            "part_order_version": "integer",
+            "part_number": "string",
+            "quantity_shipped": "integer",
+            "unit": "EA",
+            "lot_number": "string",
+            "airworthiness_tag_number": "string|null",
+            "carrier": "string",
+            "tracking_number": "string|null",
+            "shipped_at": "ISO 8601 instant",
+            "reservation_id": "string|null",
+            "exported_version": "integer|null",
+            "created_at": "ISO 8601 instant"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_shipment_confirmation",
+      "goal": "Commit an unsent draft into the next immutable version of the shipment-confirmation business object, consume or replace the right stock commitment, and emit exactly the flat handoff wire to Stearman Aero.",
+      "behavior": "Load the draft; it must be DRAFT. For FIRST: the exact part-order version must still be current OPEN; the reservation must still be DRAFT and match the draft; the lot must still match part_number, condition/expiry, tag basis and received_at not after shipped_at; order total current SHIPPED plus this quantity must not exceed order.quantity; the shipment_confirmation_id must not already exist; version=1; consume the reservation to CONSUMED. For CORRECTION: the base ID's current version must equal base_version and be SHIPPED; if the target lot is the same as base and quantity is not greater, an expired or quarantined lot is allowed; otherwise the target lot must be issueable and received_at not after base.shipped_at; if the cited order version is current OPEN, total current SHIPPED excluding the base plus the new quantity must not exceed order.quantity, otherwise the new quantity may not exceed the base quantity; preserve part_order_id and part_order_version, part_number and shipped_at; create version base.version+1 with status SHIPPED; prior current version becomes non-current. For CANCELLATION: the base ID's current version must equal base_version and be SHIPPED; clone its wire values with shipment_status CANCELLED and version base.version+1; no order or lot revalidation; prior current version becomes non-current; the CANCELLED version is terminal. For all intents, carrier/tracking coherence and shipped_at not after current_time are required; unit is EA; airworthiness_tag_number is the exact lot tag for 8130_3 orders and null for NONE orders; for FIRST and CORRECTION the draft's copied part_number and tag must still match the current order and lot or the export is stale. Create the immutable ShipmentConfirmation row with exported_at=current_time and is_current=true, mark earlier versions of the same ID non-current, set draft status EXPORTED and exported_version, and return exactly the thirteen flat wire keys with no local fields. On any failure, write nothing and leave the draft and reservation unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier to commit; the draft must be DRAFT.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_confirmation_id": "SHP-2026-0455",
+            "version": 1,
+            "part_order_id": "PO-2026-0311",
+            "part_order_version": 1,
+            "shipment_status": "SHIPPED",
+            "part_number": "161A1130-14",
+            "quantity_shipped": 2,
+            "unit": "EA",
+            "lot_number": "LOT-26-0814",
+            "airworthiness_tag_number": "8130-3-8814-26",
+            "carrier": "FedEx",
+            "tracking_number": "7742 1109 3381",
+            "shipped_at": "2026-09-18T17:45:00Z"
+          }
+        },
+        {
+          "label": "cancellation_success",
+          "return": {
+            "shipment_confirmation_id": "SHP-2026-0455",
+            "version": 2,
+            "part_order_id": "PO-2026-0311",
+            "part_order_version": 1,
+            "shipment_status": "CANCELLED",
+            "part_number": "161A1130-14",
+            "quantity_shipped": 2,
+            "unit": "EA",
+            "lot_number": "LOT-26-0814",
+            "airworthiness_tag_number": "8130-3-8814-26",
+            "carrier": "FedEx",
+            "tracking_number": "7742 1109 3381",
+            "shipped_at": "2026-09-18T17:45:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_part_order",
+      "goal": "Receive exactly one Stearman Aero part-order version from the flat handoff wire, preserve every wire value, and make it available for reservation and shipment; it is the only inbound part-order path.",
+      "behavior": "All twelve wire parameters are top-level and required. Validate enums (order_status OPEN or CANCELLED, unit EA, certification_required 8130_3 or NONE), version and work_order_version at least 1, quantity at least 1, issued_at as a timezone-aware instant not after current_time, and required_by on or after the America/Chicago calendar date of issued_at. If (part_order_id, version) already exists, return the shared refusal envelope with code duplicate_version and field version, with no write. Otherwise store the row verbatim with received_at=current_time; mark it current only when its version is the highest held for that part_order_id and clear current on lower versions. Do not cross-check the cited work order, which this member does not hold. Do not auto-release earlier reservations or drafts; they become ineligible for first shipment and must be released or discarded. Return the stored record with all wire keys plus received_at and is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stearman Aero part-order business ID, exact string.",
+          "name": "part_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version of at least 1; the highest held becomes current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN or CANCELLED; a current CANCELLED version withdraws demand.",
+          "name": "order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited Stearman Aero work-order business ID, preserved verbatim.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited work-order version, an integer of at least 1.",
+          "name": "work_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact part number demanded.",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact part description.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole EA units ordered, an integer of at least 1.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit-of-measure code; must be EA.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "8130_3 or NONE; controls the tag a shipment may cite.",
+          "name": "certification_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago; a late dispatch is allowed.",
+          "format": "date",
+          "name": "required_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Stearman Aero issued the order; must not be after current_time nor after the Chicago date of required_by.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "part_order_id": "string",
+            "version": "integer",
+            "order_status": "OPEN|CANCELLED",
+            "work_order_id": "string",
+            "work_order_version": "integer",
+            "part_number": "string",
+            "description": "string",
+            "quantity": "integer",
+            "unit": "EA",
+            "certification_required": "8130_3|NONE",
+            "required_by": "YYYY-MM-DD",
+            "issued_at": "ISO 8601 instant",
+            "received_at": "ISO 8601 instant",
+            "is_current": "boolean"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_version",
+              "message": "Part order version already imported",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_part_orders",
+      "goal": "Read imported part-order versions with all wire values and current markers; the operator uses it to obtain the exact part_order_id and version for reservations.",
+      "behavior": "No writes. Filter by part_order_id, version, order_status and current_only; paginate with limit default 50 maximum 200 and offset default 0. Return items sorted by part_order_id ascending then version descending. Each item includes every wire key plus received_at and is_current. current_only=true returns only the highest version per part_order_id. An empty result is a successful empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact part-order business ID filter.",
+          "nullable": true,
+          "name": "part_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version filter of at least 1.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, OPEN or CANCELLED.",
+          "nullable": true,
+          "name": "order_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, only the highest version held per part_order_id is returned.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "part_order_id": "string",
+                "version": "integer",
+                "order_status": "OPEN|CANCELLED",
+                "work_order_id": "string",
+                "work_order_version": "integer",
+                "part_number": "string",
+                "description": "string",
+                "quantity": "integer",
+                "unit": "EA",
+                "certification_required": "8130_3|NONE",
+                "required_by": "YYYY-MM-DD",
+                "issued_at": "ISO 8601 instant",
+                "received_at": "ISO 8601 instant",
+                "is_current": "boolean"
+              }
+            ],
+            "total": "integer",
+            "limit": "integer",
+            "offset": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover the shared supplier and repair-station codes and the carrier labels, including the own-driver flag, that are valid inputs to stock and shipment tools.",
+      "behavior": "No writes and no parameters. Return shared_references with the exact rows SUP-0412 Wichita Spares and CRS-145-2214 Stearman Aero, and carriers FedEx, UPS and WICHITA_SPARES_OWN_DRIVER with their display names and own_driver flags. own_driver is true only for WICHITA_SPARES_OWN_DRIVER. Part-order, order, report and shipment numbers are never reference rows.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shared_references": [
+              {
+                "reference_id": "SUP-0412",
+                "display_name": "Wichita Spares"
+              },
+              {
+                "reference_id": "CRS-145-2214",
+                "display_name": "Stearman Aero"
+              }
+            ],
+            "carriers": [
+              {
+                "carrier": "FedEx",
+                "display_name": "FedEx",
+                "own_driver": false
+              },
+              {
+                "carrier": "UPS",
+                "display_name": "UPS",
+                "own_driver": false
+              },
+              {
+                "carrier": "WICHITA_SPARES_OWN_DRIVER",
+                "display_name": "Wichita Spares own driver",
+                "own_driver": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipment_drafts",
+      "goal": "Read unsent, exported and discarded drafts to recover draft_id, reservation_id and candidate wire values.",
+      "behavior": "No writes. Filter by draft_id, status (DRAFT, EXPORTED or DISCARDED), intent (FIRST, CORRECTION or CANCELLATION), shipment_confirmation_id or part_order_id; paginate with limit default 50 maximum 200 and offset default 0. Return items sorted by created_at descending. Each item includes every draft field. An empty result is a successful empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact local draft ID filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, DRAFT, EXPORTED or DISCARDED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, FIRST, CORRECTION or CANCELLATION.",
+          "nullable": true,
+          "name": "intent",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact shipment business ID filter.",
+          "nullable": true,
+          "name": "shipment_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact part-order business ID filter.",
+          "nullable": true,
+          "name": "part_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "string",
+                "intent": "FIRST|CORRECTION|CANCELLATION",
+                "status": "DRAFT|EXPORTED|DISCARDED",
+                "shipment_confirmation_id": "string",
+                "base_version": "integer|null",
+                "part_order_id": "string",
+                "part_order_version": "integer",
+                "part_number": "string",
+                "quantity_shipped": "integer",
+                "unit": "EA",
+                "lot_number": "string",
+                "airworthiness_tag_number": "string|null",
+                "carrier": "string",
+                "tracking_number": "string|null",
+                "shipped_at": "ISO 8601 instant",
+                "reservation_id": "string|null",
+                "exported_version": "integer|null",
+                "created_at": "ISO 8601 instant"
+              }
+            ],
+            "total": "integer",
+            "limit": "integer",
+            "offset": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Read every exported shipment-confirmation version, including superseded and CANCELLED rows, with all wire fields and current markers.",
+      "behavior": "No writes. Filter by shipment_confirmation_id, part_order_id, shipment_status (SHIPPED or CANCELLED) and current_only; paginate with limit default 50 maximum 200 and offset default 0. Return items sorted by shipment_confirmation_id ascending then version descending. Each item includes all thirteen wire keys plus exported_at and is_current. current_only=true returns only the highest version per shipment_confirmation_id. A CANCELLED current version is terminal and remains readable. An empty result is a successful empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact shipment business ID filter.",
+          "nullable": true,
+          "name": "shipment_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact part-order business ID filter.",
+          "nullable": true,
+          "name": "part_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, SHIPPED or CANCELLED.",
+          "nullable": true,
+          "name": "shipment_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, only the highest version per shipment business ID is returned.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_confirmation_id": "string",
+                "version": "integer",
+                "part_order_id": "string",
+                "part_order_version": "integer",
+                "shipment_status": "SHIPPED|CANCELLED",
+                "part_number": "string",
+                "quantity_shipped": "integer",
+                "unit": "EA",
+                "lot_number": "string",
+                "airworthiness_tag_number": "string|null",
+                "carrier": "string",
+                "tracking_number": "string|null",
+                "shipped_at": "ISO 8601 instant",
+                "exported_at": "ISO 8601 instant",
+                "is_current": "boolean"
+              }
+            ],
+            "total": "integer",
+            "limit": "integer",
+            "offset": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_stock",
+      "goal": "Discover stock lots by part number or lot, see on-hand, reserved, committed and available quantities, shelf life, condition and active reservations, and decide which lot can satisfy an order.",
+      "behavior": "No writes. Filter by part_number, lot_number, condition and issueable_only; paginate with limit default 50 maximum 200 and offset default 0. Derived quantity_reserved is the sum of HELD and DRAFT reservations for the lot; quantity_committed is the sum of quantity_shipped on current SHIPPED shipment confirmations for the lot; quantity_available is quantity_on_hand minus both and is never negative. issueable is true only when condition is AVAILABLE, the lot is not expired (shelf_life_expiry is null or not before the current America/Chicago date), and quantity_available is greater than zero. Each item includes the stock fields plus active reservations with reservation_id, part_order_id, part_order_version, quantity and status for HELD or DRAFT rows. Items are sorted by part_number then lot_number. Reads never persist expiry or quantities.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact part-number filter.",
+          "nullable": true,
+          "name": "part_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact lot-number filter.",
+          "nullable": true,
+          "name": "lot_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, AVAILABLE or QUARANTINE.",
+          "nullable": true,
+          "name": "condition",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, only lots with AVAILABLE condition, unexpired shelf life and positive available quantity are returned.",
+          "name": "issueable_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "lot_number": "string",
+                "part_number": "string",
+                "description": "string",
+                "airworthiness_tag_number": "string|null",
+                "certificate_number": "string|null",
+                "supplier_code": "string",
+                "quantity_on_hand": "integer",
+                "quantity_reserved": "integer",
+                "quantity_committed": "integer",
+                "quantity_available": "integer",
+                "shelf_life_expiry": "YYYY-MM-DD|null",
+                "condition": "AVAILABLE|QUARANTINE",
+                "received_at": "ISO 8601 instant",
+                "issueable": "boolean",
+                "reservations": [
+                  {
+                    "reservation_id": "string",
+                    "part_order_id": "string",
+                    "part_order_version": "integer",
+                    "quantity": "integer",
+                    "status": "HELD|DRAFT"
+                  }
+                ]
+              }
+            ],
+            "total": "integer",
+            "limit": "integer",
+            "offset": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_stock_receipt",
+      "goal": "Record a local tagged or untagged stock lot from receiving documentation, making its lot_number and airworthiness tag citable by reservations and shipments; it never mints a tag.",
+      "behavior": "Require non-empty part_number, description, lot_number and supplier_code; lot_number must be unique or return duplicate_lot with no write. quantity is an integer at least 1. airworthiness_tag_number and certificate_number are explicitly nullable; if the tag is non-null it must be a non-empty exact string and certificate_number must be non-null and non-empty. shelf_life_expiry is an explicit nullable America/Chicago date; a past date is accepted and the lot is expired immediately. condition defaults to AVAILABLE and may be AVAILABLE or QUARANTINE. received_at=current_time; quantity_on_hand=quantity; reservations and commitments start at zero. Return the stock lot with derived quantity_reserved, quantity_committed, quantity_available and an empty active-reservation list. A refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact part number of the received stock.",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact stock description.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact local lot identifier, unique across all stock.",
+          "name": "lot_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact 8130-3 tag number from the incoming documentation, or null for untagged stock.",
+          "nullable": true,
+          "name": "airworthiness_tag_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream certificate number; required non-empty when a tag is given, may be null for untagged stock.",
+          "nullable": true,
+          "name": "certificate_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream supplier code recorded at receipt.",
+          "name": "supplier_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole EA units received, an integer of at least 1.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last issueable date YYYY-MM-DD in America/Chicago, or null for no limit; a past date is accepted and the lot is expired immediately.",
+          "nullable": true,
+          "format": "date",
+          "name": "shelf_life_expiry",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AVAILABLE or QUARANTINE; defaults to AVAILABLE.",
+          "name": "condition",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lot_number": "string",
+            "part_number": "string",
+            "description": "string",
+            "airworthiness_tag_number": "string|null",
+            "certificate_number": "string|null",
+            "supplier_code": "string",
+            "quantity_on_hand": "integer",
+            "quantity_reserved": "integer",
+            "quantity_committed": "integer",
+            "quantity_available": "integer",
+            "shelf_life_expiry": "YYYY-MM-DD|null",
+            "condition": "AVAILABLE|QUARANTINE",
+            "received_at": "ISO 8601 instant",
+            "reservations": "array of active reservation objects"
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_order_reservation",
+      "goal": "Release all HELD reservations for an exact part-order version when demand is cancelled, superseded or no longer needed, returning their stock to available.",
+      "behavior": "If any DRAFT reservation exists for the exact part_order_id and part_order_version, refuse draft_reservation_active with no writes; the operator must discard the draft first. Release every HELD reservation for that order version by setting status RELEASED and return released_count and released_quantity with the released rows. If no HELD row exists, refuse no_active_reservation with no writes. CONSUMED and already RELEASED rows are untouched. Does not affect exported shipments.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Part-order business ID whose HELD reservations are released.",
+          "name": "part_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact part-order version, an integer of at least 1.",
+          "name": "part_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "part_order_id": "string",
+            "part_order_version": "integer",
+            "released_count": "integer",
+            "released_quantity": "integer",
+            "reservations": [
+              {
+                "reservation_id": "string",
+                "lot_number": "string",
+                "quantity": "integer",
+                "status": "RELEASED"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "reserve_stock",
+      "goal": "Allocate whole units of one issueable stock lot to a current OPEN part-order version, creating the HELD reservation that a first shipment draft will consume.",
+      "behavior": "Find the exact part-order version; it must be current and OPEN or return order_not_current_open. Find the lot by lot_number; its part_number must equal the order part_number or return part_mismatch. The lot must be AVAILABLE, not expired at the current America/Chicago date, and its tag basis must match certification_required: 8130_3 requires a non-null tag, NONE requires a null tag, else certification_mismatch or lot_not_issueable. quantity is an integer at least 1. Order remaining is order.quantity minus current SHIPPED quantity for the same part_order_id and version and minus active HELD or DRAFT reservation quantities; the request must not exceed it. quantity_available for the lot must be at least quantity. Create a HELD reservation with created_at=current_time and return it; refusal leaves all state unchanged. The reservation holds the units until draft, release or export.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Part-order business ID to reserve against.",
+          "name": "part_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact part-order version, at least 1, which must be current OPEN.",
+          "name": "part_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact stock lot to allocate.",
+          "name": "lot_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole EA units to reserve, at least 1.",
+          "name": "quantity",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation_id": "string",
+            "part_order_id": "string",
+            "part_order_version": "integer",
+            "lot_number": "string",
+            "quantity": "integer",
+            "status": "HELD",
+            "created_at": "ISO 8601 instant"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_shipment_draft",
+      "goal": "Edit carrier, tracking or a FIRST draft's dispatch time before export without changing stock or exporting anything.",
+      "behavior": "Load the draft; it must be DRAFT. If none of carrier, tracking_number or shipped_at is supplied, refuse no_changes. Carrier if supplied must be known; tracking coherence is evaluated against the effective carrier, so an own-driver draft must have tracking_number null and a third-party carrier must have a non-null tracking number; explicit null clears a nullable tracking value. shipped_at may be changed only for intent FIRST and must be a timezone-aware instant not after current_time, not before order.issued_at, and not before lot.received_at. For CORRECTION or CANCELLATION, any shipped_at value different from the cloned base is refused with event_time_change_requires_new_id. Update the draft and return it; no stock or wire effect.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier to edit; the draft must be DRAFT.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement carrier label from list_reference_data.",
+          "nullable": true,
+          "name": "carrier",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement tracking number; null clears it; omit to keep it.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement dispatch instant; FIRST drafts only, not after current_time and not before the order or the lot receipt.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "shipped_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "intent": "FIRST|CORRECTION|CANCELLATION",
+            "status": "DRAFT",
+            "shipment_confirmation_id": "string",
+            "base_version": "integer|null",
+            "part_order_id": "string",
+            "part_order_version": "integer",
+            "part_number": "string",
+            "quantity_shipped": "integer",
+            "unit": "EA",
+            "lot_number": "string",
+            "airworthiness_tag_number": "string|null",
+            "carrier": "string",
+            "tracking_number": "string|null",
+            "shipped_at": "ISO 8601 instant",
+            "reservation_id": "string|null",
+            "exported_version": "integer|null",
+            "created_at": "ISO 8601 instant"
+          }
+        }
+      ]
+    }
+  ]
+}

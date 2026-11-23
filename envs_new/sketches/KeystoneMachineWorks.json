@@ -1,0 +1,1939 @@
+{
+  "name": "KeystoneMachineWorks",
+  "description": "Keystone Machine Works’ vendor account and dispatch console for its FoundryWorks Saucon Mill work. The coordinator maintains vendor-onboarding applications, imports purchase orders and service requests, dispatches technicians, ship-confirms tooling and LOTO hardware, and exports field-service reports with labor, parts, and next-service evidence.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "VendorApplication",
+      "role": "Keystone’s versioned vendor-onboarding application to VendorGate; it is a profile snapshot, not an approval or authorization to receive POs or perform service.",
+      "visibility": "direct",
+      "lifecycle": "At opening 2026-04-13T13:00:00Z, VOA-2026-0042 v1 exists exactly as the KeystoneMachineWorks-to-VendorGate handoff payload and is sent but unprocessed. save_vendor_application_draft prepares unsent drafts; submit_vendor_application exports version 1 SUBMITTED, a higher CORRECTED version, or a terminal WITHDRAWN version. list_vendor_applications reads every version. WITHDRAWN is terminal; a vendor_id or site_id change requires a new application_id and withdrawal of the old application. No VAP or AVN exists in this environment.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Business identifier, stable across corrections; new applications after withdrawal use a new ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version is current and every prior version remains readable."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately prior integer version."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "VND-KEY-014; changing this subject key requires a new application_id and withdrawal of the old application."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Exact legal name, Keystone Machine Works LLC."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "MACHINE_TOOL_SERVICE."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "SITE-SAU-01; changing this subject key requires a new application_id and withdrawal of the old application."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware ISO 8601 instant at which this version was submitted; opening v1 is 2026-04-10T18:22:00Z and later versions use the export current_time."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Vendor contact; opening value Marisol Vega."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Email-shaped vendor contact; opening value mvega@keystonemachine.example."
+        },
+        {
+          "name": "insurance_carrier",
+          "type": "string",
+          "description": "Insurance carrier name; opening value Harleysville Mutual."
+        },
+        {
+          "name": "insurance_expiry",
+          "type": "string",
+          "format": "date",
+          "description": "Calendar date YYYY-MM-DD in America/New_York; opening value 2027-01-31."
+        },
+        {
+          "name": "safety_program",
+          "type": "string",
+          "description": "Safety-program code; opening value OSHA_1910_147."
+        },
+        {
+          "name": "w9_received",
+          "type": "boolean",
+          "description": "Boolean assertion that Keystone holds IRS Form W-9 evidence; a true assertion requires VendorProfile.w9_on_file true."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Exact uppercase enum: SUBMITTED, CORRECTED, WITHDRAWN."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrder",
+      "role": "Peer-owned purchase order imported from PurchasingDesk; it governs which Keystone goods shipments are valid but is not a goods receipt or proof of FoundryWorks custody.",
+      "visibility": "direct",
+      "lifecycle": "No purchase order exists at opening. import_purchase_order stores every received version, including versions with status ISSUED, CORRECTED, CANCELLED, or CLOSED. list_purchase_orders reads current and historical versions. Keystone never edits a PO; a new shipment must cite the current PO version for VND-KEY-014, and a CANCELLED or CLOSED PO cannot support a new shipment.",
+      "fields": [
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Business identifier; highest version is current."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately prior integer version."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Opaque citation of ShopOffice’s purchase request; Keystone does not hold the request and does not validate it."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version of the cited purchase request."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Must be VND-KEY-014 for acceptance."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Must identify Keystone Machine Works LLC."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Shared project code such as FWP-2026-03 or FWP-2026-04, preserved as received."
+        },
+        {
+          "name": "ship_to_site_id",
+          "type": "string",
+          "description": "Must be SITE-SAU-01 for acceptance."
+        },
+        {
+          "name": "line_description",
+          "type": "string",
+          "description": "Free-text goods description."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Ordered decimal quantity; unrounded for cumulative shipment checks."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "One of EA, SHEET, KIT, LB."
+        },
+        {
+          "name": "unit_price",
+          "type": "number",
+          "description": "Decimal USD price per unit; preserved without arithmetic rewrite."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Decimal USD PO amount; preserved even if it differs from quantity times unit_price."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "payment_terms",
+          "type": "string",
+          "description": "Producer-supplied payment terms such as NET_30; no closed vocabulary is imposed."
+        },
+        {
+          "name": "promised_ship_date",
+          "type": "string",
+          "format": "date",
+          "description": "Calendar date YYYY-MM-DD in America/New_York."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Exact uppercase enum: ISSUED, CORRECTED, CANCELLED, CLOSED."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware ISO 8601 instant at which the PO version was issued."
+        }
+      ]
+    },
+    {
+      "name": "ServiceRequest",
+      "role": "Peer-owned field-service request imported from ShopOffice; it requests work on a named asset and cites an opaque approval reference, but is not a safety exception, LOTO authorization, or general work authorization.",
+      "visibility": "direct",
+      "lifecycle": "No service request exists at opening. import_service_request stores every received version, including SUBMITTED, CORRECTED, and CANCELLED. list_service_requests reads current and historical versions. A current SR version governs new dispatch; any CANCELLED version for a service_request_id permanently blocks new visits for that ID. Keystone preserves asset_id, priority, approval_id, and approval_version without requiring a local asset master or validating the cited VAP.",
+      "fields": [
+        {
+          "name": "service_request_id",
+          "type": "string",
+          "description": "Business identifier; highest version is current."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately prior integer version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Shared project code, preserved as received."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Must be SITE-SAU-01 for acceptance."
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Received asset text such as PRESS-BRAKE-03; not a shared reference row and not validated against a local asset master."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Must be VND-KEY-014 for acceptance."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Opaque citation of ShopOffice’s VAP; Keystone neither holds nor validates the VAP."
+        },
+        {
+          "name": "approval_version",
+          "type": "integer",
+          "description": "Version of the cited VAP; preserved as received."
+        },
+        {
+          "name": "problem_description",
+          "type": "string",
+          "description": "Reported problem."
+        },
+        {
+          "name": "requested_start",
+          "type": "string",
+          "format": "date-time",
+          "description": "Start of the requested service window as a timezone-aware ISO 8601 instant."
+        },
+        {
+          "name": "requested_end",
+          "type": "string",
+          "format": "date-time",
+          "description": "End of the requested service window as a timezone-aware ISO 8601 instant."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Producer-supplied value such as HIGH; no closed vocabulary is imposed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Exact uppercase enum: SUBMITTED, CORRECTED, CANCELLED."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware ISO 8601 instant at which the SR version was submitted."
+        }
+      ]
+    },
+    {
+      "name": "ServiceVisit",
+      "role": "Local dispatch record linking one service-request version to an active technician, a scheduled window, and arrival/completion evidence; it is not a wire object and is not sent to FoundryWorks.",
+      "visibility": "direct",
+      "lifecycle": "create_service_visit creates a SCHEDULED visit against the current SR version. record_service_visit_event moves SCHEDULED to IN_PROGRESS on ARRIVED and IN_PROGRESS to COMPLETE on COMPLETE. cancel_service_visit terminates a SCHEDULED or IN_PROGRESS visit as CANCELLED with a retained reason. list_service_visits reads local visit records. A completed visit is the prerequisite for a service-report draft.",
+      "fields": [
+        {
+          "name": "visit_id",
+          "type": "string",
+          "description": "Local visit identifier generated by create_service_visit; not a wire field."
+        },
+        {
+          "name": "service_request_id",
+          "type": "string",
+          "description": "Service request business ID accepted for this visit."
+        },
+        {
+          "name": "service_request_version",
+          "type": "integer",
+          "description": "Exact SR version accepted when the visit was created; the service report cites this version."
+        },
+        {
+          "name": "technician_id",
+          "type": "string",
+          "description": "Local Technician reference ID chosen from list_technicians; must be active at assignment."
+        },
+        {
+          "name": "scheduled_start",
+          "type": "string",
+          "format": "date-time",
+          "description": "Scheduled start instant."
+        },
+        {
+          "name": "scheduled_end",
+          "type": "string",
+          "format": "date-time",
+          "description": "Scheduled end instant, after scheduled_start."
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Actual arrival instant, null until ARRIVED is recorded."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Actual completion instant, null until COMPLETE is recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local enum: SCHEDULED, IN_PROGRESS, COMPLETE, CANCELLED."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason supplied to cancel_service_visit; null unless CANCELLED."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Current_time when the visit was cancelled; null unless CANCELLED."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentConfirmation",
+      "role": "Keystone’s versioned ship-confirmation evidence to PurchasingDesk; it proves dispatch against a PO version, not delivery, FoundryWorks receipt, or custody.",
+      "visibility": "direct",
+      "lifecycle": "No shipment exists at opening. save_shipment_draft prepares an unsent new, correction, or cancellation draft. export_shipment_confirmation emits version 1 SHIPPED, a higher CORRECTED version, or a terminal CANCELLED version. list_shipments reads every version. CANCELLED is terminal for that shipment_id; changing the PO requires a new shipment_id and cancellation of the old shipment.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Business identifier; highest version is current."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately prior integer version."
+        },
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "PO business ID; immutable for a shipment and changing it requires a new shipment_id."
+        },
+        {
+          "name": "purchase_order_version",
+          "type": "integer",
+          "description": "Exact PO version shipped against; a new shipment cites the current PO version."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "VND-KEY-014."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name supplied by the operator; no local carrier master is required because the wire carries only the name."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier tracking number; null until assigned."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Actual dispatch instant; not before the cited PO issued_at and not after current_time."
+        },
+        {
+          "name": "estimated_delivery",
+          "type": "string",
+          "format": "date",
+          "description": "Calendar date YYYY-MM-DD in America/New_York, on or after the local shipped date."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Positive integer package count."
+        },
+        {
+          "name": "total_weight_lb",
+          "type": "number",
+          "description": "Positive decimal total weight in pounds."
+        },
+        {
+          "name": "quantity_shipped",
+          "type": "number",
+          "description": "Positive decimal quantity in this shipment; cumulative non-cancelled shipments cannot exceed the current PO quantity."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "One of EA, SHEET, KIT, LB; must match the cited PO unit."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Exact uppercase enum: SHIPPED, CORRECTED, CANCELLED."
+        }
+      ]
+    },
+    {
+      "name": "ServiceReport",
+      "role": "Keystone’s versioned field-service report to ShopOffice; it records work performed, technician, labor, parts, and a next-service recommendation, but is not an invoice, payment demand, goods receipt, or safety authorization.",
+      "visibility": "direct",
+      "lifecycle": "No service report exists at opening. save_service_report_draft prepares an unsent report from a COMPLETE visit. export_service_report emits version 1 COMPLETE, a higher CORRECTED version, or a terminal VOID version. list_service_reports reads every version. A VOID report is terminal; a replacement for the same service event uses a new service_report_id. The local visit link is retained outside the wire.",
+      "fields": [
+        {
+          "name": "service_report_id",
+          "type": "string",
+          "description": "Business identifier; highest version is current."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately prior integer version."
+        },
+        {
+          "name": "service_request_id",
+          "type": "string",
+          "description": "Exact SR business ID accepted for the completed visit; immutable for a report."
+        },
+        {
+          "name": "service_request_version",
+          "type": "integer",
+          "description": "Exact SR version accepted for the completed visit; immutable for a report."
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Must match the cited service request’s asset."
+        },
+        {
+          "name": "technician_name",
+          "type": "string",
+          "description": "Name of the active technician selected from the local Technician reference; not an invoice line."
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Actual arrival instant; corrections preserve the prior version and record a changed instant only when event time itself was wrong."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Actual completion instant; must not precede arrived_at or current_time."
+        },
+        {
+          "name": "work_performed",
+          "type": "string",
+          "description": "Non-empty narrative of work performed."
+        },
+        {
+          "name": "labor_hours",
+          "type": "number",
+          "description": "Non-negative decimal actual labor hours; not elapsed wall-clock time and not necessarily completed_at minus arrived_at."
+        },
+        {
+          "name": "parts_amount",
+          "type": "number",
+          "description": "Non-negative decimal USD total parts/materials amount; not labor, PO amount, or invoice total."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Exact uppercase enum: COMPLETE, CORRECTED, VOID."
+        },
+        {
+          "name": "next_service_due",
+          "type": "string",
+          "format": "date",
+          "description": "Calendar date YYYY-MM-DD in America/New_York, on or after the local completion date; a local recommendation, not an appointment."
+        },
+        {
+          "name": "local_visit_id",
+          "type": "string",
+          "description": "Local ServiceVisit link retained for duplicate prevention and correction; never part of the wire payload."
+        }
+      ]
+    },
+    {
+      "name": "Technician",
+      "role": "Local reference roster used to assign an active field technician to a visit and to derive the service report’s technician_name.",
+      "visibility": "direct",
+      "lifecycle": "Seeded local reference; list_technicians reads it. create_service_visit requires an active technician_id. No tool mutates the roster in this scope.",
+      "fields": [
+        {
+          "name": "technician_id",
+          "type": "string",
+          "description": "Local technician ID such as TECH-001."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Technician display name; the opening roster includes D. Okafor."
+        },
+        {
+          "name": "skills",
+          "type": "string",
+          "description": "Service skill description, such as hydraulic press-brake and LOTO hardware field service."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the technician may be newly assigned to a visit."
+        }
+      ]
+    },
+    {
+      "name": "VendorProfile",
+      "role": "Local Keystone identity and onboarding-evidence reference used to pre-fill vendor-application drafts and support W-9 assertions; it is not a peer approval record.",
+      "visibility": "internal",
+      "lifecycle": "Seeded local reference read by save_vendor_application_draft and submit_vendor_application preflight. It is not directly exposed by a public list. It never substitutes for a submitted VOA version.",
+      "fields": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "VND-KEY-014."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Keystone Machine Works LLC."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "MACHINE_TOOL_SERVICE."
+        },
+        {
+          "name": "home_site_id",
+          "type": "string",
+          "description": "SITE-SAU-01."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Marisol Vega."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "mvega@keystonemachine.example."
+        },
+        {
+          "name": "insurance_carrier",
+          "type": "string",
+          "description": "Harleysville Mutual."
+        },
+        {
+          "name": "insurance_expiry",
+          "type": "string",
+          "format": "date",
+          "description": "2027-01-31 in America/New_York."
+        },
+        {
+          "name": "safety_program",
+          "type": "string",
+          "description": "OSHA_1910_147."
+        },
+        {
+          "name": "w9_on_file",
+          "type": "boolean",
+          "description": "True when local IRS Form W-9 evidence supports a true w9_received assertion."
+        }
+      ]
+    },
+    {
+      "name": "LocalDraft",
+      "role": "Unsent editable draft for a VOA, shipment confirmation, or service report; it keeps known-wrong or unapproved data from being exported and supports update or discard before export.",
+      "visibility": "direct",
+      "lifecycle": "No drafts exist at opening. save_vendor_application_draft, save_shipment_draft, and save_service_report_draft create or update drafts. list_drafts reads them. discard_draft deletes one. The matching export tool consumes and deletes the draft when it writes the wire record. Drafts are never wire records and never appear in sent-record lists.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier generated by a save tool."
+        },
+        {
+          "name": "draft_type",
+          "type": "string",
+          "description": "VENDOR_APPLICATION, SHIPMENT_CONFIRMATION, or SERVICE_REPORT."
+        },
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "Target business ID for a correction or cancellation/void; null for a new record until export."
+        },
+        {
+          "name": "base_version",
+          "type": "integer",
+          "description": "Current target version when preparing a correction, cancellation, or void; null for a new record."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "Proposed wire values for the draft, excluding version, supersedes_version, status, and event timestamps supplied by the export tool."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Current_time when the draft was first created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Current_time when the draft was last saved."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_service_visit",
+      "goal": "Terminate a scheduled or in-progress visit when the SR is cancelled or the work will not proceed, retaining the reason locally.",
+      "behavior": "Requires a visit in SCHEDULED or IN_PROGRESS. Sets status CANCELLED, cancellation_reason, and cancelled_at to current_time. Refuses a COMPLETE or already CANCELLED visit without writing. Returns the updated ServiceVisit; a completed service report is not created from a cancelled visit.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local visit ID from create_service_visit or list_service_visits.",
+          "name": "visit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty local reason retained on the visit.",
+          "name": "cancellation_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_id": "string",
+            "service_request_id": "string",
+            "service_request_version": "integer",
+            "technician_id": "string",
+            "scheduled_start": "date-time",
+            "scheduled_end": "date-time",
+            "arrived_at": "date-time or null",
+            "completed_at": "date-time or null",
+            "status": "CANCELLED",
+            "cancellation_reason": "string",
+            "cancelled_at": "date-time"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_service_visit",
+      "goal": "Schedule an active technician visit against the current service-request version so work can be dispatched and later reported.",
+      "behavior": "Requires the current service_request_id version to have status SUBMITTED or CORRECTED and requires no version of that service_request_id ever to have been CANCELLED. Requires technician_id to identify an active Technician. Requires scheduled_start before scheduled_end and scheduled_start not before current_time. If the SR requested_end is not before current_time, the scheduled window must fall within requested_start and requested_end; if the requested window has already ended, a later future window is allowed. Creates a SCHEDULED visit storing the current SR version. Returns the ServiceVisit. Refuses a cancelled or non-current SR, inactive technician, or invalid window without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current SR business ID from list_service_requests.",
+          "name": "service_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active technician ID from list_technicians.",
+          "name": "technician_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Scheduled start instant, not before current_time.",
+          "format": "date-time",
+          "name": "scheduled_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Scheduled end instant, after scheduled_start.",
+          "format": "date-time",
+          "name": "scheduled_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_id": "VISIT-2026-0001",
+            "service_request_id": "SR-2026-0084",
+            "service_request_version": 1,
+            "technician_id": "TECH-001",
+            "scheduled_start": "2026-04-20T12:00:00Z",
+            "scheduled_end": "2026-04-20T20:00:00Z",
+            "arrived_at": null,
+            "completed_at": null,
+            "status": "SCHEDULED",
+            "cancellation_reason": null,
+            "cancelled_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft",
+      "goal": "Delete an unsent local draft that should not be exported, without touching any sent VOA, shipment, or service report.",
+      "behavior": "Requires a draft_id of an existing LocalDraft. Deletes only that draft; it does not alter sent records or emit a wire. Returns the discarded draft_id and a boolean. A missing draft is refused without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft ID from a save tool or list_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_service_report",
+      "goal": "Fixed producer to ShopOffice: export a service-report draft as a normal completed report, correction, or terminal void; this is the only operation that emits the SRP wire.",
+      "behavior": "Requires a SERVICE_REPORT LocalDraft and status COMPLETE, CORRECTED, or VOID. COMPLETE requires a new target, a COMPLETE visit, and no active COMPLETE or CORRECTED report for that visit; it emits version 1, supersedes_version null, status COMPLETE. CORRECTED requires an existing current report that is not VOID; it emits version current+1, supersedes_version current version, status CORRECTED, and preserves the original arrived_at and completed_at unless the draft explicitly supplies corrected event times. VOID requires an existing current report that is not VOID; it emits version current+1, supersedes_version current version, status VOID, copies the current wire values, ignores draft changes, and is terminal. All statuses revalidate completed_at not after current_time and not before arrived_at, non-negative labor_hours and parts_amount, and next_service_due on or after the America/New_York completion date. Writes the new version, deletes the draft, and returns the exact wire object. Refuses wrong target/status, terminal VOID, an incomplete visit, or a duplicate active report without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SERVICE_REPORT draft ID from save_service_report_draft or list_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact export status COMPLETE, CORRECTED, or VOID.",
+          "enum": [
+            "COMPLETE",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_report_id": "SRP-2026-0084",
+            "version": 1,
+            "supersedes_version": null,
+            "service_request_id": "SR-2026-0084",
+            "service_request_version": 1,
+            "asset_id": "PRESS-BRAKE-03",
+            "technician_name": "D. Okafor",
+            "arrived_at": "2026-04-20T12:35:00Z",
+            "completed_at": "2026-04-20T18:50:00Z",
+            "work_performed": "Replaced ram seals; verified LOTO; pressure test passed.",
+            "labor_hours": 5.25,
+            "parts_amount": 842.1,
+            "currency": "USD",
+            "status": "COMPLETE",
+            "next_service_due": "2026-10-20"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_shipment_confirmation",
+      "goal": "Fixed producer to PurchasingDesk: export a shipment draft as a normal shipment, correction, or terminal cancellation; this is the only operation that emits the SHIP wire.",
+      "behavior": "Requires a SHIPMENT_CONFIRMATION LocalDraft and status SHIPPED, CORRECTED, or CANCELLED. SHIPPED requires a new target and a current PO version for VND-KEY-014 at SITE-SAU-01 with status ISSUED or CORRECTED; it emits version 1, supersedes_version null, status SHIPPED. CORRECTED requires an existing current shipment that is not CANCELLED; it emits version current+1, supersedes_version current version, status CORRECTED, and preserves purchase_order_id and purchase_order_version. CANCELLED requires an existing current shipment that is not CANCELLED; it emits version current+1, supersedes_version current version, status CANCELLED, copies the current wire values, ignores draft changes, and is terminal. SHIPPED and CORRECTED revalidate shipped_at not after current_time and not before the cited PO issued_at, estimated_delivery on or after the local shipped date, positive quantities, and cumulative current non-cancelled shipment quantities excluding the shipment being corrected not exceeding the current PO quantity; comparisons use unrounded decimal numbers. Writes the new version, deletes the draft, and returns the exact wire object. Refuses wrong target/status, terminal current CANCELLED, a CANCELLED or CLOSED PO for a new shipment, or over-PO cumulative quantity without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SHIPMENT_CONFIRMATION draft ID from save_shipment_draft or list_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact export status SHIPPED, CORRECTED, or CANCELLED.",
+          "enum": [
+            "SHIPPED",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SHIP-KEY-88214",
+            "version": 1,
+            "supersedes_version": null,
+            "purchase_order_id": "PO-2026-0451",
+            "purchase_order_version": 1,
+            "vendor_id": "VND-KEY-014",
+            "carrier": "Lehigh Valley Freight",
+            "tracking_number": "LVF-4471-2210",
+            "shipped_at": "2026-04-23T16:40:00Z",
+            "estimated_delivery": "2026-04-27",
+            "package_count": 2,
+            "total_weight_lb": 84.5,
+            "quantity_shipped": 6,
+            "unit": "EA",
+            "status": "SHIPPED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_purchase_order",
+      "goal": "Fixed receiver from PurchasingDesk: validate and store a PO version addressed to Keystone so it can govern shipment confirmation and be read back exactly.",
+      "behavior": "Accepts exactly the flat purchase-order wire keys as top-level parameters and no extra fields. Requires vendor_id VND-KEY-014, vendor_name Keystone Machine Works LLC, ship_to_site_id SITE-SAU-01, unit in EA/SHEET/KIT/LB, currency USD, and status in ISSUED/CORRECTED/CANCELLED/CLOSED. Version 1 must have supersedes_version null; a higher version requires the declared predecessor to exist and be current, with supersedes_version equal to that current integer. Exact duplicate of the same purchase_order_id, version, and all values returns a duplicate_import error without writing; the same ID/version with different values returns version_conflict; missing or non-current predecessors are refused. Preserves every wire value, does not require the cited request_id, and does not rewrite amount. Returns the stored PO wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PO business ID.",
+          "name": "purchase_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version being imported.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior integer version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque purchase-request citation.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of the cited purchase request.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be VND-KEY-014.",
+          "name": "vendor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be Keystone Machine Works LLC.",
+          "name": "vendor_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared project code, preserved as received.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SITE-SAU-01.",
+          "name": "ship_to_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Goods or services description.",
+          "name": "line_description",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Ordered decimal quantity.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EA, SHEET, KIT, or LB.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal USD unit price.",
+          "name": "unit_price",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal USD amount as received.",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer-supplied terms, preserved as received.",
+          "name": "payment_terms",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD.",
+          "format": "date",
+          "name": "promised_ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED, CORRECTED, CANCELLED, or CLOSED.",
+          "enum": [
+            "ISSUED",
+            "CORRECTED",
+            "CANCELLED",
+            "CLOSED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware PO issuance instant.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_order_id": "string",
+            "version": "integer",
+            "supersedes_version": "integer or null",
+            "request_id": "string",
+            "request_version": "integer",
+            "vendor_id": "string",
+            "vendor_name": "string",
+            "project_id": "string",
+            "ship_to_site_id": "string",
+            "line_description": "string",
+            "quantity": "number",
+            "unit": "EA or SHEET or KIT or LB",
+            "unit_price": "number",
+            "amount": "number",
+            "currency": "USD",
+            "payment_terms": "string",
+            "promised_ship_date": "YYYY-MM-DD",
+            "status": "ISSUED or CORRECTED or CANCELLED or CLOSED",
+            "issued_at": "date-time"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Purchase order PO-2026-0451 version 1 was already imported.",
+              "field": "purchase_order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_service_request",
+      "goal": "Fixed receiver from ShopOffice: validate and store a service-request version addressed to Keystone so it can authorize dispatch and be read back exactly.",
+      "behavior": "Accepts exactly the flat service-request wire keys as top-level parameters and no extra fields. Requires vendor_id VND-KEY-014 and site_id SITE-SAU-01. Accepts status SUBMITTED, CORRECTED, or CANCELLED. Version 1 must have supersedes_version null; a higher version requires the declared predecessor to exist and be current, with supersedes_version equal to that current integer. Exact duplicate of the same service_request_id, version, and all values returns a duplicate_import error without writing; the same ID/version with different values returns version_conflict; missing or non-current predecessors are refused. Preserves asset_id, priority, approval_id, and approval_version exactly; does not require a local asset master and does not validate the cited VAP. Returns the stored SR wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SR business ID.",
+          "name": "service_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version being imported.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior integer version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared project code, preserved as received.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SITE-SAU-01.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Received asset text; no local asset master is required.",
+          "name": "asset_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be VND-KEY-014.",
+          "name": "vendor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque cited approval ID, preserved without validation.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Opaque cited approval version.",
+          "name": "approval_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reported problem description.",
+          "name": "problem_description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested service-window start instant.",
+          "format": "date-time",
+          "name": "requested_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested service-window end instant.",
+          "format": "date-time",
+          "name": "requested_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer-supplied priority, preserved as received.",
+          "name": "priority",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, CORRECTED, or CANCELLED.",
+          "enum": [
+            "SUBMITTED",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware SR submission instant.",
+          "format": "date-time",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_request_id": "string",
+            "version": "integer",
+            "supersedes_version": "integer or null",
+            "project_id": "string",
+            "site_id": "string",
+            "asset_id": "string",
+            "vendor_id": "string",
+            "approval_id": "string",
+            "approval_version": "integer",
+            "problem_description": "string",
+            "requested_start": "date-time",
+            "requested_end": "date-time",
+            "priority": "string",
+            "status": "SUBMITTED or CORRECTED or CANCELLED",
+            "submitted_at": "date-time"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drafts",
+      "goal": "Read unsent local drafts so the coordinator can review, update, discard, or export them later.",
+      "behavior": "Returns an array of LocalDraft records. Optional draft_id limits to one draft; optional draft_type limits to VENDOR_APPLICATION, SHIPMENT_CONFIRMATION, or SERVICE_REPORT. With no filters, returns all drafts. Draft payloads are local editable values and are not wire records. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft ID to filter; omit for all drafts.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "VENDOR_APPLICATION, SHIPMENT_CONFIRMATION, or SERVICE_REPORT.",
+          "enum": [
+            "VENDOR_APPLICATION",
+            "SHIPMENT_CONFIRMATION",
+            "SERVICE_REPORT"
+          ],
+          "nullable": true,
+          "name": "draft_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "string",
+                "draft_type": "VENDOR_APPLICATION or SHIPMENT_CONFIRMATION or SERVICE_REPORT",
+                "business_id": "string or null",
+                "base_version": "integer or null",
+                "payload": "object of proposed wire values",
+                "created_at": "date-time",
+                "updated_at": "date-time"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_orders",
+      "goal": "Read imported purchase-order versions, including current and historical CANCELLED or CLOSED records, with every wire field preserved.",
+      "behavior": "Returns an array of full PO wire records. Optional purchase_order_id limits to one business ID; optional version limits to one exact version. With neither filter, returns all stored versions. Highest version is current and every prior version remains readable. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PO business ID to filter; omit for all POs.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact PO version to filter; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "purchase_order_id": "PO-2026-0451",
+                "version": 1,
+                "supersedes_version": null,
+                "request_id": "PR-2026-0117",
+                "request_version": 1,
+                "vendor_id": "VND-KEY-014",
+                "vendor_name": "Keystone Machine Works LLC",
+                "project_id": "FWP-2026-03",
+                "ship_to_site_id": "SITE-SAU-01",
+                "line_description": "LOTO isolation hasps and guarded tooling risers for Press Brake 3",
+                "quantity": 6,
+                "unit": "EA",
+                "unit_price": 575.0,
+                "amount": 3450.0,
+                "currency": "USD",
+                "payment_terms": "NET_30",
+                "promised_ship_date": "2026-04-24",
+                "status": "ISSUED",
+                "issued_at": "2026-04-14T15:10:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_reports",
+      "goal": "Read Keystone’s own service-report versions, including terminal voids, with every wire field preserved for follow-up and audit.",
+      "behavior": "Returns an array of full service-report wire records. Optional service_report_id limits to one business ID; optional service_request_id limits to reports for one SR; optional version limits to one exact version. With no version filter, returns all stored versions for matching reports. Highest version is current and every prior version remains readable. The local visit link is not included in the wire readback. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID to filter; omit for all reports.",
+          "nullable": true,
+          "name": "service_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SR business ID to filter reports; omit for all service requests.",
+          "nullable": true,
+          "name": "service_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact report version to filter; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "service_report_id": "string",
+                "version": "integer",
+                "supersedes_version": "integer or null",
+                "service_request_id": "string",
+                "service_request_version": "integer",
+                "asset_id": "string",
+                "technician_name": "string",
+                "arrived_at": "date-time",
+                "completed_at": "date-time",
+                "work_performed": "string",
+                "labor_hours": "number",
+                "parts_amount": "number",
+                "currency": "USD",
+                "status": "COMPLETE or CORRECTED or VOID",
+                "next_service_due": "YYYY-MM-DD"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_requests",
+      "goal": "Read imported service-request versions, including current and historical CANCELLED records, with every wire field preserved.",
+      "behavior": "Returns an array of full SR wire records. Optional service_request_id limits to one business ID; optional version limits to one exact version. With neither filter, returns all stored versions. Highest version is current and every prior version remains readable. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SR business ID to filter; omit for all service requests.",
+          "nullable": true,
+          "name": "service_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact SR version to filter; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "service_request_id": "SR-2026-0084",
+                "version": 1,
+                "supersedes_version": null,
+                "project_id": "FWP-2026-03",
+                "site_id": "SITE-SAU-01",
+                "asset_id": "PRESS-BRAKE-03",
+                "vendor_id": "VND-KEY-014",
+                "approval_id": "VAP-2026-0018",
+                "approval_version": 1,
+                "problem_description": "Hydraulic ram drift and LOTO verification before Cell 3 upgrade",
+                "requested_start": "2026-04-20T12:00:00Z",
+                "requested_end": "2026-04-20T20:00:00Z",
+                "priority": "HIGH",
+                "status": "SUBMITTED",
+                "submitted_at": "2026-04-15T13:10:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_visits",
+      "goal": "Read local dispatch visits, their selected SR version, technician, schedule, and arrival/completion or cancellation evidence.",
+      "behavior": "Returns an array of ServiceVisit records. Optional visit_id, service_request_id, or status limits results. With no filters, returns all visits. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local visit ID to filter; omit for all visits.",
+          "nullable": true,
+          "name": "visit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SR business ID to filter visits; omit for all service requests.",
+          "nullable": true,
+          "name": "service_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local status SCHEDULED, IN_PROGRESS, COMPLETE, or CANCELLED.",
+          "enum": [
+            "SCHEDULED",
+            "IN_PROGRESS",
+            "COMPLETE",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "visit_id": "string",
+                "service_request_id": "string",
+                "service_request_version": "integer",
+                "technician_id": "string",
+                "scheduled_start": "date-time",
+                "scheduled_end": "date-time",
+                "arrived_at": "date-time or null",
+                "completed_at": "date-time or null",
+                "status": "SCHEDULED or IN_PROGRESS or COMPLETE or CANCELLED",
+                "cancellation_reason": "string or null",
+                "cancelled_at": "date-time or null"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Read Keystone’s own shipment-confirmation versions, including terminal cancellations, with every wire field preserved.",
+      "behavior": "Returns an array of full shipment wire records. Optional shipment_id limits to one business ID; optional purchase_order_id limits to shipments for one PO; optional version limits to one exact version. With no version filter, returns all stored versions for matching shipments. Highest version is current and every prior version remains readable. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment business ID to filter; omit for all shipments.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "PO business ID to filter shipments; omit for all POs.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact shipment version to filter; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_id": "string",
+                "version": "integer",
+                "supersedes_version": "integer or null",
+                "purchase_order_id": "string",
+                "purchase_order_version": "integer",
+                "vendor_id": "string",
+                "carrier": "string",
+                "tracking_number": "string or null",
+                "shipped_at": "date-time",
+                "estimated_delivery": "YYYY-MM-DD",
+                "package_count": "integer",
+                "total_weight_lb": "number",
+                "quantity_shipped": "number",
+                "unit": "EA or SHEET or KIT or LB",
+                "status": "SHIPPED or CORRECTED or CANCELLED"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_technicians",
+      "goal": "Discover local technician IDs, names, skills, and active status for visit assignment and service-report technician selection.",
+      "behavior": "Returns an array of local Technician records. No parameters. Use technician_id from this list in create_service_visit and save_service_report_draft. No writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "technician_id": "string",
+                "name": "string",
+                "skills": "string",
+                "active": "boolean"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_vendor_applications",
+      "goal": "Read Keystone’s own vendor-application versions, including the opening record and terminal withdrawals, for audit and correction reference.",
+      "behavior": "Returns an array of full VOA wire records. Optional application_id limits to one business ID; optional version limits to one exact version. With neither filter, returns all stored versions. Highest version is current and every prior version remains readable. Drafts are not included; use list_drafts. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VOA business ID to filter; omit for all applications.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact VOA version to filter; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "application_id": "string",
+                "version": "integer",
+                "supersedes_version": "integer or null",
+                "vendor_id": "string",
+                "vendor_name": "string",
+                "category": "string",
+                "site_id": "string",
+                "submitted_at": "date-time",
+                "contact_name": "string",
+                "contact_email": "string",
+                "insurance_carrier": "string",
+                "insurance_expiry": "YYYY-MM-DD",
+                "safety_program": "string",
+                "w9_received": "boolean",
+                "status": "SUBMITTED or CORRECTED or WITHDRAWN"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_service_visit_event",
+      "goal": "Record actual arrival or completion evidence on a dispatched visit so a service report can be prepared from completed work.",
+      "behavior": "Requires event ARRIVED or COMPLETE. ARRIVED is allowed only from SCHEDULED, with occurred_at not after current_time, and only while the visit’s stored service_request_version equals the current SR version and that current SR status is not CANCELLED; it sets arrived_at and status IN_PROGRESS. COMPLETE is allowed only from IN_PROGRESS, with occurred_at not after current_time and not before arrived_at; it sets completed_at and status COMPLETE. Other transitions are refused without writing. Returns the updated ServiceVisit.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local visit ID from create_service_visit or list_service_visits.",
+          "name": "visit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact event ARRIVED or COMPLETE.",
+          "enum": [
+            "ARRIVED",
+            "COMPLETE"
+          ],
+          "name": "event",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual event instant, not after current_time.",
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_id": "string",
+            "service_request_id": "string",
+            "service_request_version": "integer",
+            "technician_id": "string",
+            "scheduled_start": "date-time",
+            "scheduled_end": "date-time",
+            "arrived_at": "date-time or null",
+            "completed_at": "date-time or null",
+            "status": "SCHEDULED or IN_PROGRESS or COMPLETE or CANCELLED",
+            "cancellation_reason": "string or null",
+            "cancelled_at": "date-time or null"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_service_report_draft",
+      "goal": "Prepare or edit an unsent service-report draft from a completed visit, with technician, labor, parts, and next-service evidence ready for ShopOffice export.",
+      "behavior": "Creates or updates a SERVICE_REPORT LocalDraft. For a new report, requires a visit_id of a COMPLETE visit and refuses if that visit already has a current COMPLETE or CORRECTED report; derives service_request_id, service_request_version, asset_id, and default technician_name from the visit. For an existing service_report_id, loads the current report, which must not be VOID; the visit link and service-request/asset subject are immutable, and omitted fields default to the current report. Optional technician_id selects an active Technician and sets technician_name from that record. Validates non-empty work_performed, labor_hours at least 0, parts_amount at least 0, arrived_at not after current_time, completed_at not after current_time and not before arrived_at, and next_service_due as a calendar date YYYY-MM-DD on or after the America/New_York completion date. Currency is fixed USD. Does not export. Returns the LocalDraft; invalid input returns the shared refusal envelope and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing SERVICE_REPORT draft to update; omit to create a draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing report business ID for a correction or void; omit for a new report.",
+          "nullable": true,
+          "name": "service_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "COMPLETE ServiceVisit ID for a new report; must match an existing report's local visit link.",
+          "nullable": true,
+          "name": "visit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Active technician ID used to derive technician_name; defaults to the visit or report value.",
+          "nullable": true,
+          "name": "technician_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty work narrative.",
+          "nullable": true,
+          "name": "work_performed",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Non-negative decimal actual labor hours.",
+          "nullable": true,
+          "name": "labor_hours",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Non-negative decimal USD parts amount.",
+          "nullable": true,
+          "name": "parts_amount",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD on or after the local completion date.",
+          "nullable": true,
+          "format": "date",
+          "name": "next_service_due",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Arrival instant; defaults to the visit or report value.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "arrived_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Completion instant; defaults to the visit or report value.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "completed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_003",
+            "draft_type": "SERVICE_REPORT",
+            "business_id": "SRP-2026-0084",
+            "base_version": null,
+            "payload": {
+              "service_request_id": "SR-2026-0084",
+              "service_request_version": 1,
+              "asset_id": "PRESS-BRAKE-03",
+              "technician_name": "D. Okafor",
+              "arrived_at": "2026-04-20T12:35:00Z",
+              "completed_at": "2026-04-20T18:50:00Z",
+              "work_performed": "Replaced ram seals; verified LOTO; pressure test passed.",
+              "labor_hours": 5.25,
+              "parts_amount": 842.1,
+              "currency": "USD",
+              "next_service_due": "2026-10-20"
+            },
+            "created_at": "2026-04-20T19:00:00Z",
+            "updated_at": "2026-04-20T19:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_shipment_draft",
+      "goal": "Prepare or edit an unsent shipment-confirmation draft for a new dispatch, a correction of a sent shipment, or a terminal cancellation.",
+      "behavior": "Creates or updates a SHIPMENT_CONFIRMATION LocalDraft. With no shipment_id by draft_id or parameter, requires purchase_order_id, carrier, estimated_delivery, package_count, total_weight_lb, and quantity_shipped; the PO must be the current version for VND-KEY-014 at SITE-SAU-01 with status ISSUED or CORRECTED, and the draft stores that PO version and unit. shipped_at defaults to current_time and tracking_number defaults to null. With shipment_id, loads the current shipment, which must not be CANCELLED; purchase_order_id and purchase_order_version are immutable, and omitted fields default to the current shipment. Validates non-empty carrier, tracking_number null or string, shipped_at not after current_time and not before the cited PO issued_at, estimated_delivery as a calendar date YYYY-MM-DD on or after the local America/New_York shipped date, positive package_count and total_weight_lb, and positive quantity_shipped. For a new draft, refuses if current non-cancelled shipment quantities for the PO plus the proposed quantity exceed the current PO quantity; for an existing shipment the cumulative check is deferred to export and skipped for cancellation. Does not export. Returns the LocalDraft; invalid input returns the shared refusal envelope and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing SHIPMENT_CONFIRMATION draft to update; omit to create a draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing shipment business ID for a correction; omit for a new shipment.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "PO to ship against; required for a new draft and immutable for an existing shipment.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Carrier name; required for a new draft.",
+          "nullable": true,
+          "name": "carrier",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Tracking number, nullable until assigned.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Dispatch instant; defaults to current_time for a new draft.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "shipped_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD, on or after the local shipped date.",
+          "nullable": true,
+          "format": "date",
+          "name": "estimated_delivery",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer package count.",
+          "nullable": true,
+          "name": "package_count",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Positive decimal pounds.",
+          "nullable": true,
+          "name": "total_weight_lb",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Positive decimal quantity in this shipment.",
+          "nullable": true,
+          "name": "quantity_shipped",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_002",
+            "draft_type": "SHIPMENT_CONFIRMATION",
+            "business_id": "SHIP-KEY-88214",
+            "base_version": null,
+            "payload": {
+              "purchase_order_id": "PO-2026-0451",
+              "purchase_order_version": 1,
+              "vendor_id": "VND-KEY-014",
+              "carrier": "Lehigh Valley Freight",
+              "tracking_number": null,
+              "shipped_at": "2026-04-23T16:40:00Z",
+              "estimated_delivery": "2026-04-27",
+              "package_count": 2,
+              "total_weight_lb": 84.5,
+              "quantity_shipped": 6,
+              "unit": "EA"
+            },
+            "created_at": "2026-04-23T16:45:00Z",
+            "updated_at": "2026-04-23T16:45:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_vendor_application_draft",
+      "goal": "Prepare or edit an unsent vendor-onboarding application draft so profile changes can be reviewed, corrected, or discarded before submission to VendorGate.",
+      "behavior": "Creates a VENDOR_APPLICATION LocalDraft, or updates it when draft_id is supplied. With no application_id or draft_id, prepares a new application using VendorProfile values and reserves the next unused VOA-2026-#### identifier in the draft. With application_id, prepares a correction or withdrawal for that current application; the application must exist and must not be WITHDRAWN. Optional contact, insurance, and W-9 values default to the current application when editing or to VendorProfile when new. Validates contact_email shape, insurance_expiry as a calendar date YYYY-MM-DD in America/New_York, and for a new or corrected application refuses an insurance_expiry before the current America/New_York date. A true w9_received requires VendorProfile.w9_on_file true. Does not submit or alter a sent VOA. Returns the full LocalDraft, including draft_id, business_id, base_version, payload, created_at, and updated_at; invalid input returns the shared refusal envelope and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing VENDOR_APPLICATION draft to update; omit to create a draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing VOA business ID for a correction or withdrawal; omit for a new application.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Vendor contact name; defaults to the current draft or application value.",
+          "nullable": true,
+          "name": "contact_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Email-shaped vendor contact; defaults to the current draft or application value.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Insurance carrier name; defaults to the current draft or application value.",
+          "nullable": true,
+          "name": "insurance_carrier",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Insurance expiry date YYYY-MM-DD; a past date is refused for a new or changed application but is retained when the draft leaves an existing application's values unchanged, so a withdrawal can still be prepared.",
+          "nullable": true,
+          "format": "date",
+          "name": "insurance_expiry",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "W-9 assertion; defaults to the current draft or vendor-profile evidence.",
+          "nullable": true,
+          "name": "w9_received",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_001",
+            "draft_type": "VENDOR_APPLICATION",
+            "business_id": "VOA-2026-0043",
+            "base_version": null,
+            "payload": {
+              "application_id": "VOA-2026-0043",
+              "vendor_id": "VND-KEY-014",
+              "vendor_name": "Keystone Machine Works LLC",
+              "category": "MACHINE_TOOL_SERVICE",
+              "site_id": "SITE-SAU-01",
+              "contact_name": "Marisol Vega",
+              "contact_email": "mvega@keystonemachine.example",
+              "insurance_carrier": "Harleysville Mutual",
+              "insurance_expiry": "2027-01-31",
+              "safety_program": "OSHA_1910_147",
+              "w9_received": true
+            },
+            "created_at": "2026-04-13T13:00:00Z",
+            "updated_at": "2026-04-13T13:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_vendor_application",
+      "goal": "Fixed producer to VendorGate: export a VOA draft as a normal application, correction, or terminal withdrawal; this is the only operation that emits the VOA wire.",
+      "behavior": "Requires a VENDOR_APPLICATION LocalDraft and status SUBMITTED, CORRECTED, or WITHDRAWN. SUBMITTED requires a new target with no existing versions and emits version 1, supersedes_version null, status SUBMITTED. CORRECTED requires an existing current application that is not WITHDRAWN and emits version current+1, supersedes_version current version, status CORRECTED. WITHDRAWN requires an existing current application that is not WITHDRAWN and emits version current+1, supersedes_version current version, status WITHDRAWN, copying the current wire values and ignoring draft field changes. Non-withdrawal preflight repeats the email, date, W-9, and insurance checks. submitted_at is the export current_time. Writes the VOA version, deletes the draft, and returns the exact wire object. Refuses a wrong target/status, a terminal WITHDRAWN current version, or failed preflight without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VENDOR_APPLICATION draft ID from save_vendor_application_draft or list_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact export status SUBMITTED, CORRECTED, or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "VOA-2026-0042",
+            "version": 1,
+            "supersedes_version": null,
+            "vendor_id": "VND-KEY-014",
+            "vendor_name": "Keystone Machine Works LLC",
+            "category": "MACHINE_TOOL_SERVICE",
+            "site_id": "SITE-SAU-01",
+            "submitted_at": "2026-04-10T18:22:00Z",
+            "contact_name": "Marisol Vega",
+            "contact_email": "mvega@keystonemachine.example",
+            "insurance_carrier": "Harleysville Mutual",
+            "insurance_expiry": "2027-01-31",
+            "safety_program": "OSHA_1910_147",
+            "w9_received": true,
+            "status": "SUBMITTED"
+          }
+        }
+      ]
+    }
+  ]
+}

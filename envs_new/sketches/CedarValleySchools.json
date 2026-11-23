@@ -1,0 +1,1676 @@
+{
+  "name": "CedarValleySchools",
+  "description": "Cedar Valley Community School District's special-education coordination system. The coordinator drafts and exports evaluation referrals, service authorizations and transport requests, and imports evaluation reports, therapy session documentation and transport attendance. It owns IEPs, local eligibility decisions and transportation needs; it does not handle Medicaid claims or remittances.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "ReferenceRecord",
+      "role": "District master data for the two students, three schools and two providers that validate and populate referrals, authorizations, sessions and transport records.",
+      "visibility": "direct",
+      "lifecycle": "Seeded opening reference data; read by list_records; consumed by save_referral_draft, save_authorization_draft, save_transportation_need and the import validators. No workflow creates or updates these records.",
+      "fields": [
+        {
+          "name": "reference_code",
+          "type": "string",
+          "description": "STU-108821, STU-107455, CV-LINCOLN, CV-HOLMES, CV-WEST, PRV-2241 or PRV-2246; business key used in wire fields."
+        },
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "STUDENT, SCHOOL or PROVIDER; determines which validation uses the record."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "School or provider display name, such as Lincoln Elementary or J. Patel; null for students because no student name is supplied."
+        },
+        {
+          "name": "discipline",
+          "type": "string",
+          "description": "For providers, SPEECH_LANGUAGE_PATHOLOGIST for PRV-2241 or OCCUPATIONAL_THERAPIST for PRV-2246; null otherwise. Used to match provider to service_type."
+        }
+      ]
+    },
+    {
+      "name": "IEPRecord",
+      "role": "District-owned current IEP that authorizes service and transportation planning for a student.",
+      "visibility": "direct",
+      "lifecycle": "Opening records IEP-2026-108821 for STU-108821 and IEP-2026-107455 for STU-107455, both effective 2026-08-24. Read by list_records; consumed by save_authorization_draft and save_transportation_need to derive iep_id and require a current IEP. No tool in this scope creates or amends an IEP.",
+      "fields": [
+        {
+          "name": "iep_id",
+          "type": "string",
+          "description": "Business ID, such as IEP-2026-108821."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student who owns the IEP."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "America/Chicago calendar date the IEP takes effect; current IEP is the greatest effective_from not after current_time's local date."
+        }
+      ]
+    },
+    {
+      "name": "EvaluationReferral",
+      "role": "District-owned referral to PrairieAssessmentCenter, exported with consent-based due date and versioned corrections or withdrawal.",
+      "visibility": "direct",
+      "lifecycle": "save_referral_draft creates or updates a DRAFT row; export_evaluation_referral turns a draft into version 1 or the next ACTIVE version, or creates a WITHDRAWN version directly from the current exported values; discard_referral_draft removes only an unsent DRAFT. Opening EVAL-2026-0041 v1 is ACTIVE with supersedes_version null. A WITHDRAWN current version is terminal for that referral_id; a wrong student requires a new referral_id. All versions and drafts remain readable.",
+      "fields": [
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Business ID stable across versions, such as EVAL-2026-0041."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "null while the row is an unsent draft; 1 or higher after export."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version of this referral_id; null at version 1 and for drafts."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student receiving the evaluation; fixed once the referral is exported, so a correction cannot rewrite it."
+        },
+        {
+          "name": "school_code",
+          "type": "string",
+          "description": "CV-LINCOLN, CV-HOLMES or CV-WEST."
+        },
+        {
+          "name": "grade_level",
+          "type": "integer",
+          "description": "Student's grade level on the referral."
+        },
+        {
+          "name": "referral_reason",
+          "type": "string",
+          "description": "INITIAL_EVALUATION or REEVALUATION."
+        },
+        {
+          "name": "suspected_areas",
+          "type": "array",
+          "description": "Non-empty subset of SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION, MOTOR."
+        },
+        {
+          "name": "consent_received_on",
+          "type": "string",
+          "description": "America/Chicago calendar date parental consent was received; source for due_by."
+        },
+        {
+          "name": "due_by",
+          "type": "string",
+          "description": "consent_received_on plus 59 America/Chicago calendar days, preserving the opening convention 2026-09-08 to 2026-11-06. Recomputed when consent changes in a draft."
+        },
+        {
+          "name": "case_manager",
+          "type": "string",
+          "description": "District case manager named on the referral."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT for an unsent row; ACTIVE or WITHDRAWN for an exported wire version."
+        },
+        {
+          "name": "draft_base_version",
+          "type": "integer",
+          "description": "For a draft revision, the exported version it will supersede; null for an initial draft or an exported row."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local audit timestamp of export; not part of the wire, used only to keep local history."
+        }
+      ]
+    },
+    {
+      "name": "EvaluationReport",
+      "role": "Peer-owned PrairieAssessmentCenter report received as the assessment team's recommendation and versioned evidence for the IEP team.",
+      "visibility": "direct",
+      "lifecycle": "import_evaluation_report stores each accepted version exactly. All versions remain readable; currentness is the highest version for a report_id. A higher version marks older ACTIVE EligibilityDecisions referencing this report_id as STALE, but never rewrites the report or decision. No report exists at opening and no district tool exports a report version.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Business ID stable across versions, such as EVR-2026-0041."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1, increasing by one per correction."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version of this report_id; null only at version 1."
+        },
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Referral the assessment team received."
+        },
+        {
+          "name": "referral_version",
+          "type": "integer",
+          "description": "Specific referral version named by the assessment team; may be older than the current referral version."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Must match the named referral version's student."
+        },
+        {
+          "name": "evaluation_completed_on",
+          "type": "string",
+          "description": "America/Chicago date the evaluation was completed; not before consent and not after the local import date."
+        },
+        {
+          "name": "eligibility",
+          "type": "string",
+          "description": "ELIGIBLE, NOT_ELIGIBLE or DEFERRED recommendation."
+        },
+        {
+          "name": "primary_category",
+          "type": "string",
+          "description": "SPECIFIC_LEARNING_DISABILITY, SPEECH_LANGUAGE_IMPAIRMENT, OTHER_HEALTH_IMPAIRMENT, AUTISM or INTELLECTUAL_DISABILITY."
+        },
+        {
+          "name": "secondary_category",
+          "type": "string",
+          "description": "One of the five shared category codes, or null when none applies."
+        },
+        {
+          "name": "assessments_completed",
+          "type": "array",
+          "description": "Non-empty subset of SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION, MOTOR; instrument names such as WISC-V are not accepted."
+        },
+        {
+          "name": "recommended_service",
+          "type": "string",
+          "description": "SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING."
+        },
+        {
+          "name": "recommended_minutes_per_week",
+          "type": "integer",
+          "description": "Recommended weekly service minutes."
+        },
+        {
+          "name": "assessor_id",
+          "type": "string",
+          "description": "Assessment team member identifier."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL; corrections are new versions."
+        }
+      ]
+    },
+    {
+      "name": "EligibilityDecision",
+      "role": "District-owned IEP-team eligibility decision, separate from the assessment team's report and used as the local eligibility basis for authorizations.",
+      "visibility": "direct",
+      "lifecycle": "record_eligibility_decision creates a new ACTIVE decision from a current FINAL report version and supersedes the prior ACTIVE decision for that student. Importing a higher report version marks decisions referencing older versions STALE. STALE and SUPERSEDED decisions remain readable but cannot support new authorizations. Never exported as an evaluation report.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Local business ID generated on record, such as ELIG-2026-0001."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student whose eligibility was decided."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "EvaluationReport relied on."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Specific report version relied on; must be the current version when the decision is recorded."
+        },
+        {
+          "name": "eligibility",
+          "type": "string",
+          "description": "ELIGIBLE, NOT_ELIGIBLE or DEFERRED."
+        },
+        {
+          "name": "primary_category",
+          "type": "string",
+          "description": "Required when eligibility is ELIGIBLE; otherwise may be null; one of the five shared category codes when present."
+        },
+        {
+          "name": "secondary_category",
+          "type": "string",
+          "description": "One of the five shared category codes, or null when none applies."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "America/Chicago date the IEP team met; not before the report's evaluation_completed_on and not after current_time's local date."
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "description": "Non-empty names or roles of IEP-team participants."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED or STALE. ACTIVE is the current decision for the student; SUPERSEDED was replaced by a later decision; STALE references an older report version."
+        }
+      ]
+    },
+    {
+      "name": "ServiceAuthorization",
+      "role": "District-owned authority for a named related-service window, exported to WillowTherapyServices with versioned corrections or withdrawal.",
+      "visibility": "direct",
+      "lifecycle": "save_authorization_draft creates or updates a DRAFT row from an ACTIVE ELIGIBLE decision and the student's current IEP, or revises an existing historical authorization without a local decision; export_service_authorization turns a draft into version 1 or the next ACTIVE version, or creates a WITHDRAWN version directly from current exported values; discard_authorization_draft removes only an unsent DRAFT. Opening AUTH-2026-0102 v1 is ACTIVE for STU-107455 with authorizing_report_id EVR-2025-0913 version 2 and no local decision; it may be revised or withdrawn without importing that historical report. A WITHDRAWN current version is terminal for that authorization_id; a wrong student requires a new authorization_id. All versions and drafts remain readable.",
+      "fields": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Business ID stable across versions, such as AUTH-2026-0102."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "null while an unsent draft; 1 or higher after export."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version; null at version 1 and for drafts."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student receiving the service; fixed once exported."
+        },
+        {
+          "name": "iep_id",
+          "type": "string",
+          "description": "Current IEP derived from student_ref at draft save and export."
+        },
+        {
+          "name": "authorizing_report_id",
+          "type": "string",
+          "description": "EvaluationReport ID derived from the EligibilityDecision, or retained from a historical authorization."
+        },
+        {
+          "name": "authorizing_report_version",
+          "type": "integer",
+          "description": "Report version derived from the EligibilityDecision, or retained from a historical authorization."
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING."
+        },
+        {
+          "name": "minutes_per_week",
+          "type": "integer",
+          "description": "Authorized weekly minutes; positive."
+        },
+        {
+          "name": "group_size",
+          "type": "integer",
+          "description": "Authorized group size; positive."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "First date the authorization covers, inclusive."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Last date the authorization covers, inclusive."
+        },
+        {
+          "name": "school_code",
+          "type": "string",
+          "description": "CV-LINCOLN, CV-HOLMES or CV-WEST."
+        },
+        {
+          "name": "rendering_provider_id",
+          "type": "string",
+          "description": "PRV-2241, PRV-2246 or another valid provider ID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT for an unsent row; ACTIVE or WITHDRAWN for an exported wire version."
+        },
+        {
+          "name": "eligibility_decision_id",
+          "type": "string",
+          "description": "Local link to the decision used; not part of the wire, used to revalidate at export. Null for historical authorizations such as AUTH-2026-0102."
+        },
+        {
+          "name": "draft_base_version",
+          "type": "integer",
+          "description": "For a draft revision, the exported version it will supersede; null otherwise."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export timestamp; not part of the wire; used to judge post-withdrawal sessions."
+        }
+      ]
+    },
+    {
+      "name": "SessionDocumentation",
+      "role": "Peer-owned WillowTherapyServices session wire received by the district for monitoring; the district does not see the derived Medicaid claim.",
+      "visibility": "direct",
+      "lifecycle": "import_session_documentation stores every accepted version. Currentness is the highest session version for a session_id; a VOID current version is terminal. Corrections keep session_id, student_ref and session_date fixed; a wrong date is handled by a VOID version plus a new session_id. A session naming an older received authorization version remains valid when a later authorization version is current. No session exists at opening.",
+      "fields": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Business ID stable across versions, such as SES-2026-31427."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version; null only at version 1."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "ServiceAuthorization the session is documented under."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Specific received authorization version; may be older than current."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Must match the named authorization version and stay fixed across session corrections."
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "Must match the named authorization version."
+        },
+        {
+          "name": "session_date",
+          "type": "string",
+          "description": "America/Chicago date of service; within the named authorization window and fixed across corrections."
+        },
+        {
+          "name": "minutes_delivered",
+          "type": "integer",
+          "description": "Delivered minutes; must be 0 when status is VOID."
+        },
+        {
+          "name": "attendance",
+          "type": "string",
+          "description": "PRESENT, ABSENT or MAKEUP."
+        },
+        {
+          "name": "group_size",
+          "type": "integer",
+          "description": "Session group size."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Rendering provider; must match the authorization's rendering_provider_id."
+        },
+        {
+          "name": "note_summary",
+          "type": "string",
+          "description": "Narrative summary or null when no narrative was written."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID."
+        }
+      ]
+    },
+    {
+      "name": "TransportationNeed",
+      "role": "District-owned transportation determination and exported transport request for RoutewiseTransport, with versioned corrections or withdrawal.",
+      "visibility": "direct",
+      "lifecycle": "save_transportation_need creates or updates a DRAFT row from the student's current IEP; export_transport_request turns a draft into version 1 or the next ACTIVE version, or creates a WITHDRAWN version directly from current exported values; discard_transportation_need removes only an unsent DRAFT. No transport request exists at opening. A WITHDRAWN current version is terminal for that transport_request_id; a wrong student requires a new transport_request_id. All versions and drafts remain readable.",
+      "fields": [
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "Business ID stable across versions, such as TRN-2026-0088."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "null while an unsent draft; 1 or higher after export."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version; null at version 1 and for drafts."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student to be transported; fixed once exported."
+        },
+        {
+          "name": "iep_id",
+          "type": "string",
+          "description": "Current IEP derived from student_ref."
+        },
+        {
+          "name": "school_code",
+          "type": "string",
+          "description": "CV-LINCOLN, CV-HOLMES or CV-WEST."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "First date transport is requested, inclusive."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Last date transport is requested, inclusive."
+        },
+        {
+          "name": "days_of_week",
+          "type": "array",
+          "description": "Non-empty unique subset of MON, TUE, WED, THU, FRI."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "Local America/Chicago HH:MM start of pickup window."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "Local America/Chicago HH:MM end of pickup window; after start."
+        },
+        {
+          "name": "accommodations",
+          "type": "array",
+          "description": "Unique subset of WHEELCHAIR_LIFT, ADULT_AIDE, HARNESS, DOOR_TO_DOOR; may be empty."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT for an unsent row; ACTIVE or WITHDRAWN for an exported wire version."
+        },
+        {
+          "name": "draft_base_version",
+          "type": "integer",
+          "description": "For a draft revision, the exported version it will supersede; null otherwise."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export timestamp; not part of the wire; used to judge post-withdrawal attendance."
+        }
+      ]
+    },
+    {
+      "name": "TransportAttendance",
+      "role": "Peer-owned RoutewiseTransport daily boarding and delivery wire received by the district for monitoring.",
+      "visibility": "direct",
+      "lifecycle": "import_transport_attendance stores every accepted version. Currentness is the highest attendance version for an attendance_id; a VOID current version is terminal. Attendance before a transport withdrawal remains readable; attendance dated after the withdrawal export date is refused. No attendance exists at opening.",
+      "fields": [
+        {
+          "name": "attendance_id",
+          "type": "string",
+          "description": "Business ID stable across versions, such as ATT-2026-51206."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version; null only at version 1."
+        },
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "TransportationNeed/transport request the attendance belongs to."
+        },
+        {
+          "name": "transport_request_version",
+          "type": "integer",
+          "description": "Specific received transport request version; may be older than current."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student carried or expected; must match the named transport request version."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/Chicago date of transport; within the request window and on a listed day."
+        },
+        {
+          "name": "route_code",
+          "type": "string",
+          "description": "Carrier route code, such as RT-14 or RT-09; non-empty."
+        },
+        {
+          "name": "boarding_status",
+          "type": "string",
+          "description": "BOARDED, NO_SHOW or ABSENT_EXCUSED."
+        },
+        {
+          "name": "delivered_to_school_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery timestamp for BOARDED FINAL records; null for NO_SHOW, ABSENT_EXCUSED or VOID."
+        },
+        {
+          "name": "minutes_on_bus",
+          "type": "integer",
+          "description": "Integer minutes; 0 for non-BOARDED or VOID records."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_authorization_draft",
+      "goal": "Discard an unsent service authorization draft without consuming a wire version.",
+      "behavior": "Precondition: a DRAFT row exists for authorization_id. Deletes only that draft row. Exported versions remain unchanged and current. Refuses NO_DRAFT when there is no draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authorization business ID whose pending draft should be discarded.",
+          "name": "authorization_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "AUTH-2026-0103",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_referral_draft",
+      "goal": "Discard an unsent referral draft without consuming a wire version.",
+      "behavior": "Precondition: a DRAFT row exists for referral_id. Deletes only that draft row. If exported versions exist they remain unchanged and current; if none exist the business ID never appears on the wire. Refuses NO_DRAFT when there is no draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Referral business ID whose pending draft should be discarded.",
+          "name": "referral_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "EVAL-2026-0042",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_transportation_need",
+      "goal": "Discard an unsent transportation-need draft without consuming a wire version.",
+      "behavior": "Precondition: a DRAFT row exists for transport_request_id. Deletes only that draft row. Exported versions remain unchanged and current. Refuses NO_DRAFT when there is no draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Transport request business ID whose pending draft should be discarded.",
+          "name": "transport_request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_request_id": "TRN-2026-0088",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_evaluation_referral",
+      "goal": "Produce the next versioned evaluation referral wire for PrairieAssessmentCenter from the current draft or as a withdrawal of the current exported version.",
+      "behavior": "For status ACTIVE, a DRAFT row is required. For a referral with no exported version, the export assigns version 1 with supersedes_version null. For an exported referral, the draft's draft_base_version must equal the highest exported version and the export assigns version current+1 with supersedes_version current. A current WITHDRAWN version is terminal. For status WITHDRAWN, an existing exported version is required and no draft is needed; the withdrawal version copies the current exported wire values, sets version current+1 and supersedes_version current, sets status WITHDRAWN, and discards any pending draft. The payload is the exact wire object; exported_at is stored only locally. Refuses NO_DRAFT, TERMINAL_WITHDRAWAL, STALE_DRAFT_BASE or validation errors without writing. Contrast: EVAL-2026-0041 v1 has student_ref STU-108821 and consent_received_on 2026-09-08 (due_by 2026-11-06); a revision changing consent_received_on to 2026-09-15 exports v2 with due_by 2026-11-13, while changing student_ref to STU-107455 on that same referral is refused so the operator withdraws EVAL-2026-0041 and creates a new referral_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Referral business ID to export or withdraw.",
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE to export a new active version from the draft, or WITHDRAWN to retire the current version.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "EVAL-2026-0042",
+            "version": 1,
+            "supersedes_version": null,
+            "student_ref": "STU-107455",
+            "school_code": "CV-HOLMES",
+            "grade_level": 7,
+            "referral_reason": "REEVALUATION",
+            "suspected_areas": [
+              "READING"
+            ],
+            "consent_received_on": "2026-09-14",
+            "due_by": "2026-11-12",
+            "case_manager": "A. Okafor",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_service_authorization",
+      "goal": "Produce the next versioned service authorization wire for WillowTherapyServices from the current draft or as a withdrawal of the current exported version.",
+      "behavior": "For status ACTIVE, a DRAFT row is required. First export assigns version 1 with supersedes_version null; later exports require draft_base_version equal to the highest version and assign version current+1 with supersedes_version current. If the authorization has a non-null eligibility_decision_id, the decision must be ACTIVE and ELIGIBLE and its referenced report must be FINAL, current and ELIGIBLE; if eligibility_decision_id is null, the historical authorizing report reference is retained without a local report check. For status WITHDRAWN, an existing exported version is required and no draft is needed; the withdrawal version copies the current exported wire values, sets version current+1, supersedes_version current, status WITHDRAWN, and discards any pending draft; evidence revalidation is skipped so a stale authorization can be withdrawn. A current WITHDRAWN version is terminal. The payload is the exact wire object; eligibility_decision_id and exported_at remain local. Refuses NO_DRAFT, TERMINAL_WITHDRAWAL, STALE_DRAFT_BASE, STALE_ELIGIBILITY_DECISION or validation errors without writing. Contrast: after EVR-2026-0041 v2 arrives, an existing draft based on a decision referencing v1 is refused with STALE_ELIGIBILITY_DECISION; record_eligibility_decision must create a new ACTIVE decision on v2 before the draft can export.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authorization business ID to export or withdraw.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE to export a new active version from the draft, or WITHDRAWN to retire the current version.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "AUTH-2026-0103",
+            "version": 1,
+            "supersedes_version": null,
+            "student_ref": "STU-108821",
+            "iep_id": "IEP-2026-108821",
+            "authorizing_report_id": "EVR-2026-0041",
+            "authorizing_report_version": 1,
+            "service_type": "SPEECH",
+            "minutes_per_week": 120,
+            "group_size": 2,
+            "start_date": "2026-11-02",
+            "end_date": "2027-06-04",
+            "school_code": "CV-LINCOLN",
+            "rendering_provider_id": "PRV-2241",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_transport_request",
+      "goal": "Produce the next versioned transport request wire for RoutewiseTransport from the current draft or as a withdrawal of the current exported version.",
+      "behavior": "For status ACTIVE, a DRAFT row is required and the student's current IEP is revalidated. First export assigns version 1 with supersedes_version null; later exports require draft_base_version equal to the highest version and assign version current+1 with supersedes_version current. For status WITHDRAWN, an existing exported version is required and no draft is needed; the withdrawal version copies the current exported wire values, sets version current+1, supersedes_version current, status WITHDRAWN, and discards any pending draft. A current WITHDRAWN version is terminal. The payload is the exact wire object; exported_at remains local. Refuses NO_DRAFT, TERMINAL_WITHDRAWAL, STALE_DRAFT_BASE or validation errors without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Transport request business ID to export or withdraw.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE to export a new active version from the draft, or WITHDRAWN to retire the current version.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_request_id": "TRN-2026-0088",
+            "version": 1,
+            "supersedes_version": null,
+            "student_ref": "STU-107455",
+            "iep_id": "IEP-2026-107455",
+            "school_code": "CV-HOLMES",
+            "effective_from": "2026-09-21",
+            "effective_to": "2027-06-04",
+            "days_of_week": [
+              "MON",
+              "TUE",
+              "WED",
+              "THU",
+              "FRI"
+            ],
+            "pickup_window_start": "07:15",
+            "pickup_window_end": "07:35",
+            "accommodations": [
+              "WHEELCHAIR_LIFT",
+              "ADULT_AIDE"
+            ],
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_evaluation_report",
+      "goal": "Receive a PrairieAssessmentCenter evaluation report wire, preserve every accepted version and flag older local eligibility decisions as stale.",
+      "behavior": "Accepts exactly the listed wire keys. Refuses an exact duplicate report_id/version with DUPLICATE_IMPORT and no write; refuses a conflicting same-version, a version gap, or a supersedes_version other than the immediate predecessor. Version 1 must have supersedes_version null; later versions must be current+1 and supersede current. Validates that referral_id and referral_version exist in local referral history (the named version may be older than the current referral version), student_ref matches that referral version, status is FINAL, all enums are valid, assessments_completed is a non-empty subset of the six area codes (not instrument names), and evaluation_completed_on is not before the referral consent date and not after current_time's America/Chicago date. Stores the exact wire object. A higher version of the same report_id marks ACTIVE EligibilityDecisions referencing older versions of that report_id as STALE; it does not rewrite or withdraw the report. Returns the stored wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID, such as EVR-2026-0041.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer starting at 1; must be the next version for later corrections.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately preceding report version; null only at version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Referral the assessment team received.",
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific referral version named; may be older than the current referral version.",
+          "name": "referral_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Student evaluated; must match the named referral version.",
+          "name": "student_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD completion date, not before consent and not after today.",
+          "name": "evaluation_completed_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ELIGIBLE, NOT_ELIGIBLE or DEFERRED.",
+          "enum": [
+            "ELIGIBLE",
+            "NOT_ELIGIBLE",
+            "DEFERRED"
+          ],
+          "name": "eligibility",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Primary category code from the shared five-code category list.",
+          "enum": [
+            "SPECIFIC_LEARNING_DISABILITY",
+            "SPEECH_LANGUAGE_IMPAIRMENT",
+            "OTHER_HEALTH_IMPAIRMENT",
+            "AUTISM",
+            "INTELLECTUAL_DISABILITY"
+          ],
+          "name": "primary_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Secondary category code, or null when none applies.",
+          "enum": [
+            "SPECIFIC_LEARNING_DISABILITY",
+            "SPEECH_LANGUAGE_IMPAIRMENT",
+            "OTHER_HEALTH_IMPAIRMENT",
+            "AUTISM",
+            "INTELLECTUAL_DISABILITY"
+          ],
+          "nullable": true,
+          "name": "secondary_category",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION, MOTOR.",
+          "items": {
+            "type": "string"
+          },
+          "name": "assessments_completed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING.",
+          "enum": [
+            "SPEECH",
+            "OCCUPATIONAL_THERAPY",
+            "PHYSICAL_THERAPY",
+            "COUNSELING"
+          ],
+          "name": "recommended_service",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Recommended weekly service minutes.",
+          "name": "recommended_minutes_per_week",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assessment team member identifier.",
+          "name": "assessor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL; corrections are new versions of the same report_id.",
+          "enum": [
+            "FINAL"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "EVR-2026-0041",
+            "version": 1,
+            "supersedes_version": null,
+            "referral_id": "EVAL-2026-0041",
+            "referral_version": 1,
+            "student_ref": "STU-108821",
+            "evaluation_completed_on": "2026-10-26",
+            "eligibility": "ELIGIBLE",
+            "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+            "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+            "assessments_completed": [
+              "SPEECH_LANGUAGE",
+              "READING"
+            ],
+            "recommended_service": "SPEECH",
+            "recommended_minutes_per_week": 120,
+            "assessor_id": "ASR-0417",
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_session_documentation",
+      "goal": "Receive a WillowTherapyServices session documentation wire, preserving versioned FINAL/VOID evidence for district monitoring.",
+      "behavior": "Accepts exactly the listed wire keys. Refuses an exact duplicate session_id/version with DUPLICATE_IMPORT and no write; refuses conflicting same-version, version gaps, or wrong supersedes_version. Version 1 must have supersedes_version null; later versions must be current+1 and supersede current. The named authorization_id/authorization_version must exist as an exported ServiceAuthorization version and be ACTIVE; it may be older than the current authorization version. session student_ref, service_type and provider_id must match that authorization version; session_date must be within its start_date/end_date inclusive and not after current_time's America/Chicago date. If a later current authorization version is WITHDRAWN, session_date after that withdrawal version's local exported_at date is refused; earlier sessions remain accepted. For version greater than 1, session_id, student_ref and session_date must equal the predecessor; a current VOID session is terminal. status must be FINAL or VOID; VOID requires minutes_delivered 0. Stores the exact wire object and returns it. A session naming an older received authorization version is accepted even when a later version is current; a session naming an unreceived version is refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session business ID, such as SES-2026-31427.",
+          "name": "session_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer starting at 1; must be the next version for later corrections.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately preceding session version; null only at version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Service authorization the session is documented under.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific received authorization version; may be older than current.",
+          "name": "authorization_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Student served; must match the named authorization version.",
+          "name": "student_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING; must match the authorization.",
+          "enum": [
+            "SPEECH",
+            "OCCUPATIONAL_THERAPY",
+            "PHYSICAL_THERAPY",
+            "COUNSELING"
+          ],
+          "name": "service_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD date of service within the authorization window.",
+          "name": "session_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Delivered minutes; 0 when status is VOID.",
+          "name": "minutes_delivered",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PRESENT, ABSENT or MAKEUP.",
+          "enum": [
+            "PRESENT",
+            "ABSENT",
+            "MAKEUP"
+          ],
+          "name": "attendance",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Session group size; positive.",
+          "name": "group_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rendering provider; must match the authorization.",
+          "name": "provider_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Narrative summary, or null when no narrative was written.",
+          "nullable": true,
+          "name": "note_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, or VOID to retire the session with zero delivered minutes.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "SES-2026-31427",
+            "version": 2,
+            "supersedes_version": 1,
+            "authorization_id": "AUTH-2026-0102",
+            "authorization_version": 1,
+            "student_ref": "STU-107455",
+            "service_type": "SPEECH",
+            "session_date": "2026-09-15",
+            "minutes_delivered": 25,
+            "attendance": "PRESENT",
+            "group_size": 3,
+            "provider_id": "PRV-2241",
+            "note_summary": "Articulation drill; 80% accuracy on /r/ targets",
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_transport_attendance",
+      "goal": "Receive a RoutewiseTransport daily attendance wire, preserving versioned FINAL/VOID boarding and delivery evidence.",
+      "behavior": "Accepts exactly the listed wire keys. Refuses an exact duplicate attendance_id/version with DUPLICATE_IMPORT and no write; refuses conflicting same-version, version gaps, or wrong supersedes_version. Version 1 must have supersedes_version null; later versions must be current+1 and supersede current. The named transport_request_id/transport_request_version must exist as an exported TransportationNeed version and be ACTIVE; it may be older than the current version. student_ref must match that request version; service_date must be within effective_from/effective_to inclusive, on a listed days_of_week day, and not after current_time's America/Chicago date. route_code must be non-empty. If a later current transport request version is WITHDRAWN, service_date after that withdrawal version's local exported_at date is refused; earlier attendance remains accepted. For BOARDED FINAL, delivered_to_school_at is required and its America/Chicago local date must equal service_date; for NO_SHOW, ABSENT_EXCUSED or VOID it must be null. minutes_on_bus is an integer, 0 for non-BOARDED or VOID. A current VOID attendance is terminal. Stores the exact wire object and returns it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attendance business ID, such as ATT-2026-51206.",
+          "name": "attendance_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer starting at 1; must be the next version for later corrections.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately preceding attendance version; null only at version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Transport request the attendance belongs to.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific received transport request version.",
+          "name": "transport_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Student carried or expected; must match the named request version.",
+          "name": "student_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD date of transport within the request window and listed days.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier route code such as RT-14; non-empty.",
+          "name": "route_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BOARDED, NO_SHOW or ABSENT_EXCUSED.",
+          "enum": [
+            "BOARDED",
+            "NO_SHOW",
+            "ABSENT_EXCUSED"
+          ],
+          "name": "boarding_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery timestamp for BOARDED FINAL records; null otherwise.",
+          "nullable": true,
+          "name": "delivered_to_school_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer minutes on the bus; 0 for non-boarded or VOID records.",
+          "name": "minutes_on_bus",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, or VOID to retire this attendance version.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attendance_id": "ATT-2026-51206",
+            "version": 1,
+            "supersedes_version": null,
+            "transport_request_id": "TRN-2026-0088",
+            "transport_request_version": 1,
+            "student_ref": "STU-107455",
+            "service_date": "2026-09-22",
+            "route_code": "RT-14",
+            "boarding_status": "BOARDED",
+            "delivered_to_school_at": "2026-09-22T12:41:00Z",
+            "minutes_on_bus": 24,
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_records",
+      "goal": "Read district records and imported evidence, including all versions, drafts and stale decisions, by documented lookup arguments.",
+      "behavior": "Validates record_type. Returns an object with record_type and records keys, without pagination. REFERRAL, SERVICE_AUTHORIZATION and TRANSPORTATION_NEED return each business ID's rows: DRAFT rows carry version null and local draft_base_version; exported rows carry the exact wire keys plus local exported_at. EVALUATION_REPORT, SESSION_DOCUMENTATION and TRANSPORT_ATTENDANCE return all stored wire objects exactly as received. ELIGIBILITY_DECISION returns local decision objects with report_id, report_version and status. REFERENCE returns reference_code, reference_type, display_name and discipline. Optional business_id selects one business ID, or a reference_code for REFERENCE; optional student_ref filters; include_versions default true returns all rows, while false returns only the highest exported version per business ID or the draft when no version exists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "REFERRAL, IEP, EVALUATION_REPORT, ELIGIBILITY_DECISION, SERVICE_AUTHORIZATION, SESSION_DOCUMENTATION, TRANSPORTATION_NEED, TRANSPORT_ATTENDANCE or REFERENCE.",
+          "enum": [
+            "REFERRAL",
+            "IEP",
+            "EVALUATION_REPORT",
+            "ELIGIBILITY_DECISION",
+            "SERVICE_AUTHORIZATION",
+            "SESSION_DOCUMENTATION",
+            "TRANSPORTATION_NEED",
+            "TRANSPORT_ATTENDANCE",
+            "REFERENCE"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional business ID (or iep_id, or reference_code for REFERENCE) selecting one record's rows.",
+          "nullable": true,
+          "name": "business_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional student reference filter.",
+          "nullable": true,
+          "name": "student_ref",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns every draft and version; false returns only the highest exported version per business ID, or the draft when nothing was exported.",
+          "name": "include_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_type": "EVALUATION_REPORT",
+            "records": [
+              {
+                "report_id": "EVR-2026-0041",
+                "version": 1,
+                "supersedes_version": null,
+                "referral_id": "EVAL-2026-0041",
+                "referral_version": 1,
+                "student_ref": "STU-108821",
+                "evaluation_completed_on": "2026-10-26",
+                "eligibility": "ELIGIBLE",
+                "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+                "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+                "assessments_completed": [
+                  "SPEECH_LANGUAGE",
+                  "READING"
+                ],
+                "recommended_service": "SPEECH",
+                "recommended_minutes_per_week": 120,
+                "assessor_id": "ASR-0417",
+                "status": "FINAL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_eligibility_decision",
+      "goal": "Record the district IEP team's local eligibility decision on a current FINAL evaluation report for later authorization.",
+      "behavior": "Validates the report_id/report_version exists and is FINAL, is the highest version for that report_id, and matches student_ref. decision_date must be on or after evaluation_completed_on and not after current_time's America/Chicago date; participants must be non-empty. For eligibility ELIGIBLE, primary_category is required; for NOT_ELIGIBLE or DEFERRED it may be null. secondary_category may be null. Creates a new decision_id with status ACTIVE and marks any prior ACTIVE decision for the same student SUPERSEDED. The decision is local only and is never exported as a report version. Refuses a non-current report version or a stale report reference without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Student whose eligibility is being decided; must match the report.",
+          "name": "student_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imported evaluation report business ID.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Report version relied on; must be the current version for that report_id.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ELIGIBLE, NOT_ELIGIBLE or DEFERRED.",
+          "enum": [
+            "ELIGIBLE",
+            "NOT_ELIGIBLE",
+            "DEFERRED"
+          ],
+          "name": "eligibility",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared category code; required when eligibility is ELIGIBLE, otherwise may be null.",
+          "enum": [
+            "SPECIFIC_LEARNING_DISABILITY",
+            "SPEECH_LANGUAGE_IMPAIRMENT",
+            "OTHER_HEALTH_IMPAIRMENT",
+            "AUTISM",
+            "INTELLECTUAL_DISABILITY"
+          ],
+          "nullable": true,
+          "name": "primary_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared category code, or null when none applies.",
+          "enum": [
+            "SPECIFIC_LEARNING_DISABILITY",
+            "SPEECH_LANGUAGE_IMPAIRMENT",
+            "OTHER_HEALTH_IMPAIRMENT",
+            "AUTISM",
+            "INTELLECTUAL_DISABILITY"
+          ],
+          "nullable": true,
+          "name": "secondary_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD date the IEP team met, on or after the evaluation date and not in the future.",
+          "name": "decision_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of IEP-team participant names or roles.",
+          "items": {
+            "type": "string"
+          },
+          "name": "participants",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "ELIG-2026-0001",
+            "student_ref": "STU-108821",
+            "report_id": "EVR-2026-0041",
+            "report_version": 1,
+            "eligibility": "ELIGIBLE",
+            "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+            "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+            "decision_date": "2026-10-28",
+            "participants": [
+              "A. Okafor",
+              "Parent",
+              "School Psychologist"
+            ],
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_authorization_draft",
+      "goal": "Create or update an unsent service authorization draft from an active ELIGIBLE decision and the student's current IEP, or revise an existing historical authorization.",
+      "behavior": "For a new authorization, eligibility_decision_id is required; it must be ACTIVE and ELIGIBLE, its referenced report must be FINAL, current and ELIGIBLE, and student_ref, authorizing_report_id and authorizing_report_version are derived from it. For a revision of an existing authorization, eligibility_decision_id may be omitted to retain the existing student_ref, authorizing_report_id, authorizing_report_version and any null historical decision link; if it is supplied, the decision must be ACTIVE and ELIGIBLE and its referenced report FINAL, current and ELIGIBLE. Requires the student's current IEP (greatest effective_from not after current_time's America/Chicago date) and derives iep_id. Validates school_code, provider existence and discipline match for SPEECH or OCCUPATIONAL_THERAPY, minutes_per_week positive, group_size positive, and start_date not after end_date. If authorization_id is omitted, assigns a new AUTH-2026-#### ID and inserts a DRAFT row with version null and draft_base_version null; if it names a draft, updates it; if it names an exported authorization, creates or updates a revision draft copied from the highest version with draft_base_version set. Refuses a current WITHDRAWN authorization, a revision that changes student_ref on an exported authorization, or a stale/superseded decision. Does not export or create a wire version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING.",
+          "enum": [
+            "SPEECH",
+            "OCCUPATIONAL_THERAPY",
+            "PHYSICAL_THERAPY",
+            "COUNSELING"
+          ],
+          "name": "service_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Authorized weekly minutes; positive.",
+          "name": "minutes_per_week",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Authorized group size; positive.",
+          "name": "group_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First covered America/Chicago date, inclusive (YYYY-MM-DD).",
+          "name": "start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last covered America/Chicago date, inclusive; not before start_date.",
+          "name": "end_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CV-LINCOLN, CV-HOLMES or CV-WEST.",
+          "name": "school_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider ID such as PRV-2241 for speech or PRV-2246 for occupational therapy.",
+          "name": "rendering_provider_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing authorization business ID to update or revise; omit to create a new draft.",
+          "nullable": true,
+          "name": "authorization_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE ELIGIBLE decision to rely on; required for a new authorization, optional on a revision.",
+          "nullable": true,
+          "name": "eligibility_decision_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "AUTH-2026-0103",
+            "version": null,
+            "supersedes_version": null,
+            "student_ref": "STU-108821",
+            "iep_id": "IEP-2026-108821",
+            "authorizing_report_id": "EVR-2026-0041",
+            "authorizing_report_version": 1,
+            "service_type": "SPEECH",
+            "minutes_per_week": 120,
+            "group_size": 2,
+            "start_date": "2026-11-02",
+            "end_date": "2027-06-04",
+            "school_code": "CV-LINCOLN",
+            "rendering_provider_id": "PRV-2241",
+            "status": "DRAFT",
+            "eligibility_decision_id": "ELIG-2026-0001",
+            "draft_base_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_referral_draft",
+      "goal": "Create or update an unsent evaluation referral draft, deriving due_by from consent so the coordinator can correct it before export_evaluation_referral.",
+      "behavior": "Validates student_ref, school_code, grade_level, referral_reason, suspected_areas, consent_received_on and case_manager against reference data and shared enums. If referral_id is omitted, assigns a new EVAL-2026-#### ID and inserts a DRAFT row with version null, supersedes_version null and draft_base_version null. If referral_id names an existing DRAFT, updates that row; if it names an exported referral, creates or updates a draft revision copied from the highest exported version and sets draft_base_version to that version. A current WITHDRAWN referral, or a draft revision that changes student_ref on an exported referral, is refused. due_by is always consent_received_on plus 59 America/Chicago calendar days and is never accepted from the caller. No wire version is created. Returns the DRAFT row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Known student reference such as STU-108821 or STU-107455.",
+          "name": "student_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CV-LINCOLN, CV-HOLMES or CV-WEST.",
+          "name": "school_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Grade level on the referral (0-12).",
+          "name": "grade_level",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INITIAL_EVALUATION or REEVALUATION.",
+          "name": "referral_reason",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION, MOTOR.",
+          "items": {
+            "type": "string"
+          },
+          "name": "suspected_areas",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD date parental consent was received, not after the current district date; due_by is that date plus 59 days.",
+          "name": "consent_received_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "District case manager named on the referral.",
+          "name": "case_manager",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing referral business ID to update or revise; omit to create a new draft.",
+          "nullable": true,
+          "name": "referral_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "EVAL-2026-0042",
+            "version": null,
+            "supersedes_version": null,
+            "student_ref": "STU-107455",
+            "school_code": "CV-HOLMES",
+            "grade_level": 7,
+            "referral_reason": "REEVALUATION",
+            "suspected_areas": [
+              "READING"
+            ],
+            "consent_received_on": "2026-09-14",
+            "due_by": "2026-11-12",
+            "case_manager": "A. Okafor",
+            "status": "DRAFT",
+            "draft_base_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "student_ref is not a known student",
+              "field": "student_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_transportation_need",
+      "goal": "Create or update an unsent transportation-need draft that will become a transport request for RoutewiseTransport.",
+      "behavior": "Validates student_ref, school_code, effective_from not after effective_to, non-empty unique days_of_week, local HH:MM pickup_window_start before pickup_window_end, and unique accommodations from the shared enum. Requires the student's current IEP and derives iep_id. If transport_request_id is omitted, assigns a new TRN-2026-#### ID and inserts a DRAFT row with version null and draft_base_version null; if it names a draft, updates it; if it names an exported request, creates or updates a revision draft copied from the highest version. Refuses a current WITHDRAWN request or a revision that changes student_ref on an exported request. Does not export or create a wire version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Known student reference with a current IEP.",
+          "name": "student_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CV-LINCOLN, CV-HOLMES or CV-WEST.",
+          "name": "school_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First requested America/Chicago date, inclusive (YYYY-MM-DD).",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last requested America/Chicago date, inclusive; not before effective_from.",
+          "name": "effective_to",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of unique MON, TUE, WED, THU, FRI values.",
+          "items": {
+            "type": "string"
+          },
+          "name": "days_of_week",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Chicago HH:MM start of the pickup window.",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Chicago HH:MM end of the pickup window; after the start.",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "May be empty; unique values from WHEELCHAIR_LIFT, ADULT_AIDE, HARNESS, DOOR_TO_DOOR.",
+          "items": {
+            "type": "string"
+          },
+          "name": "accommodations",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing transport request business ID to update or revise; omit to create a new draft.",
+          "nullable": true,
+          "name": "transport_request_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_request_id": "TRN-2026-0088",
+            "version": null,
+            "supersedes_version": null,
+            "student_ref": "STU-107455",
+            "iep_id": "IEP-2026-107455",
+            "school_code": "CV-HOLMES",
+            "effective_from": "2026-09-21",
+            "effective_to": "2027-06-04",
+            "days_of_week": [
+              "MON",
+              "TUE",
+              "WED",
+              "THU",
+              "FRI"
+            ],
+            "pickup_window_start": "07:15",
+            "pickup_window_end": "07:35",
+            "accommodations": [
+              "WHEELCHAIR_LIFT",
+              "ADULT_AIDE"
+            ],
+            "status": "DRAFT",
+            "draft_base_version": null
+          }
+        }
+      ]
+    }
+  ]
+}

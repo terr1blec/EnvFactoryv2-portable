@@ -1,0 +1,1653 @@
+{
+  "name": "KearsargeSawmill",
+  "description": "Scale-house and log-procurement desk of Kearsarge Sawmill (MILL-0003) for the Cold Brook Tract 7 pay-as-cut sale. The operator imports Contoocook Hauling's delivery confirmations, records truck weights, International 1/4-inch net scale and grade, issues versioned scale tickets to the hauler, and issues, corrects or voids versioned settlement statements to Cold Brook Forestry.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedDeliveryConfirmation",
+      "role": "Immutable verbatim copy of each Contoocook Hauling delivery-confirmation version; the mill's only evidence that a load reached the scale house and the source of every echoed field on a scale ticket.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_delivery_confirmation, which stores each wire version verbatim; for a delivery_id the highest delivery_version is current and lower versions stay readable. Consumed by record_scale_measurement (only a current version with custody_status DELIVERED or SHORT may be scaled) and echoed by export_scale_ticket. Never updated in place; a correction is a newer delivery_version received through the same import tool.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Hauler-issued business ID, e.g. DEL-2026-0001; identity is delivery_id plus delivery_version."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Version number of one or more for the delivery_id; the highest received version is current and supersedes all lower versions."
+        },
+        {
+          "name": "load_ticket_id",
+          "type": "string",
+          "description": "Echoed citation of the logger's load ticket (e.g. LT-2026-0001); the mill never receives the ticket record itself."
+        },
+        {
+          "name": "load_ticket_version",
+          "type": "integer",
+          "description": "Echoed citation of the load-ticket version; copied verbatim onto the scale ticket."
+        },
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "Sale identifier, TS-2026-014 for this mill's only sale; used to scope scaling and settlement."
+        },
+        {
+          "name": "tract_id",
+          "type": "string",
+          "description": "Tract identifier, MR-07; echoed onto scale tickets and settlement statements."
+        },
+        {
+          "name": "logger_id",
+          "type": "string",
+          "description": "Producer of the timber, LOG-0018; echoed, never verified against a work order the mill does not hold."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "Custody-transferring hauler, HAUL-0009; the recipient of every scale ticket."
+        },
+        {
+          "name": "mill_id",
+          "type": "string",
+          "description": "Receiving mill, MILL-0003; an import for any other mill_id is refused."
+        },
+        {
+          "name": "species_code",
+          "type": "string",
+          "description": "One of SPF, HEM, HWD, WP as declared by the hauler; echoed onto the scale ticket and used to select a rate row."
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "One of SAWLOG, PULP, VENEER as declared by the hauler; VENEER is a valid shared code but is outside this mill's purchase spec."
+        },
+        {
+          "name": "volume_bf",
+          "type": "integer",
+          "description": "Board feet declared by the hauler; a claim only, never the mill's measurement."
+        },
+        {
+          "name": "weight_tons",
+          "type": "number",
+          "description": "US short tons to one decimal place as declared by the hauler; a claim only."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Seal applied at the landing, nullable when no seal was applied; retained for readback."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of custody transfer at the scale house; no measurement may be recorded before it and no future timestamp is accepted."
+        },
+        {
+          "name": "custody_status",
+          "type": "string",
+          "description": "DELIVERED, REJECTED or SHORT; only the current version's DELIVERED or SHORT status permits scaling and settlement."
+        }
+      ]
+    },
+    {
+      "name": "ScaleMeasurement",
+      "role": "Mill-local scale-house evidence behind one or more scale-ticket versions: truck weights, per-log scaling entries and defect deductions from which net board feet and net tons are derived.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_scale_measurement against the current delivery version; immutable once written, so a re-measure is a new measurement record. Read back by list_scale_measurements (including values never on the wire). Consumed by export_scale_ticket as the only source of scale_volume_bf, weight_tons and scaled_at; a measurement never issued on a ticket may simply be left unused.",
+      "fields": [
+        {
+          "name": "measurement_id",
+          "type": "string",
+          "description": "Mill-local identifier allocated by the tool, e.g. MS-2026-0001; not a wire value."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "The received delivery the truck was carrying; taken from the current delivery version at recording time."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "The delivery version on the truck; a ticket issued from this measurement cites this version and becomes stale if a newer version is later received."
+        },
+        {
+          "name": "measured_at",
+          "type": "string",
+          "description": "ISO 8601 UTC scale-house time, at or after the cited delivery's delivered_at and not after the current clock; becomes the ticket's scaled_at."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "integer",
+          "description": "Loaded vehicle weight in pounds from the mill's scale."
+        },
+        {
+          "name": "tare_weight_lb",
+          "type": "integer",
+          "description": "Empty vehicle weight in pounds; must be less than gross_weight_lb."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "Derived: gross_weight_lb minus tare_weight_lb."
+        },
+        {
+          "name": "net_weight_tons",
+          "type": "number",
+          "description": "Derived: net_weight_lb divided by 2000, rounded half-up to one decimal place; supplies the ticket's weight_tons."
+        },
+        {
+          "name": "scaling_entries",
+          "type": "array",
+          "description": "One object per scaled log: scaling_length_ft (number, feet), small_end_diameter_in (number, inches inside bark at the small end), gross_board_feet (integer, International 1/4-inch gross scale), defect_deduction_bf (integer, deduction for scaling defects), deduction_percent (derived per entry as defect_deduction_bf divided by gross_board_feet times 100)."
+        },
+        {
+          "name": "gross_board_feet",
+          "type": "integer",
+          "description": "Derived sum of entry gross_board_feet."
+        },
+        {
+          "name": "defect_deduction_bf",
+          "type": "integer",
+          "description": "Derived sum of entry defect_deduction_bf."
+        },
+        {
+          "name": "net_board_feet",
+          "type": "integer",
+          "description": "Derived gross_board_feet minus defect_deduction_bf; supplies the ticket's scale_volume_bf."
+        }
+      ]
+    },
+    {
+      "name": "ScaleTicket",
+      "role": "Mill-produced versioned measurement and disposition record exported to Contoocook Hauling; on ACCEPTED or DOWNGRADED disposition it is the act that passes title to the mill, and it is the only thing a settlement can be built from.",
+      "visibility": "direct",
+      "lifecycle": "Issued only by export_scale_ticket, one immutable version at a time; the highest scale_version for a scale_ticket_id is current. A correction is the next version of the same scale_ticket_id citing the current delivery version, and it must be exported so the hauler receives it. retire_scale_ticket sets a mill-local retirement on the current version because the fixed wire has no void key; retirement excludes it from new settlements, is never transmitted, and is cleared for currentness by issuing a later version. Read by list_scale_tickets with currentness, predecessor, stale-citation and settlement-membership flags.",
+      "fields": [
+        {
+          "name": "scale_ticket_id",
+          "type": "string",
+          "description": "Business ID, e.g. ST-2026-0042; allocated by the mill for a new ticket and reused for each correction."
+        },
+        {
+          "name": "scale_version",
+          "type": "integer",
+          "description": "Version number of one or more; the highest version is current and supersedes lower versions, which stay readable."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Delivery whose current version was scaled; echoed with the measurement."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "The delivery version actually on the truck; if a newer delivery version is later received this citation is stale and a new scale_version must re-cite the current one."
+        },
+        {
+          "name": "load_ticket_id",
+          "type": "string",
+          "description": "Echoed verbatim from the cited delivery version."
+        },
+        {
+          "name": "load_ticket_version",
+          "type": "integer",
+          "description": "Echoed verbatim from the cited delivery version."
+        },
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "TS-2026-014, echoed from the delivery."
+        },
+        {
+          "name": "tract_id",
+          "type": "string",
+          "description": "MR-07, echoed from the delivery."
+        },
+        {
+          "name": "logger_id",
+          "type": "string",
+          "description": "LOG-0018, echoed from the delivery."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "HAUL-0009, echoed from the delivery; recipient of this record."
+        },
+        {
+          "name": "mill_id",
+          "type": "string",
+          "description": "MILL-0003, echoed from the delivery."
+        },
+        {
+          "name": "species_code",
+          "type": "string",
+          "description": "SPF, HEM, HWD or WP, echoed from the delivery version."
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "SAWLOG, PULP or VENEER, echoed from the delivery version."
+        },
+        {
+          "name": "scale_volume_bf",
+          "type": "integer",
+          "description": "Net board feet under the International 1/4-inch rule, taken from the measurement's net_board_feet; a measurement, not the hauler's declared volume_bf."
+        },
+        {
+          "name": "weight_tons",
+          "type": "number",
+          "description": "US short tons to one decimal place from the mill scale, taken from the measurement's net_weight_tons."
+        },
+        {
+          "name": "grade_code",
+          "type": "string",
+          "description": "The mill's assigned load grade: F1, F2, F3 or PULP; the grade actually assigned when the load is downgraded."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "ACCEPTED, DOWNGRADED or REJECTED; only ACCEPTED and DOWNGRADED convey title and can be settled, REJECTED records a measured refusal."
+        },
+        {
+          "name": "rejection_reason",
+          "type": "string",
+          "description": "Reason code from the mill's catalog; null for ACCEPTED and required for DOWNGRADED and REJECTED."
+        },
+        {
+          "name": "scaled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC event time copied from the measurement's measured_at; preserved across corrections unless the event time itself was wrong."
+        },
+        {
+          "name": "measurement_id",
+          "type": "string",
+          "description": "Mill-local link to the ScaleMeasurement this version was issued from; not a wire value."
+        },
+        {
+          "name": "retired",
+          "type": "boolean",
+          "description": "Mill-local retirement of this exact version; true excludes it from new settlements, keeps every wire value unchanged, and is never transmitted."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "ISO 8601 UTC time the version was retired, null while retired is false."
+        }
+      ]
+    },
+    {
+      "name": "SettlementStatement",
+      "role": "Mill-produced versioned payment obligation to the landowner for a closed period: aggregates over the included accepted or downgraded scale-ticket versions. Never proof of payment.",
+      "visibility": "direct",
+      "lifecycle": "Issued by export_settlement_statement as version 1, superseded by correct_settlement_statement (next version, ISSUED) or terminated by void_settlement_statement (next version, VOID); the highest settlement_version is current. A current non-VOID version blocks its included ticket versions from any other statement and blocks new statements for an overlapping period. It is flagged stale in list_settlement_statements when an included ticket version is superseded or retired, and must then be corrected or voided.",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Business ID, e.g. SET-2026-0007; identity is settlement_id plus settlement_version."
+        },
+        {
+          "name": "settlement_version",
+          "type": "integer",
+          "description": "Version number of one or more; highest is current, lower versions remain readable for audit."
+        },
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "TS-2026-014, from the mill profile."
+        },
+        {
+          "name": "tract_id",
+          "type": "string",
+          "description": "MR-07, from the mill profile."
+        },
+        {
+          "name": "landowner_id",
+          "type": "string",
+          "description": "OWN-0042, from the mill profile; Cold Brook Forestry is the recipient."
+        },
+        {
+          "name": "mill_id",
+          "type": "string",
+          "description": "MILL-0003, from the mill profile."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Inclusive first calendar date of the settled period, evaluated in America/New_York."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Inclusive last calendar date of the period, evaluated in America/New_York; may not be later than the current New_York date."
+        },
+        {
+          "name": "load_count",
+          "type": "integer",
+          "description": "Number of included current scale-ticket versions."
+        },
+        {
+          "name": "total_volume_bf",
+          "type": "integer",
+          "description": "Sum of included scale_volume_bf in board feet."
+        },
+        {
+          "name": "total_weight_tons",
+          "type": "number",
+          "description": "Sum of included weight_tons, rounded half-up to one decimal place."
+        },
+        {
+          "name": "gross_amount_usd",
+          "type": "number",
+          "description": "Sum of the rounded per-ticket line amounts, decimal USD to two places."
+        },
+        {
+          "name": "deductions_usd",
+          "type": "number",
+          "description": "Sum of the mill's deduction line amounts, decimal USD to two places; zero for a zero-deduction period."
+        },
+        {
+          "name": "net_amount_usd",
+          "type": "number",
+          "description": "gross_amount_usd minus deductions_usd, decimal USD to two places."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "settlement_status",
+          "type": "string",
+          "description": "ISSUED or VOID; VOID is terminal and cancels the obligation while retaining amounts, load count and period."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC time this version was issued or voided."
+        }
+      ]
+    },
+    {
+      "name": "SettlementLine",
+      "role": "Mill-local itemization behind one settlement version: one row per included scale-ticket version and one row per deduction, readable as the defensible detail behind the wire aggregates.",
+      "visibility": "indirect",
+      "lifecycle": "Written with the settlement version it belongs to by export_settlement_statement, replaced by correct_settlement_statement in the new version, and copied unchanged into a VOID version by void_settlement_statement. Readable only through the lines array of list_settlement_statements; never sent over any wire.",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Owning settlement business ID."
+        },
+        {
+          "name": "settlement_version",
+          "type": "integer",
+          "description": "Owning settlement version; lines are version-specific."
+        },
+        {
+          "name": "line_type",
+          "type": "string",
+          "description": "TICKET for an included scale ticket, DEDUCTION for a mill-side charge."
+        },
+        {
+          "name": "scale_ticket_id",
+          "type": "string",
+          "description": "Included ticket business ID; null on DEDUCTION lines."
+        },
+        {
+          "name": "scale_version",
+          "type": "integer",
+          "description": "The exact included ticket version; null on DEDUCTION lines."
+        },
+        {
+          "name": "species_code",
+          "type": "string",
+          "description": "Species of the included ticket, used with product and grade to select the rate row; null on DEDUCTION lines."
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "Product of the included ticket; null on DEDUCTION lines."
+        },
+        {
+          "name": "grade_code",
+          "type": "string",
+          "description": "Assigned grade of the included ticket; null on DEDUCTION lines."
+        },
+        {
+          "name": "scale_volume_bf",
+          "type": "integer",
+          "description": "Net board feet contributed by the included ticket."
+        },
+        {
+          "name": "weight_tons",
+          "type": "number",
+          "description": "Tons contributed by the included ticket, one decimal place."
+        },
+        {
+          "name": "rate_usd_per_mbf",
+          "type": "number",
+          "description": "Rate applied from the mill's rate card, USD per 1,000 board feet, two decimals."
+        },
+        {
+          "name": "deduction_code",
+          "type": "string",
+          "description": "Deduction reason code on DEDUCTION lines; null on TICKET lines."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "On TICKET lines the line amount equals scale_volume_bf divided by 1000 times rate_usd_per_mbf, rounded to two decimals; on DEDUCTION lines the deduction amount."
+        }
+      ]
+    },
+    {
+      "name": "RateCardEntry",
+      "role": "Seeded mill purchase spec and pay-as-cut rate card for TS-2026-014: presence of a species x product row means the mill buys that combination, and the grade row prices each included ticket.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference data, never created or edited by a tool; read by list_mill_reference_data, checked by export_scale_ticket for ACCEPTED and DOWNGRADED loads, and applied by preview_settlement, export_settlement_statement and correct_settlement_statement to compute line amounts.",
+      "fields": [
+        {
+          "name": "species_code",
+          "type": "string",
+          "description": "SPF, HEM, HWD or WP."
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "SAWLOG, PULP or VENEER."
+        },
+        {
+          "name": "grade_code",
+          "type": "string",
+          "description": "F1, F2, F3 or PULP."
+        },
+        {
+          "name": "rate_usd_per_mbf",
+          "type": "number",
+          "description": "Pay-as-cut rate in USD per 1,000 board feet, two decimals; SPF/SAWLOG/F2 is 385.00."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "The sale the rate applies to, TS-2026-014."
+        }
+      ]
+    },
+    {
+      "name": "ReasonCode",
+      "role": "Mill-local closed catalogs: the rejection and downgrade reasons a scale ticket may carry and the deduction reasons a settlement may carry.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference data, never created by a tool; read by list_mill_reference_data and validated by export_scale_ticket (rejection_reason) and by settlement deduction inputs.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Rejection and downgrade codes DEFECT_DEDUCTION_EXCEEDED, SWEEP_BEYOND_LIMIT, UNDERSIZE_SCALING_DIAMETER, SHORT_LENGTH, ROT_OR_SHAKE, SPECIES_NOT_IN_PURCHASE_SPEC, PRODUCT_MISMATCH; deduction codes HAUL_ALLOWANCE, DAMAGE_CHARGEBACK, SCALE_ADJUSTMENT."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "REJECTION for scale-ticket reasons, DEDUCTION for settlement deduction reasons."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short human-readable meaning used at the scale house."
+        }
+      ]
+    },
+    {
+      "name": "MillProfile",
+      "role": "Seeded identity of the mill, its scale house and the single sale, tract and landowner it settles; supplies every fixed field the settlement wire echoes.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded, never edited by a tool; read by list_mill_reference_data, used by import_delivery_confirmation to validate mill_id, sale_id and tract_id, and echoed by export_settlement_statement, correct_settlement_statement and void_settlement_statement.",
+      "fields": [
+        {
+          "name": "mill_id",
+          "type": "string",
+          "description": "MILL-0003."
+        },
+        {
+          "name": "mill_name",
+          "type": "string",
+          "description": "Kearsarge Sawmill."
+        },
+        {
+          "name": "scale_house_id",
+          "type": "string",
+          "description": "Scale-house identity used on local measurement records."
+        },
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "TS-2026-014."
+        },
+        {
+          "name": "tract_id",
+          "type": "string",
+          "description": "MR-07."
+        },
+        {
+          "name": "landowner_id",
+          "type": "string",
+          "description": "OWN-0042."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York, the zone used to decide which settlement period holds a scaled_at and whether a period has closed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_settlement_statement",
+      "goal": "Supersede a live settlement version when a constituent scale ticket was corrected or retired or when the period, deductions or totals were wrong, so the landowner receives a current obligation.",
+      "behavior": "Requires an existing settlement_id whose current version is ISSUED; a current VOID version refuses with SETTLEMENT_VOID. Evaluates the supplied period with the same eligibility, overlap (the statement's own current version does not block its tickets, all other current non-VOID statements do), closed-period, stale-citation and deduction rules as export_settlement_statement, and refuses on the same blocking reason codes including EMPTY_PERIOD when nothing remains eligible, in which case the statement should be voided instead. Writes settlement_version current plus one with settlement_status ISSUED, issued_at the current clock, recomputed load_count, totals, gross, deductions and net, and version-specific lines that replace the prior itemization while the prior version stays readable. Returns exactly the settlement wire object with no extra keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Statement being superseded, from list_settlement_statements or an earlier export.",
+          "name": "settlement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive first calendar date YYYY-MM-DD, America/New_York.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive last calendar date YYYY-MM-DD; must already have closed.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement deduction lines as objects with code and amount_usd; omit to reuse the deduction lines of the version being superseded.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "deductions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "SET-2026-0001",
+            "settlement_version": 2,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "landowner_id": "OWN-0042",
+            "mill_id": "MILL-0003",
+            "period_start": "2026-06-15",
+            "period_end": "2026-06-30",
+            "load_count": 1,
+            "total_volume_bf": 4120,
+            "total_weight_tons": 24.6,
+            "gross_amount_usd": 1586.2,
+            "deductions_usd": 0.0,
+            "net_amount_usd": 1586.2,
+            "currency": "USD",
+            "settlement_status": "ISSUED",
+            "issued_at": "2026-07-06T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "STALE_DELIVERY_CITATION",
+              "message": "Scale ticket ST-2026-0042 cites a superseded delivery version; issue a new scale version before settling.",
+              "field": "settlement_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_scale_ticket",
+      "goal": "Issue the versioned measured and graded record to Contoocook Hauling; on ACCEPTED or DOWNGRADED disposition this is the act that passes title to the mill and the record settlements are built from.",
+      "behavior": "Preconditions, checked in order: measurement_id exists (MEASUREMENT_NOT_FOUND); the measured delivery_version is still the current version of its delivery_id (DELIVERY_VERSION_SUPERSEDED, meaning a new measurement against the current version is needed); that current version's custody_status is DELIVERED or SHORT (CUSTODY_REJECTED); grade_code is F1, F2, F3 or PULP; disposition is ACCEPTED, DOWNGRADED or REJECTED; rejection_reason is null for ACCEPTED (REASON_NOT_ALLOWED) and a catalog code for DOWNGRADED or REJECTED (REASON_REQUIRED or INVALID_REASON_CODE). For ACCEPTED and DOWNGRADED the echoed species and product must exist in the rate card (SPECIES_NOT_IN_PURCHASE_SPEC or PRODUCT_NOT_IN_PURCHASE_SPEC) and a rate row must exist for the assigned grade (NO_RATE_ROW), and no scaling entry may exceed the grade's maximum scaling deduction, 40 percent for F1 and 50 percent for F2 and F3 (GRADE_DEDUCTION_EXCEEDED); PULP is unrestricted and REJECTED loads may be out of spec because a rejected load carries no obligation. A new ticket (scale_ticket_id omitted) is refused with DELIVERY_ALREADY_SCALED when another current non-retired ticket already cites this delivery_id and delivery_version. Supplying scale_ticket_id issues the next scale_version of that ticket and is refused with NO_CHANGE_TO_TICKET when grade, disposition, reason, delivery citation and derived volume and weight are identical to the current version. On success the tool appends an immutable version citing the current delivery version, echoing load_ticket_id, load_ticket_version, sale_id, tract_id, logger_id, hauler_id, mill_id, species_code and product_code from it, taking scale_volume_bf, weight_tons and scaled_at from the measurement, and making the version current; any current non-VOID settlement that included the superseded version becomes stale and must be corrected or voided. Returns exactly the wire object with no extra keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement to issue from (from record_scale_measurement or list_scale_measurements).",
+          "name": "measurement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assigned load grade: F1, F2, F3 or PULP.",
+          "enum": [
+            "F1",
+            "F2",
+            "F3",
+            "PULP"
+          ],
+          "name": "grade_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, DOWNGRADED or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "DOWNGRADED",
+            "REJECTED"
+          ],
+          "name": "disposition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason code from list_mill_reference_data; omit or null for ACCEPTED.",
+          "nullable": true,
+          "name": "rejection_reason",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Omit to allocate a new ticket; supply an existing ID to issue its next version.",
+          "nullable": true,
+          "name": "scale_ticket_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "scale_ticket_id": "ST-2026-0042",
+            "scale_version": 1,
+            "delivery_id": "DEL-2026-0001",
+            "delivery_version": 1,
+            "load_ticket_id": "LT-2026-0001",
+            "load_ticket_version": 1,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "logger_id": "LOG-0018",
+            "hauler_id": "HAUL-0009",
+            "mill_id": "MILL-0003",
+            "species_code": "SPF",
+            "product_code": "SAWLOG",
+            "scale_volume_bf": 4120,
+            "weight_tons": 24.6,
+            "grade_code": "F2",
+            "disposition": "ACCEPTED",
+            "rejection_reason": null,
+            "scaled_at": "2026-06-18T16:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DELIVERY_VERSION_SUPERSEDED",
+              "message": "The measurement cites delivery DEL-2026-0001 version 1, but version 2 is current; record a new measurement against version 2.",
+              "field": "measurement_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_settlement_statement",
+      "goal": "Issue the versioned payment obligation to Cold Brook Forestry for a closed period, computed from the included scale tickets, with every fixed settlement wire key.",
+      "behavior": "Computes eligibility exactly as preview_settlement, with no settlement_id exclusion, and refuses instead of issuing whenever preview would report a blocking reason: INVALID_PERIOD, PERIOD_NOT_CLOSED (period_end later than the current America/New_York date), PERIOD_OVERLAPS_LIVE_SETTLEMENT (no overlap with any other current non-VOID statement for TS-2026-014), STALE_DELIVERY_CITATION, EMPTY_PERIOD, INVALID_DEDUCTION_CODE. Allocates settlement_id SET-2026-#### at settlement_version 1, settlement_status ISSUED, issued_at the current clock, copies sale_id TS-2026-014, tract_id MR-07, landowner_id OWN-0042, mill_id MILL-0003 and currency USD from the mill profile, and writes the settlement lines. Issuing states an obligation only; it is never a payment and never completes the harvest. Returns exactly the settlement wire object with no extra keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inclusive first calendar date YYYY-MM-DD, evaluated in America/New_York.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive last calendar date YYYY-MM-DD; must already have closed.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Mill-side deduction lines as objects with code (a DEDUCTION reason code) and amount_usd (USD greater than zero); omit for none.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "deductions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "SET-2026-0001",
+            "settlement_version": 1,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "landowner_id": "OWN-0042",
+            "mill_id": "MILL-0003",
+            "period_start": "2026-06-15",
+            "period_end": "2026-06-30",
+            "load_count": 1,
+            "total_volume_bf": 4120,
+            "total_weight_tons": 24.6,
+            "gross_amount_usd": 1586.2,
+            "deductions_usd": 0.0,
+            "net_amount_usd": 1586.2,
+            "currency": "USD",
+            "settlement_status": "ISSUED",
+            "issued_at": "2026-07-02T13:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PERIOD_OVERLAPS_LIVE_SETTLEMENT",
+              "message": "Period 2026-06-15 to 2026-06-30 overlaps current statement SET-2026-0001; correct or void that statement instead.",
+              "field": "period_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receive Contoocook Hauling's fixed-format delivery confirmation as an auditable version so the scale house has a load to weigh and a delivery_id to cite on a scale ticket.",
+      "behavior": "Validates every flat wire key, refuses mill_id other than MILL-0003 (MILL_MISMATCH) and sale_id or tract_id outside the mill profile (SALE_NOT_IN_MILL_PROFILE), and refuses delivered_at later than the current clock (DELIVERED_AT_IN_FUTURE). If delivery_id plus delivery_version already exists with identical values it returns DUPLICATE_IMPORT and writes nothing; if delivery_version is not greater than the stored current version it returns VERSION_NOT_NEW and writes nothing. Otherwise it stores the wire verbatim, and the new version becomes current, superseding lower versions that stay readable. Returns every stored wire key plus current (boolean) and predecessor_version (highest stored version below the received one, or null).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hauler business ID, e.g. DEL-2026-0001.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this delivery_id, one or more; must exceed the stored current version.",
+          "name": "delivery_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited logger load-ticket ID, echoed verbatim, e.g. LT-2026-0001.",
+          "name": "load_ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited load-ticket version, echoed verbatim.",
+          "name": "load_ticket_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be TS-2026-014.",
+          "name": "sale_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be MR-07.",
+          "name": "tract_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer identifier, LOG-0018.",
+          "name": "logger_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivering hauler, HAUL-0009.",
+          "name": "hauler_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving mill; must be MILL-0003.",
+          "name": "mill_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of SPF, HEM, HWD, WP.",
+          "enum": [
+            "SPF",
+            "HEM",
+            "HWD",
+            "WP"
+          ],
+          "name": "species_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of SAWLOG, PULP, VENEER.",
+          "enum": [
+            "SAWLOG",
+            "PULP",
+            "VENEER"
+          ],
+          "name": "product_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Hauler-declared board feet, zero or more; a claim, not a measurement.",
+          "name": "volume_bf",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Hauler-declared US short tons, greater than zero, one decimal place.",
+          "name": "weight_tons",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC custody-transfer timestamp, not later than the current clock.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, REJECTED or SHORT.",
+          "enum": [
+            "DELIVERED",
+            "REJECTED",
+            "SHORT"
+          ],
+          "name": "custody_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seal applied at the landing; omit or pass null when no seal was applied.",
+          "nullable": true,
+          "name": "seal_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-0001",
+            "delivery_version": 1,
+            "load_ticket_id": "LT-2026-0001",
+            "load_ticket_version": 1,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "logger_id": "LOG-0018",
+            "hauler_id": "HAUL-0009",
+            "mill_id": "MILL-0003",
+            "species_code": "SPF",
+            "product_code": "SAWLOG",
+            "volume_bf": 4200,
+            "weight_tons": 24.8,
+            "seal_number": "SEAL-8842",
+            "delivered_at": "2026-06-18T16:00:00Z",
+            "custody_status": "DELIVERED",
+            "current": true,
+            "predecessor_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Delivery confirmation DEL-2026-0001 version 1 has already been received with identical values.",
+              "field": "delivery_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Discover received deliveries and their identifiers, custody status and existing scale-ticket citation before recording a measurement, and read back every retained wire value of an imported record.",
+      "behavior": "Read-only. Filters on delivery_id, custody_status, current_only (default true keeps only the highest version per delivery_id) and an inclusive delivered_at calendar-date range (delivered_from, delivered_to) evaluated in America/New_York. Returns every matching version with all wire keys plus current (boolean), predecessor_version, and current_scale_ticket: an object with scale_ticket_id, scale_version, disposition and retired for the current scale-ticket version citing this exact delivery version, or null. Ordered by delivered_at then delivery_id then delivery_version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one delivery business ID; omit for all deliveries.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to DELIVERED, REJECTED or SHORT.",
+          "enum": [
+            "DELIVERED",
+            "REJECTED",
+            "SHORT"
+          ],
+          "nullable": true,
+          "name": "custody_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True (default) returns only the current version of each delivery; false returns superseded versions too.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive start calendar date YYYY-MM-DD, America/New_York.",
+          "nullable": true,
+          "name": "delivered_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive end calendar date YYYY-MM-DD, America/New_York.",
+          "nullable": true,
+          "name": "delivered_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deliveries": [
+              {
+                "delivery_id": "DEL-2026-0001",
+                "delivery_version": 1,
+                "load_ticket_id": "LT-2026-0001",
+                "load_ticket_version": 1,
+                "sale_id": "TS-2026-014",
+                "tract_id": "MR-07",
+                "logger_id": "LOG-0018",
+                "hauler_id": "HAUL-0009",
+                "mill_id": "MILL-0003",
+                "species_code": "SPF",
+                "product_code": "SAWLOG",
+                "volume_bf": 4200,
+                "weight_tons": 24.8,
+                "seal_number": "SEAL-8842",
+                "delivered_at": "2026-06-18T16:00:00Z",
+                "custody_status": "DELIVERED",
+                "current": true,
+                "predecessor_version": null,
+                "current_scale_ticket": {
+                  "scale_ticket_id": "ST-2026-0042",
+                  "scale_version": 1,
+                  "disposition": "ACCEPTED",
+                  "retired": false
+                }
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "delivered_from must not be later than delivered_to.",
+              "field": "delivered_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_mill_reference_data",
+      "goal": "Expose the seeded mill profile, purchase spec and pay-as-cut rate card, grade codes and the rejection and deduction reason catalogs so the operator can discover valid codes and rates instead of guessing them.",
+      "behavior": "Read-only, no parameters. Returns mill_profile with mill_id, mill_name, scale_house_id, sale_id, tract_id, landowner_id, currency and time_zone; rate_card rows with species_code, product_code, grade_code, rate_usd_per_mbf, currency and sale_id (presence of a species and product pair is the purchase spec); species_codes; product_codes; grade_codes as objects with code and criteria; and rejection_reason_codes and deduction_codes each as objects with code, kind and description. Never creates or edits reference data.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mill_profile": {
+              "mill_id": "MILL-0003",
+              "mill_name": "Kearsarge Sawmill",
+              "scale_house_id": "SCALE-MILL-0003",
+              "sale_id": "TS-2026-014",
+              "tract_id": "MR-07",
+              "landowner_id": "OWN-0042",
+              "currency": "USD",
+              "time_zone": "America/New_York"
+            },
+            "rate_card": [
+              {
+                "species_code": "SPF",
+                "product_code": "SAWLOG",
+                "grade_code": "F2",
+                "rate_usd_per_mbf": 385.0,
+                "currency": "USD",
+                "sale_id": "TS-2026-014"
+              }
+            ],
+            "species_codes": [
+              "SPF",
+              "HEM",
+              "HWD",
+              "WP"
+            ],
+            "product_codes": [
+              "SAWLOG",
+              "PULP",
+              "VENEER"
+            ],
+            "grade_codes": [
+              {
+                "code": "F1",
+                "criteria": "Smallest scaling diameter class with the longest clear cuttings, max scaling deduction 40 percent"
+              },
+              {
+                "code": "F2",
+                "criteria": "Mid diameter and clear-cuttings requirements, max scaling deduction 50 percent"
+              },
+              {
+                "code": "F3",
+                "criteria": "Lowest sawlog class, max scaling deduction 50 percent"
+              },
+              {
+                "code": "PULP",
+                "criteria": "Below F3 thresholds or no merchantable sawlog content"
+              }
+            ],
+            "rejection_reason_codes": [
+              {
+                "code": "ROT_OR_SHAKE",
+                "kind": "REJECTION",
+                "description": "Decay or shake makes the log unmerchantable"
+              }
+            ],
+            "deduction_codes": [
+              {
+                "code": "HAUL_ALLOWANCE",
+                "kind": "DEDUCTION",
+                "description": "Agreed hauling allowance withheld from the statement"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REFERENCE_UNAVAILABLE",
+              "message": "Mill reference data could not be read.",
+              "field": "mill_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_scale_measurements",
+      "goal": "Read back recorded scale evidence, including weights and per-log entries that never travel on the wire, so the operator can verify derived values before issuing a ticket, diagnose a stale ticket, or re-measure.",
+      "behavior": "Read-only. Filters on delivery_id and unused_only (false by default; true returns only measurements not yet cited by any scale-ticket version). Returns measurement records ordered by measured_at with all stored and derived values plus used_by: array of objects with scale_ticket_id and scale_version citing the measurement, empty when unused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to measurements of one delivery; omit for all.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only measurements never cited by any scale-ticket version; default false.",
+          "name": "unused_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurements": [
+              {
+                "measurement_id": "MS-2026-0001",
+                "delivery_id": "DEL-2026-0001",
+                "delivery_version": 1,
+                "measured_at": "2026-06-18T16:05:00Z",
+                "gross_weight_lb": 73400,
+                "tare_weight_lb": 24200,
+                "net_weight_lb": 49200,
+                "net_weight_tons": 24.6,
+                "scaling_entries": [
+                  {
+                    "scaling_length_ft": 16,
+                    "small_end_diameter_in": 14,
+                    "gross_board_feet": 2400,
+                    "defect_deduction_bf": 120,
+                    "deduction_percent": 5.0
+                  }
+                ],
+                "gross_board_feet": 2400,
+                "defect_deduction_bf": 120,
+                "net_board_feet": 2280,
+                "used_by": [
+                  {
+                    "scale_ticket_id": "ST-2026-0042",
+                    "scale_version": 1
+                  }
+                ]
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "delivery_id must be a delivery business ID such as DEL-2026-0001.",
+              "field": "delivery_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_scale_tickets",
+      "goal": "Read every scale-ticket version with currentness, predecessor, retirement, stale delivery citation and settlement membership, so the operator can see which measurement is live and which statement it sits in.",
+      "behavior": "Read-only. Filters on scale_ticket_id, delivery_id, disposition and current_only (default true keeps only the highest scale_version per scale_ticket_id). Returns versions ordered by scale_ticket_id then scale_version with all wire keys plus current (boolean), predecessor_version, measurement_id, retired, retired_at, delivery_citation_current (boolean, true when the cited delivery_version is still the current version of that delivery_id), and settlement_membership: an object with settlement_id, settlement_version and settlement_status for the current non-VOID statement that includes this exact version, or null.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one ticket business ID; omit for all.",
+          "nullable": true,
+          "name": "scale_ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to tickets citing one delivery.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to ACCEPTED, DOWNGRADED or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "DOWNGRADED",
+            "REJECTED"
+          ],
+          "nullable": true,
+          "name": "disposition",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True (default) returns only current versions; false returns superseded versions too.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "scale_tickets": [
+              {
+                "scale_ticket_id": "ST-2026-0042",
+                "scale_version": 1,
+                "delivery_id": "DEL-2026-0001",
+                "delivery_version": 1,
+                "load_ticket_id": "LT-2026-0001",
+                "load_ticket_version": 1,
+                "sale_id": "TS-2026-014",
+                "tract_id": "MR-07",
+                "logger_id": "LOG-0018",
+                "hauler_id": "HAUL-0009",
+                "mill_id": "MILL-0003",
+                "species_code": "SPF",
+                "product_code": "SAWLOG",
+                "scale_volume_bf": 4120,
+                "weight_tons": 24.6,
+                "grade_code": "F2",
+                "disposition": "ACCEPTED",
+                "rejection_reason": null,
+                "scaled_at": "2026-06-18T16:05:00Z",
+                "current": true,
+                "predecessor_version": null,
+                "measurement_id": "MS-2026-0001",
+                "retired": false,
+                "retired_at": null,
+                "delivery_citation_current": true,
+                "settlement_membership": null
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "disposition must be one of ACCEPTED, DOWNGRADED, REJECTED.",
+              "field": "disposition"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlement_statements",
+      "goal": "Read settlement versions with their wire aggregates, local ticket and deduction lines, currentness, predecessor and stale flags, so the operator can see every obligation including VOID ones and know which need correction.",
+      "behavior": "Read-only. Filters on settlement_id, current_only (default true keeps only the highest settlement_version per settlement_id) and settlement_status. Returns versions with all wire keys plus current (boolean), predecessor_version, stale (boolean; always false for a VOID version), stale_reasons (SUPERSEDED_TICKET_VERSION when a line's ticket has a higher current version, RETIRED_TICKET when a line's exact version is retired), and lines: TICKET lines with line_type, scale_ticket_id, scale_version, species_code, product_code, grade_code, scale_volume_bf, weight_tons, rate_usd_per_mbf and amount_usd, and DEDUCTION lines with line_type, deduction_code and amount_usd. Ordered by settlement_id then settlement_version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one statement business ID; omit for all.",
+          "nullable": true,
+          "name": "settlement_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True (default) returns only current versions; false returns superseded versions and earlier VOIDs.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to ISSUED or VOID.",
+          "enum": [
+            "ISSUED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "settlement_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlements": [
+              {
+                "settlement_id": "SET-2026-0001",
+                "settlement_version": 2,
+                "sale_id": "TS-2026-014",
+                "tract_id": "MR-07",
+                "landowner_id": "OWN-0042",
+                "mill_id": "MILL-0003",
+                "period_start": "2026-06-15",
+                "period_end": "2026-06-30",
+                "load_count": 1,
+                "total_volume_bf": 4120,
+                "total_weight_tons": 24.6,
+                "gross_amount_usd": 1586.2,
+                "deductions_usd": 0.0,
+                "net_amount_usd": 1586.2,
+                "currency": "USD",
+                "settlement_status": "ISSUED",
+                "issued_at": "2026-07-06T14:00:00Z",
+                "current": true,
+                "predecessor_version": 1,
+                "stale": false,
+                "stale_reasons": [],
+                "lines": [
+                  {
+                    "line_type": "TICKET",
+                    "scale_ticket_id": "ST-2026-0042",
+                    "scale_version": 1,
+                    "species_code": "SPF",
+                    "product_code": "SAWLOG",
+                    "grade_code": "F2",
+                    "scale_volume_bf": 4120,
+                    "weight_tons": 24.6,
+                    "rate_usd_per_mbf": 385.0,
+                    "amount_usd": 1586.2
+                  }
+                ]
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "settlement_status must be ISSUED or VOID.",
+              "field": "settlement_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_settlement",
+      "goal": "Show exactly which current scale tickets a proposed period would include, the rate applied to each, and the resulting totals and blocking reasons before any payment obligation is issued.",
+      "behavior": "Read-only. A ticket version qualifies when it is the current, non-retired version of its scale_ticket_id, its disposition is ACCEPTED or DOWNGRADED, its cited delivery_version is still current, the America/New_York calendar date of its scaled_at falls inside period_start through period_end inclusive, and it is not included in another current non-VOID statement for TS-2026-014 (the statement named by settlement_id, when supplied, never blocks its own tickets). Each ticket line amount is scale_volume_bf divided by 1000 times rate_usd_per_mbf rounded to two decimals using the species, product and grade rate row; gross_amount_usd is the sum of those rounded line amounts; deductions_usd is the sum of the supplied deduction lines; net_amount_usd is gross minus deductions; total_weight_tons is the sum of ticket weights rounded half-up to one decimal; total_volume_bf is an integer sum. Returns lines, deduction_lines, load_count, the totals and currency, excluded_tickets with reason REJECTED_NO_TITLE, RETIRED or COMMITTED_TO_SETTLEMENT, and blocking_reasons each with code and message (INVALID_PERIOD, PERIOD_NOT_CLOSED when period_end is later than the current New_York date, PERIOD_OVERLAPS_LIVE_SETTLEMENT, STALE_DELIVERY_CITATION naming the ticket needing a new version, EMPTY_PERIOD, INVALID_DEDUCTION_CODE).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inclusive first calendar date YYYY-MM-DD, evaluated in America/New_York.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive last calendar date YYYY-MM-DD; may not be later than the current New_York date.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When planning a correction, the statement whose own current version must not block its tickets.",
+          "nullable": true,
+          "name": "settlement_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Mill-side deduction lines as objects with code (a DEDUCTION reason code) and amount_usd (USD greater than zero); omit for none.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "deductions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "period_start": "2026-06-15",
+            "period_end": "2026-06-30",
+            "lines": [
+              {
+                "scale_ticket_id": "ST-2026-0042",
+                "scale_version": 1,
+                "species_code": "SPF",
+                "product_code": "SAWLOG",
+                "grade_code": "F2",
+                "scale_volume_bf": 4120,
+                "weight_tons": 24.6,
+                "rate_usd_per_mbf": 385.0,
+                "amount_usd": 1586.2
+              }
+            ],
+            "deduction_lines": [],
+            "load_count": 1,
+            "total_volume_bf": 4120,
+            "total_weight_tons": 24.6,
+            "gross_amount_usd": 1586.2,
+            "deductions_usd": 0.0,
+            "net_amount_usd": 1586.2,
+            "currency": "USD",
+            "excluded_tickets": [],
+            "blocking_reasons": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_PERIOD",
+              "message": "period_start 2026-06-30 is later than period_end 2026-06-15.",
+              "field": "period_start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_scale_measurement",
+      "goal": "Capture the scale-house evidence (truck weights and per-log International 1/4-inch scaling entries) that a scale ticket will be issued from, so the wire values are derived rather than typed in.",
+      "behavior": "Requires a current delivery version for delivery_id whose custody_status is DELIVERED or SHORT; a current version with REJECTED returns NOTHING_TO_SCALE. Requires gross_weight_lb greater than tare_weight_lb and tare_weight_lb greater than zero, at least one scaling entry, and each entry's defect_deduction_bf not greater than its gross_board_feet; measured_at must be at or after the cited delivery version's delivered_at and not after the current clock. Derives net_weight_lb, net_weight_tons (pounds divided by 2000, half-up to one decimal place), gross_board_feet, defect_deduction_bf, net_board_feet (must be greater than zero, else ZERO_NET_SCALE) and each entry's deduction_percent. Stores an immutable measurement with an allocated measurement_id (MS-2026-####) citing the delivery's current version; a re-measure is a new record and never edits the old one. Returns the measurement record including all derived values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery being scaled; must have a current DELIVERED or SHORT version.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Loaded vehicle weight in pounds from the mill scale, greater than zero.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Empty vehicle weight in pounds, greater than zero and below gross_weight_lb.",
+          "name": "tare_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC scale-house time; becomes the ticket's scaled_at.",
+          "name": "measured_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "At least one object with scaling_length_ft (feet, >0), small_end_diameter_in (inches inside bark at the small end, >0), gross_board_feet (integer >=0, International 1/4-inch gross) and defect_deduction_bf (integer >=0, not above that entry's gross).",
+          "items": {
+            "type": "object"
+          },
+          "name": "scaling_entries",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "MS-2026-0001",
+            "delivery_id": "DEL-2026-0001",
+            "delivery_version": 1,
+            "measured_at": "2026-06-18T16:05:00Z",
+            "gross_weight_lb": 73400,
+            "tare_weight_lb": 24200,
+            "net_weight_lb": 49200,
+            "net_weight_tons": 24.6,
+            "scaling_entries": [
+              {
+                "scaling_length_ft": 16,
+                "small_end_diameter_in": 14,
+                "gross_board_feet": 2400,
+                "defect_deduction_bf": 120,
+                "deduction_percent": 5.0
+              },
+              {
+                "scaling_length_ft": 12,
+                "small_end_diameter_in": 13,
+                "gross_board_feet": 1920,
+                "defect_deduction_bf": 80,
+                "deduction_percent": 4.17
+              }
+            ],
+            "gross_board_feet": 4320,
+            "defect_deduction_bf": 200,
+            "net_board_feet": 4120
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOTHING_TO_SCALE",
+              "message": "The current version of delivery DEL-2026-0001 has custody_status REJECTED; no load reached the scale house.",
+              "field": "delivery_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_scale_ticket",
+      "goal": "Retire a mistaken or superseded measurement so it stops contributing to settlements, without fabricating a wire value the fixed scale-ticket payload does not carry.",
+      "behavior": "Requires scale_ticket_id with a current version (TICKET_NOT_FOUND) that is not already retired (ALREADY_RETIRED). Sets retired true and retired_at to the current clock on that exact version, leaving every wire value unchanged and unsent; the hauler is not notified because the fixed payload has no status key. The version is excluded from every later settlement; if it is included in a current non-VOID statement that statement is flagged stale and must be corrected or voided. Issuing a later scale_version of the same ticket restores a live current version while the earlier retirement stays readable. Returns the retired ticket record plus affected_settlements: array of objects with settlement_id and settlement_version now stale.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket whose current version should be retired, from list_scale_tickets or export_scale_ticket.",
+          "name": "scale_ticket_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "scale_ticket_id": "ST-2026-0042",
+            "scale_version": 1,
+            "delivery_id": "DEL-2026-0001",
+            "delivery_version": 1,
+            "load_ticket_id": "LT-2026-0001",
+            "load_ticket_version": 1,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "logger_id": "LOG-0018",
+            "hauler_id": "HAUL-0009",
+            "mill_id": "MILL-0003",
+            "species_code": "SPF",
+            "product_code": "SAWLOG",
+            "scale_volume_bf": 4120,
+            "weight_tons": 24.6,
+            "grade_code": "F2",
+            "disposition": "ACCEPTED",
+            "rejection_reason": null,
+            "scaled_at": "2026-06-18T16:05:00Z",
+            "current": true,
+            "predecessor_version": null,
+            "measurement_id": "MS-2026-0001",
+            "retired": true,
+            "retired_at": "2026-07-02T13:00:00Z",
+            "delivery_citation_current": true,
+            "settlement_membership": {
+              "settlement_id": "SET-2026-0007",
+              "settlement_version": 1,
+              "settlement_status": "ISSUED"
+            },
+            "affected_settlements": [
+              {
+                "settlement_id": "SET-2026-0007",
+                "settlement_version": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ALREADY_RETIRED",
+              "message": "The current version of scale ticket ST-2026-0042 is already retired.",
+              "field": "scale_ticket_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_settlement_statement",
+      "goal": "Terminally withdraw a settlement obligation while retaining its period, load count and amounts for audit, releasing its scale tickets so a corrected statement can be issued.",
+      "behavior": "Requires an existing settlement_id whose current version is not already VOID (ALREADY_VOID). Writes settlement_version current plus one with settlement_status VOID at the current clock, copying the superseded version's period_start, period_end, load_count, total_volume_bf, total_weight_tons, gross_amount_usd, deductions_usd, net_amount_usd and currency unchanged, and copying its lines for audit; the VOID version never includes, blocks or pays any ticket and is never reported stale. Returns exactly the settlement wire object with no extra keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Statement to withdraw, from list_settlement_statements.",
+          "name": "settlement_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "SET-2026-0001",
+            "settlement_version": 3,
+            "sale_id": "TS-2026-014",
+            "tract_id": "MR-07",
+            "landowner_id": "OWN-0042",
+            "mill_id": "MILL-0003",
+            "period_start": "2026-06-15",
+            "period_end": "2026-06-30",
+            "load_count": 1,
+            "total_volume_bf": 4120,
+            "total_weight_tons": 24.6,
+            "gross_amount_usd": 1586.2,
+            "deductions_usd": 0.0,
+            "net_amount_usd": 1586.2,
+            "currency": "USD",
+            "settlement_status": "VOID",
+            "issued_at": "2026-07-06T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ALREADY_VOID",
+              "message": "The current version 3 of settlement SET-2026-0001 is already VOID.",
+              "field": "settlement_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1079 @@
+{
+  "name": "LarkspurFamilyPractice",
+  "description": "Clinic-side prescription and renewal-response console for Larkspur Family Practice (PRS-2207) during the 2026 summer fill cycle. It authors and versions prescriptions for the clinic's pseudonymous patients and answers Larkspur Community Pharmacy renewal requests with versioned decisions.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Prescription",
+      "role": "Clinic-authored medication order sent to Larkspur Community Pharmacy; the authoritative local record of each prescription version and the basis for renewal decisions.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_prescription. Version 1 has supersedes_version null; each correction or cancellation is a new version whose prescription_version is current highest plus 1 and whose supersedes_version equals the current highest version. Currentness is the highest version. A CANCELLED version is terminal and no later version may be sent. Superseded or CANCELLED versions remain readable but are not current and cannot support a new renewal decision. Read by list_prescriptions; export_renewal_decision requires the cited version to be current and ACTIVE. Opening register: RX-2026-004182 v1 exactly as the shared payload; RX-2026-004101 v1/v2 for PT-008276 at NDC 00093-7180-56, quantity 60 tablet, directions Take 1 tablet by mouth twice daily with meals, written_date 2026-07-15, priority ROUTINE, notes null, v1 refills_authorized 2 superseded by v2 refills_authorized 0, v2 current ACTIVE. The only opening handoff is RX-2026-004182 v1; the RX-2026-004101 rows are historical register entries.",
+      "fields": [
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "Business identifier RX-YYYY-NNNNNN; the same value is retained across all versions."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "Version number starting at 1; each correction or cancellation increments by 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior prescription_version; null only for version 1."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Pseudonymous clinic patient roster ID PT-######; no names or birth dates."
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Always PRS-2207 for prescriptions authored by this clinic."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Always PHM-014, the only addressee of clinic prescription handoffs."
+        },
+        {
+          "name": "drug_ndc",
+          "type": "string",
+          "description": "NDC from the clinic drug catalog, such as 00093-7180-56."
+        },
+        {
+          "name": "drug_name",
+          "type": "string",
+          "description": "Catalog drug name matching drug_ndc."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Positive integer count in quantity_unit."
+        },
+        {
+          "name": "quantity_unit",
+          "type": "string",
+          "description": "One of tablet, capsule, ml, gram, patch, vial; must match the catalog row."
+        },
+        {
+          "name": "directions",
+          "type": "string",
+          "description": "Free-text sig, such as Take 1 tablet by mouth twice daily with meals."
+        },
+        {
+          "name": "refills_authorized",
+          "type": "integer",
+          "description": "Integer greater than or equal to zero."
+        },
+        {
+          "name": "written_date",
+          "type": "string",
+          "description": "Local calendar date in America/Indiana/Indianapolis; not later than the current local date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or CANCELLED; CANCELLED is terminal."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "ROUTINE or URGENT."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note or null."
+        }
+      ]
+    },
+    {
+      "name": "RenewalRequest",
+      "role": "Peer-owned pharmacy request for a renewal decision, imported verbatim and matched to the clinic's prescription version.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_renewal_request from an already obtained Larkspur Community Pharmacy payload. Version 1 has supersedes_version null; later versions must increment by 1 and name the current highest version. The clinic never edits or re-versions these records. Currentness is the highest version. A CANCELLED version is terminal and non-reviewable. Read by list_renewal_requests; export_renewal_decision requires the exact current OPEN version. Requests that cite unknown, stale, cancelled or mismatched references remain readable but cannot be decided. Opening: none.",
+      "fields": [
+        {
+          "name": "renewal_request_id",
+          "type": "string",
+          "description": "Business identifier RR-YYYY-NNNNNN; retained across versions."
+        },
+        {
+          "name": "renewal_request_version",
+          "type": "integer",
+          "description": "Version number starting at 1; later versions increment by 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior renewal_request_version; null only for version 1."
+        },
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "The clinic prescription business ID cited by the pharmacy."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "The exact clinic prescription version cited by the pharmacy."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Pseudonymous patient ID cited by the pharmacy."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Pharmacy business ID; PHM-014 for this console."
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Prescriber business ID; PRS-2207 for this clinic."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "One of NO_REFILLS_REMAINING, CLARIFY_DIRECTIONS, DOSE_CHANGE_REQUEST, LOST_PRESCRIPTION."
+        },
+        {
+          "name": "requested_refills",
+          "type": "integer",
+          "description": "Integer greater than or equal to zero."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp; not later than current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or CANCELLED; CANCELLED is terminal and non-reviewable."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note or null."
+        }
+      ]
+    },
+    {
+      "name": "RenewalDecision",
+      "role": "Clinic-authored response to a specific renewal request version, authorizing or refusing refills on the exact cited prescription version.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_renewal_decision. Initial decision_version 1 has supersedes_decision_version null; a correction is the next decision_version naming the prior. Currentness is the highest decision_version for the exact renewal_request_id plus renewal_request_version. Prior versions remain audit evidence. A decision becomes inapplicable if its cited prescription version is later superseded or CANCELLED; no new decision can revive that request, so recovery requires a new prescription version and a new pharmacy request. Read by list_renewal_decisions. Opening: none.",
+      "fields": [
+        {
+          "name": "renewal_request_id",
+          "type": "string",
+          "description": "The request business ID being answered."
+        },
+        {
+          "name": "renewal_request_version",
+          "type": "integer",
+          "description": "The exact request version being answered."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Version number starting at 1 for each request version; corrections increment by 1."
+        },
+        {
+          "name": "supersedes_decision_version",
+          "type": "integer",
+          "description": "Prior decision_version; null only for version 1."
+        },
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "Must equal the request's cited prescription_id."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "Must equal the request's cited prescription_version and be the clinic's current ACTIVE version."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Must match the request and prescription patient."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Must be PHM-014 and match the request."
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Must be PRS-2207 and match the request."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, DENIED or CHANGE_REQUIRED."
+        },
+        {
+          "name": "authorized_refills",
+          "type": "integer",
+          "description": "APPROVED: integer greater than or equal to zero. DENIED or CHANGE_REQUIRED: 0."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "APPROVED: local date later than the local date of decided_at and no more than one year after it. DENIED or CHANGE_REQUIRED: null."
+        },
+        {
+          "name": "denial_reason",
+          "type": "string",
+          "description": "APPROVED: null. DENIED or CHANGE_REQUIRED: non-empty free text; may be a code from list_denial_reasons, a description, or both."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp; at or after the request's requested_at and any prior decision's decided_at for a correction, and at or before current_time."
+        }
+      ]
+    },
+    {
+      "name": "Patient",
+      "role": "Clinic-owned pseudonymous patient roster used to validate prescription ownership and renewal-request identity.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_patients. export_prescription accepts only patient_id values present here. export_renewal_decision checks the request, decision and prescription patient IDs against the roster and each other. Opening roster includes PT-008431, PT-008276 and PT-008517; no names or birth dates.",
+      "fields": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Pseudonymous patient identifier PT-######."
+        }
+      ]
+    },
+    {
+      "name": "Drug",
+      "role": "Clinic-owned NDC catalog supplying valid drug identifiers, names and quantity units for prescriptions.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_drugs. export_prescription requires drug_ndc to exist and drug_name and quantity_unit to match the catalog row. Opening catalog includes 00093-7180-56 Metformin HCl 500 mg tablet, unit tablet.",
+      "fields": [
+        {
+          "name": "drug_ndc",
+          "type": "string",
+          "description": "National Drug Code in labeler-product-package format."
+        },
+        {
+          "name": "drug_name",
+          "type": "string",
+          "description": "Catalog display name."
+        },
+        {
+          "name": "quantity_unit",
+          "type": "string",
+          "description": "Catalog default unit: tablet, capsule, ml, gram, patch or vial."
+        }
+      ]
+    },
+    {
+      "name": "DenialReason",
+      "role": "Clinic-owned lookup of e-prescribing denial codes and descriptions used in DENIED and CHANGE_REQUIRED decisions.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_denial_reasons. export_renewal_decision requires a non-empty denial_reason for DENIED or CHANGE_REQUIRED, which may be a code, a description, or both. Opening catalog includes AA, AB, AC, AD, AE, AF, AG, AM and AN.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "E-prescribing denial code such as AA or AD."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Plain-language meaning of the code."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_prescription",
+      "goal": "Create and send a new, corrected or cancelled prescription version to Larkspur Community Pharmacy. This is the only tool that writes prescription state; it returns the wire object directly with payload_path empty.",
+      "behavior": "Requires patient_id in the roster; prescriber_id PRS-2207; pharmacy_id PHM-014; drug_ndc in the catalog with matching drug_name and quantity_unit; quantity greater than zero; refills_authorized greater than or equal to zero; written_date not later than the current local date in America/Indiana/Indianapolis; status ACTIVE or CANCELLED; priority ROUTINE or URGENT. For prescription_version 1, supersedes_version must be null, prescription_id must not already exist, and status must be ACTIVE. For later versions, prescription_id must exist, prescription_version must equal current highest plus 1, supersedes_version must equal current highest, and the current highest must not be CANCELLED. A CANCELLED version is a successful terminal cancellation, not a refusal. Exact re-send of an existing prescription_id plus prescription_version returns DUPLICATE_PRESCRIPTION without writing; any same-version conflict returns VERSION_CONFLICT without writing. Returns the stored prescription wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business identifier RX-YYYY-NNNNNN, reused by every version.",
+          "name": "prescription_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1 for a new prescription, otherwise current highest plus 1.",
+          "name": "prescription_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1; the current highest version for later versions.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pseudonymous patient ID from list_patients.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PRS-2207.",
+          "name": "prescriber_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PHM-014.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NDC from list_drugs, such as 00093-7180-56.",
+          "name": "drug_ndc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the catalog drug_name for drug_ndc.",
+          "name": "drug_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer count in quantity_unit.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of tablet, capsule, ml, gram, patch, vial; must match the catalog row.",
+          "enum": [
+            "tablet",
+            "capsule",
+            "ml",
+            "gram",
+            "patch",
+            "vial"
+          ],
+          "name": "quantity_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text sig.",
+          "name": "directions",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer greater than or equal to zero.",
+          "name": "refills_authorized",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD, not after the current local date.",
+          "name": "written_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or CANCELLED.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROUTINE or URGENT.",
+          "enum": [
+            "ROUTINE",
+            "URGENT"
+          ],
+          "name": "priority",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text note or null.",
+          "nullable": true,
+          "name": "notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "prescription_id": "RX-2026-004183",
+            "prescription_version": 1,
+            "supersedes_version": null,
+            "patient_id": "PT-008517",
+            "prescriber_id": "PRS-2207",
+            "pharmacy_id": "PHM-014",
+            "drug_ndc": "00093-7180-56",
+            "drug_name": "Metformin HCl 500 mg tablet",
+            "quantity": 90,
+            "quantity_unit": "tablet",
+            "directions": "Take 1 tablet by mouth twice daily with meals",
+            "refills_authorized": 2,
+            "written_date": "2026-08-03",
+            "status": "ACTIVE",
+            "priority": "ROUTINE",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_PRESCRIPTION",
+              "message": "Prescription version already exists with identical content.",
+              "field": "prescription_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_renewal_decision",
+      "goal": "Answer a specific current OPEN pharmacy renewal request with an APPROVED, DENIED or CHANGE_REQUIRED decision version that cites the exact request and prescription version. This is the producing edge for the fixed renewal-decision handoff; it returns the wire object directly with payload_path empty.",
+      "behavior": "Requires renewal_request_id plus renewal_request_version to be the current highest request version and status OPEN. The decision's prescription_id and prescription_version must equal the request's cited values; patient_id, pharmacy_id PHM-014 and prescriber_id PRS-2207 must match the request; the cited prescription version must be the clinic's current highest and ACTIVE. For decision_version 1, supersedes_decision_version must be null and no decision may already exist for that request version. Later versions must be current highest plus 1 and name the prior decision_version. decided_at must be ISO 8601 UTC, at or after the request's requested_at and at or after any prior decision's decided_at for a correction, and at or before current_time. APPROVED requires authorized_refills greater than or equal to zero, non-null expires_on later than the local date of decided_at and no more than one year after it, and denial_reason null. DENIED or CHANGE_REQUIRED requires authorized_refills 0, expires_on null and non-empty denial_reason. DENIED and CHANGE_REQUIRED are successful decision outcomes, not refusals. Refuses exact duplicate, stale or cancelled request, stale or cancelled prescription, identity mismatch, or closed-vocabulary violation without writing. Returns the stored renewal-decision wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request business ID being answered.",
+          "name": "renewal_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current highest version of that request; must be OPEN.",
+          "name": "renewal_request_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1 for the first decision on that request version, otherwise current highest plus 1.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for decision_version 1; otherwise the prior decision_version.",
+          "nullable": true,
+          "name": "supersedes_decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the request's cited prescription_id.",
+          "name": "prescription_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must equal the request's cited version and be current and ACTIVE.",
+          "name": "prescription_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must match the request and the prescription.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PHM-014 and match the request.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PRS-2207 and match the request.",
+          "name": "prescriber_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, DENIED or CHANGE_REQUIRED.",
+          "enum": [
+            "APPROVED",
+            "DENIED",
+            "CHANGE_REQUIRED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero or more for APPROVED; 0 for DENIED and CHANGE_REQUIRED.",
+          "name": "authorized_refills",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED local date YYYY-MM-DD; null for DENIED and CHANGE_REQUIRED.",
+          "nullable": true,
+          "name": "expires_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for APPROVED; non-empty free text (optionally a code) otherwise.",
+          "nullable": true,
+          "name": "denial_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC decision timestamp.",
+          "name": "decided_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal_request_id": "RR-2026-000318",
+            "renewal_request_version": 1,
+            "decision_version": 1,
+            "supersedes_decision_version": null,
+            "prescription_id": "RX-2026-004101",
+            "prescription_version": 2,
+            "patient_id": "PT-008276",
+            "pharmacy_id": "PHM-014",
+            "prescriber_id": "PRS-2207",
+            "decision": "APPROVED",
+            "authorized_refills": 2,
+            "expires_on": "2027-02-03",
+            "denial_reason": null,
+            "decided_at": "2026-08-03T14:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_DECISION",
+              "message": "Renewal decision version already exists with identical content.",
+              "field": "decision_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_renewal_request",
+      "goal": "Receive and store an already obtained Larkspur Community Pharmacy renewal-request payload verbatim so the clinic can review or later decide it. This is the receiving edge for the fixed renewal-request handoff; it returns the wire object directly with payload_path empty.",
+      "behavior": "Validates the fixed wire shape, closed vocabularies and version chain. Version 1 requires supersedes_version null. Version greater than 1 requires supersedes_version equal to the current highest renewal_request_version and renewal_request_version equal to current highest plus 1, with the prior version not CANCELLED. Rejects an exact duplicate of an existing renewal_request_id plus renewal_request_version and any same-version conflict without writing. Stores mismatched prescription, patient, prescriber or pharmacy references verbatim; those are refused later by export_renewal_decision, not rewritten here. requested_at must not be later than current_time; the shared RR-2026-000318 example is importable only after current_time reaches 2026-08-03T13:25:00Z. A CANCELLED status is a successful non-reviewable request version, not a refusal. Returns the stored renewal-request wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business identifier RR-YYYY-NNNNNN, retained across versions.",
+          "name": "renewal_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1 for a new request, otherwise current highest plus 1.",
+          "name": "renewal_request_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1; the current highest version for later versions.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Clinic prescription business ID cited by the pharmacy.",
+          "name": "prescription_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact clinic prescription version cited by the pharmacy.",
+          "name": "prescription_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pseudonymous patient ID cited by the pharmacy.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pharmacy business ID cited by the pharmacy.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Prescriber business ID cited by the pharmacy.",
+          "name": "prescriber_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NO_REFILLS_REMAINING, CLARIFY_DIRECTIONS, DOSE_CHANGE_REQUEST or LOST_PRESCRIPTION.",
+          "enum": [
+            "NO_REFILLS_REMAINING",
+            "CLARIFY_DIRECTIONS",
+            "DOSE_CHANGE_REQUEST",
+            "LOST_PRESCRIPTION"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Refills the pharmacy asked for; zero or more.",
+          "name": "requested_refills",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the pharmacy request.",
+          "name": "requested_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN or CANCELLED.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text note or null.",
+          "nullable": true,
+          "name": "notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal_request_id": "RR-2026-000318",
+            "renewal_request_version": 1,
+            "supersedes_version": null,
+            "prescription_id": "RX-2026-004101",
+            "prescription_version": 2,
+            "patient_id": "PT-008276",
+            "pharmacy_id": "PHM-014",
+            "prescriber_id": "PRS-2207",
+            "reason": "NO_REFILLS_REMAINING",
+            "requested_refills": 2,
+            "requested_at": "2026-08-03T13:25:00Z",
+            "status": "OPEN",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Renewal request version already exists with identical content.",
+              "field": "renewal_request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_denial_reasons",
+      "goal": "Discover e-prescribing denial codes and descriptions used in DENIED and CHANGE_REQUIRED renewal decisions.",
+      "behavior": "Returns denial-reason rows; optional code filters to one. Each row contains code and description. A decision denial_reason may be a code, a description, or both.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter to one denial code, such as AA or AD.",
+          "nullable": true,
+          "name": "code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "code": "AA",
+                "description": "Patient unknown to the provider"
+              },
+              {
+                "code": "AD",
+                "description": "Refill requested too soon"
+              }
+            ],
+            "count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The supplied denial-reason filter is not valid.",
+              "field": "code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drugs",
+      "goal": "Discover valid NDC, drug name and quantity-unit combinations for export_prescription.",
+      "behavior": "Returns catalog rows; optional drug_ndc filters to one. Each row contains drug_ndc, drug_name and quantity_unit. quantity_unit is the catalog default and must match export_prescription.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter to one NDC, such as 00093-7180-56.",
+          "nullable": true,
+          "name": "drug_ndc",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "drug_ndc": "00093-7180-56",
+                "drug_name": "Metformin HCl 500 mg tablet",
+                "quantity_unit": "tablet"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The supplied drug filter is not valid.",
+              "field": "drug_ndc"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_patients",
+      "goal": "Discover clinic-owned pseudonymous patient IDs accepted by export_prescription and used in renewal-request identity checks.",
+      "behavior": "Returns roster rows; optional patient_id filters to one. Each row contains only patient_id; no names or birth dates.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter to one pseudonymous patient ID.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "patient_id": "PT-008431"
+              },
+              {
+                "patient_id": "PT-008276"
+              },
+              {
+                "patient_id": "PT-008517"
+              }
+            ],
+            "count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The supplied patient filter is not valid.",
+              "field": "patient_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_prescriptions",
+      "goal": "Read clinic prescription versions and their wire values for review, version selection and audit.",
+      "behavior": "Returns all matching prescription versions. Filters are combined. current_only true returns only the highest prescription_version for each prescription_id. A supplied prescription_version requires prescription_id. No filters returns all versions. Items preserve every prescription wire field, including superseded and CANCELLED versions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter to one prescription business ID.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Requires prescription_id; filter to that exact version.",
+          "nullable": true,
+          "name": "prescription_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by pseudonymous patient ID.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by ACTIVE or CANCELLED.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each prescription_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "prescription_id": "RX-2026-004182",
+                "prescription_version": 1,
+                "supersedes_version": null,
+                "patient_id": "PT-008431",
+                "prescriber_id": "PRS-2207",
+                "pharmacy_id": "PHM-014",
+                "drug_ndc": "00093-7180-56",
+                "drug_name": "Metformin HCl 500 mg tablet",
+                "quantity": 60,
+                "quantity_unit": "tablet",
+                "directions": "Take 1 tablet by mouth twice daily with meals",
+                "refills_authorized": 2,
+                "written_date": "2026-08-03",
+                "status": "ACTIVE",
+                "priority": "ROUTINE",
+                "notes": null
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The supplied filter value is not valid for this list.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_renewal_decisions",
+      "goal": "Read renewal-decision versions, including corrections, by request or prescription for audit and currentness checks.",
+      "behavior": "Returns matching decision versions. Filters are combined. current_only true returns the highest decision_version for each renewal_request_id plus renewal_request_version. Items preserve every decision wire field. A decision is inapplicable when its cited prescription version is no longer current or is CANCELLED; the list still returns it.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter by the answered request business ID.",
+          "nullable": true,
+          "name": "renewal_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Requires renewal_request_id; filter to that exact request version.",
+          "nullable": true,
+          "name": "renewal_request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by the cited prescription business ID.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest decision_version per request version.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "renewal_request_id": "RR-2026-000318",
+                "renewal_request_version": 1,
+                "decision_version": 1,
+                "supersedes_decision_version": null,
+                "prescription_id": "RX-2026-004101",
+                "prescription_version": 2,
+                "patient_id": "PT-008276",
+                "pharmacy_id": "PHM-014",
+                "prescriber_id": "PRS-2207",
+                "decision": "APPROVED",
+                "authorized_refills": 2,
+                "expires_on": "2027-02-03",
+                "denial_reason": null,
+                "decided_at": "2026-08-03T14:10:00Z"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The supplied filter value is not valid for this list.",
+              "field": "current_only"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_renewal_requests",
+      "goal": "Read imported renewal-request versions and their wire values; discovery source for deciding requests.",
+      "behavior": "Returns matching request versions. Filters are combined. current_only true returns the highest renewal_request_version per renewal_request_id. No filters returns all imported versions. Items preserve every request wire field. A CANCELLED current version is terminal and non-reviewable; it remains readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter to one renewal request business ID.",
+          "nullable": true,
+          "name": "renewal_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by the cited prescription business ID.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by the cited pseudonymous patient ID.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by OPEN or CANCELLED.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each renewal_request_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "renewal_request_id": "RR-2026-000318",
+                "renewal_request_version": 1,
+                "supersedes_version": null,
+                "prescription_id": "RX-2026-004101",
+                "prescription_version": 2,
+                "patient_id": "PT-008276",
+                "pharmacy_id": "PHM-014",
+                "prescriber_id": "PRS-2207",
+                "reason": "NO_REFILLS_REMAINING",
+                "requested_refills": 2,
+                "requested_at": "2026-08-03T13:25:00Z",
+                "status": "OPEN",
+                "notes": null
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The supplied filter value is not valid for this list.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

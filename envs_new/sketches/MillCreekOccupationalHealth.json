@@ -1,0 +1,2014 @@
+{
+  "name": "MillCreekOccupationalHealth",
+  "description": "The occupational health nurse's console at Mill Creek Occupational Health in Walla Walla, Washington, where Juniper Works LLC post-offer exam orders are received, physical-capacity and drug-screen evidence is recorded, and versioned fitness determinations are exported, corrected, or withdrawn.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "ReceivedExamOrderVersion",
+      "role": "Immutable verbatim copy of each Juniper Works occupational-exam-order wire; the only authority for what exam may be performed.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_occupational_exam_order. Never edited. Later versions of the same exam_order_id arrive through the same tool. Current version is the highest version received. Read by list_exam_orders and get_exam_order_workbench.",
+      "fields": [
+        {
+          "name": "exam_order_id",
+          "type": "string",
+          "description": "Exact Juniper Works exam order business ID, case-sensitive."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version of this exam_order_id; higher versions supersede lower ones."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same exam_order_id, or null only for version 1."
+        },
+        {
+          "name": "employer_id",
+          "type": "string",
+          "description": "Must be JW-0142."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Exact Juniper Works candidate case ID; not a local reference row."
+        },
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "Exact Juniper Works requisition ID for this order."
+        },
+        {
+          "name": "position_code",
+          "type": "string",
+          "description": "One of MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1 or OFFICE-ADMIN-2."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "One of PLNT-01, WHSE-02 or OFC-03."
+        },
+        {
+          "name": "candidate_legal_name",
+          "type": "string",
+          "description": "Name used at check-in identity verification; never exported onward."
+        },
+        {
+          "name": "candidate_email",
+          "type": "string",
+          "description": "Email used for exam correspondence; never exported onward."
+        },
+        {
+          "name": "exam_type",
+          "type": "string",
+          "description": "PHYSICAL, DRUG_SCREEN or PHYSICAL_AND_DRUG."
+        },
+        {
+          "name": "drug_panel",
+          "type": "string",
+          "description": "NON_DOT_5, DOT_5 or NONE; NONE only with PHYSICAL and never with a drug-screen component."
+        },
+        {
+          "name": "physical_protocol",
+          "type": "string",
+          "description": "WAREHOUSE_MATERIAL_HANDLER, MAINTENANCE_TECHNICIAN, OFFICE, CDL_DRIVER, or null only for DRUG_SCREEN."
+        },
+        {
+          "name": "scheduled_on",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Los_Angeles; the planned exam date."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Juniper Works requested the order."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED; a cancellation is a new version, never an edit."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant set to current_time; never changes."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived: true when this is the highest version received for the exam_order_id."
+        },
+        {
+          "name": "integrity_status",
+          "type": "string",
+          "description": "OK, or MISSING_PREDECESSOR when the named immediate predecessor version is not held."
+        }
+      ]
+    },
+    {
+      "name": "ExamVisit",
+      "role": "Local clinic encounter for one exam-order version; records scheduling, check-in identity verification, attendance and the actual completion instant.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_exam_visit. Completed or marked no-show by complete_exam_visit. Completion instant corrected by correct_exam_visit. Read in get_exam_order_workbench. One order may have several visits.",
+      "fields": [
+        {
+          "name": "visit_id",
+          "type": "string",
+          "description": "Local clinic visit ID, allocated by Mill Creek."
+        },
+        {
+          "name": "exam_order_id",
+          "type": "string",
+          "description": "Exam order this visit serves."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Order version used to schedule and perform this visit."
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "Timezone-aware scheduled encounter instant in America/Los_Angeles."
+        },
+        {
+          "name": "clinician_id",
+          "type": "string",
+          "description": "Local examining clinician ID from read_reference_data."
+        },
+        {
+          "name": "identity_verified",
+          "type": "boolean",
+          "description": "Whether photo ID was checked against candidate_legal_name at check-in."
+        },
+        {
+          "name": "attended",
+          "type": "boolean",
+          "description": "true attended, false no-show, null while scheduled."
+        },
+        {
+          "name": "exam_completed_at",
+          "type": "string",
+          "description": "Instant the encounter concluded, or null while scheduled or no-show."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SCHEDULED, COMPLETED or NO_SHOW."
+        },
+        {
+          "name": "corrected_at",
+          "type": "string",
+          "description": "When exam_completed_at was corrected, or null."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason for the completion-time correction, or null."
+        }
+      ]
+    },
+    {
+      "name": "PhysicalCapacityEvaluation",
+      "role": "Confidential local record of the ordered physical protocol and essential-function assessment; supports the fitness result and restrictions but is never exported.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_physical_capacity_evaluation for a completed visit. Remains ACTIVE until void_exam_evidence marks it VOIDED. Read in get_exam_order_workbench.",
+      "fields": [
+        {
+          "name": "evaluation_id",
+          "type": "string",
+          "description": "Local physical-capacity evaluation ID."
+        },
+        {
+          "name": "visit_id",
+          "type": "string",
+          "description": "Completed exam visit this evaluation belongs to."
+        },
+        {
+          "name": "exam_order_id",
+          "type": "string",
+          "description": "Exam order this evaluation serves."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Order version used for the evaluation."
+        },
+        {
+          "name": "protocol",
+          "type": "string",
+          "description": "Physical protocol actually performed; must match the order."
+        },
+        {
+          "name": "component_findings",
+          "type": "object",
+          "description": "Protocol-specific findings with keys vitals, vision, hearing, musculoskeletal, lift_carry and, for CDL_DRIVER, cdl_qualification. Confidential, never exported."
+        },
+        {
+          "name": "essential_functions_met",
+          "type": "boolean",
+          "description": "Whether the candidate can perform the ordered essential functions under the recorded findings."
+        },
+        {
+          "name": "clinician_narrative",
+          "type": "string",
+          "description": "Confidential clinical note; readable in the clinic only, never exported."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the evaluation record was entered."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOIDED."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason the evaluation was retired, or null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the evaluation was retired, or null."
+        }
+      ]
+    },
+    {
+      "name": "DrugScreenCollection",
+      "role": "Local specimen evidence for one ordered drug panel, including custody, validity, laboratory result, MRO verification and recollection linkage.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_drug_screen_collection or record_recollection_collection. Verification fields updated by record_collection_verification. A recollection sets the prior ACTIVE collection to SUPERSEDED. Active until void_exam_evidence marks it VOIDED. Read in get_exam_order_workbench.",
+      "fields": [
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Local drug-screen collection ID."
+        },
+        {
+          "name": "visit_id",
+          "type": "string",
+          "description": "Completed exam visit where the specimen was collected."
+        },
+        {
+          "name": "exam_order_id",
+          "type": "string",
+          "description": "Exam order this collection serves."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Order version used for the collection."
+        },
+        {
+          "name": "prior_collection_id",
+          "type": "string",
+          "description": "Prior collection this recollection replaces, or null for an initial collection."
+        },
+        {
+          "name": "panel_code",
+          "type": "string",
+          "description": "Derived from the order: NON_DOT_5 or DOT_5; never NONE."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "Timezone-aware specimen collection instant."
+        },
+        {
+          "name": "specimen_type",
+          "type": "string",
+          "description": "URINE."
+        },
+        {
+          "name": "split_specimen",
+          "type": "boolean",
+          "description": "Derived: true for DOT_5 split-specimen collection, false for NON_DOT_5."
+        },
+        {
+          "name": "custody_form_reference",
+          "type": "string",
+          "description": "Custody-and-control form reference; federal CCF for DOT_5, non-federal form for NON_DOT_5."
+        },
+        {
+          "name": "collector_id",
+          "type": "string",
+          "description": "Local collector ID from read_reference_data."
+        },
+        {
+          "name": "sufficient_quantity",
+          "type": "boolean",
+          "description": "Whether the specimen met the ordered sufficiency rule."
+        },
+        {
+          "name": "specimen_valid",
+          "type": "boolean",
+          "description": "Whether temperature, creatinine and adulterant/substitution checks passed."
+        },
+        {
+          "name": "invalid_reason",
+          "type": "string",
+          "description": "Reason the specimen is insufficient, dilute, invalid or otherwise pending, or null."
+        },
+        {
+          "name": "creatinine_mg_dl",
+          "type": "number",
+          "description": "Urine creatinine in mg/dL, or null; the 2 through 5 inclusive direct-observation trigger uses the stored unrounded value."
+        },
+        {
+          "name": "laboratory_accession",
+          "type": "string",
+          "description": "Laboratory accession number, or null while unavailable."
+        },
+        {
+          "name": "lab_result",
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE, PENDING or INVALID. Aggregate only; no analyte-level or cannabis-specific adjudication is stored."
+        },
+        {
+          "name": "mro_verified",
+          "type": "boolean",
+          "description": "Whether a medical review officer or MRO-style verifier completed review."
+        },
+        {
+          "name": "mro_id",
+          "type": "string",
+          "description": "Verifying clinician/MRO ID, or null."
+        },
+        {
+          "name": "mro_verified_at",
+          "type": "string",
+          "description": "Verification instant, or null."
+        },
+        {
+          "name": "split_specimen_status",
+          "type": "string",
+          "description": "NOT_APPLICABLE, AVAILABLE, REQUESTED or COMPLETED. REQUESTED keeps the aggregate PENDING."
+        },
+        {
+          "name": "direct_observation",
+          "type": "boolean",
+          "description": "Whether this collection was observed directly as required."
+        },
+        {
+          "name": "recollection_required",
+          "type": "boolean",
+          "description": "Whether a replacement collection is needed before a work-authorized determination can be issued."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED or VOIDED."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason the collection was retired, or null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the collection was retired, or null."
+        }
+      ]
+    },
+    {
+      "name": "FitnessDeterminationDraft",
+      "role": "Unsent editable preview of the next fitness-determination version, its evidence links, intended result and consistency blockers.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by prepare_fitness_determination_draft. Discarded by discard_fitness_draft. Consumed by export_fitness_determination, which marks it EXPORTED. Never a wire and never authorizes work.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft ID."
+        },
+        {
+          "name": "exam_order_id",
+          "type": "string",
+          "description": "Exam order the determination will cite."
+        },
+        {
+          "name": "exam_order_version",
+          "type": "integer",
+          "description": "Order version actually used by the selected evidence."
+        },
+        {
+          "name": "visit_id",
+          "type": "string",
+          "description": "Selected completed visit, or null for a withdrawal."
+        },
+        {
+          "name": "fitness_determination_id",
+          "type": "string",
+          "description": "New or existing fitness determination business ID."
+        },
+        {
+          "name": "intended_result",
+          "type": "string",
+          "description": "FIT, FIT_WITH_RESTRICTIONS, NOT_FIT, PENDING_RECOLLECTION or WITHDRAWN."
+        },
+        {
+          "name": "restrictions",
+          "type": "array",
+          "description": "Free-text work-limit restrictions; non-empty only for FIT_WITH_RESTRICTIONS.",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "drug_test_result",
+          "type": "string",
+          "description": "Derived aggregate: NEGATIVE, POSITIVE, PENDING or NOT_APPLICABLE."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Prospective determination version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prospective immediate predecessor version, or null for version 1."
+        },
+        {
+          "name": "exam_completed_at",
+          "type": "string",
+          "description": "Completion instant selected from the visit, or copied for a withdrawal."
+        },
+        {
+          "name": "effective_on",
+          "type": "string",
+          "description": "First date the determination may be relied on, in America/Los_Angeles."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Last usable date, in America/Los_Angeles."
+        },
+        {
+          "name": "intended_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "blockers",
+          "type": "array",
+          "description": "Blocker codes that must be cleared before export.",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "source_physical_evaluation_id",
+          "type": "string",
+          "description": "Active physical evaluation used, or null."
+        },
+        {
+          "name": "source_drug_collection_id",
+          "type": "string",
+          "description": "Latest active drug collection used, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "EDITABLE, EXPORTED or DISCARDED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Draft creation instant."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last draft edit instant."
+        }
+      ]
+    },
+    {
+      "name": "FitnessDeterminationVersion",
+      "role": "Exported clinical determination wire plus local audit of the relied-on order version and source evidence; evidence for Juniper Works onboarding decisions.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_fitness_determination. Immutable. A correction or withdrawal is a higher version of the same fitness_determination_id. WITHDRAWN is terminal. Read by list_fitness_determinations and get_exam_order_workbench.",
+      "fields": [
+        {
+          "name": "fitness_determination_id",
+          "type": "string",
+          "description": "Exact Mill Creek fitness determination business ID."
+        },
+        {
+          "name": "exam_order_id",
+          "type": "string",
+          "description": "Exam order this determination binds to; the wire carries no order version."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version of this fitness_determination_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior version, or null only for version 1."
+        },
+        {
+          "name": "employer_id",
+          "type": "string",
+          "description": "JW-0142."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Exact Juniper Works candidate case ID."
+        },
+        {
+          "name": "exam_completed_at",
+          "type": "string",
+          "description": "Instant the relied-on exam concluded; preserved on a result correction unless the event time itself was corrected."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "FIT, FIT_WITH_RESTRICTIONS, NOT_FIT, PENDING_RECOLLECTION or WITHDRAWN."
+        },
+        {
+          "name": "restrictions",
+          "type": "array",
+          "description": "Work-limit restriction strings; empty except for FIT_WITH_RESTRICTIONS.",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "drug_test_result",
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE, PENDING or NOT_APPLICABLE."
+        },
+        {
+          "name": "effective_on",
+          "type": "string",
+          "description": "First date the determination may be relied on, in America/Los_Angeles."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Last usable date, in America/Los_Angeles."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export instant."
+        },
+        {
+          "name": "exam_order_version",
+          "type": "integer",
+          "description": "Local audit: order version actually used for the determination."
+        },
+        {
+          "name": "source_visit_id",
+          "type": "string",
+          "description": "Local audit: completed visit whose exam_completed_at was used."
+        },
+        {
+          "name": "source_physical_evaluation_id",
+          "type": "string",
+          "description": "Local audit: physical evaluation used, or null."
+        },
+        {
+          "name": "source_drug_collection_id",
+          "type": "string",
+          "description": "Local audit: latest active drug collection used, or null."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived: highest version exported for this fitness_determination_id."
+        },
+        {
+          "name": "stale",
+          "type": "boolean",
+          "description": "Derived: true when source evidence was voided or the source visit completion time was corrected."
+        },
+        {
+          "name": "stale_reason",
+          "type": "string",
+          "description": "Reason for staleness, or null."
+        },
+        {
+          "name": "expired",
+          "type": "boolean",
+          "description": "Derived from current_time and expires_on; does not change stored status."
+        }
+      ]
+    },
+    {
+      "name": "ExamTemplate",
+      "role": "Local position-level default exam catalog and maximum reliance window used to interpret orders; the received wire always wins if it differs.",
+      "visibility": "direct",
+      "lifecycle": "Fixed reference rows read by read_reference_data. Never created or changed by a wire business ID.",
+      "fields": [
+        {
+          "name": "position_code",
+          "type": "string",
+          "description": "One of MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1 or OFFICE-ADMIN-2."
+        },
+        {
+          "name": "position_name",
+          "type": "string",
+          "description": "Human-readable position name."
+        },
+        {
+          "name": "default_exam_type",
+          "type": "string",
+          "description": "Clinic default exam type for the position."
+        },
+        {
+          "name": "default_drug_panel",
+          "type": "string",
+          "description": "Clinic default drug panel for the position."
+        },
+        {
+          "name": "default_physical_protocol",
+          "type": "string",
+          "description": "Clinic default physical protocol for the position."
+        },
+        {
+          "name": "max_validity_months",
+          "type": "integer",
+          "description": "24 for CDL_DRIVER, otherwise 12; shorter clinician windows are permitted."
+        },
+        {
+          "name": "dot_required",
+          "type": "boolean",
+          "description": "Whether the position uses DOT drug testing and driver certification."
+        }
+      ]
+    },
+    {
+      "name": "ClinicClinician",
+      "role": "Local credential reference for examining clinicians, specimen collectors and MRO verification.",
+      "visibility": "direct",
+      "lifecycle": "Fixed reference rows read by read_reference_data. Referenced by visits and collections.",
+      "fields": [
+        {
+          "name": "clinician_id",
+          "type": "string",
+          "description": "Local clinician, collector or MRO ID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Clinician display name."
+        },
+        {
+          "name": "credentials",
+          "type": "string",
+          "description": "MD, DO, PA-C or ARNP."
+        },
+        {
+          "name": "roles",
+          "type": "array",
+          "description": "One or more of EXAMINER, COLLECTOR, MRO.",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "fmcsa_examiner_number",
+          "type": "string",
+          "description": "FMCSA National Registry examiner number for CDL exams, or null."
+        },
+        {
+          "name": "dot_collector_trained",
+          "type": "boolean",
+          "description": "Whether qualified for DOT urine collection."
+        },
+        {
+          "name": "mro_qualified",
+          "type": "boolean",
+          "description": "Whether qualified as a DOT medical review officer."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the clinician may be selected for new visits or collections."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "complete_exam_visit",
+      "goal": "Record check-in identity verification, attendance and the actual exam completion instant for a scheduled visit.",
+      "behavior": "Requires a SCHEDULED visit whose order is still current SUBMITTED with unchanged exam_type, drug_panel and physical_protocol. attended=true requires identity_verified=true and exam_completed_at at or after scheduled_at and not after current_time. attended=false records NO_SHOW with no completion instant. Sets status COMPLETED or NO_SHOW. No evidence or determination is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local scheduled visit ID.",
+          "name": "visit_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "true for attended, false for no-show.",
+          "name": "attended",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether photo ID was checked against candidate_legal_name; must be true when attended.",
+          "name": "identity_verified",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant the encounter concluded; required when attended, otherwise null or omitted.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "exam_completed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_id": "VIS-2026-0001",
+            "exam_order_id": "OCC-2026-0107",
+            "order_version": 1,
+            "scheduled_at": "2026-08-12T17:00:00Z",
+            "clinician_id": "CLN-001",
+            "identity_verified": true,
+            "attended": true,
+            "exam_completed_at": "2026-08-12T18:30:00Z",
+            "status": "COMPLETED",
+            "corrected_at": null,
+            "correction_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_exam_visit",
+      "goal": "Correct the recorded completion instant of a completed visit when the event time was wrong, preserving determination history and flagging dependent determinations stale.",
+      "behavior": "Requires a COMPLETED visit. Updates exam_completed_at to the corrected instant, which must be at or after scheduled_at and not after current_time; stores corrected_at=current_time and correction_reason. Any exported determination sourced from this visit is marked stale for readback but is not edited. No wire is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed local visit whose completion instant is being corrected.",
+          "name": "visit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected timezone-aware encounter completion instant.",
+          "format": "date-time",
+          "name": "exam_completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the previously recorded completion instant was wrong.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_id": "VIS-2026-0001",
+            "exam_order_id": "OCC-2026-0107",
+            "order_version": 1,
+            "scheduled_at": "2026-08-12T17:00:00Z",
+            "clinician_id": "CLN-001",
+            "identity_verified": true,
+            "attended": true,
+            "exam_completed_at": "2026-08-12T18:45:00Z",
+            "status": "COMPLETED",
+            "corrected_at": "2026-08-13T16:00:00Z",
+            "correction_reason": "Clinic check-out timestamp was recorded 15 minutes early."
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_fitness_draft",
+      "goal": "Discard an unsent editable draft without exporting any wire.",
+      "behavior": "Requires a draft in EDITABLE status. Sets its status to DISCARDED and records updated_at=current_time. No determination version is created. An EXPORTED or already DISCARDED draft is refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Editable local draft ID.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFD-2026-0001",
+            "status": "DISCARDED",
+            "updated_at": "2026-08-13T17:35:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_fitness_determination",
+      "goal": "Export the current editable draft as a versioned fitness-determination wire, including first issues, corrections and withdrawals.",
+      "behavior": "Recomputes the draft blockers and refuses if any remain. For non-WITHDRAWN drafts the current order must be SUBMITTED and the performed exam must still match the order's exam_type, drug_panel and physical_protocol; expiration and result/drug consistency rules are rechecked. Writes a new immutable FitnessDeterminationVersion and marks the draft EXPORTED. First issue is version 1 with status FINAL; a correction uses the same fitness_determination_id and exam_order_id with a higher version, supersedes_version naming the prior version and status CORRECTED; a withdrawal uses status WITHDRAWN and is terminal. The return is exactly the 13-key wire; local audit metadata is stored separately. A duplicate fitness_determination_id plus version is refused without a write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Editable prepared draft to export.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fitness_determination_id": "FIT-2026-0107",
+            "exam_order_id": "OCC-2026-0107",
+            "version": 1,
+            "supersedes_version": null,
+            "employer_id": "JW-0142",
+            "candidate_id": "CAND-2026-0151",
+            "exam_completed_at": "2026-08-12T18:30:00Z",
+            "result": "FIT",
+            "restrictions": [],
+            "drug_test_result": "NEGATIVE",
+            "effective_on": "2026-08-12",
+            "expires_on": "2027-08-11",
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_exam_order_workbench",
+      "goal": "Return one exam-order version with its visits, local evidence, drafts and every determination version for the nurse's workbench.",
+      "behavior": "Uses exam_order_id and optional order_version; when order_version is omitted the current highest version received is used. Returns order, visits, physical_evaluations, drug_screen_collections, drafts and fitness_determinations, including superseded, voided and withdrawn history. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact exam order ID whose workbench is requested.",
+          "name": "exam_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific order version; omit to use the current highest version received.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order": {
+              "exam_order_id": "OCC-2026-0107",
+              "version": 1,
+              "status": "SUBMITTED",
+              "received_at": "2026-08-05T16:16:02Z",
+              "is_current": true,
+              "integrity_status": "OK"
+            },
+            "visits": [],
+            "physical_evaluations": [],
+            "drug_screen_collections": [],
+            "drafts": [],
+            "fitness_determinations": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_occupational_exam_order",
+      "goal": "Receive and store one flat Juniper Works occupational-exam-order wire, including later versions and cancellations, so the clinic can perform only the ordered exam.",
+      "behavior": "Validates the 16 top-level wire keys, employer JW-0142, fixed site and position codes, version/supersedes policy, and exam_type/drug_panel/physical_protocol consistency. Stores the wire verbatim with received_at=current_time; a version whose immediate predecessor is not held is stored with integrity_status MISSING_PREDECESSOR. An exact duplicate of an already-held exam_order_id plus version, or the same version with different values, returns the shared refusal and writes nothing. The current version is the highest version received; corrections and cancellations are imported through this same tool.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact Juniper Works exam order business ID, case-sensitive, e.g. OCC-2026-0107.",
+          "name": "exam_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version of this exam_order_id; the highest version received is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of the same exam_order_id; null only for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be JW-0142.",
+          "name": "employer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact Juniper Works candidate case ID; not a local reference row.",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact Juniper Works requisition ID for this order.",
+          "name": "requisition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1, OFFICE-ADMIN-2.",
+          "enum": [
+            "MAINT-TECH-2",
+            "PROD-ASSOC-1",
+            "CDL-DRIVER-1",
+            "OFFICE-ADMIN-2"
+          ],
+          "name": "position_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of PLNT-01, WHSE-02, OFC-03.",
+          "enum": [
+            "PLNT-01",
+            "WHSE-02",
+            "OFC-03"
+          ],
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Legal name used at check-in identity verification.",
+          "name": "candidate_legal_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Email used for exam correspondence.",
+          "name": "candidate_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PHYSICAL, DRUG_SCREEN or PHYSICAL_AND_DRUG.",
+          "enum": [
+            "PHYSICAL",
+            "DRUG_SCREEN",
+            "PHYSICAL_AND_DRUG"
+          ],
+          "name": "exam_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NON_DOT_5, DOT_5 or NONE; NONE only with PHYSICAL and never when a drug screen is included.",
+          "enum": [
+            "NON_DOT_5",
+            "DOT_5",
+            "NONE"
+          ],
+          "name": "drug_panel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WAREHOUSE_MATERIAL_HANDLER, MAINTENANCE_TECHNICIAN, OFFICE, CDL_DRIVER, or null only for DRUG_SCREEN.",
+          "enum": [
+            "WAREHOUSE_MATERIAL_HANDLER",
+            "MAINTENANCE_TECHNICIAN",
+            "OFFICE",
+            "CDL_DRIVER"
+          ],
+          "nullable": true,
+          "name": "physical_protocol",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planned exam date, YYYY-MM-DD in America/Los_Angeles.",
+          "format": "date",
+          "name": "scheduled_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant Juniper Works requested the order; not after current_time.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exam_order_id": "OCC-2026-0107",
+            "version": 1,
+            "supersedes_version": null,
+            "employer_id": "JW-0142",
+            "candidate_id": "CAND-2026-0151",
+            "requisition_id": "REQ-2026-0034",
+            "position_code": "PROD-ASSOC-1",
+            "site_code": "PLNT-01",
+            "candidate_legal_name": "Maya Chen",
+            "candidate_email": "maya.chen@example.com",
+            "exam_type": "PHYSICAL_AND_DRUG",
+            "drug_panel": "NON_DOT_5",
+            "physical_protocol": "WAREHOUSE_MATERIAL_HANDLER",
+            "scheduled_on": "2026-08-12",
+            "requested_at": "2026-08-05T16:15:00Z",
+            "status": "SUBMITTED",
+            "received_at": "2026-08-05T16:16:02Z",
+            "is_current": true,
+            "integrity_status": "OK"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_EXAM_ORDER_VERSION",
+              "message": "Exam order OCC-2026-0107 version 1 has already been received.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exam_orders",
+      "goal": "List received exam-order versions with their wire values and derived work state, for discovery and currentness checks.",
+      "behavior": "Filters by exact IDs and codes and by status. current_only true returns only the highest version received per exam_order_id. Each row returns every wire key plus received_at, is_current, integrity_status and work_state. work_state is ORDER_CANCELLED for a current CANCELLED order, otherwise DETERMINATION_EXPORTED, EVIDENCE_RECORDED, EXAM_COMPLETED, VISIT_SCHEDULED or NO_VISIT in that precedence. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact exam order ID to filter.",
+          "nullable": true,
+          "name": "exam_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact candidate case ID to filter.",
+          "nullable": true,
+          "name": "candidate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Employer ID to filter; normally JW-0142.",
+          "nullable": true,
+          "name": "employer_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1 or OFFICE-ADMIN-2.",
+          "enum": [
+            "MAINT-TECH-2",
+            "PROD-ASSOC-1",
+            "CDL-DRIVER-1",
+            "OFFICE-ADMIN-2"
+          ],
+          "nullable": true,
+          "name": "position_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "PLNT-01, WHSE-02 or OFC-03.",
+          "enum": [
+            "PLNT-01",
+            "WHSE-02",
+            "OFC-03"
+          ],
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) return only the highest received version per exam_order_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "exam_order_id": "OCC-2026-0107",
+                "version": 1,
+                "supersedes_version": null,
+                "employer_id": "JW-0142",
+                "candidate_id": "CAND-2026-0151",
+                "requisition_id": "REQ-2026-0034",
+                "position_code": "PROD-ASSOC-1",
+                "site_code": "PLNT-01",
+                "candidate_legal_name": "Maya Chen",
+                "candidate_email": "maya.chen@example.com",
+                "exam_type": "PHYSICAL_AND_DRUG",
+                "drug_panel": "NON_DOT_5",
+                "physical_protocol": "WAREHOUSE_MATERIAL_HANDLER",
+                "scheduled_on": "2026-08-12",
+                "requested_at": "2026-08-05T16:15:00Z",
+                "status": "SUBMITTED",
+                "received_at": "2026-08-05T16:16:02Z",
+                "is_current": true,
+                "integrity_status": "OK",
+                "work_state": "NO_VISIT"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_fitness_determinations",
+      "goal": "List exported fitness determinations with every wire field and local audit/readback status for discovery, verification and history.",
+      "behavior": "Filters by exact IDs, result and status. current_only true returns only the highest version per fitness_determination_id. Each row returns all 13 wire keys plus exported_at, exam_order_version, is_current, stale, stale_reason, expired and order_current_status. expired is computed from current_time and expires_on and does not change stored status. Superseded and withdrawn versions remain readable when current_only=false. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact determination ID to filter.",
+          "nullable": true,
+          "name": "fitness_determination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact exam order ID to filter.",
+          "nullable": true,
+          "name": "exam_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact candidate case ID to filter.",
+          "nullable": true,
+          "name": "candidate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FIT, FIT_WITH_RESTRICTIONS, NOT_FIT, PENDING_RECOLLECTION or WITHDRAWN.",
+          "enum": [
+            "FIT",
+            "FIT_WITH_RESTRICTIONS",
+            "NOT_FIT",
+            "PENDING_RECOLLECTION",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "result",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) return only the highest exported version per determination ID.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determinations": [
+              {
+                "fitness_determination_id": "FIT-2026-0107",
+                "exam_order_id": "OCC-2026-0107",
+                "version": 1,
+                "supersedes_version": null,
+                "employer_id": "JW-0142",
+                "candidate_id": "CAND-2026-0151",
+                "exam_completed_at": "2026-08-12T18:30:00Z",
+                "result": "FIT",
+                "restrictions": [],
+                "drug_test_result": "NEGATIVE",
+                "effective_on": "2026-08-12",
+                "expires_on": "2027-08-11",
+                "status": "FINAL",
+                "exported_at": "2026-08-13T17:40:00Z",
+                "exam_order_version": 1,
+                "is_current": true,
+                "stale": false,
+                "stale_reason": null,
+                "expired": false,
+                "order_current_status": "SUBMITTED"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_fitness_determination_draft",
+      "goal": "Create or update the unsent next fitness-determination version and compute its consistency blockers, evidence links and version identity.",
+      "behavior": "For first issue or correction, visit_id is required and selects the exam_completed_at and physical evaluation; the latest ACTIVE drug collection for the exam_order_id is used, including a linked recollection. Omit fitness_determination_id to allocate a new ID and version 1; provide an existing FINAL or CORRECTED ID to create the next version with supersedes_version naming the prior version. A WITHDRAWN latest version cannot be revived. intended_result WITHDRAWN is allowed only with an existing determination and needs no visit_id; it copies the prior effective_on and expires_on, clears restrictions and uses PENDING for drug orders or NOT_APPLICABLE for physical-only orders. For other results, effective_on and expires_on are required; effective_on may not precede the local exam date or be after expires_on, expires_on may not be before the current local date, and expires_on may not exceed the day before the 12-month anniversary for non-CDL orders or the 24-month anniversary for CDL_DRIVER with DOT_5. Restrictions are free-text work limits; FIT_WITH_RESTRICTIONS requires a non-empty array and other results require an empty array. drug_test_result is derived from active collections: NOT_APPLICABLE for physical-only, PENDING while unverified, split-requested, invalid or recollecting, POSITIVE only after verification and any DOT split request closes, otherwise NEGATIVE. Blockers include order not current SUBMITTED, scope change, missing or voided evidence, essential functions not met for FIT or FIT_WITH_RESTRICTIONS, pending drug for a work-authorized result, unverified positive, and invalid window. The draft is editable and never authorizes work.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "FIT, FIT_WITH_RESTRICTIONS, NOT_FIT, PENDING_RECOLLECTION or WITHDRAWN.",
+          "enum": [
+            "FIT",
+            "FIT_WITH_RESTRICTIONS",
+            "NOT_FIT",
+            "PENDING_RECOLLECTION",
+            "WITHDRAWN"
+          ],
+          "name": "intended_result",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Work-limit strings; requires a non-empty array for FIT_WITH_RESTRICTIONS and an empty array otherwise.",
+          "items": {
+            "type": "string"
+          },
+          "name": "restrictions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Completed visit whose completion instant and physical evaluation are used; required for issue and correction, omitted for withdrawal.",
+          "nullable": true,
+          "name": "visit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing FINAL or CORRECTED determination ID for a correction or withdrawal; omit to allocate a new one.",
+          "nullable": true,
+          "name": "fitness_determination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "First reliance date YYYY-MM-DD; required unless WITHDRAWN, and not before the local exam date.",
+          "nullable": true,
+          "format": "date",
+          "name": "effective_on",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Last usable date YYYY-MM-DD; required unless WITHDRAWN, not before today and capped at the day before the 12-month anniversary (24 months for CDL_DRIVER with DOT_5).",
+          "nullable": true,
+          "format": "date",
+          "name": "expires_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFD-2026-0001",
+            "exam_order_id": "OCC-2026-0107",
+            "exam_order_version": 1,
+            "visit_id": "VIS-2026-0001",
+            "fitness_determination_id": "FIT-2026-0001",
+            "intended_result": "FIT",
+            "restrictions": [],
+            "drug_test_result": "NEGATIVE",
+            "version": 1,
+            "supersedes_version": null,
+            "exam_completed_at": "2026-08-12T18:30:00Z",
+            "effective_on": "2026-08-12",
+            "expires_on": "2027-08-11",
+            "intended_status": "FINAL",
+            "blockers": [],
+            "source_physical_evaluation_id": "PCE-2026-0001",
+            "source_drug_collection_id": "DSC-2026-0001",
+            "status": "EDITABLE",
+            "created_at": "2026-08-13T17:30:00Z",
+            "updated_at": "2026-08-13T17:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_reference_data",
+      "goal": "Read fixed local employer, site, position-template, drug-panel, physical-protocol, restriction and clinician rows needed to schedule and record exams.",
+      "behavior": "Returns read-only reference data. The employer is JW-0142. Sites are PLNT-01 Walla Walla Plant, WHSE-02 Eastgate Warehouse and OFC-03 Administrative Office. Position templates map MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1 and OFFICE-ADMIN-2 to default exam type, panel, protocol and maximum validity months, with CDL 24 months and others 12 months. No wire business ID creates a reference row. No writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employer": {
+              "employer_id": "JW-0142",
+              "name": "Juniper Works LLC",
+              "city": "Walla Walla",
+              "state": "WA",
+              "time_zone": "America/Los_Angeles"
+            },
+            "sites": [
+              {
+                "site_code": "PLNT-01",
+                "name": "Walla Walla Plant"
+              }
+            ],
+            "positions": [
+              {
+                "position_code": "MAINT-TECH-2",
+                "position_name": "Maintenance Technician II",
+                "default_exam_type": "PHYSICAL_AND_DRUG",
+                "default_drug_panel": "NON_DOT_5",
+                "default_physical_protocol": "MAINTENANCE_TECHNICIAN",
+                "max_validity_months": 12,
+                "dot_required": false
+              }
+            ],
+            "drug_panels": [
+              {
+                "drug_panel": "DOT_5",
+                "description": "Federal DOT five-panel split-specimen collection.",
+                "split_specimen_required": true
+              }
+            ],
+            "physical_protocols": [
+              {
+                "physical_protocol": "CDL_DRIVER",
+                "description": "DOT driver medical certification protocol."
+              }
+            ],
+            "restriction_suggestions": [
+              "NO_LIFT_OVER_25_LB",
+              "NO_OVERHEAD_WORK"
+            ],
+            "clinicians": [
+              {
+                "clinician_id": "CLN-001",
+                "name": "A. Rivera",
+                "credentials": "MD",
+                "roles": [
+                  "EXAMINER",
+                  "MRO"
+                ],
+                "fmcsa_examiner_number": null,
+                "dot_collector_trained": false,
+                "mro_qualified": true,
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_collection_verification",
+      "goal": "Update laboratory, MRO verification and split-specimen state on an active collection without changing its custody or collection facts.",
+      "behavior": "Requires an ACTIVE collection. Updates lab_result, mro_verified, mro_id, mro_verified_at, split_specimen_status, recollection_required and invalid_reason. POSITIVE with mro_verified=true requires mro_id and mro_verified_at; DOT_5 requires an MRO-qualified mro_id. split_specimen_status REQUESTED or COMPLETED is valid only for DOT_5 positive collections, and REQUESTED leaves the aggregate PENDING. INVALID or insufficient evidence with recollection_required=true supports a PENDING_RECOLLECTION draft. Does not change collected_at, custody_form_reference, collector_id or sufficient_quantity.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE collection_id being verified.",
+          "name": "collection_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE, PENDING or INVALID; aggregate only.",
+          "enum": [
+            "NEGATIVE",
+            "POSITIVE",
+            "PENDING",
+            "INVALID"
+          ],
+          "name": "lab_result",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether medical review of the result is complete.",
+          "name": "mro_verified",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NOT_APPLICABLE, AVAILABLE, REQUESTED or COMPLETED; REQUESTED/COMPLETED require a POSITIVE result.",
+          "enum": [
+            "NOT_APPLICABLE",
+            "AVAILABLE",
+            "REQUESTED",
+            "COMPLETED"
+          ],
+          "name": "split_specimen_status",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a replacement collection is needed before a work-authorized determination.",
+          "name": "recollection_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Verifying MRO clinician_id; required when mro_verified is true, null otherwise.",
+          "nullable": true,
+          "name": "mro_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware verification instant; required when mro_verified is true, null otherwise.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "mro_verified_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Reason the specimen is invalid or pending, or null.",
+          "nullable": true,
+          "name": "invalid_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection_id": "DSC-2026-0001",
+            "visit_id": "VIS-2026-0001",
+            "exam_order_id": "OCC-2026-0107",
+            "order_version": 1,
+            "prior_collection_id": null,
+            "panel_code": "DOT_5",
+            "collected_at": "2026-08-12T17:45:00Z",
+            "specimen_type": "URINE",
+            "split_specimen": true,
+            "custody_form_reference": "FED-CCF-1001",
+            "collector_id": "COL-001",
+            "sufficient_quantity": true,
+            "specimen_valid": true,
+            "invalid_reason": null,
+            "creatinine_mg_dl": null,
+            "laboratory_accession": "LAB-7781",
+            "lab_result": "POSITIVE",
+            "mro_verified": true,
+            "mro_id": "MRO-001",
+            "mro_verified_at": "2026-08-13T18:00:00Z",
+            "split_specimen_status": "REQUESTED",
+            "direct_observation": false,
+            "recollection_required": false,
+            "status": "ACTIVE",
+            "void_reason": null,
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_drug_screen_collection",
+      "goal": "Record the initial urine collection, custody, validity, laboratory result and verification state for an ordered drug panel.",
+      "behavior": "Requires a COMPLETED attended visit under a current SUBMITTED order whose exam_type is DRUG_SCREEN or PHYSICAL_AND_DRUG and drug_panel is not NONE. panel_code and split_specimen are derived from the order. DOT_5 requires a DOT-trained collector and a non-NOT_APPLICABLE split status; NON_DOT_5 uses NOT_APPLICABLE. collected_at must be between scheduled_at and exam_completed_at and not after current_time. POSITIVE with mro_verified=true requires mro_id and mro_verified_at; DOT_5 verification requires an MRO-qualified clinician. An unresolved or invalid specimen is PENDING or INVALID with recollection_required as recorded. No cannabis-specific suppression or automatic adverse outcome is applied.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed visit where the specimen was collected.",
+          "name": "visit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware collection instant, between the scheduled instant and the exam completion instant.",
+          "format": "date-time",
+          "name": "collected_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Federal CCF reference for DOT_5 or non-federal custody form reference for NON_DOT_5.",
+          "name": "custody_form_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COLLECTOR clinician_id from read_reference_data; must be dot_collector_trained for DOT_5.",
+          "name": "collector_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the specimen met the ordered sufficiency rule.",
+          "name": "sufficient_quantity",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether temperature, creatinine and adulterant/substitution checks passed.",
+          "name": "specimen_valid",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE, PENDING or INVALID; aggregate only, no analyte breakdown.",
+          "enum": [
+            "NEGATIVE",
+            "POSITIVE",
+            "PENDING",
+            "INVALID"
+          ],
+          "name": "lab_result",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether medical review of the result is complete.",
+          "name": "mro_verified",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NOT_APPLICABLE, AVAILABLE, REQUESTED or COMPLETED; REQUESTED/COMPLETED require a POSITIVE result.",
+          "enum": [
+            "NOT_APPLICABLE",
+            "AVAILABLE",
+            "REQUESTED",
+            "COMPLETED"
+          ],
+          "name": "split_specimen_status",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the collection was directly observed.",
+          "name": "direct_observation",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a replacement collection is needed before a work-authorized determination.",
+          "name": "recollection_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason the specimen is insufficient, dilute or invalid, or null.",
+          "nullable": true,
+          "name": "invalid_reason",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Urine creatinine in mg/dL, or null; 2 through 5 inclusive triggers direct-observation recollection.",
+          "nullable": true,
+          "name": "creatinine_mg_dl",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Laboratory accession number, or null while unavailable.",
+          "nullable": true,
+          "name": "laboratory_accession",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Verifying MRO clinician_id; required when mro_verified is true.",
+          "nullable": true,
+          "name": "mro_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware verification instant; required when mro_verified is true.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "mro_verified_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection_id": "DSC-2026-0001",
+            "visit_id": "VIS-2026-0001",
+            "exam_order_id": "OCC-2026-0107",
+            "order_version": 1,
+            "prior_collection_id": null,
+            "panel_code": "NON_DOT_5",
+            "collected_at": "2026-08-12T17:45:00Z",
+            "specimen_type": "URINE",
+            "split_specimen": false,
+            "custody_form_reference": "NONFED-CCF-1001",
+            "collector_id": "COL-001",
+            "sufficient_quantity": true,
+            "specimen_valid": true,
+            "invalid_reason": null,
+            "creatinine_mg_dl": null,
+            "laboratory_accession": "LAB-7781",
+            "lab_result": "NEGATIVE",
+            "mro_verified": false,
+            "mro_id": null,
+            "mro_verified_at": null,
+            "split_specimen_status": "NOT_APPLICABLE",
+            "direct_observation": false,
+            "recollection_required": false,
+            "status": "ACTIVE",
+            "void_reason": null,
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_physical_capacity_evaluation",
+      "goal": "Record the ordered physical-capacity protocol and essential-function assessment for a completed exam visit.",
+      "behavior": "Requires a COMPLETED attended visit under a current SUBMITTED order whose exam_type is PHYSICAL or PHYSICAL_AND_DRUG and physical_protocol is non-null; the protocol must match the order. component_findings must include vitals, vision, hearing, musculoskeletal and lift_carry, plus cdl_qualification for CDL_DRIVER. One ACTIVE evaluation per visit; an existing ACTIVE evaluation must be voided before replacement. Stores the confidential evaluation locally; it is never exported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed visit for the physical evaluation.",
+          "name": "visit_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object of clinician-entered strings; must contain vitals, vision, hearing, musculoskeletal and lift_carry, plus cdl_qualification for CDL_DRIVER.",
+          "name": "component_findings",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the candidate can perform the ordered essential functions under the recorded findings.",
+          "name": "essential_functions_met",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Confidential clinical narrative; readable in the clinic workbench, never exported.",
+          "name": "clinician_narrative",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evaluation_id": "PCE-2026-0001",
+            "visit_id": "VIS-2026-0001",
+            "exam_order_id": "OCC-2026-0107",
+            "order_version": 1,
+            "protocol": "WAREHOUSE_MATERIAL_HANDLER",
+            "component_findings": {
+              "vitals": "within normal limits",
+              "vision": "passes",
+              "hearing": "passes",
+              "musculoskeletal": "full range",
+              "lift_carry": "can lift 50 lb"
+            },
+            "essential_functions_met": true,
+            "clinician_narrative": "Confidential clinical note.",
+            "recorded_at": "2026-08-12T18:35:00Z",
+            "status": "ACTIVE",
+            "void_reason": null,
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_recollection_collection",
+      "goal": "Record a linked replacement collection after an insufficient, invalid or dilute specimen and supersede the prior pending collection.",
+      "behavior": "Requires a COMPLETED attended visit under the same exam_order_id as the ACTIVE prior collection, a current SUBMITTED order, and a prior collection whose recollection_required is true or whose aggregate state is pending for specimen invalidity. The new collection is created with prior_collection_id and the prior ACTIVE collection becomes SUPERSEDED. If the prior was a negative dilute with creatinine_mg_dl from 2 through 5 inclusive, direct_observation must be true. Same collector, split, MRO and timing rules as an initial collection apply.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed visit where the replacement specimen was collected.",
+          "name": "visit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE collection_id being replaced.",
+          "name": "prior_collection_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware replacement collection instant, after the prior collection.",
+          "format": "date-time",
+          "name": "collected_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Federal CCF reference for DOT_5 or non-federal custody form reference for NON_DOT_5.",
+          "name": "custody_form_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COLLECTOR clinician_id; must be dot_collector_trained for DOT_5.",
+          "name": "collector_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the replacement specimen met the ordered sufficiency rule.",
+          "name": "sufficient_quantity",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether temperature, creatinine and adulterant/substitution checks passed.",
+          "name": "specimen_valid",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE, PENDING or INVALID; aggregate only.",
+          "enum": [
+            "NEGATIVE",
+            "POSITIVE",
+            "PENDING",
+            "INVALID"
+          ],
+          "name": "lab_result",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether medical review of the result is complete.",
+          "name": "mro_verified",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NOT_APPLICABLE, AVAILABLE, REQUESTED or COMPLETED.",
+          "enum": [
+            "NOT_APPLICABLE",
+            "AVAILABLE",
+            "REQUESTED",
+            "COMPLETED"
+          ],
+          "name": "split_specimen_status",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the replacement collection was directly observed.",
+          "name": "direct_observation",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether yet another replacement collection is still needed.",
+          "name": "recollection_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason the specimen is insufficient, dilute or invalid, or null.",
+          "nullable": true,
+          "name": "invalid_reason",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Urine creatinine in mg/dL, or null.",
+          "nullable": true,
+          "name": "creatinine_mg_dl",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Laboratory accession number, or null while unavailable.",
+          "nullable": true,
+          "name": "laboratory_accession",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Verifying MRO clinician_id; required when mro_verified is true.",
+          "nullable": true,
+          "name": "mro_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware verification instant; required when mro_verified is true.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "mro_verified_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": {
+              "collection_id": "DSC-2026-0002",
+              "visit_id": "VIS-2026-0002",
+              "exam_order_id": "OCC-2026-0107",
+              "order_version": 1,
+              "prior_collection_id": "DSC-2026-0001",
+              "panel_code": "NON_DOT_5",
+              "collected_at": "2026-08-14T17:00:00Z",
+              "specimen_type": "URINE",
+              "split_specimen": false,
+              "custody_form_reference": "NONFED-CCF-1002",
+              "collector_id": "COL-001",
+              "sufficient_quantity": true,
+              "specimen_valid": true,
+              "invalid_reason": null,
+              "creatinine_mg_dl": null,
+              "laboratory_accession": "LAB-7782",
+              "lab_result": "NEGATIVE",
+              "mro_verified": false,
+              "mro_id": null,
+              "mro_verified_at": null,
+              "split_specimen_status": "NOT_APPLICABLE",
+              "direct_observation": false,
+              "recollection_required": false,
+              "status": "ACTIVE",
+              "void_reason": null,
+              "voided_at": null
+            },
+            "superseded_collection_id": "DSC-2026-0001"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_exam_visit",
+      "goal": "Schedule a clinic encounter for a current SUBMITTED exam-order version and select the examining clinician.",
+      "behavior": "Requires the specified order_version to be the current highest version and SUBMITTED. scheduled_at local date must be on or after the order's scheduled_on and the instant on or after requested_at. clinician_id must be active; for CDL_DRIVER protocol the clinician must have an FMCSA examiner number. Creates a SCHEDULED visit with identity_verified=false, attended=null and exam_completed_at=null. Refuses a current CANCELLED order, non-current version or unqualified clinician. No evidence or determination is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact exam order ID being scheduled.",
+          "name": "exam_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current order version being scheduled.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware scheduled encounter instant.",
+          "format": "date-time",
+          "name": "scheduled_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active EXAMINER clinician_id from read_reference_data.",
+          "name": "clinician_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_id": "VIS-2026-0001",
+            "exam_order_id": "OCC-2026-0107",
+            "order_version": 1,
+            "scheduled_at": "2026-08-12T17:00:00Z",
+            "clinician_id": "CLN-001",
+            "identity_verified": false,
+            "attended": null,
+            "exam_completed_at": null,
+            "status": "SCHEDULED",
+            "corrected_at": null,
+            "correction_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_exam_evidence",
+      "goal": "Retire a mistaken or invalidated physical evaluation or drug collection from use while preserving it for audit.",
+      "behavior": "Requires ACTIVE evidence of the named type. Marks it VOIDED with void_reason and voided_at=current_time. Any exported determination whose local audit cites this evidence is marked stale for readback but is not edited or auto-withdrawn; the nurse must prepare a corrected or withdrawn determination version. If a prior collection is voided, a linked replacement remains active.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PHYSICAL_EVALUATION or DRUG_COLLECTION.",
+          "enum": [
+            "PHYSICAL_EVALUATION",
+            "DRUG_COLLECTION"
+          ],
+          "name": "evidence_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local evaluation_id or collection_id being retired.",
+          "name": "evidence_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the evidence cannot be used.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence_type": "DRUG_COLLECTION",
+            "evidence_id": "DSC-2026-0001",
+            "status": "VOIDED",
+            "void_reason": "Custody seal broken before accession.",
+            "voided_at": "2026-08-13T17:00:00Z",
+            "stale_determination_ids": [
+              "FIT-2026-0001"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

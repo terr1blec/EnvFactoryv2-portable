@@ -1,0 +1,1102 @@
+{
+  "name": "RedstonePower",
+  "description": "Redstone Power & Light's locate-desk console for the Redstone County 811 season. The operator imports ELEC locate notifications from RedstoneOneCall, schedules locating crews, records plant checks, and exports versioned positive responses and corrections.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "ReceivedLocateNotification",
+      "role": "The utility's verbatim copy of each ELEC notification version routed by RedstoneOneCall; supplies the exact ticket/notification identity and deadline used for scheduling and response authoring.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_locate_notification and never edited. The opening world contains exactly NTF-2026-0042-ELEC v1 with the supplied wire values; no assignments, plant checks, or responses exist. list_received_notifications and get_received_notification read it; schedule_locate_crew, record_plant_check, save_response_draft, export_positive_response, and get_locate_work consume it. For each notification_id the highest notification_version is current; a CANCELLED version is terminal.",
+      "fields": [
+        {
+          "name": "notification_id",
+          "type": "string",
+          "description": "Business ID NTF-YYYY-NNNN-ELEC; with notification_version it identifies one received notice version."
+        },
+        {
+          "name": "notification_version",
+          "type": "integer",
+          "description": "Positive integer version; the highest received version for a notification_id is current."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Business ticket ID LOC-YYYY-NNNN; its year and number must match notification_id."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Positive integer paired ticket version; a reissued notification must advance this by one."
+        },
+        {
+          "name": "request_type",
+          "type": "string",
+          "description": "NEW, REVISION, or CANCELLATION. The first version is NEW; later versions are REVISION or CANCELLATION."
+        },
+        {
+          "name": "utility_code",
+          "type": "string",
+          "description": "Literal ELEC; GAS and WATER notices are refused."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "Free-text address preserved verbatim; no geocoding or site master."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Literal Redstone County."
+        },
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "WATER_LINE_REPAIR, FIBER_CONDUIT_INSTALL, GAS_SERVICE_REPLACEMENT, ROAD_REPAIR, or OTHER."
+        },
+        {
+          "name": "dig_start_date",
+          "type": "string",
+          "description": "Local YYYY-MM-DD excavation start date."
+        },
+        {
+          "name": "dig_duration_days",
+          "type": "integer",
+          "description": "Integer calendar-day count, at least 1."
+        },
+        {
+          "name": "dig_area_description",
+          "type": "string",
+          "description": "Free-text description of the proposed excavation area."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Excavator contact name as supplied by the center."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Excavator contact phone as supplied by the center."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC center issue timestamp; must not be later than current_time at import."
+        },
+        {
+          "name": "must_be_located_by",
+          "type": "string",
+          "description": "Center-computed local YYYY-MM-DD deadline; stored as received and used for lateness and delayed-response checks."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "NORMAL or EMERGENCY."
+        },
+        {
+          "name": "remarks",
+          "type": "string",
+          "description": "String or null; null means no remark."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SENT or CANCELLED; CANCELLED is terminal for that notification_version."
+        }
+      ]
+    },
+    {
+      "name": "LocateCrew",
+      "role": "Local reference roster for assigning locating work and forming the marked_by string.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference roster returned by list_locate_crews. Ships with CR-01 / Crew 1 / A. Ortega, CR-02 / Crew 2 / R. Singh, and CR-03 / Crew 3 / M. Yazzie, all active with free-text coverage areas. schedule_locate_crew selects by crew_id; marked_by conventionally uses crew_name + \" / \" + lead_name.",
+      "fields": [
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Local crew identifier used by schedule_locate_crew."
+        },
+        {
+          "name": "crew_name",
+          "type": "string",
+          "description": "Display crew name, for example Crew 2."
+        },
+        {
+          "name": "lead_name",
+          "type": "string",
+          "description": "Crew lead name, for example R. Singh."
+        },
+        {
+          "name": "coverage_area",
+          "type": "string",
+          "description": "Free-text home zone or coverage area."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the crew may be assigned; inactive crews are refused."
+        }
+      ]
+    },
+    {
+      "name": "LocateAssignment",
+      "role": "The desk's local scheduling record for one received notification version.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by schedule_locate_crew; cleared by clear_locate_assignment; read by get_locate_work. Exactly one assignment exists per notification_id+notification_version; reassignment overwrites crew_id and planned_locate_date while preserving assignment_id. Local only, never exported.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Local identifier, for example ASN-0001; preserved across reassignment."
+        },
+        {
+          "name": "notification_id",
+          "type": "string",
+          "description": "The received notification_id being scheduled."
+        },
+        {
+          "name": "notification_version",
+          "type": "integer",
+          "description": "The exact notification version being scheduled."
+        },
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Assigned LocateCrew.crew_id."
+        },
+        {
+          "name": "planned_locate_date",
+          "type": "string",
+          "description": "Local YYYY-MM-DD planned locate date; on or after issued_at's America/Denver date."
+        }
+      ]
+    },
+    {
+      "name": "PlantCheck",
+      "role": "Local plant-review evidence that authorizes MARKED or NO_CONFLICT responses.",
+      "visibility": "direct",
+      "lifecycle": "Appended by record_plant_check and read by get_locate_work; the highest check_id for a notification version is current and gates export_positive_response. A later check makes an exported MARKED or NO_CONFLICT response stale. Local only, never exported.",
+      "fields": [
+        {
+          "name": "check_id",
+          "type": "string",
+          "description": "Local identifier, for example PC-0001; highest check_id for a notification version is current."
+        },
+        {
+          "name": "notification_id",
+          "type": "string",
+          "description": "The received notification_id reviewed."
+        },
+        {
+          "name": "notification_version",
+          "type": "integer",
+          "description": "The exact notification version reviewed."
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "FACILITY_PRESENT, NO_FACILITY, or NOT_DETERMINABLE."
+        },
+        {
+          "name": "plant_record_ids",
+          "type": "array",
+          "description": "Array of reviewed ElectricPlantRecord.plant_id strings; non-empty for FACILITY_PRESENT."
+        },
+        {
+          "name": "reviewer",
+          "type": "string",
+          "description": "Person or crew that performed the plant review."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set to current_time when the check is recorded."
+        }
+      ]
+    },
+    {
+      "name": "ElectricPlantRecord",
+      "role": "The utility's own buried electric plant reference inventory for human review against the free-text dig area.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference inventory returned by list_electric_plant_records and cited by PlantCheck.plant_record_ids. Ships with PLT-ELEC-1001 (12 kV primary duct bank, West Granite Avenue north curb), PLT-ELEC-1002 (pad-mounted transformer, West Granite Avenue), PLT-ELEC-1003 (240 V service lateral at 1845 West Granite Avenue), PLT-ELEC-1004 (abandoned duct, West Granite Avenue), PLT-ELEC-1005 (streetlight circuit, Carbon Street), and PLT-ELEC-1006 (12 kV duct bank, Carbon Street). Human review only; no GIS or spatial join.",
+      "fields": [
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Local plant asset identifier cited in PlantCheck.plant_record_ids."
+        },
+        {
+          "name": "facility_type",
+          "type": "string",
+          "description": "PRIMARY_DUCT_BANK, PAD_MOUNTED_TRANSFORMER, SERVICE_LATERAL, STREETLIGHT_CIRCUIT, or OTHER."
+        },
+        {
+          "name": "voltage_class",
+          "type": "string",
+          "description": "Free-text voltage class, for example 12 kV or 240 V."
+        },
+        {
+          "name": "street_reference",
+          "type": "string",
+          "description": "Free-text street or block reference."
+        },
+        {
+          "name": "location_note",
+          "type": "string",
+          "description": "Free-text descriptive location note."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IN_SERVICE or ABANDONED."
+        }
+      ]
+    },
+    {
+      "name": "PositiveResponse",
+      "role": "The utility-owned versioned positive response or unsent draft bound to one notification version and exported through the declared RedstonePower-to-RedstoneOneCall handoff.",
+      "visibility": "direct",
+      "lifecycle": "save_response_draft creates or updates an unsent draft; discard_response_draft deletes only unsent versions; export_positive_response marks a version exported by setting responded_at and returns the exact wire payload. Exported versions are immutable history; a correction is a higher response_version for the same response_id, and only the highest version bound to the current notification_version counts. CANCELLED is terminal for that notification version. get_positive_response reads all versions; get_locate_work returns a summary.",
+      "fields": [
+        {
+          "name": "response_id",
+          "type": "string",
+          "description": "RSP-YYYY-NNNN-ELEC derived from notification_id by replacing NTF with RSP."
+        },
+        {
+          "name": "response_version",
+          "type": "integer",
+          "description": "Positive integer version; drafts are edited in place, exported corrections advance it."
+        },
+        {
+          "name": "notification_id",
+          "type": "string",
+          "description": "The notification_id this response is bound to; it never migrates across notification IDs."
+        },
+        {
+          "name": "notification_version",
+          "type": "integer",
+          "description": "The exact notification version asserted by this response version."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "The ticket_id paired with the notification version."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "The ticket_version paired with the notification version."
+        },
+        {
+          "name": "utility_code",
+          "type": "string",
+          "description": "Literal ELEC."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "MARKED, NO_CONFLICT, DELAYED, NOT_MARKED, or CANCELLED."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC completion or determination timestamp; null only for DELAYED and CANCELLED."
+        },
+        {
+          "name": "expected_completion_date",
+          "type": "string",
+          "description": "Local YYYY-MM-DD expected completion date; non-null only for DELAYED and strictly after must_be_located_by."
+        },
+        {
+          "name": "marked_by",
+          "type": "string",
+          "description": "String or null; required for MARKED, null for all other statuses."
+        },
+        {
+          "name": "remarks",
+          "type": "string",
+          "description": "String or null."
+        },
+        {
+          "name": "responded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC export timestamp; null while the version is an unsent draft."
+        },
+        {
+          "name": "plant_check_id",
+          "type": "string",
+          "description": "Local audit link to the PlantCheck used for a MARKED or NO_CONFLICT export; null otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "clear_locate_assignment",
+      "goal": "Remove a local assignment created against the wrong notification or no longer needed, without touching any center or utility wire record.",
+      "behavior": "Requires an existing assignment for the exact notification_id+notification_version. Deletes it, including an assignment that is stale or for a cancelled notification. Returns notification_id, notification_version, and cleared true. If no assignment exists, returns not_found and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received notification_id of the assignment to clear.",
+          "name": "notification_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact notification version of the assignment to clear.",
+          "name": "notification_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notification_id": "NTF-2026-0042-ELEC",
+            "notification_version": 1,
+            "cleared": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "No assignment exists for that notification version.",
+            "field": "notification_version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_response_draft",
+      "goal": "Discard an unsent response draft so a mistaken or stale draft does not reach RedstoneOneCall and its response_version can be reused.",
+      "behavior": "Requires response_id and response_version. Deletes only a record whose responded_at is null; an exported version is refused. Returns response_id, response_version, and discarded true. The unsent response_version may be reused by a later save. No export and no center write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RSP-YYYY-NNNN-ELEC of the unsent draft.",
+          "name": "response_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact positive response_version to discard.",
+          "name": "response_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "RSP-2026-0042-ELEC",
+            "response_version": 1,
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "already_exported",
+            "message": "Only an unsent draft with responded_at null may be discarded.",
+            "field": "response_version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_positive_response",
+      "goal": "Export one saved positive-response draft through the declared RedstonePower-to-RedstoneOneCall handoff as the exact flat wire payload; also carries corrections and cancellation responses.",
+      "behavior": "Requires an unsent draft identified by response_id+response_version. The cited notification_version must be the highest received for notification_id and its ticket_version must match. utility_code must be ELEC. If notification status is SENT, status must be MARKED, NO_CONFLICT, DELAYED, or NOT_MARKED; if CANCELLED, status must be CANCELLED. An exported CANCELLED response for that notification version is terminal and blocks later versions. Revalidates every status field rule. MARKED requires the current plant check to be FACILITY_PRESENT; NO_CONFLICT requires the current plant check to be NO_FACILITY. A completed_at later than must_be_located_by is allowed and does not block export. Sets responded_at to current_time UTC, stores the plant_check_id used for MARKED/NO_CONFLICT, and returns exactly the declared flat payload keys (payload_path []) with no local audit fields. A second export of the same version is refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RSP-YYYY-NNNN-ELEC of the saved draft to export.",
+          "name": "response_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact positive response_version of the unsent draft.",
+          "name": "response_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "RSP-2026-0051-ELEC",
+            "response_version": 1,
+            "notification_id": "NTF-2026-0051-ELEC",
+            "notification_version": 1,
+            "ticket_id": "LOC-2026-0051",
+            "ticket_version": 1,
+            "utility_code": "ELEC",
+            "status": "MARKED",
+            "completed_at": "2026-04-16T18:40:00Z",
+            "expected_completion_date": null,
+            "marked_by": "Crew 2 / R. Singh",
+            "remarks": "Marked 12 kV duct bank 3 ft south of proposed handhole.",
+            "responded_at": "2026-04-16T18:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "response_not_exportable",
+            "message": "marked_by is required when status is MARKED.",
+            "field": "marked_by"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_locate_work",
+      "goal": "Read the local assignment, all plant checks, and response summary for one notification version so scheduling and evidence are observable.",
+      "behavior": "Requires notification_id and notification_version; the version must exist. Returns assignment (or null), all plant_checks for that version ordered by check_id with is_current on the highest, and a response summary {response_id, latest_response_version, latest_status, exported, is_stale} or null. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received notification_id whose local work is read.",
+          "name": "notification_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact notification version whose local work is read.",
+          "name": "notification_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notification_id": "NTF-2026-0042-ELEC",
+            "notification_version": 1,
+            "assignment": {
+              "assignment_id": "ASN-0001",
+              "notification_id": "NTF-2026-0042-ELEC",
+              "notification_version": 1,
+              "crew_id": "CR-02",
+              "planned_locate_date": "2026-04-10"
+            },
+            "plant_checks": [
+              {
+                "check_id": "PC-0001",
+                "notification_id": "NTF-2026-0042-ELEC",
+                "notification_version": 1,
+                "determination": "FACILITY_PRESENT",
+                "plant_record_ids": [
+                  "PLT-ELEC-1001"
+                ],
+                "reviewer": "R. Singh",
+                "checked_at": "2026-04-09T14:00:00Z",
+                "is_current": true
+              }
+            ],
+            "response": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "No received notification exists for that notification_id and notification_version.",
+            "field": "notification_version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_positive_response",
+      "goal": "Read every version of one response_id with all wire fields, currentness, staleness, and lateness; earlier versions remain audit history.",
+      "behavior": "Requires response_id. Returns response_id and versions ordered ascending; each version has every wire field plus plant_check_id (local, null for drafts and non-plant statuses), responded_at (null for draft), is_current (highest response_version bound to the current notification_version), is_stale (current exported MARKED/NO_CONFLICT whose current plant check differs from plant_check_id), and is_late (completed_at's America/Denver date after must_be_located_by). Unknown response_id returns not_found. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RSP-YYYY-NNNN-ELEC whose versions are read.",
+          "name": "response_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "RSP-2026-0042-ELEC",
+            "versions": [
+              {
+                "response_id": "RSP-2026-0042-ELEC",
+                "response_version": 1,
+                "notification_id": "NTF-2026-0042-ELEC",
+                "notification_version": 1,
+                "ticket_id": "LOC-2026-0042",
+                "ticket_version": 1,
+                "utility_code": "ELEC",
+                "status": "MARKED",
+                "completed_at": "2026-04-10T18:30:00Z",
+                "expected_completion_date": null,
+                "marked_by": "Crew 2 / R. Singh",
+                "remarks": "Marked 12 kV duct bank and 240 V service lateral along north curb.",
+                "responded_at": "2026-04-10T18:31:00Z",
+                "plant_check_id": "PC-0002",
+                "is_current": true,
+                "is_stale": false,
+                "is_late": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "No positive response exists with that response_id.",
+            "field": "response_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_received_notification",
+      "goal": "Read every stored version of one notification_id with all wire fields and currentness so the operator can verify the exact routed facts and deadline.",
+      "behavior": "Requires notification_id. Returns current_notification_version and versions ordered ascending; each version contains every stored wire field plus is_current. Unknown notification_id returns not_found. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID NTF-YYYY-NNNN-ELEC to read.",
+          "name": "notification_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notification_id": "NTF-2026-0042-ELEC",
+            "current_notification_version": 1,
+            "versions": [
+              {
+                "notification_id": "NTF-2026-0042-ELEC",
+                "notification_version": 1,
+                "ticket_id": "LOC-2026-0042",
+                "ticket_version": 1,
+                "request_type": "NEW",
+                "utility_code": "ELEC",
+                "site_address": "1845 West Granite Avenue, Redstone, UT 84701",
+                "county": "Redstone County",
+                "work_type": "WATER_LINE_REPAIR",
+                "dig_start_date": "2026-04-14",
+                "dig_duration_days": 5,
+                "dig_area_description": "25 ft by 40 ft trench along the north curb",
+                "contact_name": "Dana Whitlock",
+                "contact_phone": "+1-435-555-0148",
+                "issued_at": "2026-04-08T16:20:00Z",
+                "must_be_located_by": "2026-04-10",
+                "priority": "NORMAL",
+                "remarks": "Replace failing 8-inch cast-iron service lateral.",
+                "status": "SENT",
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "No received notification exists with that notification_id.",
+            "field": "notification_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_locate_notification",
+      "goal": "Receive one center-routed ELEC notification version through the declared RedstoneOneCall-to-RedstonePower handoff; the stored notification supplies all later scheduling, plant-check, and response work.",
+      "behavior": "Accepts the flat declared notification payload (payload_path []) with no extra fields. Requires utility_code ELEC; notification_id NTF-YYYY-NNNN-ELEC whose year/number match ticket_id LOC-YYYY-NNNN; positive integer versions; v1 must be NEW/SENT with ticket_version 1; each later version must be exactly the next notification_version and next ticket_version with request_type REVISION or CANCELLATION, and CANCELLATION must have status CANCELLED. issued_at must be <= current_time. Stores every wire value verbatim. An exact duplicate key+payload returns duplicate_import with no write; the same key with changed payload returns conflicting_import; GAS/WATER, out-of-order versions, or a version after a CANCELLED notification version are refused with no write. Returns the stored record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID NTF-YYYY-NNNN-ELEC from RedstoneOneCall.",
+          "name": "notification_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer; 1 for the first version, then previous+1.",
+          "name": "notification_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business ticket ID LOC-YYYY-NNNN paired with the notification_id.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer; 1 for the first version, then previous+1.",
+          "name": "ticket_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW, REVISION, or CANCELLATION; NEW only for version 1.",
+          "name": "request_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal ELEC; GAS and WATER notices are refused.",
+          "name": "utility_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text site address, preserved verbatim.",
+          "name": "site_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal Redstone County.",
+          "name": "county",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WATER_LINE_REPAIR, FIBER_CONDUIT_INSTALL, GAS_SERVICE_REPLACEMENT, ROAD_REPAIR, or OTHER.",
+          "name": "work_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local excavation start date as YYYY-MM-DD.",
+          "name": "dig_start_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer calendar-day count, at least 1.",
+          "name": "dig_duration_days",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text description of the proposed excavation area.",
+          "name": "dig_area_description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Excavator contact name.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Excavator contact phone.",
+          "name": "contact_phone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC center issue timestamp, for example 2026-04-15T15:12:00Z.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Center-computed local YYYY-MM-DD locate deadline, stored as received.",
+          "name": "must_be_located_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NORMAL or EMERGENCY.",
+          "name": "priority",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Center remarks string, or null when there is no remark.",
+          "nullable": true,
+          "name": "remarks",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SENT or CANCELLED.",
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notification_id": "NTF-2026-0051-ELEC",
+            "notification_version": 1,
+            "ticket_id": "LOC-2026-0051",
+            "ticket_version": 1,
+            "request_type": "NEW",
+            "utility_code": "ELEC",
+            "site_address": "902 South Carbon Street, Redstone, UT 84701",
+            "county": "Redstone County",
+            "work_type": "FIBER_CONDUIT_INSTALL",
+            "dig_start_date": "2026-04-21",
+            "dig_duration_days": 3,
+            "dig_area_description": "12 ft by 8 ft handhole excavation near the southeast corner",
+            "contact_name": "Dana Whitlock",
+            "contact_phone": "+1-435-555-0148",
+            "issued_at": "2026-04-15T15:12:00Z",
+            "must_be_located_by": "2026-04-17",
+            "priority": "NORMAL",
+            "remarks": null,
+            "status": "SENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "duplicate_import",
+            "message": "Notification NTF-2026-0042-ELEC v1 already exists with identical values.",
+            "field": "notification_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_electric_plant_records",
+      "goal": "Search the electric plant reference inventory so the operator can decide which records to cite in a plant check.",
+      "behavior": "Returns all plant records, optionally filtered by a case-insensitive substring of street_reference or location_note. No spatial join or geocoding. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional case-insensitive text matched against street_reference or location_note; omit or null to return every plant record.",
+          "nullable": true,
+          "name": "street_contains",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plant_records": [
+              {
+                "plant_id": "PLT-ELEC-1001",
+                "facility_type": "PRIMARY_DUCT_BANK",
+                "voltage_class": "12 kV",
+                "street_reference": "West Granite Avenue",
+                "location_note": "North curb between 1800 and 1900 West; 3 ft south of curb line",
+                "status": "IN_SERVICE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_locate_crews",
+      "goal": "Discover locating crews for schedule_locate_crew and form a consistent marked_by string.",
+      "behavior": "Returns the reference crew roster. Each record has crew_id, crew_name, lead_name, coverage_area, and active. No parameters or pagination. Read-only.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "crews": [
+              {
+                "crew_id": "CR-02",
+                "crew_name": "Crew 2",
+                "lead_name": "R. Singh",
+                "coverage_area": "West Redstone / Granite Avenue corridor",
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_notifications",
+      "goal": "Discover received ELEC notification versions and their currentness without opening full records; IDs feed get_received_notification and the work tools.",
+      "behavior": "Returns summaries for all received notifications, filtered by optional status and current_only. current_only true limits results to the highest notification_version per notification_id. Each row contains notification_id, notification_version, ticket_id, ticket_version, status, priority, dig_start_date, must_be_located_by, and is_current. No pagination; the inbox is small. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter, SENT or CANCELLED; omit or null to return both.",
+          "enum": [
+            "SENT",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest notification_version per notification_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notifications": [
+              {
+                "notification_id": "NTF-2026-0042-ELEC",
+                "notification_version": 1,
+                "ticket_id": "LOC-2026-0042",
+                "ticket_version": 1,
+                "status": "SENT",
+                "priority": "NORMAL",
+                "dig_start_date": "2026-04-14",
+                "must_be_located_by": "2026-04-10",
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_filter",
+            "message": "status must be SENT or CANCELLED.",
+            "field": "status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_plant_check",
+      "goal": "Record the plant-review evidence that gates MARKED and NO_CONFLICT and can invalidate an earlier exported response.",
+      "behavior": "Requires the current SENT notification_version. determination is FACILITY_PRESENT, NO_FACILITY, or NOT_DETERMINABLE; plant_record_ids is an array of existing plant_id strings and must be non-empty for FACILITY_PRESENT; reviewer is required. Appends a check with checked_at set to current_time UTC; the highest check_id for the notification version becomes current and gates export. Re-recording after an export makes the exported MARKED/NO_CONFLICT response stale. Returns the new check.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received ELEC notification_id being reviewed.",
+          "name": "notification_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must be the current highest received version for the notification_id.",
+          "name": "notification_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FACILITY_PRESENT, NO_FACILITY, or NOT_DETERMINABLE.",
+          "enum": [
+            "FACILITY_PRESENT",
+            "NO_FACILITY",
+            "NOT_DETERMINABLE"
+          ],
+          "name": "determination",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of ElectricPlantRecord.plant_id strings reviewed; must be non-empty when determination is FACILITY_PRESENT (may be empty otherwise).",
+          "items": {
+            "type": "string"
+          },
+          "name": "plant_record_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Person or crew that performed the review.",
+          "name": "reviewer",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "check_id": "PC-0001",
+            "notification_id": "NTF-2026-0042-ELEC",
+            "notification_version": 1,
+            "determination": "FACILITY_PRESENT",
+            "plant_record_ids": [
+              "PLT-ELEC-1001"
+            ],
+            "reviewer": "R. Singh",
+            "checked_at": "2026-04-09T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "plant_record_required",
+            "message": "FACILITY_PRESENT requires at least one plant_record_id.",
+            "field": "plant_record_ids"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_response_draft",
+      "goal": "Create or update the unsent positive-response draft for the current notification version, preserving the draft's response_version until export.",
+      "behavior": "Derives response_id from notification_id by replacing NTF with RSP and keeping the -ELEC suffix. Requires the current received notification_version. If notification status is SENT, status cannot be CANCELLED; if CANCELLED, status must be CANCELLED. Refuses if an exported CANCELLED response already exists for that notification_version. If an unsent draft for this response_id exists for a different notification_version, it must be discarded first. If an unsent draft exists for this notification_version, updates it in place and preserves response_version; otherwise allocates max existing response_version + 1 (or 1). Validates status fields: MARKED needs completed_at and marked_by, expected null; NO_CONFLICT and NOT_MARKED need completed_at, marked_by null, expected null; DELAYED needs completed_at null, marked_by null, expected_completion_date strictly after must_be_located_by and not before the current America/Denver local date; CANCELLED needs completed_at null, expected null, marked_by null. completed_at is ISO 8601 UTC, at or after issued_at and at or before current_time. remarks is string or null. Plant-check evidence is checked at export. Returns the draft with responded_at null. Invalid or stale requests write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received notification_id for which the response is authored.",
+          "name": "notification_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must be the current highest received version for the notification_id.",
+          "name": "notification_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MARKED, NO_CONFLICT, DELAYED, NOT_MARKED, or CANCELLED.",
+          "enum": [
+            "MARKED",
+            "NO_CONFLICT",
+            "DELAYED",
+            "NOT_MARKED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC completion or determination timestamp, for example 2026-04-09T20:15:00Z; null only for DELAYED and CANCELLED.",
+          "nullable": true,
+          "name": "completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local YYYY-MM-DD expected completion date; required only for DELAYED, otherwise null.",
+          "nullable": true,
+          "name": "expected_completion_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for MARKED, conventionally crew_name + \" / \" + lead_name; null for every other status.",
+          "nullable": true,
+          "name": "marked_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text remarks string, or null for no remark.",
+          "nullable": true,
+          "name": "remarks",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "RSP-2026-0042-ELEC",
+            "response_version": 1,
+            "notification_id": "NTF-2026-0042-ELEC",
+            "notification_version": 1,
+            "ticket_id": "LOC-2026-0042",
+            "ticket_version": 1,
+            "utility_code": "ELEC",
+            "status": "MARKED",
+            "completed_at": "2026-04-09T14:00:00Z",
+            "expected_completion_date": null,
+            "marked_by": "Crew 2 / R. Singh",
+            "remarks": "Marked 12 kV duct bank and 240 V service lateral along north curb.",
+            "responded_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "stale_notification",
+            "message": "notification_version must be the current highest received version.",
+            "field": "notification_version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_locate_crew",
+      "goal": "Assign or reassign a locating crew and planned local locate date for one current received notification version; the plan is local and never exported.",
+      "behavior": "Requires the current highest notification_version for notification_id and that its status is SENT. crew_id must identify an active crew. planned_locate_date is a local YYYY-MM-DD date and must be on or after the America/Denver local date of issued_at; dates after must_be_located_by are allowed for the delayed path. Creates the one assignment for that notification version or updates its crew_id and planned_locate_date while preserving assignment_id. Returns the assignment. Refuses stale/cancelled notifications or inactive crews with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received notification_id to schedule.",
+          "name": "notification_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must be the current highest received version for the notification_id.",
+          "name": "notification_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LocateCrew.crew_id from list_locate_crews; the crew must be active.",
+          "name": "crew_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local YYYY-MM-DD planned locate date.",
+          "name": "planned_locate_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "ASN-0001",
+            "notification_id": "NTF-2026-0042-ELEC",
+            "notification_version": 1,
+            "crew_id": "CR-02",
+            "planned_locate_date": "2026-04-10"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "inactive_crew",
+            "message": "crew_id must identify an active locating crew.",
+            "field": "crew_id"
+          }
+        }
+      ]
+    }
+  ]
+}

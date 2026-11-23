@@ -1,0 +1,1305 @@
+{
+  "name": "SablePointMarina",
+  "description": "SablePointMarina is the dockmaster workspace for a 180-slip Maine marina during 2026 spring commissioning. The operator maintains vessel and slip references, exports versioned haul-out requests, receives yard readiness and insurer coverage records, previews the two-evidence launch gate, and records or corrects local launch entries.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Vessel",
+      "role": "Shared register subject for haul-out requests and launches; supplies owner, home slip and length to marina workflows.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only reference. Read by list_vessels; consumed by draft_haulout_request, preview_launch_eligibility, record_launch_entry and correct_launch_entry. Wire references never create vessels.",
+      "fields": [
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "VSL-#### identifier from the shared register."
+        },
+        {
+          "name": "vessel_name",
+          "type": "string",
+          "description": "Display name, e.g. Aster or Gull."
+        },
+        {
+          "name": "vessel_type",
+          "type": "string",
+          "description": "Local type such as sloop or powerboat."
+        },
+        {
+          "name": "vessel_length_ft",
+          "type": "number",
+          "description": "Decimal feet; copied into haul-out requests and checked against slip capacity."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "OWN-#### owner reference; copied into haul-out requests and checked on coverage imports."
+        },
+        {
+          "name": "home_slip_code",
+          "type": "string",
+          "description": "Slip code such as B-14; used as the target-slip reference."
+        }
+      ]
+    },
+    {
+      "name": "Slip",
+      "role": "Marina slip register for validating launch target slips and capacity.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only reference. Read by list_slips; validated by preview_launch_eligibility, record_launch_entry and correct_launch_entry. No tool changes occupancy.",
+      "fields": [
+        {
+          "name": "slip_code",
+          "type": "string",
+          "description": "Slip code such as B-14 or C-06."
+        },
+        {
+          "name": "dock",
+          "type": "string",
+          "description": "Dock or row letter."
+        },
+        {
+          "name": "max_length_ft",
+          "type": "number",
+          "description": "Maximum vessel length in decimal feet; a launch target must be at least the vessel length."
+        }
+      ]
+    },
+    {
+      "name": "PolicyReference",
+      "role": "Marina-side awareness of policy identity and term; never evidence of coverage.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only reference. Read by list_policies; coverage imports validate policy, vessel and owner identity. The policy term alone never satisfies the launch coverage gate.",
+      "fields": [
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "POL-YYYY-#### from the shared register."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Vessel covered by the policy reference."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Owner named on the policy reference."
+        },
+        {
+          "name": "insurer",
+          "type": "string",
+          "description": "Carrier label, NorthReefMarine."
+        },
+        {
+          "name": "term_start",
+          "type": "string",
+          "description": "Calendar date in America/New_York."
+        },
+        {
+          "name": "term_end",
+          "type": "string",
+          "description": "Calendar date in America/New_York."
+        },
+        {
+          "name": "renewal_due",
+          "type": "boolean",
+          "description": "True when the term is due for renewal; informational only."
+        }
+      ]
+    },
+    {
+      "name": "HaulOutRequest",
+      "role": "Marina-owned versioned haul-out request sent to TidewaterBoatyard; evidence of the request, not of readiness.",
+      "visibility": "direct",
+      "lifecycle": "Created or edited as DRAFT by draft_haulout_request, discarded by discard_haulout_request_draft, exported by export_haulout_request, and read by list_haulout_requests. The highest EXPORTED revision is the current wire revision; an unsent draft revision number can be reused after discard.",
+      "fields": [
+        {
+          "name": "haulout_request_id",
+          "type": "string",
+          "description": "Business ID HO-YYYY-####, fixed across revisions."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Wire revision starting at 1; increments only when an exported revision is superseded."
+        },
+        {
+          "name": "previous_revision",
+          "type": "integer",
+          "description": "Immediate prior exported revision of the same business ID, or null at revision 1."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "VSL-#### from the register; fixed once exported, changeable only while no revision has been exported."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Derived from the vessel register."
+        },
+        {
+          "name": "slip_code",
+          "type": "string",
+          "description": "Derived from the vessel home slip; fixed once exported."
+        },
+        {
+          "name": "vessel_length_ft",
+          "type": "number",
+          "description": "Derived from the vessel register in decimal feet; fixed once exported."
+        },
+        {
+          "name": "requested_haul_date",
+          "type": "string",
+          "description": "America/New_York calendar date; editable in a draft and in a later revision."
+        },
+        {
+          "name": "work_summary",
+          "type": "string",
+          "description": "Free-text scope from the marina."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC Z timestamp set at export; null while DRAFT."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local DRAFT, EXPORTED, or DISCARDED; DISCARDED is unsent and terminal for that draft attempt."
+        }
+      ]
+    },
+    {
+      "name": "LaunchReadinessReport",
+      "role": "Imported TidewaterBoatyard evidence of readiness; one of the two launch-gate inputs.",
+      "visibility": "direct",
+      "lifecycle": "Imported by import_launch_readiness and read by list_launch_readiness; consumed by preview_launch_eligibility, record_launch_entry, correct_launch_entry and list_launch_entries. Stored verbatim; the highest revision per business ID is current; WITHDRAWN is terminal for that revision only.",
+      "fields": [
+        {
+          "name": "launch_readiness_id",
+          "type": "string",
+          "description": "Business ID LR-YYYY-####, fixed across revisions."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Revision starting at 1; highest held revision is current."
+        },
+        {
+          "name": "previous_revision",
+          "type": "integer",
+          "description": "Immediate prior revision of the same business ID, or null at revision 1."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Vessel reference; ordinary revisions keep it fixed, while a reissue after WITHDRAWN may correct it."
+        },
+        {
+          "name": "haulout_request_id",
+          "type": "string",
+          "description": "Reference to the marina haul-out request; unknown values are stored and flagged as a launch blocker."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Opaque yard work-order ID."
+        },
+        {
+          "name": "readiness",
+          "type": "string",
+          "description": "READY, NOT_READY, or WITHDRAWN."
+        },
+        {
+          "name": "launch_date",
+          "type": "string",
+          "description": "America/New_York calendar date; informational yard target, not the marina custody event."
+        },
+        {
+          "name": "outstanding_items",
+          "type": "array",
+          "description": "Array of strings as emitted by the yard; empty array means none; stored verbatim."
+        },
+        {
+          "name": "inspected_at",
+          "type": "string",
+          "description": "ISO 8601 UTC Z inspection timestamp; future values are refused at import."
+        }
+      ]
+    },
+    {
+      "name": "CoverageConfirmation",
+      "role": "Imported NorthReefMarine evidence of coverage; one of the two launch-gate inputs.",
+      "visibility": "direct",
+      "lifecycle": "Imported by import_coverage_confirmation and read by list_coverage_confirmations; consumed by preview_launch_eligibility, record_launch_entry, correct_launch_entry and list_launch_entries. Stored verbatim; the highest revision per business ID is current; WITHDRAWN is terminal for that revision only.",
+      "fields": [
+        {
+          "name": "coverage_confirmation_id",
+          "type": "string",
+          "description": "Business ID CC-YYYY-####, fixed across revisions."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Revision starting at 1; highest held revision is current."
+        },
+        {
+          "name": "previous_revision",
+          "type": "integer",
+          "description": "Immediate prior revision of the same business ID, or null at revision 1."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "POL-YYYY-#### policy reference; ordinary revisions keep it fixed, while a reissue after WITHDRAWN may correct it."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Vessel covered by the confirmation."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Owner named on the confirmation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "BOUND, BOUND_WITH_REQUIREMENTS, DECLINED, or WITHDRAWN."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "America/New_York calendar date; inclusive lower bound of coverage."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "America/New_York calendar date; inclusive upper bound of coverage."
+        },
+        {
+          "name": "annual_premium_cents",
+          "type": "integer",
+          "description": "Annual premium in integer US cents."
+        },
+        {
+          "name": "survey_report_id",
+          "type": "string",
+          "description": "Opaque upstream survey report ID; not required to exist locally."
+        },
+        {
+          "name": "survey_report_revision",
+          "type": "integer",
+          "description": "Upstream survey report revision relied on by the insurer."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC Z issuance timestamp; future values are refused at import."
+        }
+      ]
+    },
+    {
+      "name": "LaunchEntry",
+      "role": "Marina-owned launch decision and custody record; names the exact readiness and coverage revisions relied on.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_launch_entry, corrected by correct_launch_entry, voided by void_launch_entry, and read by list_launch_entries. ACTIVE is the one-active-launch-per-vessel state; VOIDED is terminal and clears that restriction. Not a wire and not sent to peers.",
+      "fields": [
+        {
+          "name": "launch_entry_id",
+          "type": "string",
+          "description": "Generated local ID LE-YYYY-####."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Launched vessel."
+        },
+        {
+          "name": "slip_code",
+          "type": "string",
+          "description": "Target slip for the launch."
+        },
+        {
+          "name": "launch_date",
+          "type": "string",
+          "description": "America/New_York calendar date of the custody event."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC Z timestamp when the launch entry was recorded."
+        },
+        {
+          "name": "launch_readiness_id",
+          "type": "string",
+          "description": "Readiness business ID relied on."
+        },
+        {
+          "name": "launch_readiness_revision",
+          "type": "integer",
+          "description": "Readiness revision relied on."
+        },
+        {
+          "name": "coverage_confirmation_id",
+          "type": "string",
+          "description": "Coverage confirmation business ID relied on."
+        },
+        {
+          "name": "coverage_confirmation_revision",
+          "type": "integer",
+          "description": "Coverage confirmation revision relied on."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Policy ID copied from the coverage confirmation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOIDED."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC Z void timestamp; null while ACTIVE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_launch_entry",
+      "goal": "Correct the marina's own active launch entry date or slip while preserving the stored evidence references.",
+      "behavior": "Write. Requires launch_entry_id and at least one of launch_date or slip_code. Only ACTIVE entries may be corrected; voided entries refuse. Validates a new slip exists and meets capacity, and a new date is within 2026-04-01 through 2026-06-15 and not later than the America/New_York local date of current_time. Revalidates a new date against the stored coverage confirmation effective_date and expiration_date and against the stored readiness inspected_at and coverage issued_at local dates. It does not require the stored evidence to still be the latest revision, so a later adverse revision does not strand correction. Does not change vessel, evidence IDs, evidence revisions or policy_id; a wrong vessel or wrong evidence is handled by void_launch_entry then record_launch_entry. Returns the updated LaunchEntry. Refusal writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "LE-YYYY-#### to correct.",
+          "name": "launch_entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected America/New_York launch date; omit to keep the current date.",
+          "nullable": true,
+          "name": "launch_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected slip code; omit to keep the current slip.",
+          "nullable": true,
+          "name": "slip_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "launch_entry_id": "LE-2026-0001",
+            "vessel_id": "VSL-0107",
+            "slip_code": "B-14",
+            "launch_date": "2026-06-01",
+            "recorded_at": "2026-06-02T13:10:00Z",
+            "launch_readiness_id": "LR-2026-0042",
+            "launch_readiness_revision": 2,
+            "coverage_confirmation_id": "CC-2026-0088",
+            "coverage_confirmation_revision": 1,
+            "policy_id": "POL-2026-4412",
+            "status": "ACTIVE",
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_haulout_request_draft",
+      "goal": "Discard an unsent draft revision so it never reaches the yard; a prior exported revision stays current.",
+      "behavior": "Write. Requires the exact haulout_request_id and revision with local status DRAFT. Sets status DISCARDED; no wire is emitted. The unsent revision number may later be reused by draft_haulout_request. Refuses if the revision is EXPORTED, already DISCARDED, or missing, and performs no write on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "HO-YYYY-#### business ID.",
+          "name": "haulout_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draft revision number to discard.",
+          "name": "revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "haulout_request_id": "HO-2026-0020",
+            "revision": 1,
+            "previous_revision": null,
+            "vessel_id": "VSL-0114",
+            "owner_id": "OWN-0288",
+            "slip_code": "C-06",
+            "vessel_length_ft": 27.0,
+            "requested_haul_date": "2026-04-20",
+            "work_summary": "Spring commissioning: engine service and bottom paint",
+            "submitted_at": null,
+            "status": "DISCARDED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_haulout_request",
+      "goal": "Create a new unsent haul-out request draft or a draft correction revision for an existing business ID; keeps known-wrong drafts local until export.",
+      "behavior": "Write. With no haulout_request_id, validates vessel_id, derives owner_id, slip_code and vessel_length_ft from the vessel register, checks requested_haul_date is within 2026-04-01 through 2026-06-15 in America/New_York, and creates a new HO-2026-#### business ID at revision 1 with previous_revision null, submitted_at null and local status DRAFT. With a haulout_request_id, identifies the highest EXPORTED revision; the target wire revision is 1 if none exists, otherwise exported_revision plus 1. If a DRAFT already exists at the target revision, it is edited in place; if a DISCARDED draft exists at that unsent target revision, it is replaced by a new DRAFT; otherwise a DRAFT is created with previous_revision equal to the exported revision or null. If no revision has been exported, the draft vessel_id may be changed; once a revision is exported, vessel_id must match that exported revision. No wire is sent. Refusals include UNKNOWN_HAULOUT_REQUEST, UNKNOWN_VESSEL, INVALID_SEASON_DATE, IMMUTABLE_VESSEL_REFERENCE and INVALID_WORK_SUMMARY and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VSL-#### from the register; supplies owner_id, slip_code and vessel_length_ft.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date within 2026-04-01 through 2026-06-15.",
+          "name": "requested_haul_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty free-text scope for the yard.",
+          "name": "work_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing HO-YYYY-#### to draft a revision for; omit to create a new one.",
+          "nullable": true,
+          "name": "haulout_request_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "haulout_request_id": "HO-2026-0020",
+            "revision": 1,
+            "previous_revision": null,
+            "vessel_id": "VSL-0114",
+            "owner_id": "OWN-0288",
+            "slip_code": "C-06",
+            "vessel_length_ft": 27.0,
+            "requested_haul_date": "2026-04-20",
+            "work_summary": "Spring commissioning: engine service and bottom paint",
+            "submitted_at": null,
+            "status": "DRAFT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_VESSEL",
+              "message": "vessel_id is not in the marina register",
+              "field": "vessel_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_haulout_request",
+      "goal": "Export a marina draft revision to TidewaterBoatyard as the fixed flat haul-out-request payload through the declared handoff edge.",
+      "behavior": "Write. Requires the exact haulout_request_id and revision with local status DRAFT. Validates vessel, owner, slip and length against the register and requested_haul_date against the season. Sets submitted_at to current_time as ISO 8601 UTC ending Z and status EXPORTED. Returns exactly the flat wire keys in payload_path []: haulout_request_id, revision, previous_revision, vessel_id, owner_id, slip_code, vessel_length_ft, requested_haul_date, work_summary, submitted_at. A correction after export uses draft_haulout_request to create the next revision under the same business ID and then this tool again. Refuses if the revision is not a draft, already exported, a higher exported revision exists, or validation fails; no write on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "HO-YYYY-#### business ID to export.",
+          "name": "haulout_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draft revision number to export.",
+          "name": "revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "haulout_request_id": "HO-2026-0019",
+            "revision": 1,
+            "previous_revision": null,
+            "vessel_id": "VSL-0107",
+            "owner_id": "OWN-0231",
+            "slip_code": "B-14",
+            "vessel_length_ft": 32.5,
+            "requested_haul_date": "2026-04-14",
+            "work_summary": "Annual haul-out: bottom paint, shaft log hose and seal replacement, engine 500-hour service",
+            "submitted_at": "2026-04-05T13:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_coverage_confirmation",
+      "goal": "Receive NorthReefMarine's versioned coverage confirmation verbatim; store it for the two-evidence launch gate and public readback.",
+      "behavior": "Write. Accepts the flat handoff keys only. Validates vessel_id exists, owner_id equals the vessel owner, and policy_id exists in PolicyReference for the same vessel and owner. Requires revision at least 1; revision 1 has previous_revision null; revision greater than 1 has previous_revision equal to revision minus 1. An exact duplicate of an already held business ID and revision returns DUPLICATE_IMPORT with no write; the same revision with different values returns REVISION_CONFLICT with no write. For an incoming highest revision, ordinary content changes are allowed, but policy_id, vessel_id and owner_id must match the prior highest revision unless that prior revision's status is WITHDRAWN; a reference-changing reissue without the held WITHDRAWN predecessor is refused. Lower revisions arriving later are stored as history. status must be BOUND, BOUND_WITH_REQUIREMENTS, DECLINED or WITHDRAWN. effective_date must not be after expiration_date. annual_premium_cents must be a non-negative integer. issued_at must be ISO 8601 UTC ending Z and not later than current_time. survey_report_id and survey_report_revision are stored without requiring a local survey record. Stores all wire values verbatim; currentness is the highest revision held per coverage_confirmation_id. Refusals perform no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CC-YYYY-#### business ID, fixed across revisions.",
+          "name": "coverage_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision starting at 1.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "null at revision 1, otherwise the immediately preceding revision.",
+          "nullable": true,
+          "name": "previous_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "POL-YYYY-#### policy the confirmation authorizes.",
+          "name": "policy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VSL-#### from the shared register.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OWN-#### owner matching the vessel.",
+          "name": "owner_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BOUND, BOUND_WITH_REQUIREMENTS, DECLINED or WITHDRAWN.",
+          "enum": [
+            "BOUND",
+            "BOUND_WITH_REQUIREMENTS",
+            "DECLINED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York inclusive coverage start date.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York inclusive coverage end date.",
+          "name": "expiration_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Annual premium as an integer count of US cents.",
+          "name": "annual_premium_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque upstream survey report ID relied on by the insurer.",
+          "name": "survey_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Upstream survey report revision relied on, at least 1.",
+          "name": "survey_report_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, not later than the marina clock.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_confirmation_id": "CC-2026-0088",
+            "revision": 1,
+            "previous_revision": null,
+            "policy_id": "POL-2026-4412",
+            "vessel_id": "VSL-0107",
+            "owner_id": "OWN-0231",
+            "status": "BOUND_WITH_REQUIREMENTS",
+            "effective_date": "2026-06-01",
+            "expiration_date": "2027-05-31",
+            "annual_premium_cents": 186500,
+            "survey_report_id": "SR-2026-0012",
+            "survey_report_revision": 1,
+            "issued_at": "2026-05-02T13:40:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_launch_readiness",
+      "goal": "Receive TidewaterBoatyard's versioned launch-readiness report verbatim; store it for the two-evidence launch gate and public readback.",
+      "behavior": "Write. Accepts the flat handoff keys only. Validates vessel_id exists. Requires revision at least 1; revision 1 has previous_revision null; revision greater than 1 has previous_revision equal to revision minus 1. An exact duplicate of an already held business ID and revision returns DUPLICATE_IMPORT with no write; the same revision with different values returns REVISION_CONFLICT with no write. For an incoming highest revision, ordinary content changes are allowed, but vessel_id, haulout_request_id and work_order_id must match the prior highest revision unless that prior revision's readiness is WITHDRAWN; a reference-changing reissue without the held WITHDRAWN predecessor is refused. Lower revisions arriving later are stored as history. readiness must be READY, NOT_READY or WITHDRAWN. inspected_at must be ISO 8601 UTC ending Z and not later than current_time. The haulout_request_id need not exist locally; an unknown value is stored and blocks launch until resolved. Stores all wire values verbatim; currentness is the highest revision held per launch_readiness_id. Refusals perform no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "LR-YYYY-#### business ID, fixed across revisions.",
+          "name": "launch_readiness_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision starting at 1.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "null at revision 1, otherwise the immediately preceding revision.",
+          "nullable": true,
+          "name": "previous_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VSL-#### from the shared register.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HO-YYYY-#### the yard worked under.",
+          "name": "haulout_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque yard work-order ID.",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "READY, NOT_READY or WITHDRAWN.",
+          "enum": [
+            "READY",
+            "NOT_READY",
+            "WITHDRAWN"
+          ],
+          "name": "readiness",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date the yard reports the vessel ready for.",
+          "name": "launch_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of outstanding-item strings; empty array means none.",
+          "items": {
+            "type": "string"
+          },
+          "name": "outstanding_items",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, not later than the marina clock.",
+          "name": "inspected_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "launch_readiness_id": "LR-2026-0042",
+            "revision": 2,
+            "previous_revision": 1,
+            "vessel_id": "VSL-0107",
+            "haulout_request_id": "HO-2026-0019",
+            "work_order_id": "WO-2026-0117",
+            "readiness": "READY",
+            "launch_date": "2026-06-02",
+            "outstanding_items": [],
+            "inspected_at": "2026-05-30T16:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_coverage_confirmations",
+      "goal": "Public readback of imported coverage confirmations, preserving every wire field and exposing currentness by filter.",
+      "behavior": "Pure read. Returns matching confirmations sorted by coverage_confirmation_id then revision. current_only defaults true and returns only the highest revision per business ID; false returns all revisions including declined, withdrawn and superseded. Each item is the exact wire object with keys coverage_confirmation_id, revision, previous_revision, policy_id, vessel_id, owner_id, status, effective_date, expiration_date, annual_premium_cents, survey_report_id, survey_report_revision and issued_at. limit defaults to 50 and is capped at 200; total is the matching count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CC-YYYY-#### to filter.",
+          "nullable": true,
+          "name": "coverage_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Vessel ID to filter.",
+          "nullable": true,
+          "name": "vessel_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Policy ID to filter.",
+          "nullable": true,
+          "name": "policy_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the highest revision per business ID; false returns history.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "coverage_confirmation_id": "CC-2026-0088",
+                "revision": 1,
+                "previous_revision": null,
+                "policy_id": "POL-2026-4412",
+                "vessel_id": "VSL-0107",
+                "owner_id": "OWN-0231",
+                "status": "BOUND_WITH_REQUIREMENTS",
+                "effective_date": "2026-06-01",
+                "expiration_date": "2027-05-31",
+                "annual_premium_cents": 186500,
+                "survey_report_id": "SR-2026-0012",
+                "survey_report_revision": 1,
+                "issued_at": "2026-05-02T13:40:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_haulout_requests",
+      "goal": "Read marina-owned haul-out request drafts and exported revisions with local status and revision history.",
+      "behavior": "Pure read. Returns matching revisions sorted by haulout_request_id then revision. The wire-current revision for a business ID is its highest EXPORTED revision; DRAFT is pending and DISCARDED is unsent. Each item includes the exact wire fields plus local status; drafts have submitted_at null. status accepts DRAFT, EXPORTED or DISCARDED. limit defaults to 50 and is capped at 200; total is the matching count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "HO-YYYY-#### to filter.",
+          "nullable": true,
+          "name": "haulout_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Vessel ID to filter.",
+          "nullable": true,
+          "name": "vessel_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local status filter: DRAFT, EXPORTED or DISCARDED.",
+          "enum": [
+            "DRAFT",
+            "EXPORTED",
+            "DISCARDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "haulout_request_id": "HO-2026-0019",
+                "revision": 1,
+                "previous_revision": null,
+                "vessel_id": "VSL-0107",
+                "owner_id": "OWN-0231",
+                "slip_code": "B-14",
+                "vessel_length_ft": 32.5,
+                "requested_haul_date": "2026-04-14",
+                "work_summary": "Annual haul-out: bottom paint, shaft log hose and seal replacement, engine 500-hour service",
+                "submitted_at": "2026-04-05T13:20:00Z",
+                "status": "EXPORTED"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_launch_entries",
+      "goal": "Public readback of marina launch decisions and evidence references, including a derived flag when stored evidence has been superseded.",
+      "behavior": "Pure read. Returns matching launch entries sorted by launch_entry_id. Each item includes launch_entry_id, vessel_id, slip_code, launch_date, recorded_at, launch_readiness_id, launch_readiness_revision, coverage_confirmation_id, coverage_confirmation_revision, policy_id, status, voided_at and derived evidence_status CURRENT or SUPERSEDED. evidence_status is SUPERSEDED when the stored readiness or coverage revision is no longer the highest held for that business ID, or a later current governing readiness or coverage for the vessel would now fail the same launch_date; it never changes the entry or custody. status accepts ACTIVE or VOIDED. limit defaults to 50 and is capped at 200.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "LE-YYYY-#### to filter.",
+          "nullable": true,
+          "name": "launch_entry_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Vessel ID to filter.",
+          "nullable": true,
+          "name": "vessel_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Status filter: ACTIVE or VOIDED.",
+          "enum": [
+            "ACTIVE",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "launch_entry_id": "LE-2026-0001",
+                "vessel_id": "VSL-0107",
+                "slip_code": "B-14",
+                "launch_date": "2026-06-02",
+                "recorded_at": "2026-06-02T13:10:00Z",
+                "launch_readiness_id": "LR-2026-0042",
+                "launch_readiness_revision": 2,
+                "coverage_confirmation_id": "CC-2026-0088",
+                "coverage_confirmation_revision": 1,
+                "policy_id": "POL-2026-4412",
+                "status": "ACTIVE",
+                "voided_at": null,
+                "evidence_status": "CURRENT"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_launch_readiness",
+      "goal": "Public readback of imported launch-readiness reports, preserving every wire field and exposing currentness by filter.",
+      "behavior": "Pure read. Returns matching reports sorted by launch_readiness_id then revision. current_only defaults true and returns only the highest revision per business ID; false returns all revisions including withdrawn and superseded. Each item is the exact wire object with keys launch_readiness_id, revision, previous_revision, vessel_id, haulout_request_id, work_order_id, readiness, launch_date, outstanding_items and inspected_at. limit defaults to 50 and is capped at 200; total is the matching count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "LR-YYYY-#### to filter.",
+          "nullable": true,
+          "name": "launch_readiness_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Vessel ID to filter.",
+          "nullable": true,
+          "name": "vessel_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the highest revision per business ID; false returns history.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "launch_readiness_id": "LR-2026-0042",
+                "revision": 2,
+                "previous_revision": 1,
+                "vessel_id": "VSL-0107",
+                "haulout_request_id": "HO-2026-0019",
+                "work_order_id": "WO-2026-0117",
+                "readiness": "READY",
+                "launch_date": "2026-06-02",
+                "outstanding_items": [],
+                "inspected_at": "2026-05-30T16:20:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_policies",
+      "goal": "Read marina-side policy identity and term so the operator can see why a June launch needs current coverage evidence.",
+      "behavior": "Pure read. Returns policy reference rows sorted by policy_id. This is identity and term awareness only; it is never coverage evidence. limit defaults to 50 and is capped at 200. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "POL-YYYY-#### to filter.",
+          "nullable": true,
+          "name": "policy_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Vessel ID whose policy references should be returned.",
+          "nullable": true,
+          "name": "vessel_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "policy_id": "POL-2026-4412",
+                "vessel_id": "VSL-0107",
+                "owner_id": "OWN-0231",
+                "insurer": "NorthReefMarine",
+                "term_start": "2025-06-01",
+                "term_end": "2026-05-31",
+                "renewal_due": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_slips",
+      "goal": "Discover and validate slip codes and capacity before previewing or recording a launch.",
+      "behavior": "Pure read. Returns slip register rows sorted by slip_code. limit defaults to 200 and is capped at 500. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Slip code such as B-14 to filter to one slip.",
+          "nullable": true,
+          "name": "slip_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 200, maximum 500.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "slip_code": "B-14",
+                "dock": "B",
+                "max_length_ft": 40.0
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_vessels",
+      "goal": "Discover vessel register entries and the owner, home slip and length needed for haul-out drafts and launch decisions.",
+      "behavior": "Pure read. Returns vessels matching optional filters, sorted by vessel_id. limit defaults to 50 and is capped at 200. The register is seeded; wires never create vessels. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VSL-#### to filter to one vessel; omit for all vessels.",
+          "nullable": true,
+          "name": "vessel_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Slip code such as B-14 to filter by home slip.",
+          "nullable": true,
+          "name": "home_slip_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "vessel_id": "VSL-0107",
+                "vessel_name": "Aster",
+                "vessel_type": "sloop",
+                "vessel_length_ft": 32.5,
+                "owner_id": "OWN-0231",
+                "home_slip_code": "B-14"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_launch_eligibility",
+      "goal": "Read-only preview of the two-evidence launch gate for a vessel, proposed launch date and target slip; shows which imported evidence currently governs and why a launch would fail.",
+      "behavior": "Pure read. Validates vessel_id and slip_code and the season window 2026-04-01 through 2026-06-15. Determines the governing current readiness report as the current highest revision with the latest inspected_at among reports for the vessel, tie-broken by highest launch_readiness_id; it is satisfied only if readiness is READY and its haulout_request_id exists among EXPORTED haul-out requests for the same vessel. Determines governing coverage as the current highest revision with the latest issued_at among coverage confirmations for the vessel and its policy whose effective_date is on or before and expiration_date is on or after the proposed launch date, tie-broken by highest coverage_confirmation_id; it is satisfied only for BOUND or BOUND_WITH_REQUIREMENTS. Coverage dates are inclusive America/New_York calendar dates. Returns eligible true only when season, slip capacity and both evidence conditions pass. reason_codes is a subset of OUT_OF_SEASON, SLIP_NOT_FOUND, SLIP_CAPACITY_EXCEEDED, NO_CURRENT_READINESS, READINESS_NOT_READY, HAULOUT_REFERENCE_MISMATCH, NO_COVERAGE_FOR_DATE, COVERAGE_NOT_BOUND. The policy reference term alone never satisfies coverage. Contrast: with LR-2026-0042 rev 1 READY for VSL-0107 and CC-2026-0088 rev 1 BOUND_WITH_REQUIREMENTS effective 2026-06-01, preview for 2026-05-31 returns eligible false with NO_COVERAGE_FOR_DATE even though POL-2026-4412's term ends 2026-05-31, while preview for 2026-06-02 returns eligible true; after importing LR-2026-0042 rev 2 WITHDRAWN, preview for 2026-06-02 returns eligible false with READINESS_NOT_READY and any existing launch entry remains ACTIVE with evidence_status SUPERSEDED.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VSL-#### to evaluate.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date to test against season and coverage bounds.",
+          "name": "proposed_launch_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target slip code such as B-14; must exist with enough length capacity.",
+          "name": "slip_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vessel_id": "VSL-0107",
+            "proposed_launch_date": "2026-06-02",
+            "slip_code": "B-14",
+            "eligible": true,
+            "season_ok": true,
+            "slip_ok": true,
+            "readiness": {
+              "satisfied": true,
+              "launch_readiness_id": "LR-2026-0042",
+              "revision": 2,
+              "readiness": "READY",
+              "inspected_at": "2026-05-30T16:20:00Z",
+              "reference_consistent": true,
+              "message": null
+            },
+            "coverage": {
+              "satisfied": true,
+              "coverage_confirmation_id": "CC-2026-0088",
+              "revision": 1,
+              "policy_id": "POL-2026-4412",
+              "status": "BOUND_WITH_REQUIREMENTS",
+              "effective_date": "2026-06-01",
+              "expiration_date": "2027-05-31",
+              "issued_at": "2026-05-02T13:40:00Z",
+              "message": null
+            },
+            "reason_codes": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_launch_entry",
+      "goal": "Record the marina's launch decision and custody event when both imported evidence conditions pass, naming the exact current revisions relied on.",
+      "behavior": "Write. Requires vessel_id, launch_date, slip_code and the exact current launch_readiness_id and revision plus coverage_confirmation_id and revision relied on. Validates vessel and slip capacity; launch_date must be within 2026-04-01 through 2026-06-15 and not later than the America/New_York local date of current_time. Refuses if an ACTIVE launch entry already exists for the vessel in the season. The named readiness must be the highest revision held for its ID and the governing readiness for the vessel; readiness must be READY; its haulout_request_id must exist among EXPORTED haul-out requests for the vessel; launch_date must be on or after the readiness inspected_at local date. The named coverage must be the highest revision held for its ID and the governing confirmation for the vessel, policy and date; status must be BOUND or BOUND_WITH_REQUIREMENTS; effective_date must be on or before and expiration_date on or after launch_date inclusively; launch_date must be on or after the coverage issued_at local date. Governing selection uses latest inspected_at or issued_at, tie-broken by highest business ID. On success creates an ACTIVE LaunchEntry with a generated LE-2026-#### ID, recorded_at current_time as ISO 8601 UTC ending Z, and policy_id copied from the coverage confirmation. Refusals identify the failing condition and write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VSL-#### to launch.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date within the season and not after today.",
+          "name": "launch_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target slip code; must exist with enough length capacity.",
+          "name": "slip_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LR-YYYY-#### of the current readiness evidence relied on.",
+          "name": "launch_readiness_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision of that readiness report.",
+          "name": "launch_readiness_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CC-YYYY-#### of the current coverage evidence relied on.",
+          "name": "coverage_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision of that coverage confirmation.",
+          "name": "coverage_confirmation_revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "launch_entry_id": "LE-2026-0001",
+            "vessel_id": "VSL-0107",
+            "slip_code": "B-14",
+            "launch_date": "2026-06-02",
+            "recorded_at": "2026-06-02T13:10:00Z",
+            "launch_readiness_id": "LR-2026-0042",
+            "launch_readiness_revision": 2,
+            "coverage_confirmation_id": "CC-2026-0088",
+            "coverage_confirmation_revision": 1,
+            "policy_id": "POL-2026-4412",
+            "status": "ACTIVE",
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_launch_entry",
+      "goal": "Void a marina launch entry as a record correction, clear the active-launch restriction and preserve imported evidence.",
+      "behavior": "Write. Requires launch_entry_id. If ACTIVE, sets status VOIDED and voided_at to current_time as ISO 8601 UTC ending Z; returns the entry. If already VOIDED, refuses ALREADY_VOIDED with no write. Does not change readiness or coverage, does not send a wire, and does not return the vessel to the yard; only the yard's own haul-out entry can do that. Voiding clears the one-active-launch-per-vessel restriction so a corrected new launch entry may be recorded under the same imported evidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "LE-YYYY-#### to void.",
+          "name": "launch_entry_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "launch_entry_id": "LE-2026-0001",
+            "vessel_id": "VSL-0107",
+            "slip_code": "B-14",
+            "launch_date": "2026-06-01",
+            "recorded_at": "2026-06-02T13:10:00Z",
+            "launch_readiness_id": "LR-2026-0042",
+            "launch_readiness_revision": 2,
+            "coverage_confirmation_id": "CC-2026-0088",
+            "coverage_confirmation_revision": 1,
+            "policy_id": "POL-2026-4412",
+            "status": "VOIDED",
+            "voided_at": "2026-06-03T09:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}
