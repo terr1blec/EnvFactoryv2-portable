@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from src.gen.artifacts import operation_folder, report_root
 from src.gen.eco_gen.registry import (
-    WORKFLOW_GRADE_VERSION, ecosystem_lock, handoff_validation_version, handoff_fingerprint, load_ecosystems,
+    ecosystem_lock, handoff_validation_version, handoff_fingerprint, load_ecosystems,
     save_ecosystems, write_ecosystem_json,
 )
 from src.gen.env_gen.library import library_lock, pending_receipt, settle_commit
@@ -22,10 +22,6 @@ from src.gen.rubrics import GRADE_VERSION, gateway_retry_options, judge
 from src.gen.eco_gen.workflow_grade import assess_workflow
 from src.gen.eco_gen.workflow_runner import WorkflowRunner
 from src.utils.hashing import sha256_json
-
-
-def _grade_version(spec):
-    return WORKFLOW_GRADE_VERSION if spec.get("workflow") else GRADE_VERSION
 
 
 def _assessment(spec):
@@ -162,8 +158,10 @@ def matching_grades(config, spec, snapshot_key):
             report = json.loads(path.read_bytes())
         except (OSError, ValueError):
             continue
-        if (isinstance(report, dict) and report.get("ecosystem") == name and report.get("grade_version") == _grade_version(spec)
-                and report.get("handoff_validation_version") == handoff_validation_version(spec)
+        version_ok = (report.get("assessment") == "workflow_execution" if spec.get("workflow")
+                      else report.get("grade_version") == GRADE_VERSION
+                      and report.get("handoff_validation_version") == handoff_validation_version(spec))
+        if (isinstance(report, dict) and report.get("ecosystem") == name and version_ok
                 and report.get("snapshot_hash") == snapshot_key
                 and not any(f.get("code") == "stale_snapshot" for f in report.get("findings", []))):
             yield path, report
@@ -288,7 +286,7 @@ async def grade(generator, name, *, member_grades=None):
     if spec is None:
         raise ValueError(f"Unknown ecosystem {name!r}; --grade requires an existing ecosystem.")
     identifier = uuid4().hex
-    report = {"ecosystem": name, "grade_version": _grade_version(spec),
+    report = {"ecosystem": name, "grade_version": GRADE_VERSION,
               "started_at": _now(),
               "status": "incomplete", "source_hashes": {}, "findings": [], "rubrics": [], "member_grades": {},
               "usage": None, **_assessment(spec)}
@@ -301,7 +299,6 @@ async def grade(generator, name, *, member_grades=None):
         with TemporaryDirectory(prefix="toolagent-ecosystem-grade-") as temporary:
             snapshot, frozen = await settle_commit(_capture, generator, base, name, Path(temporary), for_grade=True)
             workflow = snapshot.spec.get("workflow")
-            report["grade_version"] = _grade_version(snapshot.spec)
             report.update(_assessment(snapshot.spec))
             report["handoff_validation_version"] = handoff_validation_version(snapshot.spec)
             report["contract_hash"] = handoff_fingerprint(snapshot.spec)

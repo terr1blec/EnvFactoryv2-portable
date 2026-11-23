@@ -230,11 +230,6 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
         document.write_text(workflow + "\nNew required interaction.")
         assert current_quality() == "unassessed"
         document.write_text(workflow + "\n")
-        old_design = {k: v for k, v in saved.items() if k != "workflow_grade"}
-        # Earlier workflow grading contracts cannot certify the current execution rules.
-        for old_payload in [old_design, *({"grade_version": version, "design": old_design} for version in (6, 7))]:
-            old_grade = {**saved["workflow_grade"], "contract_hash": sha256_json(old_payload, strict=True)}
-            assert not selectable({**saved, "workflow_grade": old_grade})
         assert not selectable({**saved, "workflow": workflow + "\nAlso publish the receipt."})
         path.write_text(path.read_text() + "\n# revised member\n")
         assert not selectable()

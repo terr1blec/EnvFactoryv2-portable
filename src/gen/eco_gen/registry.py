@@ -16,8 +16,6 @@ from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME
 from src.utils.parser import parse_iso_time
 from src.utils.hashing import sha256_json
 
-WORKFLOW_GRADE_VERSION = 8
-
 
 def requires_joint_validation(spec):
     return bool(spec.get("handoffs") or spec.get("acceptance_cases"))
@@ -39,9 +37,7 @@ def handoff_validation_version(spec):
 def handoff_fingerprint(spec):
     """Bind each review to the design it actually used, preserving old native receipts."""
     if spec.get("workflow"):
-        # 实际执行的成绩不能复用旧版源码阅读的结论。
-        return sha256_json({"grade_version": WORKFLOW_GRADE_VERSION,
-                            "design": {k: v for k, v in spec.items() if k != "workflow_grade"}}, strict=True)
+        return sha256_json({k: v for k, v in spec.items() if k != "workflow_grade"}, strict=True)
     # Earlier receipts do not certify observed producer values against the loaded
     # receiver's primitive types/nullability, even with unchanged source hashes.
     return sha256_json({"validation_version": handoff_validation_version(spec),
