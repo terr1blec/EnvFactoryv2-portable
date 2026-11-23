@@ -1125,6 +1125,16 @@ def test_noop_relabel_of_inherited_check_keeps_parent_even_when_both_witnesses_p
     assert parent.spec.checks[0].kind == "subgoal" and parent.spec.checks[0].evidence_kind == "state"
 
 
+def test_parent_locked_summary_renders_scopes_and_unbound_fields():
+    _, _context, parent = _setup()
+    binding = _refund_binding()
+    binding["unbound_fields"] = {
+        "Shop.orders.credit_note": "not part of parent",
+        "Shop.orders.memo": "arbitrary text",
+    }
+    parent.construction["evidence"] = {"refund": {"task_description": parent.query, "binding": binding}}
+    locked = design_stage._parent_locked_summary(parent)
+    assert "Shop.orders.credit_note" in locked and "refund" in locked
 
 
 def test_evolve_round_retries_once_on_child_failed_and_caps_medium_to_one_round(monkeypatch):

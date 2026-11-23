@@ -1900,3 +1900,44 @@ async def test_audit_rejections_preserve_judge_rationale_without_granting_covera
 
 
 
+
+
+
+
+
+
+def test_diagnostic_probes_and_changed_records_render_expected_signals():
+    from src.gen.grade_gen.state import diagnostic_probes, render_changed_records
+
+    context = _bound_probe_context()
+    grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+    observer = """
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = [r for r in table(final_state, "decisions", env="Env").values()
+            if r.get("credit_id") == "CRD-1" and r.get("status") == "approved"]
+    return rows
+"""
+    grader = compile_grade_fcn(bind_grade_spec(grade_spec, observer, drift={}))
+    evaluate_trials(context, grader)
+
+    # Turn-1 changed-record inventory surfaces added D1 on reference
+    changed = json.loads(render_changed_records(context))
+    assert changed == {"reference": [{"env": "Env", "collection": "decisions", "id": "D1", "added": True}]}
+
+    # Non-ordering task: flags unchecked currency, skips declared unbound_fields (note), omits order-swap noise
+    context.query = "Before lunch, approve credit CRD-1."  # ordinary prose "Before" must NOT trigger order probe
+    diag = diagnostic_probes(context, grader)
+    assert "Env.decisions[D1].currency" in diag
+    assert "Env.decisions[D1].note" not in diag
+    assert "Order sensitivity" not in diag
+
+    # Ordering lever task: surfaces order-sensitivity note when reversing tool calls still passes
+    context.spec.levers = [{"lever": "ordering", "realization": "verify prerequisite before approval"}]
+    diag_order = diagnostic_probes(context, grader)
+    assert "reversing the reference tool-call order" in diag_order
+
+
+
+
+
+

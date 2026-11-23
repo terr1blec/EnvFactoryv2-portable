@@ -7,7 +7,6 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime
-from glob import glob
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -97,13 +96,6 @@ class EcoGen(Gen):
             self.config.environment_config_path, self.config.sketch_folder, env_names=envs,
         ) if envs else "No available environments."
 
-    def _prior(self, registry):
-        """The live registry plus earlier catalogs, so a fresh registry does not repeat their settings."""
-        prior = {}
-        for pattern in getattr(self.config, "catalog_paths", ()):
-            for path in sorted(glob(pattern)):
-                prior.update(load_ecosystems(path))
-        return {**prior, **registry}
 
     def _usable(self, registry, admitted):
         reviewed = {member for spec in registry.values()
@@ -177,7 +169,7 @@ class EcoGen(Gen):
                 + f"Requested name: {name or 'Choose a new name'}\n"
                 f"Maximum members: {self.config.max_ecosystem_envs}\n"
                 f"Other ecosystems (do not duplicate their settings):\n"
-                f"{summarize_ecosystems({n: s for n, s in self._prior(registry).items() if not existing or n != existing['name']})}\n\n"
+                f"{summarize_ecosystems({n: s for n, s in registry.items() if not existing or n != existing['name']})}\n\n"
                 f"Unavailable or reserved member names (choose other names): {', '.join(unavailable) or 'None'}\n"
                 f"Available capabilities:\n{self._catalog(available)}"
             ),
@@ -196,7 +188,7 @@ class EcoGen(Gen):
         if existing is not None:
             spec = self._extension_spec(existing, spec)
         else:
-            assert spec["name"] not in self._prior(registry), "New ecosystem names must be unique"
+            assert spec["name"] not in registry, "New ecosystem names must be unique"
         assert not name or spec["name"] == name, "Keep the requested ecosystem name"
         if existing is not None and spec == existing:
             return spec

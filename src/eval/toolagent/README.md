@@ -13,11 +13,10 @@ Evaluation budgets and settings are independent of Slime training.
 | `runtime/` | Solver backends, isolated tool sessions and rollout |
 | `evaluation/` | Grade functions, LLM judging and metrics |
 | `ui/` | Terminal progress and trajectory display |
-| `configs/eval/` | Runtime defaults, presets and experiment YAML |
+| `configs/eval/` | Two general presets: `rl_api.yaml` and `rl_sglang.yaml` |
 | `src/app/eval_viewer/` | React viewer for saved results |
 | `outputs/eval/runs/` | Generated runs and frozen evidence |
 | `data/eval/toolagent/` | Optional imported evaluation datasets |
-| `reports/eval/` | Curated reports and historical experiment notes |
 
 Repository paths resolve from the ToolAgent root. The neighboring
 `src/eval/automationbench/` and `src/eval/bfcl_v3/` packages provide training
@@ -39,7 +38,7 @@ TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent \
   --input data/slime_rl/train.jsonl --backend sglang
 
 # Custom configuration.
-python -m src.eval.toolagent --config configs/eval/rl_openai.yaml \
+python -m src.eval.toolagent --config configs/eval/rl_api.yaml \
   --input data/slime_rl/train.jsonl --samples 4
 
 # QueryGen checkpoint: committed phase openings, LLM Judge by default.
@@ -50,9 +49,13 @@ RL presets default to 8 independent samples and both Grade and LLM judging.
 QueryGen checkpoints default to 4 samples and LLM judging; Grade requires a
 qualified `grade_fcn`. Use `--row` for one RL record, `--judge-mode llm|grade|both`
 to select judges, and `--display normal|full|quiet|progress` for terminal output.
-Shared runtime defaults are in
-[runtime_defaults.yaml](../../../configs/eval/runtime_defaults.yaml);
-experiment YAML can override them.
+Shared runtime defaults are bundled in
+[core/runtime_defaults.yaml](core/runtime_defaults.yaml); custom YAML can override them.
+The API preset reuses its solver and runtime for QueryGen inputs, with the
+checkpoint-specific sampling and judging settings in `query_defaults`.
+Set `EVAL_DEEPSEEK_MODEL`, `DEEPSEEK_OFFICIAL_BASE_URL` and
+`DEEPSEEK_OFFICIAL_API_KEY` for the API solver and judge. The SGLang preset also
+requires `QWEN_CHECKPOINT` and `QWEN_ENDPOINT` for its existing local service.
 
 The same runner is available to async pipelines without changing their working directory:
 
@@ -83,7 +86,7 @@ python -m src.eval.toolagent --run-dir outputs/eval/runs/check
 python -m src.eval.toolagent inspect --run-dir outputs/eval/runs/check
 python -m src.eval.toolagent replay --run-dir outputs/eval/runs/check --sample 0
 python -m src.eval.toolagent judge --run-dir outputs/eval/runs/check \
-  --judge-mode llm --judge-id review2 --judge-config configs/eval/judge_hpc3_ds4.yaml
+  --judge-mode llm --judge-id review2 --judge-config /path/to/judge.yaml
 python -m src.eval.toolagent summarize --run-dir outputs/eval/runs/check
 ```
 
@@ -111,6 +114,3 @@ Existing runs remain readable in both the old flat layout and the `details/`
 layout; pass their directory directly with `--run-dir`. Frozen historical paths
 and provenance are preserved. The `evalsystem-report` and `evalsystem-session`
 format identifiers remain unchanged for saved-file compatibility.
-
-[Historical experiment notes](../../../reports/eval/history.md) retain the
-original commands, server paths and known grader limitations.

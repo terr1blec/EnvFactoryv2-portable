@@ -163,20 +163,40 @@ test('matching uses source IDs and excludes conflicting queries; grading modes a
   assert.equal(analyze(mergeModels([a]), 'grade').models[0].stats.passRate, 1);
 });
 
-test('current Markdown supports charts without inventing per-task samples', () => {
-  const text = readFileSync(new URL('../../../../../../reports/eval/Qwen3.5-35B-A3B_vs_Qwen3.5-4B_Results.md', import.meta.url), 'utf8');
+test('summary-only Markdown supports charts without inventing per-task samples', () => {
+  const text = `| Metric | Qwen3.5-35B-A3B | Qwen3.5-4B | DeepSeek-V4-Flash |
+| --- | --- | --- | --- |
+| Mean Strict Success Count (out of 8) | 4 | 2 | 8 |
+| Mean Grade Reward | 0.5 | 0.25 | 1 |
+| pass@8 | 50% (1/2) | 50% (1/2) | 100% (2/2) |
+
+| Strict Successes (out of 8) | Tasks: 35B-A3B | Tasks: 4B | Tasks: DeepSeek-V4-Flash |
+| --- | --- | --- | --- |
+| 0 | 1 | 1 | 0 |
+| 4 | 0 | 1 | 0 |
+| 8 | 1 | 0 | 2 |
+
+| Difficulty | Tasks | Model | Mean Strict Success Count (out of 8) | Mean Grade Reward | pass@8 |
+| --- | --- | --- | --- | --- | --- |
+| easy | 1 | Qwen3.5-35B-A3B | 0 | 0 | 0% |
+| easy | 1 | Qwen3.5-4B | 0 | 0 | 0% |
+| easy | 1 | DeepSeek-V4-Flash | 8 | 1 | 100% |
+| medium | 1 | Qwen3.5-35B-A3B | 8 | 1 | 100% |
+| medium | 1 | Qwen3.5-4B | 4 | 0.5 | 100% |
+| medium | 1 | DeepSeek-V4-Flash | 8 | 1 | 100% |
+`;
   const a = analyze(parseMarkdown(text, 'report.md'));
-  assert.equal(a.common, 119); assert.equal(a.taskRows.length, 0); assert.equal(a.summaryOnly, true);
+  assert.equal(a.common, 2); assert.equal(a.taskRows.length, 0); assert.equal(a.summaryOnly, true);
   assert.equal(gradeFailureAnalysis(a).available, false);
   assert.ok(a.models.every(model => model.stats.meanToolCalls === null));
   assert.ok(a.difficultyTable.every(row => row.meanToolCalls === null));
   assert.ok(a.models.every(model => model.stats.meanReferenceCalls === null));
   assert.ok(a.difficultyTable.every(row => row.meanReferenceCalls === null));
-  close(a.models[0].stats.meanSuccesses, 466 / 119); close(a.curve[7].m1Rate, 77 / 119);
-  close(a.models[2].stats.meanSuccesses, 574 / 119); close(a.curve[7].m2Rate, 98 / 119);
-  assert.equal(a.difficultyRows.length, 3); assert.equal(a.paired.length, 0);
+  close(a.models[0].stats.meanSuccesses, 4); close(a.curve[7].m1Rate, 0.5);
+  close(a.models[2].stats.meanSuccesses, 8); close(a.curve[7].m2Rate, 1);
+  assert.equal(a.difficultyRows.length, 2); assert.equal(a.paired.length, 0);
   const medium = analyze(parseMarkdown(text, 'report.md'), 'grade', 'medium');
-  assert.equal(medium.common, 17); assert.equal(medium.curve.length, 0);
+  assert.equal(medium.common, 1); assert.equal(medium.curve.length, 0);
   const mixed = mergeModels([...files, { name: 'report.md', kind: 'markdown', text }]);
   assert.equal(mixed.length, 3); assert.equal(analyze(mixed).summaryOnly, false);
   close(analyze(mixed).models[0].stats.meanReward, 0.6536414565826331);

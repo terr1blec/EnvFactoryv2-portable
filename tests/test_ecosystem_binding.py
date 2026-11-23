@@ -89,6 +89,7 @@ def test_ecosystem_facts_and_initial_time_round_trip(tmp_path, initial_time):
     save_ecosystems(path, {"Fair": original})
     saved = load_ecosystems(path)["Fair"]
     assert saved == original
+    assert "facts" not in validate_ecosystem(spec("Plain", "Gate"))
 
 
 @pytest.mark.parametrize("version", [None, 2, 3])

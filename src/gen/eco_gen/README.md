@@ -223,7 +223,7 @@ and admitted members are retained: rerunning with `--ecosystem NAME` retries onl
 missing members, without redesigning the ecosystem or discarding completed work.
 
 Without guidance, design picks a setting in a domain no existing ecosystem covers. Design
-sees a catalog capped at 12,000 characters from the live registry plus `catalog_paths`:
+sees a catalog capped at 12,000 characters from the current ecosystem registry:
 keywords, place, members and workflow shapes, with aggregate cues when details exceed
 the cap. Full-catalog name collision validation still applies. A
 design that adopts more than `max(2, members // 3)` members of one existing ecosystem is
@@ -510,7 +510,6 @@ The binding command also accepts `--env-config`.
 | `concurrency` | Parallel member builds; shipped YAML: 2 |
 | `max_concurrent_agent_runs` | Shared agent-run limit for EcoGen and its builders; shared YAML: 4 |
 | `max_ecosystem_envs` | Maximum members per ecosystem; default 16 |
-| `catalog_paths` | Glob patterns of earlier ecosystem registries Design must not repeat; default none |
 | `environment_config_path` | Canonical environment registry |
 | `ecosystem_config_path` | Ecosystem briefs and membership |
 | `env_gen_config_path` | EnvGen configuration used for member builds |

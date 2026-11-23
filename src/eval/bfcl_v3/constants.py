@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 BFCL_EVAL_NAME = "bfcl_v3"
 DEFAULT_EVAL_CATEGORIES = [
     "multi_turn_base",
@@ -9,7 +11,7 @@ DEFAULT_EVAL_CATEGORIES = [
     "multi_turn_miss_param",
     "multi_turn_long_context",
 ]
-DEFAULT_EVAL_DATA_DIR = "data/bfcl_v3"
+DEFAULT_EVAL_DATA_DIR = str(Path(__file__).with_name("assets"))
 DEFAULT_EVAL_RATIO = 0.1
 DEFAULT_EVAL_SAMPLES = None
 DEFAULT_EVAL_SEED = 0

@@ -126,13 +126,12 @@ attempts do not affect sampling. An unavailable or unknown requested ecosystem f
 The maintained library uses `configs/environment_config.json` and
 `configs/ecosystem_config.json`. Keep these as the canonical registries instead of
 creating versioned or per-run config copies. Saved task folders own their frozen
-environment bindings, so library updates do not change previous tasks. Historical
-registry snapshots belong in dated documentation archives. An ecosystem is a shared
-setting with independent operator roles; a lifecycle need not use every member.
+environment bindings, so library updates do not change previous tasks. An ecosystem
+is a shared setting with independent operator roles; a lifecycle need not use every member.
 The canonical profiles select the curated `envs_new` library (7 environments in 2
 ecosystems). Its source paths and provenance are retained; `_new` and versioned launch
-configs are removed. The previous library registries are archived under
-`docs/2026-11-11/config_archive/`, and EcoGen uses that ecosystem snapshot as historical context.
+configs and previous registry snapshots are removed. EcoGen uses the live canonical
+ecosystem registry as catalog context.
 
 Plan normally builds each phase's core work around 2–3 complementary systems. A new Plan
 must open at least two environments when its supplied scope and lifecycle cap allow two;
@@ -352,14 +351,10 @@ performance from the actual traces and report the scope of any reproduced defect
 Keep all maintained Python test scripts directly under `tests/`; do not create
 nested test directories such as `tests/gen/`.
 
-Regression suites follow subsystem ownership, not individual fixes. Retain state,
-boundary, publication, replay and qualification coverage; remove prose/source pins,
-actor-wiring/default echoes and duplicate cases. Reuse local fixtures.
-
-Keep parser recovery in `tests/test_tool_parsers.py` and contract-bound stage-output
-and retry recovery in `tests/test_retry_contract.py`. After changing shared fixtures,
-run every consuming suite. For changes spanning the whole test harness, run the
-complete suite:
+Tests are organized by subsystem rather than individual fixes. Keep behavioral,
+boundary, publication and qualification regressions in those suites; do not add
+separate wording, forwarding or duplicated sample suites. After changing shared
+test fixtures, run the complete suite:
 
 ```bash
 python -m pytest -q tests

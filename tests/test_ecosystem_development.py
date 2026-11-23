@@ -1201,13 +1201,6 @@ def test_large_catalog_is_bounded_and_summarizes_older_domains_without_mutation(
     assert json.dumps(registry) == original
 
 
-def test_prior_catalogs_join_the_live_registry(tmp_path):
-    old = {"name": "SugarwoodsCoop", "description": "Maple.", "keywords": ["maple"], "environments": {"SapIntake": "Sap"}}
-    save_ecosystems(tmp_path / "ecosystem_config_v7.json", {"SugarwoodsCoop": old})
-    generator = object.__new__(EcoGen)
-    generator.config = SimpleNamespace(catalog_paths=(str(tmp_path / "ecosystem_config_v*.json"),))
-    live = {"Live": {**old, "name": "Live"}}
-    assert list(generator._prior(live)) == ["SugarwoodsCoop", "Live"]
 
 
 def _ecogen(tmp_path):

@@ -1402,6 +1402,51 @@ def test_json_decoder_overflow_remains_a_controlled_unparsed_result(monkeypatch,
 
 
 
+def test_propose_retry_keeps_its_session_and_contract():
+    manager = GenContextManager()
+    inputs, sessions = [], []
+
+    async def run_agent(_agent, *, input, session, **_kwargs):
+        inputs.append(input)
+        sessions.append(session)
+        return SimpleNamespace(final_output="done")
+
+    async def log(*args, **kwargs):
+        return {"reasoning_content": ""}
+
+    def handle(trajectory, output, reasoning, call_tool, **_kwargs):
+        trajectory.append({"role": "assistant", "content": output, "tools": []})
+        return None, "assistant_final"
+
+    gen = SimpleNamespace(
+        tool_manager=None,
+        config=SimpleNamespace(
+            max_interaction_steps=3, max_repeated_results=3, max_sdk_turns=3,
+            max_tool_result_chars=0, max_history_chars=0,
+        ),
+        context_manager=manager,
+        logger=SimpleNamespace(
+            reset_run=lambda *args: None, flush_run=lambda *args: None,
+            logger=logging.getLogger("query-gen-test"),
+        ),
+        _active_envs=lambda context: ["Env"],
+        _run_agent=run_agent, log=log, _handle_agent_output=handle,
+    )
+    context = SimpleNamespace(id="test", current_turn=SimpleNamespace(init_state={"Env": {}}))
+    agent = SimpleNamespace(name="ProposeAgent")
+
+    def loop():
+        return asyncio.run(run_public_tool_loop(
+            gen, context, agent, "full contract", sub_id="proposal", use_mailbox=True,
+        ))
+
+    loop()
+    manager.set_prompt("test", "proposal", "evidence.finish quote is not a span")
+    loop()
+
+    assert inputs[0] == "full contract"
+    assert sessions[0] is sessions[1]
+    assert manager.get_prompt_contract("test", "proposal") == "full contract"
 
 
 def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeypatch):
@@ -2933,6 +2978,32 @@ def test_propose_binding_only_retry_recovers_after_json_retry_without_reexplorin
     assert task.construction["exploration"]["tool_calls"] == 1
 
 
+def test_backward_records_renders_full_changed_records_and_opening_sources_with_cap():
+    opening = {"Env": {
+        "orders": {"o1": {"id": "o1", "status": "open", "amount": 100},
+                   "o2": {"id": "o2", "status": "open", "amount": 50}},
+    }}
+    final = {"Env": {
+        "orders": {"o1": {"id": "o1", "status": "approved", "amount": 100, "approved_by": "CFO"},
+                   "o2": {"id": "o2", "status": "open", "amount": 50},
+                   "o3": {"id": "o3", "status": "draft", "amount": 75}},
+    }}
+    evidence = {"approve": {"binding": {
+        "assertions": [{
+            "id": "a1", "op": "rows_equal", "scope": "o1", "fields": ["status"],
+            "expected": [{"status": "approved"}],
+            "sources": [{"kind": "initial", "env": "Env", "path": ["orders", "o1"], "tool": "Env_get"}],
+        }],
+        "allowed_variation": "none",
+    }}}
+    rendered = execute_stage._render_backward_records(evidence, opening, final, max_chars=2000)
+    assert "# Changed & Referenced Full Records (final_state)" in rendered
+    assert "# Resolved Opening Sources (initial_state)" in rendered
+    assert '"approved_by":"CFO"' in rendered and '"o3"' in rendered
+    assert '"o2"' not in rendered # unchanged record omitted
+
+    capped = execute_stage._render_backward_records(evidence, opening, final, max_chars=40)
+    assert "...[truncated " in capped
 
 
 def test_loads_lenient_closes_deep_eof_stack_and_validate_check_results_names_typo():

@@ -145,7 +145,7 @@ import sys
 root, pythonpath, mode = sys.argv[1:]
 env = {
     "PYTHONPATH": pythonpath, "TOOLAGENT_ROOT": os.environ["TOOLAGENT_ROOT"],
-    "BFCL_EVAL_DATA_DIR": root + "/data/bfcl_v3", "CUDA_DEVICE_MAX_CONNECTIONS": "1",
+    "BFCL_EVAL_DATA_DIR": root + "/src/eval/bfcl_v3/assets", "CUDA_DEVICE_MAX_CONNECTIONS": "1",
     "NCCL_NVLS_ENABLE": os.environ["NCCL_NVLS_ENABLE"], "HF_HUB_OFFLINE": "1", "PYTHONUNBUFFERED": "1",
     "TENSORBOARD_DIR": os.environ["TENSORBOARD_DIR"], "LOGGING_LEVEL": "INFO",
     "TRITON_CACHE_DIR": os.environ["TRITON_CACHE_DIR"],
