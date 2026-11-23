@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from agents import function_tool
 
+from src.gen.env_gen.checks import CLOCK_FIELDS, _parse_clock
 from src.gen.query_gen.execute import _decode_tool_result
 from src.tools.tool_manager import ENVIRONMENT_NAME, ToolManager
 from src.tools.tool_template import NativeToolTemplate
@@ -74,6 +75,56 @@ class WorkflowRunner:
             self._manager.close_client(client)
         return {"scenario": scenario, "label": label}
 
+    def advance_time(self, new_time: str) -> dict:
+        """Move every clocked member forward to new_time together in the current scenario."""
+        if not isinstance(new_time, str) or not new_time.strip():
+            return {"error": "new_time must be a non-empty ISO 8601 timestamp."}
+        requested = _parse_clock(new_time)
+        if requested is None:
+            return {"error": f"new_time must be an ISO 8601 timestamp; got {new_time!r}."}
+        # 先核对并算出所有带时钟成员的新状态，避免只推进了一半成员。
+        targets = []
+        for member, client in self._clients.items():
+            current = self._manager.get_config(client)
+            clock_field = next((f for f in CLOCK_FIELDS if _parse_clock(current.get(f))), None)
+            if clock_field is None:
+                continue
+            now = _parse_clock(current[clock_field])
+            moment = (requested.replace(tzinfo=now.tzinfo)
+                      if requested.tzinfo is None or now.tzinfo is None
+                      else requested.astimezone(now.tzinfo))
+            if moment <= now:
+                return {"error": f"new_time must be after {member}'s current clock ({current[clock_field]}); "
+                                 "time never moves backwards."}
+            formatted = moment.isoformat()
+            if current[clock_field].endswith("Z"):
+                formatted = formatted.replace("+00:00", "Z")
+            targets.append((member, client, current, formatted))
+        if not targets:
+            return {"error": "No ecosystem member has a current_time/current_date clock to advance."}
+        updated_worlds = []
+        for member, client, current, formatted in targets:
+            try:
+                world = self._manager.advance_state(member, current, formatted)
+            except Exception as exc:
+                return {"error": f"{member}: advance hook raised {type(exc).__name__}: {exc}"}
+            updated_worlds.append((member, client, current, world))
+        reopened = []
+        clocks = {}
+        try:
+            for member, client, current, world in updated_worlds:
+                self._manager.close_client(client)
+                reopened.append((client, current))
+                self._manager.get_or_create_client(client, world)
+                loaded = self._manager.get_config(client)
+                clocks[member] = next((loaded[f] for f in CLOCK_FIELDS if f in loaded), None)
+        except Exception as exc:
+            for client, old_world in reopened:
+                self._manager.close_client(client)
+                self._manager.get_or_create_client(client, old_world)
+            return {"error": f"{member}: resulting world after advance_time is invalid: {exc}"}
+        return {"scenario": f"S{self._scenario_number}", "clocks": clocks}
+
     def call(self, tool: str, arguments: dict) -> dict:
         if tool not in self._schemas:
             return {"error": f"Unknown public tool: {tool}. Use a name from the catalog."}
@@ -107,4 +158,9 @@ class WorkflowRunner:
             """Reset every member to its opening state for an independent path. Call by itself."""
             return json.dumps(self.start_scenario(label), ensure_ascii=False)
 
-        return [*NativeToolTemplate.build_tools(list(self._schemas.values()), invoke), start_scenario]
+        @function_tool
+        async def advance_time(new_time: str) -> str:
+            """Move every clocked member's clock forward to new_time (ISO 8601 with timezone, e.g. 2026-08-02T09:00:00Z) in the current scenario, applying time-driven effects. Call by itself."""
+            return json.dumps(self.advance_time(new_time), ensure_ascii=False)
+
+        return [*NativeToolTemplate.build_tools(list(self._schemas.values()), invoke), start_scenario, advance_time]

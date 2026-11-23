@@ -1214,28 +1214,24 @@ class EnvGen(EnvEvolution, Gen):
         tool_names = [tool["name"] for tool in tools]
         assert all(tool_names) and len(tool_names) == len(set(tool_names)), (
             "Sketch tool names must be unique. List each method once after removing its environment prefix.")
+        from src.utils.agent_tools import validate_sketch_tool_entry
+        tool_errors = []
         for tool in tools:
-            assert type(tool.get("writes")) is bool, f"{tool['name']} must declare a boolean writes."
-            assert isinstance(tool.get("outputs", []), list), f"{tool['name']} outputs must be an array."
-            parameters = tool.get("parameters", [])
-            assert isinstance(parameters, list), f"{tool['name']} parameters must be an array."
-            names = [p.get("name") for p in parameters if isinstance(p, dict)]
-            assert len(names) == len(parameters) and all(isinstance(n, str) and n for n in names), (
-                f"{tool['name']} parameters need non-empty names."
-            )
-            assert len(names) == len(set(names)), f"{tool['name']} parameter names must be unique."
-            for parameter in parameters:
-                label = f"{tool['name']}.{parameter['name']}"
-                assert type(parameter.get("required")) is bool, f"{label} must declare a boolean required."
-                assert isinstance(parameter.get("type"), str) and parameter["type"] in {
-                    "string", "integer", "number", "boolean", "array", "object"}, (
-                    f"{label} must use a JSON Schema type."
-                )
-                assert "nullable" not in parameter or type(parameter["nullable"]) is bool, f"{label} nullable must be boolean."
-                assert not parameter["required"] or "default" not in parameter, f"{label} is required; omit default."
-                assert "default" not in parameter or not wire_type_conflict(parameter["default"], parameter), (
-                    f"{label} default must match its declared JSON type and nullable semantics."
-                )
+            errors = validate_sketch_tool_entry(tool)
+            tool_errors.extend(errors)
+            if not errors:
+                for parameter in tool.get("parameters", []):
+                    label = f"{tool['name']}.{parameter['name']}"
+                    if "default" in parameter and wire_type_conflict(parameter["default"], parameter):
+                        tool_errors.append(
+                            f"{label} default must match its declared JSON type and nullable semantics."
+                        )
+        assert not tool_errors, (
+            "Invalid tool schema in <sketch>:\n- " + "\n- ".join(tool_errors)
+            + ("\nCall save_draft_items to overwrite the affected tool(s) (or include the corrected tool objects "
+               "inline in <sketch>) and reissue BOTH <sketch> and <guidelines>."
+               if context.draft_parts is not None else "")
+        )
         from .instructions import draft_tool_limit
         tool_limit = draft_tool_limit(self.config, name)
         assert len(tools) <= tool_limit, (
