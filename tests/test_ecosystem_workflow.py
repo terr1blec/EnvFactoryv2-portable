@@ -118,6 +118,12 @@ async def _exercise_workflow(agent, context, case, objectives):
         elif case == "optional_unassessed":
             rows.append({**result(objectives[1], "P2", "unassessed", "Optional withdrawal branch had no sample.", []),
                          "optional": True})
+        elif case == "optional_failed":
+            rows.append({**result(objectives[1], "P2", "failed", "Optional branch hit a secondary refusal.", [readback]),
+                         "optional": True})
+        elif case == "all_optional":
+            rows[0]["optional"] = True
+            rows.append({**result(objectives[1], "P2", "unassessed", "Optional branch skipped.", []), "optional": True})
         else:
             removed = await call("recipient_remove", business_id=reference)
             after = await call("recipient_lookup", business_id=reference)
@@ -131,8 +137,8 @@ async def _exercise_workflow(agent, context, case, objectives):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case,expected", [
     ("complete", "passed"), ("wrong_result", "failed"), ("malformed_verdict", "failed"),
-    ("missing_reason_recovered", "passed"), ("optional_unassessed", "passed"),
-    ("unassessed", "incomplete"), ("invented_id", "incomplete"),
+    ("missing_reason_recovered", "passed"), ("optional_unassessed", "passed"), ("optional_failed", "passed"),
+    ("all_optional", "incomplete"), ("unassessed", "incomplete"), ("invented_id", "incomplete"),
     ("single_member", "incomplete"), ("separate_worlds", "incomplete"), ("readonly_only", "incomplete"),
     ("missing_source", "incomplete"), ("edited_interface", "incomplete"), ("wrong_clock", "incomplete"),
 ])
@@ -205,10 +211,12 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
         assert any(f["code"] == "grade_error" for f in report["findings"])
     if case == "unassessed":
         assert [r["status"] for r in report["requirements"]] == ["passed", "unassessed"]
-    if case == "optional_unassessed":
-        assert [r["status"] for r in report["requirements"]] == ["passed", "unassessed"]
-        assert len(report["warnings"]) == 1
-    if expected in {"passed", "failed"} and case != "optional_unassessed":
+    if case in {"optional_unassessed", "optional_failed"}:
+        expected_opt = "unassessed" if case == "optional_unassessed" else "failed"
+        assert [r["status"] for r in report["requirements"]] == ["passed", expected_opt]
+        assert len(report["warnings"]) == 1 and report["warnings"][0]["status"] == expected_opt
+        assert not report["findings"]
+    if expected in {"passed", "failed"} and case not in {"optional_unassessed", "optional_failed"}:
         assert [r["status"] for r in report["requirements"]] == [expected, "passed"]
         assert report["tool_ledger"][2]["arguments"]["approval"] == "no"
         assert saved["workflow_grade"]["passed"] == (expected == "passed")
@@ -254,6 +262,70 @@ def test_runner_resets_every_member_and_records_only_real_calls():
         assert record["state_changed"] is False
         assert [row["scenario"] for row in runtime.ledger] == ["S1"] * 4 + ["S2"] * 2
         assert [row["id"] for row in runtime.ledger] == [f"E{i}" for i in range(1, 7)]
+
+
+def test_runner_advances_all_member_clocks_together_and_resets_on_new_scenario():
+    clocked_source = '''
+from pydantic import BaseModel
+from src.utils.decorator import tool
+
+class ClockState(BaseModel):
+    current_time: str = "2026-07-20T08:00:00Z"
+    expired: bool = False
+
+DATABASE_SCHEMA = [ClockState]
+
+def advance(state: dict, new_time: str) -> dict:
+    updated = dict(state)
+    updated["current_time"] = new_time
+    if new_time >= "2026-07-23T14:00:00Z":
+        updated["expired"] = True
+    return updated
+
+class OfficeA:
+    def __init__(self, config=None):
+        self.config = ClockState(**(config or {}))
+
+    @tool
+    def check_clock(self) -> dict:
+        """Read current clock and expiry status."""
+        return {"current_time": self.config.current_time, "expired": self.config.expired}
+
+class OfficeB:
+    def __init__(self, config=None):
+        self.config = ClockState(**(config or {}))
+
+    @tool
+    def check_clock(self) -> dict:
+        """Read current clock."""
+        return {"current_time": self.config.current_time}
+
+TOOL_CLASS = OfficeA
+'''
+    sources = {
+        "OfficeA": clocked_source.encode(),
+        "OfficeB": clocked_source.replace("TOOL_CLASS = OfficeA", "TOOL_CLASS = OfficeB").encode(),
+    }
+    with WorkflowRunner(sources) as runtime:
+        assert "advance_time" in {t.name for t in runtime.tools}
+        # Backwards or equal clock is refused without mutating either member.
+        assert "error" in runtime.advance_time("2026-07-20T08:00:00Z")
+        assert "error" in runtime.advance_time("2026-07-19T00:00:00Z")
+        assert runtime.ledger == []
+
+        res = runtime.advance_time("2026-07-23T15:00:00Z")
+        assert res["scenario"] == "S1"
+        assert res["clocks"] == {"OfficeA": "2026-07-23T15:00:00Z", "OfficeB": "2026-07-23T15:00:00Z"}
+        assert runtime.ledger == []
+
+        a_now = runtime.call("officea_check_clock", {})["result"]
+        b_now = runtime.call("officeb_check_clock", {})["result"]
+        assert a_now == {"current_time": "2026-07-23T15:00:00Z", "expired": True}
+        assert b_now == {"current_time": "2026-07-23T15:00:00Z"}
+
+        runtime.start_scenario("fresh clock")
+        a_reset = runtime.call("officea_check_clock", {})["result"]
+        assert a_reset == {"current_time": "2026-07-20T08:00:00Z", "expired": False}
 
 
 @pytest.mark.asyncio

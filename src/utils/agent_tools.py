@@ -543,6 +543,56 @@ def _apply_edits(
 # Code Agent Tools
 # ═══════════════════════════════════════════════════════════════════════════
 
+_JSON_SCHEMA_TYPES = {"string", "integer", "number", "boolean", "array", "object"}
+_JSON_SCHEMA_DATE_ALIASES = {"date", "datetime", "date-time", "timestamp", "time"}
+
+
+def normalize_sketch_tool_types(tool: dict) -> None:
+    """Normalize ISO date/time type names (e.g. date/datetime) to JSON Schema string."""
+    parameters = tool.get("parameters")
+    if not isinstance(parameters, list):
+        return
+    for parameter in parameters:
+        if isinstance(parameter, dict) and isinstance(parameter.get("type"), str):
+            if parameter["type"].strip().lower() in _JSON_SCHEMA_DATE_ALIASES:
+                parameter["type"] = "string"
+
+
+def validate_sketch_tool_entry(tool: dict) -> list[str]:
+    """Return all structural schema errors for one Draft tool entry."""
+    errors: list[str] = []
+    name = tool.get("name", "<unnamed>")
+    normalize_sketch_tool_types(tool)
+    if type(tool.get("writes")) is not bool:
+        errors.append(f"{name} must declare a boolean writes (true or false).")
+    if not isinstance(tool.get("outputs", []), list):
+        errors.append(f"{name} outputs must be an array.")
+    parameters = tool.get("parameters", [])
+    if not isinstance(parameters, list):
+        errors.append(f"{name} parameters must be an array.")
+        return errors
+    names = [p.get("name") for p in parameters if isinstance(p, dict)]
+    if len(names) != len(parameters) or not all(isinstance(n, str) and n for n in names):
+        errors.append(f"{name} parameters need non-empty names.")
+        return errors
+    if len(names) != len(set(names)):
+        errors.append(f"{name} parameter names must be unique.")
+    for parameter in parameters:
+        label = f"{name}.{parameter['name']}"
+        if type(parameter.get("required")) is not bool:
+            errors.append(f"{label} must declare a boolean required.")
+        if not isinstance(parameter.get("type"), str) or parameter["type"] not in _JSON_SCHEMA_TYPES:
+            errors.append(
+                f"{label} must use a JSON Schema type (string, integer, number, boolean, array, object; "
+                "use string for dates/timestamps)."
+            )
+        if "nullable" in parameter and type(parameter["nullable"]) is not bool:
+            errors.append(f"{label} nullable must be boolean.")
+        if parameter.get("required") is True and "default" in parameter:
+            errors.append(f"{label} is required; omit default.")
+    return errors
+
+
 @function_tool
 async def save_draft_items(ctx: RunContextWrapper, section: Literal["entities", "tools"], items_json: str) -> str:
     """Save a JSON array of complete, named Draft entries. Repeat a name to correct its definition."""
@@ -553,11 +603,20 @@ async def save_draft_items(ctx: RunContextWrapper, section: Literal["entities", 
     if not isinstance(entries, list) or not entries:
         return "Supply a nonempty JSON array."
     saved = {}
+    tool_errors = []
     for entry in entries:
         name = entry.get("name") if isinstance(entry, dict) else None
         if not isinstance(name, str) or not name.strip() or name in saved:
             return "Each entry in this batch needs a unique nonempty name. No changes saved."
+        if section == "tools":
+            tool_errors.extend(validate_sketch_tool_entry(entry))
         saved[name] = entry
+    if tool_errors:
+        return (
+            "Invalid tool definition(s) — no changes saved:\n- "
+            + "\n- ".join(tool_errors)
+            + "\nFix and call save_draft_items again."
+        )
     ctx.context.draft_parts[section].update(saved)
     return f"Saved {section}: {', '.join(saved)}"
 

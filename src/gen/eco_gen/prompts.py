@@ -45,9 +45,12 @@ effect can be observed. Give a consequential alternate outcome when the business
 Use the exact member names in the guide. Include only relationships needed for the work.
 An operator may read a public result and translate field names, pick out a value or convert
 documented units. Identity, authorization, units and decision ownership must stay clear.
-Members design their own tools and internal models. Leave tool signatures, JSON payloads,
-exact argument names and executable tests to the implementation. Use the template's
-structure, replacing its example with the requested setting.
+Anchor the main workflow around one concrete opening case in workflow and facts—naming the primary
+client, member, site or record, core date window, and any shared domain categories or code sets
+that multiple members rely on—so independently built members align their opening worlds on the
+same case. Members design their own tools and internal models. Leave tool signatures, JSON
+payloads, exact argument names, internal ID formats and executable tests to the implementation.
+Use the template's structure, replacing its example with the requested setting.
 
 Respect the requested name, member cap and available capabilities. For a new ecosystem, typically design 5 to 7 core systems with substantial responsibilities rather than splitting single tables into many tiny services. Select a distinct
 setting unless requested otherwise. Reuse an admitted member only if its existing
